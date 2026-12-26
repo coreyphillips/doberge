@@ -1480,7 +1480,8 @@ for it are described in the next section, "Recovering an unlocked splice on
 regtest", from the paragraph that begins "Set
 `dualFunding.assetConversion`". A conversion has run on regtest between
 three Beignet 0.47.8 nodes and Bitcoin Core: a primary and a wallet, each
-with this library's host as its extension, and a payer with no host. This library has no example of it yet. Such a run takes these steps:
+with this library's host as its extension, and a payer with no host. This
+library has no example of it yet. Such a run takes these steps:
 
 - **The nodes.** The primary and the wallet are fresh regtest wallets of
   generation 6: `beignet init --network regtest --asset-conversion`, or
@@ -1515,16 +1516,17 @@ with this library's host as its extension, and a payer with no host. This librar
   The `dualFundedAssets` enrollment of "Opening with two contributors on
   regtest" makes a wallet of another kind, and a node refuses it beside
   `assetConversion` ("Asset conversion requires a separately enrolled final
-  wallet"). To an asset, a plain final channel that both sides
-  opened at the asset type's parameters: a dust limit of 354 sats and at
-  most 83 accepted HTLCs. The engine refuses to convert any other plain
-  channel ("Asset conversion requires channel parameters that fit the asset
-  type"). A Beignet node opens plain final channels (`openChannelV2` with
-  `finalTaproot: true`) at 483 HTLCs and has no option for fewer, so the run
-  set both nodes' parameters for new channels before each such open. An app
-  cannot do that yet: a plain channel opened with the defaults can never
-  convert to an asset (beignet#2359), so its way to an asset today is a
-  channel opened as an asset, converted to bitcoin and back.
+  wallet"). To an asset, a channel opened as an asset and converted to
+  bitcoin, or a plain final channel that both sides opened at the asset
+  type's parameters: a dust limit of 354 sats and at most 83 accepted HTLCs.
+  The engine refuses to convert a channel opened plain with any other
+  parameters ("Asset conversion requires channel parameters that fit the
+  asset type"). A Beignet node opens plain final channels (`openChannelV2`
+  with `finalTaproot: true`) at 483 HTLCs and has no option for fewer, so
+  the run set both nodes' parameters for new channels before each such
+  open. An app cannot do that yet: a plain channel opened with the defaults
+  can never convert to an asset (beignet#2359), so its way to an asset
+  today is a channel opened as an asset, converted to bitcoin and back.
 - **The conversion.** The wallet asks its primary for a quote
   (`quoteConversion`) and starts the conversion under it
   (`startConversion`). Mine the candidate to its lock depth, 3 blocks: both

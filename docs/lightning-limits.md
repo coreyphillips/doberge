@@ -437,14 +437,15 @@ may offer it on regtest
     units of one issuance. A channel holding units of more than one
     issuance of a group does not convert ("Asset conversion of several
     issuances needs a later version").
-  - To an asset: a plain final channel that both sides opened at the asset
-    type's parameters, a dust limit of 354 sats and at most 83 HTLCs; the
-    engine refuses any other ("Asset conversion requires channel parameters
-    that fit the asset type"). A Beignet node opens plain final channels
-    at 483 HTLCs and has no option for fewer, so a plain channel opened
-    with the defaults can never convert to an asset (beignet#2359). Today
-    the channel that converts to an asset is one opened as an asset and
-    converted to bitcoin before.
+  - To an asset: a channel opened as an asset and converted to bitcoin
+    before, or a plain final channel that both sides opened at the asset
+    type's parameters, a dust limit of 354 sats and at most 83 HTLCs. The
+    engine refuses a channel opened plain with any other parameters ("Asset
+    conversion requires channel parameters that fit the asset type"). A
+    Beignet node opens plain final channels at 483 HTLCs and has no option
+    for fewer, so a plain channel opened with the defaults can never
+    convert to an asset (beignet#2359). Today the channel that converts to
+    an asset is one opened as an asset and converted to bitcoin before.
   - A converted channel converts back, and again.
 - **The quote.** Its rate and its fee hold until it expires, two minutes
   after it is given unless the wallet asks for another time, from half a
@@ -629,10 +630,11 @@ For any wallet:
   (`ERR_BEIGNET_LN_FUNDING_INPUTS`, or for a plain final opening the
   engine's "SPONSOR_COINS_RESERVED: the wallet keeps N confirmed coin(s) of
   at least X sat for asset HTLC claims on the chain"), and a primary none
-  for its next conversion. Keep a few more such coins than `host.sponsorStatus().needed`
-  reads, each about three times the sponsor coin size, so that the node
-  keeps those, even after a higher claim rate raises the size, and the
-  larger coins stay free to fund openings and conversions.
+  for its next conversion. Keep a few more such coins than
+  `host.sponsorStatus().needed` reads, each about three times the sponsor
+  coin size, so that the node keeps those, even after a higher claim rate
+  raises the size, and the larger coins stay free to fund openings and
+  conversions.
 
 For a primary:
 
@@ -861,10 +863,6 @@ same on both sides. What differs is what the peer does with them:
 All of the above is tested against a fake node, and the messages a peer
 is sent are checked byte for byte against upstream's own test data.
 
-The conversion has run on regtest on Beignet 0.47.8; "What it ran on" under
-[Converting a channel on regtest](#converting-a-channel-on-regtest) says
-what that run covered.
-
 Between two Beignet nodes it has also run on regtest, on Beignet 0.43.0 as
 published. `npm run regtest:lightning` drives two nodes of that engine
 with this library, beside a tapd that verifies every proof the run makes.
@@ -910,3 +908,7 @@ After a force close of a channel with an upstream peer, the upstream node
 has to be told of the commitment before it can spend its side. The step
 that prepares this is written and its refusals are tested, but it is not
 part of the package until it has run to the end against such a node.
+
+The conversion has run on regtest on Beignet 0.47.8; "What it ran on" under
+[Converting a channel on regtest](#converting-a-channel-on-regtest) says
+what that run covered.
