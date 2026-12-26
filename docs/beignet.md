@@ -1431,8 +1431,10 @@ to. Each report names the reservation, what it held, the `outcome`
 into the channel, and `changeRestored` says whether their outputs were
 brought back.
 
-This entry has run against a fake node only. Running it against an engine
-with auxiliary channels is still to do.
+`settleFundingReservations()` has run against a fake node only. Running it
+against an engine with auxiliary channels is still to do. The backup and its
+restore have run on regtest, the restores from version 2 backups among
+them.
 
 [lightning-limits.md](lightning-limits.md) lists in one place what asset
 channels do and do not do, in sentences for an application's own
@@ -1474,32 +1476,46 @@ the private Lightning regtest suite with the matching engine tarball.
 
 A conversion (beignet#2151) turns a channel between bitcoin and an asset in
 one splice. Its option, `dualFunding.assetConversion`, and the host's members
-for it are described in the next section. A conversion has run on
-regtest between three Beignet 0.47.8 nodes and Bitcoin Core: a primary and a
-wallet, each with this library's host as its extension, and a payer with no
-host. This library has no example of it yet. Such a run takes these steps:
+for it are described in the next section, "Recovering an unlocked splice on
+regtest", from the paragraph that begins "Set
+`dualFunding.assetConversion`". A conversion has run on regtest between
+three Beignet 0.47.8 nodes and Bitcoin Core: a primary and a wallet, each
+with this library's host as its extension, and a payer with no host. This library has no example of it yet. Such a run takes these steps:
 
 - **The nodes.** The primary and the wallet are fresh regtest wallets of
   generation 6: `beignet init --network regtest --asset-conversion`, or
   `finalTaprootWallet` and `assetConversion` in `BeignetNode`'s options.
-  Each host is made with `fixedOutputFees` and a `dualFunding` policy that
-  sets `assetSpliceRecovery`, `assetSplicePayments`, `assetConversion` and
-  `assetClose`, with a `selectSplice` for its splices, and is handed to the
-  node in `extensions`. The primary's host is also made with `forwards`, and
+  Each host is made with `fixedOutputFees` and a `dualFunding` policy with
+  its `contribution` and `selectContribution` (see "Opening with two
+  contributors on regtest"), a `selectSplice` for its splices,
+  `assetSpliceRecovery: true`, `assetSplicePayments: true` and
+  `assetConversion: {}` (an object; `true` is refused), and is handed to
+  the node in `extensions`. The run also set `assetClose: true` for its
+  cooperative closes, which are not for apps yet. The primary's host is
+  also made with `forwards`, and
   its service started with `forwarding` and a `primary` price for the asset
   (see "A primary"): it gives the conversion quotes. Both nodes then
   advertise bit 463.
 - **The coins.** The primary funds each conversion from its own confirmed
-  native witness coins, so it holds some beyond its fee coins. With payments
-  on, each node's engine also keeps confirmed P2WPKH coins of at least the
-  sponsor coin size (`host.sponsorStatus()`) for its asset HTLC claims, the
+  native witness coins, so it holds some beyond its fee coins and the coins
+  its engine keeps for claims. With payments on, each node's engine keeps
+  confirmed P2WPKH coins of at least the sponsor coin size
+  (`host.sponsorStatus().coinSatoshis`) for its asset HTLC claims, the
   smallest first and as many as its channels' claims need. The run sent
   each node a few coins of about three times that size, so that its larger
   coins stayed free: a node whose coins are all kept so finds no input for
-  its next opening (`ERR_BEIGNET_LN_FUNDING_INPUTS`).
+  its next opening (`ERR_BEIGNET_LN_FUNDING_INPUTS`, or for a plain final
+  opening the engine's "SPONSOR_COINS_RESERVED: the wallet keeps ..."), and
+  a primary none for its next conversion.
 - **The channel.** To bitcoin, a channel of the private splice profile that
-  holds units of one issuance: one opened as an asset (above), or one
-  converted to an asset. To an asset, a plain final channel that both sides
+  holds units of one issuance: one opened as an asset, or one converted to
+  an asset. A generation 6 node opens it with
+  `lightningNode.openChannelV2(peer, { fundingSatoshis, dualFundedAssets: true })`,
+  under the host's `contribution` and `selectContribution`, as the run did.
+  The `dualFundedAssets` enrollment of "Opening with two contributors on
+  regtest" makes a wallet of another kind, and a node refuses it beside
+  `assetConversion` ("Asset conversion requires a separately enrolled final
+  wallet"). To an asset, a plain final channel that both sides
   opened at the asset type's parameters: a dust limit of 354 sats and at
   most 83 accepted HTLCs. The engine refuses to convert any other plain
   channel ("Asset conversion requires channel parameters that fit the asset
@@ -1522,12 +1538,18 @@ host. This library has no example of it yet. Such a run takes these steps:
   the payer's invoice with the wallet's units, and the payer paid the
   wallet's asset invoice.
 - **Backups.** After each conversion's release, export the host backup
-  (`assetLightningBackup`, version 2 once a channel has converted, above)
+  (`assetLightningBackup`, version 2 once a channel has converted to an
+  asset or a primary has given a conversion, above)
   and the engine's backup; after each adoption, the asset wallet's
   records.
-- **The way out.** `closeChannel({ channelId, force: true })` closes a
-  converted channel by force. The run also closed converted channels
-  cooperatively, with `assetClose` on, which is not for apps yet (see "A
+- **The way out.** Force close a converted channel through the node,
+  `forceCloseChannel(channelId)` on `BeignetNode` or
+  `beignet channel forceclose`, as the run did: each host then claims its
+  own units by the era their funding belongs to. The service's
+  `closeChannel({ channelId, force: true })` takes a channel of the private
+  splice profile only on a host made with `assetClose`, and without it
+  refuses with `ERR_BEIGNET_LN_UNKNOWN_CHANNEL`. That option, and the
+  cooperative closes the run made with it, are not for apps yet (see "A
   cooperative close on regtest").
 
 The run also took the wallet as the channel's opener and as its acceptor, a
@@ -1872,7 +1894,8 @@ the first commitment's units and, when the quote giver's proposal has one,
 the giver's asset change. To bitcoin both sides check the parent's joint
 records, and the giver its withdrawal receipts at its own keys; the taker
 checks no file, since it imports none. Verify writes nothing, and refuses
-only a real fault: the engine cannot revert a confirmed candidate.
+only a real fault, or the lock race below: the engine cannot revert a
+confirmed candidate.
 
 Confirm comes at the adoption block, inside the wallet lock at both sides.
 Under the adopted lock it runs verify's checks, stages a `digest/` row for
@@ -1890,19 +1913,21 @@ added (below) are released, after its commit, since the candidate at its
 lock depth spends every reserved coin a cancel would.
 
 A newer chain observation, at the same block or a later one, can end a
-confirm's context while the confirm runs. Confirm, and a splice's
-`confirmSpliceFunding` as well, then refuse at the lock check with a message
-that ends "Original device lock disagrees with the candidate or chain".
-What the refused call wrote to the asset store is quarantined, and the next
-ask at the same block writes it again live. A conversion's confirm says the
-refusal to `onError` too, as it says every refusal
-(`ERR_BEIGNET_LN_CONVERSION_REFUSED`); a splice's says nothing there. From
-Beignet 0.47.8 the engine asks again at once with a new context, at most
-five times for one observation, and reports the refusal to the node's own
-`onError` only when it does not ask again at once; its next observation then
-asks, as for any refusal. Before 0.47.8 it asked again at its next chain
-check, up to a minute later. The refusal is benign: nothing is lost, and the
-confirm lands at a later ask.
+lock member's context while the member runs. Verify and confirm, and a
+splice's `verifySpliceFunding` and `confirmSpliceFunding` as well, then
+refuse at the lock check with a message that ends "Original device lock
+disagrees with the candidate or chain". What a refused confirm wrote to the
+asset store is quarantined, and the next ask at the same block writes it
+again live. A conversion's verify and confirm say the refusal to `onError`
+too, as they say every refusal (`ERR_BEIGNET_LN_CONVERSION_REFUSED`); a
+splice's say nothing there. The newer observation asks a refused verify
+again at once. From Beignet 0.47.8 the engine asks a refused confirm again
+at once with a new context, at most five times for one observation, and
+reports the refusal to the node's own `onError` only when it does not ask
+again at once; the observation still running, or the next one, then asks,
+as for any refusal. Before 0.47.8 it asked a confirm again at its next
+chain check, up to a minute later. The refusal is benign: nothing is lost,
+and the call lands at a later ask.
 
 Retract comes when the adopted candidate leaves the chain, and again at
 every start. It quarantines what confirm imported at that block, marks the
