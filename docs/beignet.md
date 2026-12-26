@@ -1506,8 +1506,9 @@ host. This library has no example of it yet. Such a run takes these steps:
   type"). A Beignet node opens plain final channels (`openChannelV2` with
   `finalTaproot: true`) at 483 HTLCs and has no option for fewer, so the run
   set both nodes' parameters for new channels before each such open. An app
-  cannot do that yet, so its way to an asset today is a channel opened as an
-  asset, converted to bitcoin and back.
+  cannot do that yet: a plain channel opened with the defaults can never
+  convert to an asset (beignet#2359), so its way to an asset today is a
+  channel opened as an asset, converted to bitcoin and back.
 - **The conversion.** The wallet asks its primary for a quote
   (`quoteConversion`) and starts the conversion under it
   (`startConversion`). Mine the candidate to its lock depth, 3 blocks: both
@@ -1524,9 +1525,10 @@ host. This library has no example of it yet. Such a run takes these steps:
   (`assetLightningBackup`, version 2 once a channel has converted, above)
   and the engine's backup; after each adoption, the asset wallet's
   records.
-- **The way out.** With `assetClose` on, `closeChannel({ channelId })`
-  closes a converted channel cooperatively, and
-  `closeChannel({ channelId, force: true })` closes it by force.
+- **The way out.** `closeChannel({ channelId, force: true })` closes a
+  converted channel by force. The run also closed converted channels
+  cooperatively, with `assetClose` on, which is not for apps yet (see "A
+  cooperative close on regtest").
 
 The run also took the wallet as the channel's opener and as its acceptor, a
 channel opened as an asset to bitcoin and back, splices over converted
@@ -2126,7 +2128,9 @@ service started (above). The option is regtest only, and apps may turn it
 on there, within
 [its limits](./lightning-limits.md#converting-a-channel-on-regtest). Not
 covered yet is how an app's Bitcoin wallet reaches a convertible channel: a
-plain final channel opened just in time at the asset type's parameters (see
+plain final channel opened just in time at the asset type's parameters (a
+plain channel opened with the defaults can never convert to an asset,
+beignet#2359; see
 [Converting a channel on regtest](#converting-a-channel-on-regtest)), a
 migration of existing wallets, and final wallets on mainnet.
 
@@ -2250,8 +2254,8 @@ surfaces or as declared, as Beignet 0.47.1 and later do; the host refuses it
 on any other engine, and without `assetSpliceRecovery`. It needs
 `assetSplicePayments` too: the host takes the option without it, but the
 service then neither lists these channels nor closes them, by force either.
-It is regtest only, and apps may turn it on there. Left out or `false`,
-nothing changes. The option needs these from the engine:
+It is regtest only, and not for apps yet. Left out or `false`, nothing
+changes. The option needs these from the engine:
 
 | Option | Needs | The engine names |
 | --- | --- | --- |
@@ -2272,7 +2276,11 @@ A channel's `recovery` is `pending` from the moment a close is asked for or
 seen. Once the close is 6 blocks deep the wallet brings its units back by
 itself, and `recovery` is `complete`; no call of `recovery.resume()` is
 needed. The row's `assets` keep the last figures of the channel. A side that
-held no units is `complete` as soon as the channel is closed.
+held no units is `complete` as soon as the channel is closed. After a force
+close of such a channel, the row lists `recovery: 'pending'` even once every
+unit is home, and `forgetChannel()` refuses the row of any channel of this
+profile, a cooperative close's too
+([#256](https://github.com/coreyphillips/ts-tap/issues/256)).
 
 `closeChannel` refuses a close this wallet could never finish before it asks
 the engine, and the channel stays open:

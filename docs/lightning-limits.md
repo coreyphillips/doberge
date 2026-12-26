@@ -435,9 +435,10 @@ may offer it on regtest
     type's parameters, a dust limit of 354 sats and at most 83 HTLCs; the
     engine refuses any other ("Asset conversion requires channel parameters
     that fit the asset type"). A Beignet node opens plain final channels
-    at 483 HTLCs and has no option for fewer, so today the channel that
-    converts to an asset is one opened as an asset and converted to bitcoin
-    before.
+    at 483 HTLCs and has no option for fewer, so a plain channel opened
+    with the defaults can never convert to an asset (beignet#2359). Today
+    the channel that converts to an asset is one opened as an asset and
+    converted to bitcoin before.
   - A converted channel converts back, and again.
 - **The quote.** Its rate and its fee hold until it expires, two minutes
   after it is given unless the wallet asks for another time, from half a
@@ -453,11 +454,12 @@ may offer it on regtest
   within two minutes and the transaction is not on chain. A cancelled
   conversion leaves the channel as it was, once the cancel is 6 blocks
   deep.
-- **After it.** A channel converted to an asset pays, is paid, splices,
-  converts and closes as any asset channel of the profile. A channel
-  converted to bitcoin is a plain channel again. A force close of a
-  converted channel brings each side's units home, as one of an opened
-  channel does.
+- **After it.** A channel converted to an asset pays, is paid, splices and
+  converts as any asset channel of the profile. A channel converted to
+  bitcoin is a plain channel again. A force close of a converted channel
+  brings each side's units home, as one of an opened channel does. The
+  cooperative close of an asset channel of the profile,
+  `dualFunding.assetClose`, is not for apps yet.
 - **The primary's coins.** A primary funds each conversion from its own
   confirmed native SegWit coins and holds them until the conversion ends.
   It should keep a confirmed coin apart from its conversions and its claim
@@ -558,9 +560,14 @@ For any wallet:
   it ended before this side signed it, can no longer fund another channel,
   splice or conversion ("Opening signer transcript changed"). Ordinary sends
   still spend them.
-- **A cooperative close can wait a block after a reconnect** (beignet#2314).
-  A close of a channel with an adopted splice, asked for while the peer
-  reconnects, can move on only at the next block.
+- **The listing after a force close**
+  ([#256](https://github.com/coreyphillips/ts-tap/issues/256)). After a
+  force close of an asset channel of the private splice profile, a
+  converted one among them, the channel lists `recovery: 'pending'` even
+  once every unit is home. `forgetChannel()` refuses the row of such a
+  channel, a cooperative close's too, so it cannot be taken off the list.
+  Nothing is lost: the units are claimed and in the balance. An app should
+  not read `pending` on such a channel as funds still coming home.
 - **Checks after a close** (beignet#2319).
   Once a channel with a splice has closed, the node still checks that
   splice at each block. A restored node reports each such check of a

@@ -88,7 +88,7 @@ export interface DualFundingPolicy {
 	 * `assetSpliceRecovery`, refused without it, and `assetSplicePayments`,
 	 * without which the service neither lists nor closes these channels.
 	 * Regtest only, and must stay on until every close is imported. Off when
-	 * left out.
+	 * left out. Not for apps yet.
 	 */
 	assetClose?: boolean;
 	selectSplice?: import('./lightning-dual-splice').SelectWalletSplice;
