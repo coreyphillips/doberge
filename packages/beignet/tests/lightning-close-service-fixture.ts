@@ -1,4 +1,5 @@
 import * as native from 'beignet/lightning';
+import { readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
 import type { proof } from '../../../src';
@@ -97,6 +98,20 @@ export const statesClose = (
 		],
 		declared: at === 'declared' ? [CLOSE] : []
 	}));
+
+/**
+ * Whether the engine under test declares `closeRecovered` in its channel
+ * info, read from its own declaration of the info: an engine before
+ * beignet#2360 never answers the field.
+ */
+export const declaresCloseRecovered = (): boolean => {
+	const load = createRequire(__filename);
+	const declared = path.join(
+		path.dirname(load.resolve('beignet/lightning')),
+		'../types/lightning/channel/auxiliary-funding.d.ts'
+	);
+	return /^\s*closeRecovered\?: true;$/m.test(readFileSync(declared, 'utf8'));
+};
 
 /** The least dual funding policy with splice recovery, and `more`. */
 export const closePolicy = (

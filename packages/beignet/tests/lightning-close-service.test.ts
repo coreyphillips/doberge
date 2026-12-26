@@ -21,6 +21,7 @@ import {
 } from './lightning-conversion-era-world';
 import {
 	closeService,
+	declaresCloseRecovered,
 	importedClose,
 	retainedCloses,
 	statesClose,
@@ -44,7 +45,8 @@ import {
 
 /*
  * The service's `closeChannel` and listing for a channel of the private
- * splice profile, with `dualFunding.assetClose` on (#202 TC3).
+ * splice profile, with `dualFunding.assetClose` on (#202 TC3), and its
+ * force close read recovered and `forgetChannel` (#256).
  */
 
 const ASSET = Buffer.alloc(32, 0xa5);
@@ -700,6 +702,208 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 				)
 			).to.deep.equal([]);
 			expect(recovery(made)).to.equal('pending');
+		});
+	});
+
+	describe('S4: a force close the engine reads recovered, and forgetChannel (#256)', () => {
+		const recovery = (made: CloseService): unknown =>
+			made.service.channels()[0]?.recovery;
+		const said = (made: CloseService): unknown[] =>
+			made.events
+				.filter((e) => e.type === 'recovery')
+				.map((e) => (e as { status: string }).status);
+		/** A forget's answer, and each backend row it added, changed or removed. */
+		const forgets = (
+			made: CloseService,
+			channel: FakeChannel
+		): { forgot: boolean; wrote: [string, string | undefined][] } => {
+			const before = new Map(made.backend.rows);
+			const forgot = made.service.forgetChannel(channel.info.channelId);
+			const wrote: [string, string | undefined][] = [];
+			for (const [key, value] of made.backend.rows)
+				if (before.get(key) !== value) wrote.push([key, value]);
+			for (const key of before.keys())
+				if (!made.backend.rows.has(key)) wrote.push([key, undefined]);
+			return { forgot, wrote };
+		};
+		const REFUSED = { forgot: false, wrote: [] };
+		/** A forget that drops the row: the forgotten mark by its ID, and nothing else. */
+		const dropped = (
+			channel: FakeChannel
+		): { forgot: boolean; wrote: [string, string][] } => ({
+			forgot: true,
+			wrote: [
+				[
+					'tap/ln/tap/channel/v1/forgotten/' +
+						channel.info.temporaryChannelId.toString('hex'),
+					'1'
+				]
+			]
+		});
+
+		it('a force close this side asked for: pending until the engine reads it recovered, then complete, said once; forgetChannel refuses it until then, writing nothing, then drops it with its mark alone', async () => {
+			const made = start();
+			const channel = channelIn(made);
+			expect(forgets(made, channel), 'open').to.deep.equal(REFUSED);
+			await closeOf(made, channel, true);
+			channel.info.state = 'FORCE_CLOSED';
+			await made.service.resume();
+			await tick();
+			expect(recovery(made)).to.equal('pending');
+			expect(forgets(made, channel), 'pending').to.deep.equal(REFUSED);
+			channel.info.closeRecovered = true;
+			expect(recovery(made)).to.equal('complete');
+			// The row's assets stay as the ledger has them.
+			expect(made.service.channels()[0].assets[0].local).to.equal(40n);
+			await made.service.resume();
+			await tick();
+			expect(said(made)).to.deep.equal(['pending', 'complete']);
+			expect(forgets(made, channel)).to.deep.equal(dropped(channel));
+			expect(made.service.channels()).to.deep.equal([]);
+			expect(forgets(made, channel), 'again').to.deep.equal(REFUSED);
+			await made.service.resume();
+			await tick();
+			expect(said(made)).to.deep.equal(['pending', 'complete']);
+		});
+
+		it("the peer's force close, with the option off as on: pending, refused, then complete once read recovered, said once, and dropped", async () => {
+			const seen: unknown[] = [];
+			for (const assetClose of [true, false]) {
+				const first = start({ policy: { assetClose } });
+				const channel = channelIn(first);
+				channel.info.state = 'FORCE_CLOSED';
+				first.service.close();
+				const made = start({
+					backend: first.backend,
+					policy: { assetClose },
+					channels: [channel]
+				});
+				await made.service.resume();
+				await tick();
+				expect(recovery(made), String(assetClose)).to.equal('pending');
+				expect(forgets(made, channel), String(assetClose)).to.deep.equal(
+					REFUSED
+				);
+				channel.info.closeRecovered = true;
+				await made.service.resume();
+				await tick();
+				const listed = made.service.channels();
+				expect(listed[0].recovery, String(assetClose)).to.equal('complete');
+				expect(said(made), String(assetClose)).to.deep.equal(['complete']);
+				expect(forgets(made, channel), String(assetClose)).to.deep.equal(
+					dropped(channel)
+				);
+				seen.push([listed, made.events, made.service.channels()]);
+			}
+			expect(seen[0]).to.deep.equal(seen[1]);
+		});
+
+		it('a cooperative close: refused while open and while pending, dropped once its import is done; a side with no units once the engine reads it closed, cooperatively or by force', async () => {
+			const made = start();
+			const channel = channelIn(made);
+			expect(forgets(made, channel), 'open').to.deep.equal(REFUSED);
+			await closeOf(made, channel);
+			channel.info.state = 'CLOSED';
+			expect(recovery(made)).to.equal('pending');
+			expect(forgets(made, channel), 'pending').to.deep.equal(REFUSED);
+			importedClose(made, channel.info.channelId.toString('hex'));
+			expect(recovery(made)).to.equal('complete');
+			expect(forgets(made, channel)).to.deep.equal(dropped(channel));
+			expect(made.service.channels()).to.deep.equal([]);
+			for (const state of ['CLOSED', 'FORCE_CLOSED']) {
+				const empty = start();
+				const none = channelIn(empty, {
+					assets: [{ assetId: ASSET, local: 0n, peer: 60n }]
+				});
+				none.info.state = state;
+				expect(recovery(empty), state).to.equal('complete');
+				expect(forgets(empty, none), state).to.deep.equal(dropped(none));
+			}
+		});
+
+		it('after a restart: a recovered force close lists complete at once and says nothing; a forgotten row, forced or cooperative, stays forgotten', async () => {
+			const first = start();
+			const forced = channelIn(first);
+			forced.info.state = 'FORCE_CLOSED';
+			forced.info.closeRecovered = true;
+			const closed = profileChannelWith(first, {
+				seed: 0x78,
+				assets: [{ assetId: ASSET, local: 40n, peer: 60n }]
+			});
+			closed.info.state = 'CLOSED';
+			importedClose(first, closed.info.channelId.toString('hex'));
+			first.service.close();
+			const made = start({
+				backend: first.backend,
+				channels: [forced, closed]
+			});
+			expect(
+				made.service
+					.channels()
+					.map((view) => [view.channelId?.toString('hex'), view.recovery])
+			).to.deep.equal([
+				[forced.info.channelId.toString('hex'), 'complete'],
+				[closed.info.channelId.toString('hex'), 'complete']
+			]);
+			await made.service.resume();
+			await tick();
+			expect(made.events).to.deep.equal([]);
+			expect(forgets(made, forced)).to.deep.equal(dropped(forced));
+			expect(forgets(made, closed)).to.deep.equal(dropped(closed));
+			made.service.close();
+			const again = start({
+				backend: first.backend,
+				channels: [forced, closed]
+			});
+			expect(again.service.channels()).to.deep.equal([]);
+			await again.service.resume();
+			await tick();
+			expect(again.events).to.deep.equal([]);
+			expect(forgets(again, forced)).to.deep.equal(REFUSED);
+		});
+
+		it('on the engine under test: only an engine that declares closeRecovered (beignet#2360) reads a force close recovered; on any other the row stays pending and is not dropped, as before', async () => {
+			const declared = declaresCloseRecovered();
+			const made = start();
+			const channel = channelIn(made);
+			channel.info.state = 'FORCE_CLOSED';
+			// As this engine answers a close whose every output is home.
+			if (declared) channel.info.closeRecovered = true;
+			await made.service.resume();
+			await tick();
+			expect(recovery(made)).to.equal(declared ? 'complete' : 'pending');
+			expect(forgets(made, channel)).to.deep.equal(
+				declared ? dropped(channel) : REFUSED
+			);
+		});
+
+		it('an overlay channel is as before: closeRecovered on its info changes nothing, its forget is refused while the engine holds it, and a forgotten mark does not hide it', () => {
+			const made = start();
+			const overlay = fakeChannel(
+				0x31,
+				KEY.toString('hex'),
+				'FORCE_CLOSED',
+				40n
+			);
+			made.node.channels.push(overlay);
+			const before = made.service.channels();
+			expect(before[0]).to.deep.include({
+				engine: 'held',
+				state: 'FORCE_CLOSED',
+				recovery: 'pending'
+			});
+			expect(before[0].kind).to.equal(undefined);
+			overlay.info.closeRecovered = true;
+			expect(made.service.channels()).to.deep.equal(before);
+			expect(forgets(made, overlay)).to.deep.equal(REFUSED);
+			made.store.transaction((tx) =>
+				tx.put(
+					'tap/channel/v1/forgotten/' +
+						overlay.info.temporaryChannelId.toString('hex'),
+					'1'
+				)
+			);
+			expect(made.service.channels()).to.deep.equal(before);
 		});
 	});
 });
