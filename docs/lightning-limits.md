@@ -596,7 +596,13 @@ For any wallet:
   recovered stays `pending` for good: one with an output nobody spends,
   such as a received HTLC the payer never times out, and one of this
   wallet's own revoked commitments. An app should not read a `pending` that
-  lasts on such a channel as funds still coming home.
+  lasts on such a channel as funds still coming home. A channel closed on a
+  conversion's candidate before the conversion locked can list `complete`,
+  and be forgotten, before this wallet's own outputs on the candidate, such
+  as a giver's change, are in the balance, since the engine reads only the
+  close's outputs: they come in by the wallet's own conversion passes at a
+  later `resume()`, once the candidate is 6 blocks deep or at its lock depth
+  if deeper, whether or not the row was forgotten.
 - **Checks after a close** (beignet#2319).
   Once a channel with a splice has closed, the node still checks that
   splice at each block. A restored node reports each such check of a

@@ -2308,7 +2308,7 @@ seen. Once the close is 6 blocks deep the wallet brings its units back by
 itself, and `recovery` is `complete`; no call of `recovery.resume()` is
 needed. The row's `assets` keep the last figures of the channel. A side that
 held no units is `complete` as soon as the channel is closed, after a force
-close only while no HTLC of the channel carries units: an HTLC's units can
+close only when no HTLC of the channel carries units: an HTLC's units can
 still come to it, by a timeout or a preimage. Such a side waits for the engine
 to read the close recovered, as below; with an earlier engine it lists
 `pending` for good.

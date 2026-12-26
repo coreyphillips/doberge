@@ -4311,8 +4311,9 @@ export class AssetLightningService {
 	 * `complete`, and after a force close only once the engine reads the
 	 * close recovered, and refused before. A row is also refused while the
 	 * node holds ends of its HTLCs this wallet has not taken
-	 * (`undeliveredOutcomes`). A dropped row stays dropped after a restart,
-	 * but a wallet restored from a backup lists it again.
+	 * (`undeliveredOutcomes`). A dropped row stays dropped after a restart.
+	 * A wallet restored from a backup lists a dropped profile row again,
+	 * since the backup carries no such mark.
 	 */
 	forgetChannel(id: Buffer): boolean {
 		this.active();
