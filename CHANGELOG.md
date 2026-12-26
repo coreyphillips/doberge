@@ -5,6 +5,25 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: a channel of the private splice profile closed by
+  force now lists `recovery: 'complete'` once the engine reads its close
+  recovered (#256), and `forgetChannel()` drops the row of a channel of
+  the profile once its `recovery` is `complete` after a cooperative close,
+  and after a force close once the engine reads the close recovered.
+  Before, such a row listed `pending` for good after a force close, and
+  `forgetChannel()` refused every row of the profile. The engine says so
+  with `closeRecovered` in the channel's info, from an engine that carries
+  beignet#2360 (Beignet 0.47.9 and later); with an earlier engine a force
+  close lists as before, and `forgetChannel()` refuses its row. After a
+  force close, a side with no free units lists `pending` while an HTLC of
+  the channel carries units, where it listed `complete` at once; with an
+  earlier engine such a row reads `pending` for good. `forgetChannel()`
+  also refuses a row while the node holds ends of its HTLCs this wallet has
+  not taken (`undeliveredOutcomes`). A recovered
+  close reads `complete` at once after a restart, and a `recovery` event
+  says the change at the next `resume()`. A dropped row stays dropped
+  after a restart, by the existing `forgotten/` mark: no stored byte
+  format changes. Overlay channels are unchanged.
 - Asset Lightning: the conversion opt-in (`dualFunding.assetConversion`,
   beignet#2151) is fit for apps on regtest. Its limits are named in
   `docs/lightning-limits.md`. Docs only.

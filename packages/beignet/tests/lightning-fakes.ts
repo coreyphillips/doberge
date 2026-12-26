@@ -231,6 +231,11 @@ export interface FakeChannel {
 		localBalanceMsat: bigint;
 		remoteBalanceMsat: bigint;
 		dustLimitSatoshis: bigint;
+		/**
+		 * On a channel of the profile, its force close is recovered, as an
+		 * engine with beignet#2360 answers it.
+		 */
+		closeRecovered?: true;
 	};
 	state: Record<string, unknown>;
 }

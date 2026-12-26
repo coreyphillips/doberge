@@ -1838,6 +1838,39 @@ describe('a channel conversion era, read by the profile view through one reader 
 					what
 				).to.equal(true);
 				expect(row.recovery, what).to.equal('pending');
+				expect(made.service.forgetChannel(id), what).to.equal(false);
+			}
+		});
+
+		it('ER2: a force-closed channel held or converted lists complete once the engine reads its close recovered, its row as before but for that, and is forgotten then (#256)', () => {
+			for (const [what, d, rows] of [
+				['held', b().b1.devices[0], b().b1.stuck[0]],
+				['converted', b().w1.devices[1], b().w1.confirmed[1]]
+			] as const) {
+				const made = startedService();
+				const id = Buffer.from(d.channelId, 'hex');
+				const channel = fakeProfileChannel(0x77, KEY.toString('hex'));
+				const info = {
+					...channel.info,
+					channelId: id,
+					temporaryChannelId: id,
+					state: 'FORCE_CLOSED'
+				};
+				made.node.channels.unshift({ ...channel, info });
+				made.store.transaction((tx) => {
+					for (const [key, value] of Object.entries(rows)) tx.put(key, value);
+				});
+				const pending = made.service.channels()[0];
+				expect(pending.recovery, what).to.equal('pending');
+				Object.assign(info, { closeRecovered: true });
+				const row = made.service.channels()[0];
+				expect(row, what).to.deep.equal({ ...pending, recovery: 'complete' });
+				expect(
+					row.assets.some((item) => (item.local ?? 0n) > 0n),
+					what
+				).to.equal(true);
+				expect(made.service.forgetChannel(id), what).to.equal(true);
+				expect(made.service.channels(), what).to.deep.equal([]);
 			}
 		});
 

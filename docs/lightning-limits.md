@@ -582,11 +582,27 @@ For any wallet:
 - **The listing after a force close**
   ([#256](https://github.com/coreyphillips/ts-tap/issues/256)). After a
   force close of an asset channel of the private splice profile, a
-  converted one among them, the channel lists `recovery: 'pending'` even
-  once every unit is home. `forgetChannel()` refuses the row of such a
-  channel, a cooperative close's too, so it cannot be taken off the list.
-  Nothing is lost: the units are claimed and in the balance. An app should
-  not read `pending` on such a channel as funds still coming home.
+  converted one among them, the channel lists `recovery: 'complete'` once
+  the engine reads the close recovered: every output of this wallet's on
+  it spent 6 blocks deep and each asset payout imported. It reads so at
+  once after a restart. `forgetChannel()` then drops the row, as it does a
+  cooperative close's once imported, and the row stays dropped. This needs
+  an engine that carries beignet#2360, Beignet 0.47.9 and later. With an
+  earlier engine the channel lists `recovery: 'pending'` even once every
+  unit is home, as does a side with no free units whose close had an HTLC
+  carrying units, and `forgetChannel()` refuses the row of every force
+  close, a side's with no units too. Nothing is lost: the units are claimed
+  and in the balance. On any engine a close the engine never reads
+  recovered stays `pending` for good: one with an output nobody spends,
+  such as a received HTLC the payer never times out, and one of this
+  wallet's own revoked commitments. An app should not read a `pending` that
+  lasts on such a channel as funds still coming home. A channel closed on a
+  conversion's candidate before the conversion locked can list `complete`,
+  and be forgotten, before this wallet's own outputs on the candidate, such
+  as a giver's change, are in the balance, since the engine reads only the
+  close's outputs: they come in by the wallet's own conversion passes at a
+  later `resume()`, once the candidate is 6 blocks deep or at its lock depth
+  if deeper, whether or not the row was forgotten.
 - **Checks after a close** (beignet#2319).
   Once a channel with a splice has closed, the node still checks that
   splice at each block. A restored node reports each such check of a

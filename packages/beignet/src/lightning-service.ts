@@ -459,6 +459,11 @@ export interface AssetChannelView {
 	/**
 	 * `none` while the channel is open, `pending` from its close until every
 	 * asset of this wallet's is back in its on-chain records, then `complete`.
+	 * A channel of the private splice profile is `complete` once its
+	 * cooperative close is imported, or once the engine reads its force close
+	 * recovered (`closeRecovered`, from an engine with beignet#2360). With an
+	 * earlier engine, a force close of one where this side holds units, free
+	 * or in an HTLC, stays `pending`.
 	 */
 	recovery: 'none' | 'pending' | 'complete';
 	/**
@@ -3909,13 +3914,21 @@ export class AssetLightningService {
 			// A converted or held channel's payment balance is 0, but the units
 			// its row lists are this side's: a close of it is over only once
 			// they are back (#2151 T5b1). Any other view's free units are its
-			// payment balance.
+			// payment balance. After a force close the units of an HTLC can
+			// still come to this side, by its timeout or by a preimage: a side
+			// with no free units is not over while one is out (#256).
 			recovery: this.recoveryOf(
 				status,
 				String(info.state),
-				view
+				(view
 					? view.free.reduce((total, item) => total + item.units, 0n)
-					: info.localAssetBalance,
+					: info.localAssetBalance) +
+					(info.state === FORCE_CLOSED
+						? [
+								...(root?.htlcs ?? []).flatMap((htlc) => htlc.allocations),
+								...(info.htlcs ?? []).flatMap((htlc) => htlc.allocations ?? [])
+							].reduce((total, item) => total + item.units, 0n)
+						: 0n),
 				info.channelId
 			),
 			...waiting,
@@ -4038,7 +4051,8 @@ export class AssetLightningService {
 			);
 		};
 		// What the host asked to be dropped stays dropped.
-		const listed = marked('forgotten/');
+		const forgotten = marked('forgotten/');
+		const listed = new Set(forgotten);
 		// Opens a peer began that ended as unfunded, and those whose funding
 		// the chain showed confirmed after the engine lost the channel.
 		const ended = marked('unfunded/');
@@ -4048,13 +4062,19 @@ export class AssetLightningService {
 		const held = new Set<string>();
 		for (const info of this.payments.paymentChannels()) {
 			if (info.kind === 'profile') {
-				listed.add(hex(info.temporaryChannelId));
+				const pending = hex(info.temporaryChannelId);
+				listed.add(pending);
 				held.add(hex(info.channelId));
+				// The engine lists a channel of the profile for good: one the
+				// host forgot once it was over stays forgotten (#256).
+				if (forgotten.has(pending)) continue;
 				views.push(
 					this.profileRow(
 						info,
-						// The ledger lists this side's units after a close too.
-						imported.has(hex(info.channelId))
+						// The ledger lists this side's units after a close too:
+						// they are back once a cooperative close is imported, or
+						// once the engine reads a force close recovered (#256).
+						imported.has(hex(info.channelId)) || info.closeRecovered === true
 							? 'complete'
 							: statuses.get(hex(info.channelId)),
 						waiting(info.channelId)
@@ -4286,19 +4306,46 @@ export class AssetLightningService {
 	 * closed or lost channel, by its channel ID, or an open that ended, by
 	 * its pending channel ID. Refused, with false, while the engine holds
 	 * it, while assets of it are still coming back, and for a signed funding
-	 * that may still confirm.
+	 * that may still confirm. A channel of the private splice profile, which
+	 * the engine lists for good, is dropped once its `recovery` is
+	 * `complete`, and after a force close only once the engine reads the
+	 * close recovered, and refused before. A row is also refused while the
+	 * node holds ends of its HTLCs this wallet has not taken
+	 * (`undeliveredOutcomes`). A dropped row stays dropped after a restart.
+	 * A wallet restored from a backup lists a dropped profile row again,
+	 * since the backup carries no such mark.
 	 */
 	forgetChannel(id: Buffer): boolean {
 		this.active();
 		const view = this.channels().find(
 			(item) => item.channelId?.equals(id) || item.pendingChannelId.equals(id)
 		);
-		if (!view || view.engine === 'held' || view.recovery === 'pending')
+		if (!view || view.recovery === 'pending') return false;
+		// The engine lists a channel of the profile for good, and it has no
+		// `last/` row: it is dropped once its recovery is complete (#256).
+		const profile = view.kind === 'profile';
+		if (profile ? view.recovery !== 'complete' : view.engine === 'held')
 			return false;
+		// A force close of one is over only once the engine reads it
+		// recovered: a side whose ledger lists no free units can still have
+		// an HTLC of its units, or its bitcoin under the delay, to come back
+		// (#256).
+		if (profile && view.state === FORCE_CLOSED) {
+			const info = this.node.getAuxiliaryChannelInfo(view.channelId!);
+			if (info?.kind !== 'profile' || info.closeRecovered !== true)
+				return false;
+		}
+		// The node holds ends of the channel's HTLCs this wallet has not
+		// taken yet, which only the row counts: it stays until they are.
+		if ((view.undeliveredOutcomes ?? 0) > 0) return false;
 		const channel = view.channelId ? hex(view.channelId) : undefined;
 		const onRecord =
 			channel !== undefined && this.read('last/' + channel) !== undefined;
-		if (!onRecord && !['failed', 'rejected', 'cancelled'].includes(view.phase))
+		if (
+			!profile &&
+			!onRecord &&
+			!['failed', 'rejected', 'cancelled'].includes(view.phase)
+		)
 			return false;
 		this.store.transaction((tx) => {
 			if (channel !== undefined) tx.remove(prefix + 'last/' + channel);
