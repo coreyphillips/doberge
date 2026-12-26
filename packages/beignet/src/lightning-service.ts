@@ -459,6 +459,10 @@ export interface AssetChannelView {
 	/**
 	 * `none` while the channel is open, `pending` from its close until every
 	 * asset of this wallet's is back in its on-chain records, then `complete`.
+	 * A channel of the private splice profile is `complete` once its
+	 * cooperative close is imported, or once the engine reads its force close
+	 * recovered (`closeRecovered`, from an engine with beignet#2360): with an
+	 * earlier engine a force close of one stays `pending`.
 	 */
 	recovery: 'none' | 'pending' | 'complete';
 	/**
@@ -4038,7 +4042,8 @@ export class AssetLightningService {
 			);
 		};
 		// What the host asked to be dropped stays dropped.
-		const listed = marked('forgotten/');
+		const forgotten = marked('forgotten/');
+		const listed = new Set(forgotten);
 		// Opens a peer began that ended as unfunded, and those whose funding
 		// the chain showed confirmed after the engine lost the channel.
 		const ended = marked('unfunded/');
@@ -4048,13 +4053,19 @@ export class AssetLightningService {
 		const held = new Set<string>();
 		for (const info of this.payments.paymentChannels()) {
 			if (info.kind === 'profile') {
-				listed.add(hex(info.temporaryChannelId));
+				const pending = hex(info.temporaryChannelId);
+				listed.add(pending);
 				held.add(hex(info.channelId));
+				// The engine lists a channel of the profile for good: one the
+				// host forgot once it was over stays forgotten (#256).
+				if (forgotten.has(pending)) continue;
 				views.push(
 					this.profileRow(
 						info,
-						// The ledger lists this side's units after a close too.
-						imported.has(hex(info.channelId))
+						// The ledger lists this side's units after a close too:
+						// they are back once a cooperative close is imported, or
+						// once the engine reads a force close recovered (#256).
+						imported.has(hex(info.channelId)) || info.closeRecovered === true
 							? 'complete'
 							: statuses.get(hex(info.channelId)),
 						waiting(info.channelId)
@@ -4286,19 +4297,30 @@ export class AssetLightningService {
 	 * closed or lost channel, by its channel ID, or an open that ended, by
 	 * its pending channel ID. Refused, with false, while the engine holds
 	 * it, while assets of it are still coming back, and for a signed funding
-	 * that may still confirm.
+	 * that may still confirm. A channel of the private splice profile, which
+	 * the engine lists for good, is dropped once its `recovery` is
+	 * `complete`, after a cooperative close or a force close alike, and
+	 * refused before.
 	 */
 	forgetChannel(id: Buffer): boolean {
 		this.active();
 		const view = this.channels().find(
 			(item) => item.channelId?.equals(id) || item.pendingChannelId.equals(id)
 		);
-		if (!view || view.engine === 'held' || view.recovery === 'pending')
+		if (!view || view.recovery === 'pending') return false;
+		// The engine lists a channel of the profile for good, and it has no
+		// `last/` row: it is dropped once its recovery is complete (#256).
+		const profile = view.kind === 'profile';
+		if (profile ? view.recovery !== 'complete' : view.engine === 'held')
 			return false;
 		const channel = view.channelId ? hex(view.channelId) : undefined;
 		const onRecord =
 			channel !== undefined && this.read('last/' + channel) !== undefined;
-		if (!onRecord && !['failed', 'rejected', 'cancelled'].includes(view.phase))
+		if (
+			!profile &&
+			!onRecord &&
+			!['failed', 'rejected', 'cancelled'].includes(view.phase)
+		)
 			return false;
 		this.store.transaction((tx) => {
 			if (channel !== undefined) tx.remove(prefix + 'last/' + channel);

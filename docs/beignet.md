@@ -995,7 +995,11 @@ asset key ring: `recovery.resume()` brings those back once the close and
 its sweeps confirm. A channel's `recovery` is `pending` from the moment a
 close is asked for or seen until everything of the wallet's is back, then
 `complete`; a closed channel that held nothing of the wallet's is `complete`
-at once. `recovery.resume()` does not reject: what went wrong is in each
+at once. A channel of the private splice profile is `complete` once its
+cooperative close is imported, or once the engine reads its force close
+recovered
+([A cooperative close on regtest](#a-cooperative-close-on-regtest)).
+`recovery.resume()` does not reject: what went wrong is in each
 report's `errors`, and a job that failed is tried again on the next call.
 A sweep that its own time lock keeps out of the next block, as the sweep
 of this wallet's side of a commitment it published is kept for the
@@ -2303,11 +2307,22 @@ A channel's `recovery` is `pending` from the moment a close is asked for or
 seen. Once the close is 6 blocks deep the wallet brings its units back by
 itself, and `recovery` is `complete`; no call of `recovery.resume()` is
 needed. The row's `assets` keep the last figures of the channel. A side that
-held no units is `complete` as soon as the channel is closed. After a force
-close of such a channel, the row lists `recovery: 'pending'` even once every
-unit is home, and `forgetChannel()` refuses the row of any channel of this
-profile, a cooperative close's too
-([#256](https://github.com/coreyphillips/ts-tap/issues/256)).
+held no units is `complete` as soon as the channel is closed.
+
+After a force close of such a channel, by either side, `recovery` is
+`complete` once the engine reads the close recovered (`closeRecovered` in its
+channel info): every output of this wallet's on the close, and every
+second-level output of its own, spent 6 blocks deep, and each asset payout
+imported. The engine stores it, so the row reads `complete` at once after a
+restart. This needs an engine that carries beignet#2360, Beignet 0.47.9 and
+later. With an earlier engine the row lists `pending` even once every unit is
+home. A `recovery` event says the change at the next `resume()`.
+
+`forgetChannel(channelId)` drops the row of a channel of this profile once its
+`recovery` is `complete`, after a cooperative close or a force close, and
+refuses it before, while the channel is open or its `recovery` is `pending`.
+The row stays dropped after a restart, though the engine still lists the
+channel.
 
 `closeChannel` refuses a close this wallet could never finish before it asks
 the engine, and the channel stays open:

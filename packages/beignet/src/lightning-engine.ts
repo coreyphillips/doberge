@@ -420,6 +420,17 @@ export interface IProfileChannelInfo extends Omit<
 	roundInProgress?: true;
 	/** A round past this node's offer failed and has made no progress since. */
 	roundStuck?: true;
+	/**
+	 * Its confirmed force close is recovered: every output of this node's on
+	 * it, and every second-level output of its own, is spent 6 blocks deep,
+	 * and each asset payout of this node's is imported. Stored, so it reads
+	 * the same after a restart, and it never goes back. Present only when
+	 * true, and only from an engine with beignet#2360. Absent means not known
+	 * recovered: never set for a cooperative close, whose import the host
+	 * keeps itself, nor for this node's own revoked commitment, a close the
+	 * engine cannot match or an output nobody spends.
+	 */
+	closeRecovered?: true;
 	htlcs: IProfileChannelHtlc[];
 }
 
