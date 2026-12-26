@@ -589,12 +589,14 @@ For any wallet:
   cooperative close's once imported, and the row stays dropped. This needs
   an engine that carries beignet#2360, Beignet 0.47.9 and later. With an
   earlier engine the channel lists `recovery: 'pending'` even once every
-  unit is home, and `forgetChannel()` refuses its row; nothing is lost, as
-  the units are claimed and in the balance. On any engine a close the
-  engine never reads recovered stays `pending` for good: one with an output
-  nobody spends, such as a received HTLC the payer never times out, and one
-  of this wallet's own revoked commitments. An app should not read a
-  `pending` that lasts on such a channel as funds still coming home.
+  unit is home, as does a side with no free units whose close had an HTLC
+  carrying units, and `forgetChannel()` refuses the row of every force
+  close, a side's with no units too. Nothing is lost: the units are claimed
+  and in the balance. On any engine a close the engine never reads
+  recovered stays `pending` for good: one with an output nobody spends,
+  such as a received HTLC the payer never times out, and one of this
+  wallet's own revoked commitments. An app should not read a `pending` that
+  lasts on such a channel as funds still coming home.
 - **Checks after a close** (beignet#2319).
   Once a channel with a splice has closed, the node still checks that
   splice at each block. A restored node reports each such check of a

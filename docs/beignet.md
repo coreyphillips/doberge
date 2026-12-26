@@ -2307,7 +2307,11 @@ A channel's `recovery` is `pending` from the moment a close is asked for or
 seen. Once the close is 6 blocks deep the wallet brings its units back by
 itself, and `recovery` is `complete`; no call of `recovery.resume()` is
 needed. The row's `assets` keep the last figures of the channel. A side that
-held no units is `complete` as soon as the channel is closed.
+held no units is `complete` as soon as the channel is closed, after a force
+close only while no HTLC of the channel carries units: an HTLC's units can
+still come to it, by a timeout or a preimage. Such a side waits for the engine
+to read the close recovered, as below; with an earlier engine it lists
+`pending` for good.
 
 After a force close of such a channel, by either side, `recovery` is
 `complete` once the engine reads the close recovered (`closeRecovered` in its
@@ -2319,10 +2323,15 @@ later. With an earlier engine the row lists `pending` even once every unit is
 home. A `recovery` event says the change at the next `resume()`.
 
 `forgetChannel(channelId)` drops the row of a channel of this profile once its
-`recovery` is `complete`, after a cooperative close or a force close, and
-refuses it before, while the channel is open or its `recovery` is `pending`.
-The row stays dropped after a restart, though the engine still lists the
-channel.
+`recovery` is `complete` after a cooperative close, and after a force close
+once the engine reads the close recovered, a side with no units included. It
+refuses it before: while the channel is open, while its `recovery` is
+`pending`, and after a force close the engine has not read recovered, since an
+HTLC of the close or this wallet's bitcoin on it may still come back. It also
+refuses it while the node holds ends of the channel's HTLCs this wallet has not
+taken (`undeliveredOutcomes`). The row stays dropped after a restart, though the
+engine still lists the channel. A wallet restored from a backup lists it again,
+since a backup carries no such mark.
 
 `closeChannel` refuses a close this wallet could never finish before it asks
 the engine, and the channel stays open:

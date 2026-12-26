@@ -21,7 +21,7 @@ import {
 } from './lightning-conversion-era-world';
 import {
 	closeService,
-	declaresCloseRecovered,
+	declaredCloseRecovered,
 	importedClose,
 	retainedCloses,
 	statesClose,
@@ -798,7 +798,7 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 			expect(seen[0]).to.deep.equal(seen[1]);
 		});
 
-		it('a cooperative close: refused while open and while pending, dropped once its import is done; a side with no units once the engine reads it closed, cooperatively or by force', async () => {
+		it('a cooperative close: refused while open and while pending, dropped once its import is done; a side with no units once the engine reads it closed cooperatively, and by force only once the engine reads the close recovered', async () => {
 			const made = start();
 			const channel = channelIn(made);
 			expect(forgets(made, channel), 'open').to.deep.equal(REFUSED);
@@ -817,7 +817,62 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 				});
 				none.info.state = state;
 				expect(recovery(empty), state).to.equal('complete');
+				if (state === 'FORCE_CLOSED') {
+					// Its bitcoin, under the delay, has not come back yet.
+					expect(forgets(empty, none), state).to.deep.equal(REFUSED);
+					none.info.closeRecovered = true;
+				}
 				expect(forgets(empty, none), state).to.deep.equal(dropped(none));
+			}
+		});
+
+		it('a force close with every unit of this side in an HTLC it offered: refused until the engine reads the close recovered, whatever the row lists, then dropped', async () => {
+			const made = start();
+			const channel = channelIn(made, {
+				head: {
+					stateNumber: 2n,
+					balances: [{ assetId: ASSET, local: 0n, peer: 60n }],
+					htlcs: [
+						{
+							id: '0',
+							offeredBy: 'local',
+							amountMsat: '355000',
+							paymentHash: '11'.repeat(32),
+							cltvExpiry: 200,
+							allocations: [{ assetId: ASSET.toString('hex'), units: '40' }]
+						}
+					],
+					next: { local: 1n, peer: 0n }
+				}
+			});
+			channel.info.state = 'FORCE_CLOSED';
+			expect(recovery(made)).to.equal('pending');
+			expect(forgets(made, channel)).to.deep.equal(REFUSED);
+			channel.info.closeRecovered = true;
+			expect(recovery(made)).to.equal('complete');
+			expect(forgets(made, channel)).to.deep.equal(dropped(channel));
+		});
+
+		it('a complete row, imported or read recovered, is refused while the node holds outcomes of its HTLCs this wallet has not taken, then dropped once they are taken', () => {
+			for (const how of ['imported', 'recovered'] as const) {
+				const made = start();
+				const channel = channelIn(made);
+				if (how === 'imported') {
+					channel.info.state = 'CLOSED';
+					importedClose(made, channel.info.channelId.toString('hex'));
+				} else {
+					channel.info.state = 'FORCE_CLOSED';
+					channel.info.closeRecovered = true;
+				}
+				const outcomes = channel.info as { undeliveredOutcomes?: number };
+				outcomes.undeliveredOutcomes = 2;
+				expect(made.service.channels()[0], how).to.deep.include({
+					recovery: 'complete',
+					undeliveredOutcomes: 2
+				});
+				expect(forgets(made, channel), how).to.deep.equal(REFUSED);
+				outcomes.undeliveredOutcomes = 0;
+				expect(forgets(made, channel), how).to.deep.equal(dropped(channel));
 			}
 		});
 
@@ -862,19 +917,10 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 			expect(forgets(again, forced)).to.deep.equal(REFUSED);
 		});
 
-		it('on the engine under test: only an engine that declares closeRecovered (beignet#2360) reads a force close recovered; on any other the row stays pending and is not dropped, as before', async () => {
-			const declared = declaresCloseRecovered();
-			const made = start();
-			const channel = channelIn(made);
-			channel.info.state = 'FORCE_CLOSED';
-			// As this engine answers a close whose every output is home.
-			if (declared) channel.info.closeRecovered = true;
-			await made.service.resume();
-			await tick();
-			expect(recovery(made)).to.equal(declared ? 'complete' : 'pending');
-			expect(forgets(made, channel)).to.deep.equal(
-				declared ? dropped(channel) : REFUSED
-			);
+		it('on the engine under test: closeRecovered, where it declares it (beignet#2360), has the one form the fakes give, true alone; skipped on an engine that declares none', function () {
+			const declared = declaredCloseRecovered();
+			if (declared === undefined) this.skip();
+			expect(declared).to.equal('true');
 		});
 
 		it('an overlay channel is as before: closeRecovered on its info changes nothing, its forget is refused while the engine holds it, and a forgotten mark does not hide it', () => {

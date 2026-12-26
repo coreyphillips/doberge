@@ -100,17 +100,19 @@ export const statesClose = (
 	}));
 
 /**
- * Whether the engine under test declares `closeRecovered` in its channel
- * info, read from its own declaration of the info: an engine before
- * beignet#2360 never answers the field.
+ * The type the engine under test declares `closeRecovered` with in its
+ * channel info, read from its own declaration of the info, or undefined
+ * when it declares none, as no engine before beignet#2360 does.
  */
-export const declaresCloseRecovered = (): boolean => {
+export const declaredCloseRecovered = (): string | undefined => {
 	const load = createRequire(__filename);
 	const declared = path.join(
 		path.dirname(load.resolve('beignet/lightning')),
 		'../types/lightning/channel/auxiliary-funding.d.ts'
 	);
-	return /^\s*closeRecovered\?: true;$/m.test(readFileSync(declared, 'utf8'));
+	return /^\s*(?:readonly\s+)?closeRecovered\??\s*:\s*([^;]*);/m
+		.exec(readFileSync(declared, 'utf8'))?.[1]
+		.trim();
 };
 
 /** The least dual funding policy with splice recovery, and `more`. */
