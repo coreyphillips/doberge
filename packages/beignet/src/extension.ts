@@ -58,7 +58,7 @@ export type {
 export type { AssetExtension } from './extension-types';
 
 /** The package's own. */
-const VERSION = '0.0.1';
+const VERSION = '0.1.0';
 
 /** The reads come last: their step tells the app what the steps before it changed. */
 const PARTS: readonly ExtensionPart[] = [reads];

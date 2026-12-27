@@ -55,12 +55,14 @@ describe('runtime constraints', () => {
 		expect(order).to.be.lessThan(0);
 	});
 
-	it('the adapter peers on exactly this version of the library', () => {
+	it('the adapter has this version of the library, and peers on exactly it', () => {
 		const peers = adapter.peerDependencies as Record<string, string>;
+		expect(adapter.version).to.equal(pkg.version);
 		expect(peers[pkg.name as string]).to.equal(pkg.version);
 	});
 
-	// Beignet must never end up with two copies of a crypto library.
+	// So that npm can share one copy with Beignet. ONE_COPY in
+	// scripts/pack-release.cjs has those a second copy would break.
 	it('runtime dependencies are a subset of beignet at the same versions', () => {
 		for (const [name, version] of Object.entries(deps)) {
 			expect(beignetDeps, name).to.have.property(name, version);

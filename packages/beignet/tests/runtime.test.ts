@@ -3,6 +3,7 @@ import { spawnSync } from 'child_process';
 import { builtinModules } from 'module';
 import fs from 'fs';
 import path from 'path';
+import { createAssetExtension } from '../src/extension';
 
 const PACKAGE = path.join(__dirname, '..');
 const ROOT = path.join(PACKAGE, '..', '..');
@@ -46,6 +47,13 @@ const load = (
 
 describe('adapter runtime constraints', function () {
 	this.timeout(60000);
+
+	it("the extension gives the daemon the package's own version", () => {
+		const { version } = JSON.parse(
+			fs.readFileSync(path.join(PACKAGE, 'package.json'), 'utf8')
+		);
+		expect(createAssetExtension({ role: 'primary' }).version).to.equal(version);
+	});
 
 	// `load` above parses what such a child prints.
 	it('the script that names another engine leaves the output to the program it runs in', () => {

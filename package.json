@@ -1,7 +1,6 @@
 {
   "name": "ts-tap",
-  "version": "0.0.1",
-  "private": true,
+  "version": "0.1.0",
   "description": "A TypeScript implementation of the Taproot Assets Protocol.",
   "main": "dist/index.js",
   "types": "dist/types/index.d.ts",
@@ -22,7 +21,7 @@
     "tsc:check": "tsc -p tsconfig.json --noEmit",
     "tsc:check:tests": "tsc -p tsconfig.test.json --noEmit",
     "build": "node scripts/clean.cjs dist && tsc",
-    "prepublishOnly": "npm run build",
+    "prepublishOnly": "echo Publish the tarballs of npm run pack:release, see docs/releasing.md && exit 1",
     "build:all": "npm run build && npm run build --workspace=@ts-tap/beignet",
     "pack:release": "node scripts/pack-release.cjs",
     "test:beignet": "npm test --workspace=@ts-tap/beignet",
@@ -58,6 +57,9 @@
     "README.md",
     "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "author": "coreyphillips",
   "license": "MIT",
   "bugs": {

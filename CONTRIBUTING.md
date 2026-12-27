@@ -61,6 +61,11 @@ directory to keep Go's module cache in between Docker runs.
 `docker/compose.yml` pins every image by digest, and `docker/tapd.Dockerfile`
 pins tapd by commit. Update a tag and its digest together.
 
+## Releases
+
+[docs/releasing.md](docs/releasing.md) has the steps. Nothing in this
+repository publishes by itself.
+
 ## Security
 
 Do not report vulnerabilities in public issues. See [SECURITY.md](SECURITY.md).
