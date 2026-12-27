@@ -548,9 +548,9 @@ export interface AssetChannelView {
 	/**
 	 * A channel of the profile the engine holds, on its current era's funding
 	 * (`AssetProfileChannelView`'s `held`) or for a conversion in a block that
-	 * it refused to take the channel up on: its payment balances are 0. Not
-	 * `engine: 'held'`, which says only that the engine node holds the
-	 * channel at all.
+	 * it refused to take the channel up on, until it is closed: its payment
+	 * balances are 0. Not `engine: 'held'`, which says only that the engine
+	 * node holds the channel at all.
 	 */
 	held?: true;
 	/** Why, exactly while `held` is set. */
@@ -3975,8 +3975,9 @@ export class AssetLightningService {
 	 * whose ledger cannot be read shows no assets and no units. Its decimal
 	 * display is the issuance's meta's where the current era's proposals
 	 * hold it, else 0. A converted channel's row is its current era's, with
-	 * the view's `converted` and `held`; a held one's payment balances are
-	 * 0, as are those of a channel the engine holds for a conversion.
+	 * the view's `converted` and, until it is closed, `held`; a held one's
+	 * payment balances are 0, as are those of a channel the engine holds for
+	 * a conversion.
 	 */
 	private profileRow(
 		info: PaymentProfileInfo,
@@ -4042,7 +4043,9 @@ export class AssetLightningService {
 			// held era's units are listed, and its payment balances are 0
 			// (`payableView`).
 			...(read?.view.converted ? { converted: true as const } : {}),
-			...(hold ? { held: true as const, hold } : {}),
+			...(hold && info.state !== CLOSED && info.state !== FORCE_CLOSED
+				? { held: true as const, hold }
+				: {}),
 			localAssetBalance: hold ? 0n : info.localAssetBalance,
 			remoteAssetBalance: hold ? 0n : info.remoteAssetBalance,
 			reserved: view && info.state === NORMAL ? this.reserved(info) : 0n,

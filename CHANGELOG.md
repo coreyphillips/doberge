@@ -19,10 +19,11 @@ published yet; both packages are at 0.0.1 and marked private.
   `docs/beignet.md` says which number to pass (#274).
 - Asset Lightning: `conversionStatus` says what came of a channel that the node
   held for a conversion and that then closed, as it does for one that closed
-  during a conversion. `held` and `hold` end with the close, `close` reads
-  `open` and then the side that came back, and `traded` follows; until now it
-  said `held` for good. The `conversion` event tells it too, and no longer tells
-  a peer's close again after a restart. No stored byte format changes (#275).
+  during a conversion. `held` and `hold` end with the close, in `channels()`
+  too, `close` reads `open` and then the side that came back, and `traded`
+  follows; until now it said `held` for good. The `conversion` event tells it
+  too, and no longer tells a peer's close again after a restart. No stored byte
+  format changes (#275).
 - Asset Lightning: `@ts-tap/beignet/extension` now runs a primary, the node
   that sells, buys and forwards an asset for its wallets. Its app gives it
   `price(assetId)`, and its operator says with

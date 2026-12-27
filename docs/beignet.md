@@ -1706,8 +1706,9 @@ the engine's first round", said once to `onError` with both digests), and
 the view reads `unreadable`: payments over the channel stop, and a force
 close is the way out. The rounds accepted before it stay accepted, since
 they moved only units the engine checked. A channel converted to bitcoin
-has no view. `held: true` (not the row's `engine: 'held'`) marks the view
-and row of an era the engine holds the channel on: a conversion whose
+has no view. `held: true` (not the row's `engine: 'held'`) marks the view,
+and until the channel is closed the row, of an era the engine holds the
+channel on: a conversion whose
 adoption a reorganisation retracted, the era a stuck conversion started
 from, which is current again, and the three holds that leave no `era/`
 head to read, which the host finds among the channel's conversion records:
@@ -2424,8 +2425,9 @@ same after a restart but for one hold and a peer's close, below:
   in a block). A channel stays held until it is closed by force, after a
   `reorganization` also when the conversion confirms again; only a `refused`
   one can end by itself. Once the channel is closed it is not `held` any
-  more, and `close` says what came back. The node holds the channel, so the
-  hold can be an earlier conversion's than the attempt it stands beside.
+  more, here and in `channels()`, and `close` says what came back. The node
+  holds the channel, so the hold can be an earlier conversion's than the
+  attempt it stands beside, and then no `close` comes.
   Beside an attempt that has ended it also reads `reorganization` while this
   wallet's records do not say which conversion it is: read it again after a
   few blocks.
