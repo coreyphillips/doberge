@@ -13,10 +13,15 @@ published yet; both packages are at 0.0.1 and marked private.
   payment, and calls one that nobody can tell of `uncertain`. Assets have a
   name, decimals and a price both ways in `/assets`, and `unit` of `/state` is
   such an asset now, no longer an ID. `primaryPeer()` has 1.5 seconds to answer
-  instead of 5. Two changes in the host: `service.invoice(paymentHash)` is one
-  invoice, and says how it ended also once its record has been pruned; and the
-  record of a payment is kept for a week from its end, where it was a week from
-  its start. No stored byte format changes.
+  instead of 5. In the host, `service.invoice(paymentHash)` is one invoice, and
+  says how it ended also once its record has been pruned; the record of a
+  payment is kept for a week from its end, where it was a week from its start;
+  `quotePayment` takes `maxFeeMsat`, which the payment keeps to; and a try the
+  engine never had is no longer pending without a word where the engine holds
+  the failure of an earlier one. Two reasons have a place in an error's
+  `details`: `noRoute` where no route carries a payment within its fee limit,
+  and `tooSmall` where an amount comes to nothing at the rate of a quote. No
+  stored byte format changes.
 - Asset Lightning: a conversion says why it cannot start, what became of it
   and when it changes. A refused `quoteConversion` or `startConversion`
   names its reason in `details.reason`, one word of the new

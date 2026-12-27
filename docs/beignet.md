@@ -1117,6 +1117,9 @@ up while a part of it is still out, one that would mix asset HTLCs with
 HTLCs that carry no units, or a blinded path that starts at the node. A
 payment in parts is not among them: the wallet sends each part itself
 ([a payment sent in parts](#a-payment-sent-in-parts)).
+`ERR_BEIGNET_LN_PAYMENT` with `details.noRoute` is a payee no route reaches
+within the fee limit: `maxFeeMsat` of `quotePayment`, which the payment then
+keeps to as well, or one percent of the amount and a satoshi without it.
 `ERR_BEIGNET_LN_OUTCOMES_UNDELIVERED` is a channel that
 holds more than 1,000 ends of earlier asset HTLCs this wallet has not
 taken: the count is in the error's `details` (`undeliveredOutcomes`) and,
@@ -1194,7 +1197,9 @@ Each call of `payInvoice` is one try, and the record stands for the latest:
 - The engine forgets a payment a day after it ended. A pending record the
   engine has no record of, on a channel that holds no HTLC of it, stays
   `pending` and carries `engineHasNoRecord: true`: nothing can say any more
-  how it ended, and it may have been paid.
+  how it ended, and it may have been paid. So does one whose try the engine
+  has no record of, beside the failure of an earlier one: the daemon stopped
+  as it was handed over.
 - A record that has ended is kept for a week from the first `resume()` that
   finds it so, however long the payment was out. One that has not ended is
   kept.
@@ -1328,8 +1333,8 @@ wallet holds it to the amount:
   invoice keeps reading `paid` after the engine has forgotten the payment.
 - `invoice(paymentHash)` says where one of them stands, and also how one
   ended whose record has been pruned (`dropped: true`). `held: true` says
-  that an HTLC for it is still held: one part of a payment can be lost while
-  another still comes.
+  that the end of an HTLC for it is still to come: one part of a payment can
+  be lost while another arrives after it.
 
 The engine keeps an invoice past its expiry, looks at no expiry when an HTLC
 arrives, and has no call that removes an invoice. The hook's answer is
@@ -2699,7 +2704,8 @@ is refused as before.
   of the peer's channels fall short
   (`ERR_BEIGNET_LN_INSUFFICIENT_OUTBOUND`, with `details.partsNeeded` when
   it is the slots or the bitcoin), when the routes would take more than 8
-  parts (`ERR_BEIGNET_LN_PAYMENT`, `partsNeeded: 9`), when a part would
+  parts (`ERR_BEIGNET_LN_PAYMENT`, `partsNeeded: 9` and `noRoute: true`),
+  when a part would
   carry as many units as one HTLC of the whole, and when a part under a
   quote of several parts would carry as many as one HTLC of that quote's
   fill, which a primary would take as the whole of its quote. A quote a
@@ -3445,7 +3451,9 @@ new `phase`, also for what changed while the daemon was off.
   that leaves in units, and `carrierSats` is the bitcoin that leaves this side
   of the channel with them. `sats` is what the invoice asks for. An invoice
   without an amount takes `amountUnits`, turned into whole sats at the
-  primary's price: the answer says what they come to.
+  primary's price: the answer says what they come to. The way there may cost
+  one percent and a sat, or 10 sats where that is more: `feeUnits` says what
+  it does cost.
 - `POST /send { quoteId, maxUnits }` pays, once for a quote, and answers
   within ten seconds. `maxUnits` is the most that may leave.
 - `GET /send?paymentHash=` says how the newest try of an invoice stands, with
@@ -3456,7 +3464,7 @@ new `phase`, also for what changed while the daemon was off.
 |`sending`|it is on its way, and may stay so for hours|
 |`paid`|it arrived, and the figures are what left|
 |`failed`|nothing left, or it came back. The invoice can be paid with a new quote|
-|`uncertain`|it may have been paid, and nothing can tell: the node has lost its record of it. It is not paid again by itself, and becomes `paid` or `failed` only if the node can tell after all|
+|`uncertain`|it may have been paid, and nothing can tell: the node has no record of it. It is not paid again by itself, and becomes `paid` or `failed` only if the node can tell after all|
 
 - An app that lost an answer sends the same `quoteId` again: it is told how
   the payment stands, and nothing is paid twice. A quote starts nothing once
@@ -3478,8 +3486,8 @@ quote with its own code.
 |`NOT_FOUND`|nothing was begun under that payment hash|
 |`QUOTE_EXPIRED`|ask for a new quote|
 |`QUOTE_CHANGED`|more than `maxUnits` would leave: show a new quote|
-|`RATE_TOO_COARSE`|choose another amount: this one is worth no whole number of units, or no sat|
-|`PEER_GAVE_NO_PRICE`|try later. A primary also keeps no more than eight unused quotes of a wallet, so ask at the review and not at each key. An invoice worth less than one base unit never gets a price|
+|`RATE_TOO_COARSE`|choose another amount, or ask for an invoice for more: this one is worth less than a unit or a sat, or no whole number of units|
+|`PEER_GAVE_NO_PRICE`|try later: the primary has no price now. It also keeps no more than eight unused quotes of a wallet, so ask at the review and not at each key|
 |`PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
 |`PAYMENT_UNSUPPORTED`|ask for a Lightning invoice: an asset wallet pays no address and no offer|
 |`BAD_INVOICE`, `INVOICE_EXPIRED`|ask for another invoice|
@@ -3487,6 +3495,8 @@ quote with its own code.
 |`ALREADY_PAID`|show the payment `details.phase` speaks of|
 |`SPENDING_LIMIT`|the daemon's own limit refused it|
 |`PAYMENT_NOT_ADMITTED`, `OUTCOMES_UNDELIVERED`|nothing was paid: try again in a moment|
+|`NO_ROUTE`|nothing was paid: no way to the receiver was found that costs little enough. Another try soon seldom finds one|
+|`OWN_INVOICE`|nothing was paid: the invoice is this wallet's own|
 |`PAYMENT_NOT_SENT`|nothing was paid: the invoice cannot be paid now|
 |`RECORDS_UNREADABLE`, `WALLET_ERROR`|the daemon's log says more|
 

@@ -63,7 +63,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	RATE_TOO_COARSE: {
 		status: 409,
-		message: 'At this price a Lightning invoice cannot name that amount.'
+		message: 'At this price that amount is too small to be paid or asked for.'
 	},
 	// The wallet's channel.
 	NO_CHANNEL: { status: 409, message: 'This wallet has no asset channel.' },
@@ -150,6 +150,15 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'The wallet has not taken in how earlier payments ended, so nothing was paid.'
 	},
+	NO_ROUTE: {
+		status: 409,
+		message:
+			'No way to the receiver was found within the fee limit, so nothing was paid.'
+	},
+	OWN_INVOICE: {
+		status: 409,
+		message: "The invoice is this wallet's own, so it cannot be paid from here."
+	},
 	PAYMENT_NOT_SENT: {
 		status: 502,
 		message: 'The payment could not be made, so nothing was paid.'
@@ -206,14 +215,28 @@ const CODES = new Map<string, AssetExtensionCode>([
 	[BeignetLightningErrorCode.SpendingLimit, 'SPENDING_LIMIT'],
 	[BeignetLightningErrorCode.HtlcNotAdmitted, 'PAYMENT_NOT_ADMITTED'],
 	[BeignetLightningErrorCode.OutcomesUndelivered, 'OUTCOMES_UNDELIVERED'],
-	// Of what the module asks for, that is the wallet's own invoice.
 	[BeignetLightningErrorCode.PaymentUnsupported, 'PAYMENT_NOT_SENT'],
 	[BeignetLightningErrorCode.Payment, 'PAYMENT_NOT_SENT']
 ]);
 
 /** By shape: a report of the host's carries the code and text of an error without being one. */
-const read = (error: unknown): { code?: unknown; message?: unknown } =>
-	(error ?? {}) as { code?: unknown; message?: unknown };
+const read = (
+	error: unknown
+): {
+	code?: unknown;
+	message?: unknown;
+	details?: Record<string, unknown>;
+	cause?: unknown;
+} => (error ?? {}) as object;
+
+/** What the details of an error say, or those of its cause, where its code says less. */
+const detailed = (error: unknown): AssetExtensionCode | undefined => {
+	const { details, cause } = read(error);
+	if (details?.noRoute) return 'NO_ROUTE';
+	return (details ?? read(cause).details)?.tooSmall
+		? 'RATE_TOO_COARSE'
+		: undefined;
+};
 
 /** The code for an error. One with no place in the list is WALLET_ERROR. */
 export const codeFor = (error: unknown): AssetExtensionCode =>
@@ -222,7 +245,9 @@ export const codeFor = (error: unknown): AssetExtensionCode =>
 		: // The daemon that comes back has the database again.
 			isFenced(error)
 			? 'ASSETS_STARTING'
-			: (CODES.get(String(read(error).code)) ?? 'WALLET_ERROR');
+			: (detailed(error) ??
+				CODES.get(String(read(error).code)) ??
+				'WALLET_ERROR');
 
 const NOT_YET: unknown[] = [
 	BeignetErrorCode.Timeout,

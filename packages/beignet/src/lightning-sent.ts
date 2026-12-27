@@ -304,8 +304,8 @@ export class SentPayments {
 	 * Reads what the engine knows of a pending row's try, and writes its end
 	 * when the engine gives one: `complete` only with the preimage, `failed`
 	 * only for a failure the engine reports of this very try. An engine with
-	 * no record of the payment, on a channel that holds no HTLC of it, ends
-	 * nothing: the row stays pending and says so in `engineHasNoRecord`.
+	 * no record of the try, on a channel that holds no HTLC of the payment,
+	 * ends nothing: the row stays pending and says so in `engineHasNoRecord`.
 	 */
 	refresh(paymentHash: Buffer, node: IAssetNode): SentRow | undefined {
 		const row = this.get(paymentHash);
@@ -313,8 +313,13 @@ export class SentPayments {
 		if (row.parts) return this.refreshParts(row, paymentHash, node);
 		const { COMPLETED, FAILED } = native.node.PaymentStatus;
 		const info = node.getPayment(paymentHash) ?? undefined;
+		const failed = info?.status === FAILED;
 		let next: SentRow | undefined;
-		if (outgoing(info)) {
+		// The failure of an earlier try is no record of this one.
+		if (
+			outgoing(info) &&
+			(!failed || this.failedThisTry(row, paymentHash, node))
+		) {
 			const fee = feeOf(info);
 			const preimage = preimageOf(info, paymentHash);
 			const { engineHasNoRecord: _gone, ...kept } = row;
@@ -325,10 +330,7 @@ export class SentPayments {
 					preimage: hex(preimage),
 					...(fee === undefined ? {} : { feeMsat: fee.toString() })
 				};
-			else if (
-				info.status === FAILED &&
-				this.failedThisTry(row, paymentHash, node)
-			)
+			else if (failed)
 				next = {
 					...kept,
 					status: 'failed',
@@ -410,7 +412,11 @@ export class SentPayments {
 			return part;
 		});
 		let next: SentRow = changed ? { ...row, parts: ends } : row;
-		if (known) {
+		// As in `refresh`, by any of its parts.
+		if (
+			known &&
+			(known.status !== FAILED || row.accepted || parts.some(listed))
+		) {
 			const preimage = preimageOf(known, paymentHash);
 			const { engineHasNoRecord: _gone, ...kept } = next;
 			if (known.status === COMPLETED && preimage)

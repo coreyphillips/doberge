@@ -145,7 +145,7 @@ the module that throws it. Branch on the code, not the message.
 | `ERR_BEIGNET_LN_ALREADY_PAID` | `AlreadyPaid` | This wallet has paid the invoice, or is paying it. |
 | `ERR_BEIGNET_LN_CHANNEL` | `Channel` | The asset state of a channel does not hold together. |
 | `ERR_BEIGNET_LN_FUNDING` | `Funding` | A step of a channel open cannot be taken. |
-| `ERR_BEIGNET_LN_PAYMENT` | `Payment` | An asset payment or invoice cannot be made as asked. |
+| `ERR_BEIGNET_LN_PAYMENT` | `Payment` | An asset payment or invoice cannot be made as asked. `details.noRoute` is true where no route carries the payment within its fee limit. |
 | `ERR_BEIGNET_LN_RECOVERY` | `Recovery` | The assets of a closed channel cannot be brought back yet. |
 | `ERR_BEIGNET_LN_CLOSE` | `Close` | The wallet refuses a step of a cooperative close, and signs nothing for it. `details.reason` says why: `peer-shutdown` (the peer's shutdown names this wallet's own close script or keys, or a script its records give no key for), `own-shutdown` (the shutdown on record for this wallet is not the destination the channel was opened with; for a channel of the private splice profile, the close would pay a taproot address this wallet has no key for), `payout` (the close would not pay each side its balance of the channel, less the fee for one of them), `anchor-unfunded` (a side that holds units has, after the fee, less than the 330 satoshis its asset output must hold; for a channel of the private splice profile, its opener cannot pay for a close at the lowest feerate), `pending-htlcs` (asset HTLCs have not ended) and `state` (the close cannot be built from what the channel stores). `details.permanent` is false only for `pending-htlcs`, and for a `state` of a channel of the private splice profile that can end: a funding held by a reorganisation, or a ledger that does not read. The others read the same however often the engine asks, `anchor-unfunded` for as long as the fee and the balances stay. `details.channelId` names the channel. A close that is refused for good ends by force. |
 | `ERR_BEIGNET_LN_CLOSE_UNKNOWN` | `CloseUnknown` | A channel was closed cooperatively by a transaction this wallet holds no asset record for, and the record could not be made again from what the channel stores: the units this wallet had in the channel cannot be proven from here. `details.txid` names the transaction and `details.channelId` the channel. |
@@ -262,7 +262,7 @@ the module that throws it. Branch on the code, not the message.
 | `ERR_LIGHTNING_ASSET_MISMATCH` | `AssetMismatch` | The assets of an HTLC are not the ones its quote or invoice names. |
 | `ERR_LIGHTNING_INVALID_INVOICE` | `InvalidInvoice` | An asset invoice has invalid terms, or an HTLC may not pay it or be forwarded. |
 | `ERR_LIGHTNING_INVALID_RECORD` | `InvalidRecord` | A custom record or an option is malformed, shadows a known type, or is below 65536. |
-| `ERR_LIGHTNING_INVALID_AMOUNT` | `InvalidAmount` | An asset amount is not a uint64, a sum overflows one, or it has no value at the quoted price. |
+| `ERR_LIGHTNING_INVALID_AMOUNT` | `InvalidAmount` | An asset amount is not a uint64, a sum overflows one, or it has no value at the quoted price. `details.tooSmall` is true where a payment comes to no unit at it. |
 | `ERR_LIGHTNING_RECORD_TOO_LARGE` | `RecordTooLarge` | A record is over 65535 bytes, or lists more entries than tapd allows. |
 | `ERR_LIGHTNING_UNSUPPORTED_HOST` | `UnsupportedHost` | The peer requires an asset channel feature this library does not have. |
 | `ERR_LIGHTNING_TRANSPORT_CLOSED` | `TransportClosed` | The quote client or server was closed. |
@@ -368,7 +368,7 @@ the module that throws it. Branch on the code, not the message.
 | `ERR_RFQ_PEER` | `PeerMismatch` | The response came from a peer other than the one the request went to. |
 | `ERR_RFQ_SESSION` | `SessionMismatch` | The response names a different quote ID than the request. |
 | `ERR_RFQ_COMPLETE` | `SessionComplete` | The session already has its accept or reject. |
-| `ERR_RFQ_CONSTRAINT` | `Constraint` | The request or the accepted terms break a rule of the quote protocol. |
+| `ERR_RFQ_CONSTRAINT` | `Constraint` | The request or the accepted terms break a rule of the quote protocol. `details.tooSmall` is true where the amount asked for comes to nothing at the rate the peer answered with. |
 
 ## script
 

@@ -231,7 +231,10 @@ export const BeignetLightningErrorCode = {
 	Channel: 'ERR_BEIGNET_LN_CHANNEL',
 	/** A step of a channel open cannot be taken. */
 	Funding: 'ERR_BEIGNET_LN_FUNDING',
-	/** An asset payment or invoice cannot be made as asked. */
+	/**
+	 * An asset payment or invoice cannot be made as asked. `details.noRoute`
+	 * is true where no route carries the payment within its fee limit.
+	 */
 	Payment: 'ERR_BEIGNET_LN_PAYMENT',
 	/** The assets of a closed channel cannot be brought back yet. */
 	Recovery: 'ERR_BEIGNET_LN_RECOVERY',

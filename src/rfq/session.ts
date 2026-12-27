@@ -1,4 +1,4 @@
-import { TapError } from '../errors';
+import { TapError, type TapErrorOptions } from '../errors';
 import { parseCompressedPubKey } from '../crypto/keys';
 import {
 	decodeAccept,
@@ -33,8 +33,11 @@ import { RfqErrorCode } from './errors';
 const isBitcoin = (asset: AssetSpecifier): boolean =>
 	asset.assetId !== undefined && asset.assetId.equals(Buffer.alloc(32));
 
-const constraint = (message: string): never => {
-	throw new TapError(RfqErrorCode.Constraint, message);
+const constraint = (
+	message: string,
+	details?: TapErrorOptions['details']
+): never => {
+	throw new TapError(RfqErrorCode.Constraint, message, { details });
 };
 
 const fresh = (expiry: bigint, now: bigint): void => {
@@ -93,18 +96,19 @@ export const validateQuoteRequest = (
 	}
 };
 
-const transportable = (
+/** What an amount comes to at a rate, undefined where that does not fit. */
+const converted = (
 	amount: bigint,
 	rate: FixedPoint,
 	buy: boolean
-): boolean => {
+): bigint | undefined => {
 	try {
 		return buy
-			? unitsToMilliSatoshi({ coefficient: amount, scale: 0 }, rate) > 0n
-			: milliSatoshiToUnits(amount, rate).coefficient > 0n;
+			? unitsToMilliSatoshi({ coefficient: amount, scale: 0 }, rate)
+			: milliSatoshiToUnits(amount, rate).coefficient;
 	} catch (error) {
 		if (error instanceof TapError && error.code === RfqErrorCode.Overflow)
-			return false;
+			return undefined;
 		throw error;
 	}
 };
@@ -220,20 +224,23 @@ export class QuoteSession {
 				: accept.maxInAsset;
 		if (fill > request.maxInAsset) constraint('fill exceeds the maximum');
 		const minimum = buy ? request.minInAsset : request.minOutAsset;
-		if (
-			minimum !== undefined &&
-			minimum > 0n &&
-			(fill < minimum || !transportable(minimum, rate, buy))
-		) {
-			constraint('minimum fill is not satisfiable');
-		}
-		if (
-			request.executionPolicy === ExecutionPolicy.FillOrKill &&
-			(fill !== request.maxInAsset ||
-				!transportable(request.maxInAsset, rate, buy))
-		) {
-			constraint('fill-or-kill request cannot be filled');
-		}
+		const requireFill = (
+			amount: bigint,
+			filled: boolean,
+			message: string
+		): void => {
+			const worth = converted(amount, rate, buy);
+			if (!filled || !worth)
+				constraint(message, worth === 0n ? { tooSmall: true } : undefined);
+		};
+		if (minimum)
+			requireFill(minimum, fill >= minimum, 'minimum fill is not satisfiable');
+		if (request.executionPolicy === ExecutionPolicy.FillOrKill)
+			requireFill(
+				request.maxInAsset,
+				fill === request.maxInAsset,
+				'fill-or-kill request cannot be filled'
+			);
 		this.completed = true;
 		return {
 			kind: 'accepted',

@@ -765,12 +765,11 @@ const placeParts = (
 	}));
 };
 
-/** A refusal that says no route carries the payment within its fee limit. */
-const NO_ROUTE = new WeakSet<object>();
-const noRoute = (message: string): never => {
-	const error = new TapError(BeignetLightningErrorCode.Payment, message);
-	NO_ROUTE.add(error);
-	throw error;
+/** Refuses a payment that no route carries within its fee limit. */
+const noRoute = (message: string, details?: object): never => {
+	throw new TapError(BeignetLightningErrorCode.Payment, message, {
+		details: { noRoute: true, ...details }
+	});
 };
 
 /**
@@ -4350,14 +4349,26 @@ export class AssetPayments {
 		return invoice && this.statusOf(invoice);
 	}
 
-	/** Whether an HTLC that pays an invoice is held: how it ends has not been told. */
+	/**
+	 * Whether the end of an HTLC that pays an invoice is still to come: it is
+	 * held, or its reservation has settled and its units are not written down,
+	 * so the engine tells its end again.
+	 */
 	holdsFor({ paymentHash, quotes }: lightning.AssetInvoice): boolean {
 		const hash = paymentHash.toString('hex');
+		const ended = this.options.store.transaction((tx) => ({
+			...readUnitsRow(tx.get(RECEIVED_PREFIX + hash)),
+			...readUnitsRow(tx.get(LOST_PREFIX + hash))
+		}));
 		return quotes.some(({ peer, id }) =>
 			this.quotes
 				.get(peer, id)
 				?.reservations.some(
-					(each) => each.paymentHash === hash && each.state === 'reserved'
+					(each) =>
+						each.paymentHash === hash &&
+						(each.state === 'reserved' ||
+							(each.state === 'settled' &&
+								!(each.circuit.replace(`:${RECEIVED}:`, ':') in ended)))
 				)
 		);
 	}
@@ -5091,7 +5102,7 @@ export class AssetPayments {
 				}
 				return one;
 			} catch (error) {
-				if (NO_ROUTE.has(error as object)) {
+				if ((error as TapError | undefined)?.details?.noRoute) {
 					short = true;
 					whole.set(id.toString('hex'), null);
 				}
@@ -5397,10 +5408,9 @@ export class AssetPayments {
 					}
 				}
 				if (limit === undefined)
-					throw new TapError(
-						BeignetLightningErrorCode.Payment,
+					return noRoute(
 						`no route carries the payment within the fee limit in ${MAX_ASSET_PAYMENT_PARTS} parts or fewer`,
-						{ details: { partsNeeded: MAX_ASSET_PAYMENT_PARTS + 1 } }
+						{ partsNeeded: MAX_ASSET_PAYMENT_PARTS + 1 }
 					);
 			}
 			// A peer that refused the whole for its size prices a channel at a

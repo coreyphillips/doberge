@@ -327,9 +327,9 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 
 		it('refuses an invoice without a way to it, before the primary is asked', async () => {
 			const wallet = await up();
-			// No hint that anybody knows, and nothing in the wallet's graph.
+			// The one there is would hold the payment for more than two weeks.
 			const { bolt11 } = invoiceFor(wallet, FACE, 0x41, {
-				terms: { feeBaseMsat: 100_000 }
+				terms: { cltvExpiryDelta: 2_000 }
 			});
 			const refused = await wallet.refused('/send/quote', { request: bolt11 });
 			expect(refused).to.include({ code: 'NO_ROUTE', status: 409 });

@@ -60,6 +60,12 @@ type Quote = AssetExtensionSendQuote & { description: string | null };
 /** How long the end of a payment is waited for. */
 const END_MS = 8_000;
 const MSAT_PER_BTC = 100_000_000_000n;
+/**
+ * The most the way of a payment may cost, where the host's own limit of one
+ * percent and a sat is less: one hop asks more than that for a small payment.
+ * The quote says the cost before anything is paid.
+ */
+const SMALL_FEE_LIMIT_MSAT = 10_000n;
 
 const hex = (bytes: Buffer): string => bytes.toString('hex');
 const satsUp = (msat: bigint): number => Number((msat + 999n) / 1000n);
@@ -222,10 +228,7 @@ export class Sends {
 			throw new AssetRefusal('AMOUNT_REQUIRED');
 		const payee = invoice.payeeNodeKey ?? invoice.recoveredPubkey;
 		if (payee && hex(payee) === node.getNodeId())
-			throw new AssetRefusal(
-				'PAYMENT_NOT_SENT',
-				"the invoice is this wallet's own"
-			);
+			throw new AssetRefusal('OWN_INVOICE');
 		const paymentHash = hex(invoice.paymentHash);
 		this.refuseAgain(service, paymentHash);
 		const ends = (invoice.timestamp + (invoice.expiry ?? 3600)) * 1000;
@@ -237,8 +240,14 @@ export class Sends {
 		const amountMsat =
 			invoice.amountMsat ??
 			(await this.worth(service, channel.channelId, assetId, units!));
+		const usual = amountMsat / 100n + 1000n;
 		const quote = await service
-			.quotePayment({ invoice: bolt11, asset: { assetId }, amountMsat })
+			.quotePayment({
+				invoice: bolt11,
+				asset: { assetId },
+				amountMsat,
+				maxFeeMsat: usual > SMALL_FEE_LIMIT_MSAT ? usual : SMALL_FEE_LIMIT_MSAT
+			})
 			.catch((error: unknown) => {
 				throw this.explained(service, paymentHash, error);
 			});

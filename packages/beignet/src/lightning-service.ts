@@ -624,8 +624,8 @@ export interface AssetInvoiceEndView extends Pick<
 	'paymentHash' | 'receivedAssetAmount' | 'status'
 > {
 	/**
-	 * Set while an HTLC that pays it is held, such as one part of a payment
-	 * when another was lost: what it brings may still come.
+	 * Set while the end of an HTLC that pays it is still to come, such as that
+	 * of one part of a payment when another was lost.
 	 */
 	held?: true;
 	/** Set once the record has gone with its time. */
@@ -835,6 +835,8 @@ interface PayQuoteRow {
 	asset: { assetId?: string; groupKey?: string };
 	channelId: string;
 	amountMsat?: string;
+	/** The fee limit the quote was asked with, where it was given one. */
+	maxFeeMsat?: string;
 	paymentHash: string;
 	assetAmount: string;
 	expiresAt: string;
@@ -4928,7 +4930,9 @@ export class AssetLightningService {
 	 * its own peer. Over a channel of the private splice profile the route
 	 * leaves over the channel's alias, and goes on by the engine's
 	 * pathfinding from the peer. `amountMsat` is for an invoice that names
-	 * no amount.
+	 * no amount. `maxFeeMsat` is the most its route may cost, one percent of
+	 * the amount and a satoshi by default: the payment of the quote keeps to
+	 * it too.
 	 *
 	 * A payment one HTLC cannot carry, because no channel holds its units
 	 * or no route carries it whole, goes in parts over the asset channels of
@@ -4960,6 +4964,7 @@ export class AssetLightningService {
 		invoice: string;
 		asset: rfq.AssetSpecifier;
 		amountMsat?: bigint;
+		maxFeeMsat?: bigint;
 		channelId?: Buffer;
 	}): Promise<AssetPaymentQuoteView> {
 		this.active();
@@ -5013,7 +5018,10 @@ export class AssetLightningService {
 			asset: params.asset,
 			...(params.amountMsat === undefined
 				? {}
-				: { amountMsat: params.amountMsat })
+				: { amountMsat: params.amountMsat }),
+			...(params.maxFeeMsat === undefined
+				? {}
+				: { maxFeeMsat: params.maxFeeMsat })
 		});
 		const split = quote.parts.length > 1;
 		this.write('pay-quote/' + hex(quote.quoteId), {
@@ -5023,6 +5031,9 @@ export class AssetLightningService {
 			...(params.amountMsat === undefined
 				? {}
 				: { amountMsat: params.amountMsat.toString() }),
+			...(params.maxFeeMsat === undefined
+				? {}
+				: { maxFeeMsat: params.maxFeeMsat.toString() }),
 			paymentHash: hex(quote.paymentHash),
 			assetAmount: quote.assetAmount.toString(),
 			expiresAt: quote.expiresAt.toString(),
@@ -5200,6 +5211,9 @@ export class AssetLightningService {
 				...(row.amountMsat === undefined
 					? {}
 					: { amountMsat: BigInt(row.amountMsat) }),
+				...(row.maxFeeMsat === undefined
+					? {}
+					: { maxFeeMsat: BigInt(row.maxFeeMsat) }),
 				...(parts
 					? {
 							parts: parts.map((part) => ({
