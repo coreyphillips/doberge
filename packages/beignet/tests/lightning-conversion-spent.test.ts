@@ -109,11 +109,15 @@ const giver = async (
 ): Promise<Giver> => {
 	const side = await conversionSide({ linked: false });
 	side.records = ownedRecords(1_000_000n);
+	side.history = (): number => 1_000;
 	side.rows = CHANNELS.map((channel) => ({
 		channelId: Buffer.from(channel, 'hex'),
 		peerPubkey: TAKER_HEX,
 		state: native.channel.ChannelState.NORMAL,
-		fundingSatoshis: 1_000_000n
+		fundingSatoshis: 1_000_000n,
+		localBalanceMsat: 400_000_000n,
+		remoteBalanceMsat: 600_000_000n,
+		isOpener: false
 	}));
 	const payments = new AssetPayments({
 		store: side.store,

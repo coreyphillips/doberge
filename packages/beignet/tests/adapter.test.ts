@@ -1401,6 +1401,148 @@ describe('Beignet adapter with an actual Wallet', function () {
 				);
 				expect(refusal.code).to.equal('ERR_BEIGNET_LN_FUNDING_INPUTS');
 			});
+
+			describe('said beforehand', () => {
+				const limits = { nativeWitnessOnly: true, maxFee: 1500n };
+				/** The coins a funding of `made` would take at 2 sat/vB. */
+				const preview = (
+					made: { tpl: tapsend.AnchorTemplate },
+					over: tapfreighter.FundingLimits = limits,
+					feeRate = 2
+				): ReturnType<BeignetWallet['previewFunding']> =>
+					anchor.previewFunding(
+						made.tpl.tx.txOut,
+						made.tpl.inputs.map((input) => input.anchor.value),
+						feeRate,
+						over
+					);
+				const ids = (coins: { prevOut: { hash: Buffer } }[]): string[] =>
+					coins.map(({ prevOut }) => display(prevOut.hash)).sort();
+
+				it('are those it then takes, with their scripts and values, and none is frozen for it', async () => {
+					// The values it names, and those once a funding holds these.
+					for (const [name, coins, output, values, next] of [
+						[
+							'largest first',
+							[...twelveSmall, [6_000_000, 1]],
+							330n,
+							[6_000_000n],
+							[20_000n]
+						],
+						[
+							'confirmed ones first',
+							[
+								[40_000, 1],
+								[30_000, 1],
+								[6_000_000, 0]
+							],
+							60_000n,
+							[40_000n, 30_000n],
+							[6_000_000n]
+						],
+						[
+							'an unconfirmed one for the fee cap',
+							[...twelveSmall, [6_000_000, 0]],
+							200_000n,
+							[6_000_000n],
+							WalletErrorCode.FeeAboveLimit
+						]
+					] as [
+						string,
+						[number, number][],
+						bigint,
+						bigint[],
+						bigint[] | string
+					][]) {
+						const made = await withCoins(coins, output);
+						const before = frozen();
+						const said = await preview(made);
+						expect(frozen(), name).to.deep.equal(before);
+						expect(
+							said.map((one) => one.value),
+							name
+						).to.deep.equal(values);
+						for (const { prevOut, script, value, ...rest } of said) {
+							const { outs } = previous.get(display(prevOut.hash))!;
+							expect(script.equals(outs[prevOut.index].script)).to.equal(true);
+							expect(value).to.equal(BigInt(outs[prevOut.index].value));
+							expect(rest).to.deep.equal({});
+						}
+						const funded = await anchor.fundTransfer(
+							made.tpl,
+							2,
+							'said',
+							limits
+						);
+						expect(ids(said), name).to.deep.equal(coinsOf(funded.psbt, made));
+						if (typeof next === 'string')
+							expect(
+								(await refusalOf(() => preview(made))).code,
+								name
+							).to.equal(next);
+						else
+							expect(
+								(await preview(made)).map((one) => one.value),
+								name
+							).to.deep.equal(next);
+						await anchor.releaseFunding('said');
+					}
+				});
+
+				it('name the key of a taproot one', async () => {
+					await wallet.stop();
+					await setupWallet(EAddressType.p2tr);
+					const { tpl } = await foreignAnchor();
+					const [taproot, ...more] = await preview({ tpl });
+					expect(more).to.deep.equal([]);
+					const funded = Psbt.fromBase64(
+						(await anchor.fundTransfer(tpl, 2, 'taproot', limits)).psbt
+					);
+					expect(taproot.internalKey).to.have.length(32);
+					expect(taproot.internalKey).to.deep.equal(
+						funded.data.inputs[1].tapInternalKey
+					);
+					expect(taproot.script).to.deep.equal(
+						funded.data.inputs[1].witnessUtxo!.script
+					);
+				});
+
+				it('are refused as the funding is: too little on coins it can take, a fee past the cap, a fee rate out of range', async () => {
+					for (const [name, coins, over, feeRate, code] of [
+						[
+							'too little',
+							[[400, 1]],
+							limits,
+							2,
+							'ERR_BEIGNET_LN_FUNDING_INPUTS'
+						],
+						[
+							'past the cap',
+							[[40_000, 1]],
+							{ ...limits, maxFee: 1n },
+							2,
+							WalletErrorCode.FeeAboveLimit
+						],
+						['no fee rate', [[40_000, 1]], limits, 0, BeignetErrorCode.Fee]
+					] as [
+						string,
+						[number, number][],
+						tapfreighter.FundingLimits,
+						number,
+						string
+					][]) {
+						const made = await withCoins(coins);
+						const said = await refusalOf(() => preview(made, over, feeRate));
+						const refused = await refusalOf(() =>
+							anchor.fundTransfer(made.tpl, feeRate, 'refused', over)
+						);
+						expect(said.code, name).to.equal(code);
+						expect([said.code, said.message, said.details], name).to.deep.equal(
+							[refused.code, refused.message, refused.details]
+						);
+					}
+				});
+			});
 		});
 	});
 

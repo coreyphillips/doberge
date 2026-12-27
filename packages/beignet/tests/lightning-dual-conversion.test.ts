@@ -308,7 +308,12 @@ describe('the conversion host of the wallet (#2151 T1a)', () => {
 			expect(rows).to.deep.equal(w.rows());
 			expect(rows).to.deep.equal({
 				[conversionAttemptKey(ID)]: JSON.stringify(
-					record({ state: 'abandoned', reason: 'peer went away' })
+					record({
+						state: 'abandoned',
+						reason: 'peer went away',
+						// No node is bound: an end told now is a restart's.
+						reasonCode: 'failed'
+					})
 				),
 				[conversionReleaseKey(ID)]: '{"version":1}'
 			});
@@ -331,7 +336,8 @@ describe('the conversion host of the wallet (#2151 T1a)', () => {
 					direction: 'to-asset',
 					isOpener: true,
 					state: 'abandoned',
-					reason: long.slice(0, 256)
+					reason: long.slice(0, 256),
+					reasonCode: 'failed'
 				})
 			);
 		});
@@ -344,7 +350,12 @@ describe('the conversion host of the wallet (#2151 T1a)', () => {
 			expect(
 				w.store.transaction((tx) => readConversionAttempt(tx, ID))
 			).to.deep.equal(
-				record({ direction: 'to-asset', state: 'abandoned', reason: 'first' })
+				record({
+					direction: 'to-asset',
+					state: 'abandoned',
+					reason: 'first',
+					reasonCode: 'failed'
+				})
 			);
 		});
 
@@ -364,7 +375,11 @@ describe('the conversion host of the wallet (#2151 T1a)', () => {
 			const repeat = host.abandonConversion(context(), 'tx_abort again');
 			expect(w.rows()).to.deep.equal({
 				[conversionAttemptKey(ID)]: JSON.stringify(
-					record({ state: 'abandoned', reason: 'tx_abort' })
+					record({
+						state: 'abandoned',
+						reason: 'tx_abort',
+						reasonCode: 'failed'
+					})
 				),
 				[conversionReleaseKey(ID)]: '{"version":1}'
 			});
@@ -516,7 +531,7 @@ describe('the conversion host of the wallet (#2151 T1a)', () => {
 			expect(r.calls).to.deep.equal([...failed, ...released()]);
 			expect(w.rows()).to.deep.equal({
 				[conversionAttemptKey(ID)]: JSON.stringify(
-					record({ state: 'abandoned', reason: 'first' })
+					record({ state: 'abandoned', reason: 'first', reasonCode: 'failed' })
 				)
 			});
 		});
@@ -584,7 +599,11 @@ describe('the conversion host of the wallet (#2151 T1a)', () => {
 			expect(w.rows()).to.deep.equal({
 				...kept,
 				[conversionAttemptKey(ID)]: JSON.stringify(
-					record({ state: 'abandoned', reason: 'dropped' })
+					record({
+						state: 'abandoned',
+						reason: 'dropped',
+						reasonCode: 'failed'
+					})
 				),
 				[conversionReleaseKey(ID)]: '{"version":1}'
 			});

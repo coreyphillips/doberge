@@ -11,6 +11,7 @@ import {
 	conversionMarkerOf,
 	conversionMarkerRecord
 } from '../src/lightning-conversion-quote';
+import { rejecting, rejectWordOf } from '../src/lightning-conversion-reasons';
 import { conversionTermsOf } from '../src/lightning-conversion-terms';
 import {
 	conversionEraKey,
@@ -47,8 +48,10 @@ import {
 	type ConversionQuoteOptions,
 	type ConversionSide
 } from './lightning-conversion-fixture';
+import { bip86, mintedCoin } from './lightning-conversion-world';
 import {
 	ENGINE_API,
+	engineStatesItsOwnContract,
 	fakeBackend,
 	fakeChannel,
 	fakeNode,
@@ -158,9 +161,15 @@ const giving = async (
 				? native.channel.ChannelState.NORMAL
 				: ('CHANNEL_READY' as never),
 			fundingSatoshis: 1_000_000n,
+			localBalanceMsat: 400_000_000n,
+			remoteBalanceMsat: 600_000_000n,
+			isOpener: false,
 			...(toAsset ? {} : { auxiliary: true as const })
 		}
 	];
+	// Units enough for the whole capacity, each coin with its proofs.
+	side.records = ownedRecords(20_000_000n);
+	side.history = (): number => 1_000;
 	if (!toAsset) side.ledger(false, [{ assetId: ASSET, ...units }]);
 	const channels: Record<string, unknown>[] = [];
 	const price = primaryNodePrice(
@@ -617,7 +626,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 			expect(await outcome(toAsset.price(toAsset.request()))).to.equal(
 				'ERR_BEIGNET_LN_NO_QUOTE this node gives no price for that asset'
 			);
-			toAsset.side.records = ownedRecords(10n, ASSET, GROUP);
+			toAsset.side.records = ownedRecords(2_000_000n, ASSET, GROUP);
 			expect(
 				await outcome(toAsset.price(toAsset.request({ seed: 0x32 })))
 			).to.equal('priced');
@@ -643,7 +652,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				entry({ asset: { groupKey: GROUP }, spreadPpm: 0 }),
 				entry()
 			]);
-			both.side.records = ownedRecords(10n, ASSET, GROUP);
+			both.side.records = ownedRecords(2_000_000n, ASSET, GROUP);
 			expect((await both.price(both.request())).assetRate).to.deep.equal(BID);
 			const none = await giving(true, [
 				entry({ asset: { assetId: OTHER_ASSET } })
@@ -751,6 +760,303 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 			);
 		});
 
+		describe('what a refusal tells the asking wallet', () => {
+			/** The answer, and the word its reject carries. */
+			const told = async (
+				g: Giving,
+				request: rfq.QuoteRequest = g.request()
+			): Promise<[string, string | undefined]> => {
+				try {
+					await g.price(request);
+				} catch (error) {
+					return [spoken(error), rejectWordOf(error)];
+				}
+				return ['priced', undefined];
+			};
+			/** Each proof read of `g` from here on. */
+			const reads = (g: Giving): string[] => {
+				const read: string[] = [];
+				const history = g.side.history!;
+				g.side.history = (outpoint): number | undefined => {
+					read.push(outpoint);
+					return history(outpoint);
+				};
+				return read;
+			};
+			const counted = (g: Giving): string | undefined =>
+				g.side.conversionRows()[conversionQuotaKey(CHANNEL)];
+			const quota = (count: number): string =>
+				JSON.stringify({ version: 1, day: 0, count });
+			const TOO_FEW = `${REFUSED} Asset conversion giver holds too few units to sell`;
+			const NO_PROOF = `${REFUSED} Asset conversion giver units differ from their history or key`;
+			const RESERVE = `${REFUSED} Asset conversion requires both sides at their channel reserve`;
+
+			it('is one word for what a person can act on, and nothing for the rest', async () => {
+				const cases: {
+					name: string;
+					says: string;
+					word?: string;
+					assets?: PrimaryAssetPrice[];
+					toAsset?: false;
+					/** Proofs it reads before it answers. */
+					reads?: number;
+					before?: (g: Giving) => void | Promise<unknown>;
+				}[] = [
+					{
+						name: 'an asset it trades no more',
+						says: 'ERR_BEIGNET_LN_NO_QUOTE this node gives no price for that asset',
+						word: 'no-price',
+						assets: [entry({ asset: { assetId: OTHER_ASSET } })]
+					},
+					{
+						name: 'a price that is too old',
+						says: 'Error the last price is 900 seconds old',
+						word: 'no-price',
+						assets: [
+							entry({
+								rate: () => {
+									throw Error('the last price is 900 seconds old');
+								}
+							})
+						]
+					},
+					{
+						name: 'a price of nothing',
+						says: 'ERR_RFQ_RATE rate must be positive',
+						word: 'no-price',
+						assets: [entry({ rate: () => ({ coefficient: 0n, scale: 0 }) })]
+					},
+					{
+						name: 'a live quote of the channel',
+						says: 'ERR_BEIGNET_LN_PRICE_BOUND the channel has a live conversion quote',
+						word: 'live-quote',
+						before: (g) => g.serve(g.request({ seed: 0x21 }))
+					},
+					{
+						name: 'the quotes of the day given',
+						says: 'ERR_BEIGNET_LN_PRICE_BOUND the channel has had its conversion quotes for the day',
+						word: 'daily-limit',
+						before: (g) =>
+							g.side.store.transaction((tx) =>
+								tx.put(conversionQuotaKey(CHANNEL), quota(24))
+							)
+					},
+					{
+						name: "the primary's side below its reserve",
+						says: RESERVE,
+						word: 'below-reserve',
+						before: (g) =>
+							void Object.assign(g.side.rows[0], {
+								localBalanceMsat: 9_999_999n,
+								remoteBalanceMsat: 990_000_001n
+							})
+					},
+					{
+						name: "the wallet's side below its reserve and its commitment's cost",
+						says: RESERVE,
+						word: 'below-reserve',
+						before: (g) =>
+							void Object.assign(g.side.rows[0], {
+								localBalanceMsat: 989_096_001n,
+								remoteBalanceMsat: 10_903_999n
+							})
+					},
+					{
+						name: 'more units than the operator lets it sell',
+						says: 'ERR_BEIGNET_LN_PRICE_BOUND live quotes would commit this node to pay out more of the asset than maxUnitsOut',
+						word: 'primary-short',
+						assets: [entry({ maxUnitsOut: 989_999n })]
+					},
+					{
+						name: 'too few units',
+						says: TOO_FEW,
+						word: 'primary-short',
+						before: (g): void => {
+							g.side.records = ownedRecords(2n);
+						}
+					},
+					{
+						name: 'units whose proof is gone',
+						says: NO_PROOF,
+						word: 'primary-short',
+						reads: 1,
+						before: (g): void => {
+							g.side.history = (): undefined => undefined;
+						}
+					},
+					{
+						name: 'more units than the operator lets it buy',
+						says: 'ERR_BEIGNET_LN_PRICE_BOUND live quotes would commit this node to take in more of the asset than maxUnitsIn',
+						assets: [entry({ maxUnitsIn: 1n })],
+						toAsset: false
+					},
+					{
+						name: 'a price no unit fits',
+						says: 'ERR_BEIGNET_LN_RATE_TOO_COARSE at this rate the channel converts no unit',
+						assets: [entry({ rate: () => ({ coefficient: 1n, scale: 0 }) })]
+					},
+					{
+						name: 'no open channel',
+						says: 'ERR_BEIGNET_LN_UNKNOWN_CHANNEL the conversion quote names no open channel with the peer',
+						before: (g): void => {
+							g.side.rows = [];
+						}
+					},
+					{
+						name: 'a conversion in progress',
+						says: `${REFUSED} A conversion of this channel is in progress`,
+						before: (g): void => {
+							g.side.rows[0].conversion = { state: 'released' };
+						}
+					},
+					{
+						name: 'a count that does not read',
+						says: 'Error Unreadable asset conversion quota',
+						before: (g) =>
+							g.side.store.transaction((tx) =>
+								tx.put(conversionQuotaKey(CHANNEL), '{}')
+							)
+					}
+				];
+				for (const { name, says, word, assets, toAsset, ...of } of cases) {
+					const g = await giving(toAsset ?? true, assets);
+					await of.before?.(g);
+					const read = reads(g);
+					expect(await told(g), name).to.deep.equal([says, word]);
+					expect(read, name).to.have.length(of.reads ?? 0);
+				}
+			});
+
+			it('comes before the quote where the primary could not pay: it holds nothing, frees the channel at once, and counts as one of the day', async () => {
+				for (const [says, spoil] of [
+					[
+						TOO_FEW,
+						(g: Giving): void => {
+							g.side.records = ownedRecords(2n);
+						}
+					],
+					[
+						NO_PROOF,
+						(g: Giving): void => {
+							g.side.history = (): undefined => undefined;
+						}
+					]
+				] as const) {
+					// Enough to sell this channel's units once.
+					const g = await giving(true, [entry({ maxUnitsOut: 990_000n })]);
+					const reserved: unknown[] = [];
+					g.side.wallet.stores.assets.reserveAssets = async (
+						...args
+					): Promise<boolean> => {
+						reserved.push(args);
+						return true;
+					};
+					const { records, history } = g.side;
+					spoil(g);
+					const rows = [...g.side.backend.rows.keys()];
+					expect(await told(g)).to.deep.equal([says, 'primary-short']);
+					expect(reserved).to.deep.equal([]);
+					expect(
+						[...g.side.backend.rows.keys()].filter((key) => !rows.includes(key))
+					).to.have.length(1);
+					expect(counted(g)).to.equal(quota(1));
+					// The next request finds the units, and no quote in its way.
+					Object.assign(g.side, { records, history });
+					expect(await told(g, g.request({ seed: 0x32 }))).to.deep.equal([
+						'priced',
+						undefined
+					]);
+					expect(counted(g)).to.equal(quota(2));
+				}
+			});
+
+			it("comes, both ways, from the wallet's own word on the coins it would spend, where its adapter gives one", async () => {
+				const { file } = await mintedCoin();
+				const POOR = 'the wallet holds 1000 sats on coins that can fund';
+				for (const toAsset of [true, false]) {
+					const g = await giving(toAsset);
+					const { anchor, stores } = g.side.wallet;
+					// The size of the units' one anchor is read from their proof.
+					stores.proofs.getProofFile = async (): Promise<Buffer> => file;
+					const asked: Parameters<NonNullable<typeof anchor.previewFunding>>[] =
+						[];
+					const spends = {
+						prevOut: { hash: Buffer.alloc(32, 7), index: 1 },
+						script: Buffer.from('0014' + '22'.repeat(20), 'hex'),
+						value: 5_000_000n
+					};
+					let poor = true;
+					anchor.previewFunding = async (
+						...args
+					): ReturnType<NonNullable<typeof anchor.previewFunding>> => {
+						asked.push(args);
+						if (poor) throw new TapError('ERR_BEIGNET_LN_FUNDING_INPUTS', POOR);
+						return [spends];
+					};
+					const request = g.request();
+					expect(await told(g, request), String(toAsset)).to.deep.equal([
+						`ERR_BEIGNET_LN_FUNDING_INPUTS ${POOR}`,
+						'primary-short'
+					]);
+					poor = false;
+					expect(
+						await told(g, g.request({ seed: 0x32 })),
+						String(toAsset)
+					).to.deep.equal(['priced', undefined]);
+					expect(counted(g)).to.equal(quota(2));
+					// One output for units of its own (to an asset, its change), then
+					// one for what it brings. To an asset that is nothing: the least an
+					// output holds. To bitcoin it owes the wallet 495,049.5 sats for the
+					// units, less the fee of 3,000: 92,049.5 more than its side holds,
+					// and it keeps 11,030; 230 more pay for the channel's own input.
+					expect(asked).to.have.length(2);
+					const [outputs, anchors, feeRate, limits] = asked[1];
+					expect(outputs.map((out) => out.value)).to.deep.equal([
+						1_000n,
+						toAsset ? 546n : 92_050n + 11_030n + 230n
+					]);
+					expect(
+						outputs.every((out) => out.pkScript.equals(bip86(KEY)))
+					).to.equal(true);
+					expect(anchors).to.have.length(toAsset ? 1 : 0);
+					expect(feeRate).to.equal(4);
+					expect(limits).to.deep.equal({
+						nativeWitnessOnly: true,
+						maxFee: 3_000n
+					});
+					// A coin of the wallet's that carries units is none it can spend.
+					g.side.clock.now += 121n;
+					g.side.records = [
+						...g.side.records,
+						{
+							...ownedRecords(2n, OTHER_ASSET)[0],
+							anchorOutPoint: '07'.repeat(32) + ':1'
+						}
+					];
+					expect(
+						await told(g, g.request({ seed: 0x33 })),
+						String(toAsset)
+					).to.deep.equal([
+						`${REFUSED} Asset conversion giver coin carries assets`,
+						'primary-short'
+					]);
+				}
+			});
+
+			it("leaves terms that do not build to the asking wallet's own check: they are priced, and nothing of the primary's is read", async () => {
+				const g = await giving();
+				// The wallet's side at its reserve: nothing above it to convert.
+				Object.assign(g.side.rows[0], {
+					localBalanceMsat: 989_096_000n,
+					remoteBalanceMsat: 10_904_000n
+				});
+				g.side.records = ownedRecords(2n);
+				const read = reads(g);
+				expect(await told(g)).to.deep.equal(['priced', undefined]);
+				expect(read).to.deep.equal([]);
+			});
+		});
+
 		describe('the units of its own it brings, so that the wallet can be paid', () => {
 			const RECEIVER = OTHER;
 			const ELSEWHERE = 'ce'.repeat(32);
@@ -771,7 +1077,6 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					})
 				]);
 				g.side.records = ownedRecords(units);
-				g.side.history = (): number => 1_000;
 				// A second channel, with another wallet.
 				g.side.rows.push({
 					...g.side.rows[0],
@@ -801,11 +1106,16 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					['no ask', {}, 2_000_000n, false, undefined],
 					['the wallet', {}, 990_005n, MOST, 5n],
 					['a wallet of the sale alone', {}, 990_000n, MOST, undefined],
-					['a wallet short of the sale', {}, 989_999n, MOST, undefined],
-					['an empty wallet', {}, 0n, MOST, undefined]
+					// Still enough for what the wallet can pay for now.
+					[
+						'a wallet short of the whole capacity',
+						{},
+						989_999n,
+						MOST,
+						undefined
+					]
 				] as [string, object, bigint, bigint | false, bigint | undefined][]) {
 					const g = await holding(units, over);
-					if (!units) g.side.records = [];
 					expect(await g.price(g.request({ ask })), name).to.deep.equal(
 						answer(room)
 					);
@@ -845,7 +1155,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				}
 			});
 
-			it('are none, and no proof is read, without a setting for them or an ask; a request it refuses reads none either', async () => {
+			it('are none, and no proof is read but those of the units it sells, without a setting for them or an ask; a request it refuses reads none', async () => {
 				for (const [name, assets, ask] of [
 					['no setting', [entry()], MOST],
 					['no ask', undefined, false]
@@ -860,7 +1170,8 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					expect(await g.price(g.request({ ask })), name).to.deep.equal(
 						answer()
 					);
-					expect(read, name).to.equal(0);
+					// The one coin of two that covers the sale.
+					expect(read, name).to.equal(1);
 				}
 				const g = await holding(2_000_000n);
 				let read = 0;
@@ -1083,18 +1394,12 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						coins(4, 600_000n),
 						(): number => 600_000,
 						210_000n
-					],
-					[
-						'none where the first has no proof',
-						coins(4, 600_000n),
-						(): undefined => undefined,
-						undefined
 					]
 				] as [
 					string,
 					Records,
 					((outpoint: string) => number | undefined) | undefined,
-					bigint | undefined
+					bigint
 				][]) {
 					const g = await holding(1n, all);
 					g.side.records = records;
@@ -1102,7 +1407,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					expect(
 						(await g.price(g.request({ ask: MOST }))).unknownOddTypes,
 						name
-					).to.deep.equal(room === undefined ? undefined : [roomRecord(room)]);
+					).to.deep.equal([roomRecord(room)]);
 				}
 			});
 
@@ -1334,7 +1639,8 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 		describe('D1: a node that gives no conversion quote', () => {
 			/** A bound host over a fake node whose peer KEY asks it for quotes. */
 			const hosted = (
-				forwards: boolean
+				forwards: boolean,
+				converts = false
 			): {
 				host: AssetLightningHost<unknown>;
 				node: FakeNode;
@@ -1350,6 +1656,19 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					...(forwards
 						? { fixedOutputFees: { budgetSatoshis: 10_000n }, forwards: true }
 						: {}),
+					...(converts && {
+						dualFunding: {
+							contribution: (): bigint => 50_000n,
+							selectContribution: async (): Promise<never> => {
+								throw Error('No fixture opening');
+							},
+							selectSplice: async (): Promise<never> => {
+								throw Error('No fixture splice');
+							},
+							assetSpliceRecovery: true,
+							assetConversion: {}
+						}
+					}),
 					now: (): bigint => clock.now,
 					onError: (error): number => errors.push(error)
 				});
@@ -1388,6 +1707,12 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				throw Error('not reached');
 			};
 			const said = (errors: unknown[]): string[] => errors.map(spoken);
+			/** The texts of the rejects sent, in order. */
+			const rejected = (sent: { type: number; payload: Buffer }[]): string[] =>
+				sent
+					.filter((m) => m.type === rfq.RFQ_REJECT_TYPE)
+					.map((m) => rfq.decodeReject(m.payload).message.toString());
+			const USUAL = 'Quote is unavailable';
 
 			it("a wallet refuses one, and so does an application's own price, which is never asked", async () => {
 				const wallet = hosted(false);
@@ -1448,6 +1773,89 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				]);
 				expect(said(primary.errors)).to.deep.equal([NONE]);
 				primary.host.close();
+			});
+
+			it('says no more than before in its reject, and a payment is never refused with a word', async () => {
+				const wallet = hosted(false);
+				wallet.host.start(fakeWallet(), {
+					fetchProvenance,
+					// A word is the conversion price's own, whatever this one throws.
+					price: () => {
+						throw rejecting('no-price', Error('no rate'));
+					}
+				});
+				await wallet.ask(
+					conversionRequest({ asset: { assetId: FUNDED_ASSET } })
+				);
+				await wallet.ask(paymentRequest(0x61, { units: 10n }));
+				expect(said(wallet.errors)).to.deep.equal([NONE, 'Error no rate']);
+				expect(rejected(wallet.sent)).to.deep.equal([USUAL, USUAL]);
+				wallet.host.close();
+			});
+
+			it('one that converts channels says the word, also while it sets no price', async function () {
+				const { AUXILIARY_CHANNELS_API: stated } = native.channel as {
+					AUXILIARY_CHANNELS_API?: { surfaces: readonly string[] };
+				};
+				if (
+					!engineStatesItsOwnContract() ||
+					!stated!.surfaces.includes('assetConversion:v1')
+				)
+					return this.skip();
+				const asset = { assetId: FUNDED_ASSET };
+				// Before its wallet is there, and as a wallet that is no primary.
+				const wallet = hosted(false, true);
+				await wallet.ask(conversionRequest({ asset }));
+				wallet.host.start(fakeWallet(), { fetchProvenance });
+				await wallet.ask(conversionRequest({ asset, seed: 0x32 }));
+				expect(rejected(wallet.sent)).to.deep.equal(['no-price', 'no-price']);
+				expect(said(wallet.errors)).to.deep.equal([NONE, NONE]);
+				wallet.host.close();
+				// A primary: what its price notes for a conversion, and nothing for
+				// what no person can act on or for a payment.
+				const primary = hosted(true, true);
+				const service = primary.host.start(fakeWallet(), {
+					fetchProvenance,
+					forwarding: true,
+					primary: { assets: [entry({ asset: { assetId: OTHER_ASSET } })] }
+				});
+				Object.assign(primary.node, {
+					listChannels: (): unknown[] => [
+						{
+							channelId: Buffer.from(CHANNEL, 'hex'),
+							peerPubkey: KEY.toString('hex'),
+							state: native.channel.ChannelState.NORMAL,
+							fundingSatoshis: 1_000_000n,
+							localBalanceMsat: 400_000_000n,
+							remoteBalanceMsat: 600_000_000n,
+							isOpener: false
+						}
+					]
+				});
+				await primary.ask(conversionRequest({ asset }));
+				await primary.ask(
+					conversionRequest({ asset, seed: 0x32, channelId: 'ce'.repeat(32) })
+				);
+				await primary.ask({
+					...paymentRequest(0x61, { units: 10n }),
+					inAsset: asset
+				});
+				expect(said(primary.errors)).to.deep.equal([
+					'ERR_BEIGNET_LN_NO_QUOTE this node gives no price for that asset',
+					'ERR_BEIGNET_LN_UNKNOWN_CHANNEL the conversion quote names no open channel with the peer',
+					'ERR_BEIGNET_LN_NO_QUOTE this node gives no price for that asset'
+				]);
+				expect(rejected(primary.sent)).to.deep.equal([
+					'no-price',
+					USUAL,
+					USUAL
+				]);
+				// Stopped, while its node still runs.
+				service.close();
+				await primary.ask(conversionRequest({ asset, seed: 0x33 }));
+				expect(rejected(primary.sent).slice(3)).to.deep.equal(['no-price']);
+				primary.host.close();
+				return undefined;
 			});
 		});
 
@@ -1526,7 +1934,9 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						channelId: Buffer.from(CHANNEL, 'hex'),
 						peerPubkey: KEY.toString('hex'),
 						state: native.channel.ChannelState.NORMAL,
-						fundingSatoshis: 1_000_000n
+						fundingSatoshis: 1_000_000n,
+						localBalanceMsat: 400_000_000n,
+						remoteBalanceMsat: 600_000_000n
 					}
 				];
 				host.link({
