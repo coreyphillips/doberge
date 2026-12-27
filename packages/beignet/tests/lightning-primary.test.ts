@@ -2452,7 +2452,7 @@ describe('a host that forwards', () => {
 				{ node, key: primaryPeer }
 			);
 			/** The code the primary logs of its last refusal, and what it wrote. */
-			const refusal = (): unknown[] => {
+			const lastRefusal = (): unknown[] => {
 				const { type, payload } = ba[ba.length - 1];
 				expect(type).to.equal(rfq.RFQ_REJECT_TYPE);
 				const { code, message } = rfq.decodeReject(payload);
@@ -2474,7 +2474,7 @@ describe('a host that forwards', () => {
 							code: string;
 							details: object;
 						};
-						const said = refusal();
+						const said = lastRefusal();
 						expect(details).to.deep.equal({
 							peerCode: 1,
 							peerMessage: said[1]
@@ -2489,7 +2489,7 @@ describe('a host that forwards', () => {
 						payload: rfq.encodeRequest(request)
 					});
 					for (let i = 0; i < 5; i++) await tick();
-					return refusal();
+					return lastRefusal();
 				}
 			};
 		};

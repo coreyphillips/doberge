@@ -192,7 +192,7 @@ export const realPrimary = (
 			assets: [
 				{
 					asset: { assetId: FUNDED_ASSET },
-					rate: () => TEN_SAT,
+					rate: (): rfq.FixedPoint => TEN_SAT,
 					spreadPpm: 0,
 					maxUnitsOut: 10_000n,
 					maxUnitsIn: 10_000n

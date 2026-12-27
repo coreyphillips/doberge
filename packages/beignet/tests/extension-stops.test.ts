@@ -229,7 +229,15 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 			);
 			cut.life.over = true;
 			calls.undo();
+			// Asked once the first look is over, which must not drop what ended a week ago.
+			let looked = false;
+			calls.put('resume', async (real) => {
+				const said = await real();
+				looked = true;
+				return said;
+			});
 			const next = await stopIn(cut, 8);
+			await next.until(() => looked, 'the first look');
 			expect(await found(next, quoted)).to.include({
 				phase: 'paid',
 				preimage: invoice.preimage.toString('hex')
