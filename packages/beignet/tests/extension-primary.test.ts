@@ -964,6 +964,35 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			expect(Number(expiry)).to.be.at.most(p.clock.now / 1000 + 600);
 		});
 
+		it('is none where a stop came and was lifted while the host looks whether it can fund the switch', async () => {
+			const p = await up();
+			await p.offer(offerOf());
+			await p.price(2 * RATE);
+			const home = bitcoin(p);
+			const { wallet } = p as unknown as {
+				wallet: { withSendLock<T>(work: () => Promise<T>): Promise<T> };
+			};
+			// The host waits while the wallet sends something else.
+			let sent = (): void => undefined;
+			const sending = wallet.withSendLock(
+				() => new Promise<void>((resolve) => (sent = resolve))
+			);
+			const counted = p.ask(p.toAsset(home));
+			for (let i = 0; i < 20; i++)
+				await new Promise((resolve) => setImmediate(resolve));
+			await p.post('/primary/stop', {});
+			await p.price();
+			await p.post('/primary/resume', {});
+			sent();
+			await sending;
+			expect(await counted).to.equal(undefined);
+			await p.price();
+			const { inAssetRate } = (await p.ask(p.toAsset(home)))!;
+			expect(
+				Number(inAssetRate.coefficient) / 10 ** inAssetRate.scale
+			).to.equal(RATE);
+		});
+
 		const ENDS: [what: string, end: (p: Primary) => Promise<Primary>][] = [
 			['when the daemon starts again', (p) => again(p)],
 			[

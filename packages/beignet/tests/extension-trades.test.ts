@@ -5,7 +5,10 @@ import {
 	conversionTermsDigest,
 	conversionTermsOf
 } from '../src/lightning-conversion-terms';
-import { conversionAttemptKey } from '../src/lightning-dual-conversion-store';
+import {
+	conversionAttemptKey,
+	conversionRevertKey
+} from '../src/lightning-dual-conversion-store';
 import { hex } from '../src/lightning-dual-funding-data';
 import type { LightningStoreBackend } from '../src/lightning-store';
 import { engineFits, newSqliteRows, viewOf } from './extension-harness';
@@ -724,6 +727,11 @@ describe('the trades of a primary', function () {
 						expect(count()).to.deep.equal(countOf(toAsset));
 						start();
 					}
+					// Its row is written again as the coins come free, which may be days later.
+					clock.ms = 2 * DAY_MS;
+					const key = conversionRevertKey(x.digest);
+					x.giver.s.store.transaction((tx) => tx.put(key, tx.get(key)!));
+					expect(today()).to.deep.equal({});
 				});
 
 			it('are none when the channel closed on its old funding', async () => {
