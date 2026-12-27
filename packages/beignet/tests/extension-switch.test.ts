@@ -1450,6 +1450,9 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 		it('are none, and no fault, while the server has no such transaction yet', async () => {
 			const wallet = await up();
 			const given = await begun(wallet);
+			// The look that the start asked for is over: this one is by the host's
+			// word that the transaction is out, with no block to wait for.
+			await pass(wallet);
 			wallet.standIn.moves({ state: 'released', txid: TXID });
 			await wallet.until(
 				async () => (await status(wallet, given)).confirmations === 0
