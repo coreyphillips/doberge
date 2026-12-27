@@ -1903,9 +1903,7 @@ payment the taker sends moves one carrier to the payee for good, and each
 one it receives brings one back; payments sent before the last has settled
 need more, so fewer of them fit at once. So a small channel trades fewer
 units, or is refused before the ask when its balance cannot keep all that
-and pay the fee. The estimate takes the engine's default dust limit, so on
-a channel with a larger one it shows a few more units than the start
-takes.
+and pay the fee.
 
 Over the retained exits this version also implements the conversion's
 funding signature, `signConversionFunding`. It checks
@@ -2136,7 +2134,7 @@ lock. The engine keeps that release, never confirms or reverts it, and once
 it has seen the close it never adopts, so each host settles its own part
 itself. The pass runs from `resume()` after the re-anchor: the listing is
 its cue (each attempt it names `funded`, `released` or, as one whose cancel
-lost stays, `cancelled` on a channel it lists
+lost stays, `cancelled`, or `adopted` and held, on a channel it lists
 `CLOSED` or `FORCE_CLOSED`), and the host's own chain reads are its proof:
 the candidate buried at the larger of its lock depth and six blocks, and
 its funding output spent. Confirm's transition is then repeated over this
@@ -2152,8 +2150,11 @@ its candidate"); the end is said to `onError` with the same text, once at
 each block it settles at, and a `closed/` row this build cannot read is
 said once ("Unreadable asset conversion close") and never written over. The
 funding's records are the close's, claimed by the era as above. A
-conversion with a `digest/` row is never taken: a confirm ran, and a
-retraction's outputs are the re-anchor's. If the candidate's block leaves
+conversion whose confirm stands in its `digest/` row is never taken. Of one
+whose confirm was retracted, which holds its channel until that is closed,
+the outputs are the re-anchor's: once the same chain reads prove its
+candidate, the pass keeps that block in a `closed/` row, moves nothing and
+says nothing. If the candidate's block leaves
 the chain, the giver's imports are quarantined again and the row keeps the
 end without a block; they come back once the candidate is buried in its
 next block. As with the re-anchor, each later pass reads the row's block
@@ -2276,15 +2277,15 @@ an open takes it, and prices the fee at `ceil(250 * feeRate)` sat/kw, from
 to 600. It gives the quote's ID, its rate, the flat fee `feeSats` (the
 taker pays it whatever the funding weighs), `expiresAt` and an `estimate`
 of the units and the msat the trade moves at the balances the node lists
-now: the rate and the fee are firm, the amount is not. For a taker that
-opened the channel the estimate can be a few units high: the node lists no
-commitment feerate, so it prices that side's share of the commitment fee at
-253 sat/kw, where the start takes the channel's own. `receiveUnits` is how
+now. The rate and the fee are firm, and the amounts are what a start trades
+as long as the channel does not change: a payment changes them, and, to an
+asset for a wallet that opened the channel, a new commitment feerate.
+`receiveUnits` is how
 many units the wallet can be paid over the channel right after a conversion
 to an asset: those the primary brings of its own beside the ones it sells.
 The wallet asks for as many as the primary offers, at no cost, and it is 0
-when the primary brings none. On a channel barely large enough for them
-the start may leave them out: its `trade.receiveUnits` is exact. Each quote the
+when the primary brings none, or the channel is too small for units on both
+sides. The start's own `trade.receiveUnits` is exact. Each quote the
 primary gives counts toward its 24 a day for the channel and holds the
 channel's one live quote until a start uses it or `expiresAt` passes, so
 an ask before then is refused (`ERR_BEIGNET_LN_NO_QUOTE`). While it lives
@@ -2293,12 +2294,25 @@ conversion and payment quotes together; once the primary has recorded its
 start, it is not. A balance that no rate makes worth trading is refused before the
 ask ("Asset conversion has nothing to trade"), and one the quote's rate
 makes worth nothing is refused after it, with that quote spent.
-`startConversion({ channelId, quoteId })` starts the conversion under a
-quote this wallet took, unused and unexpired, and converts the whole
+`startConversion({ channelId, quoteId, gives? })` starts the conversion
+under a quote this wallet took, unused and unexpired, and converts the whole
 balance at its rate and fee. It resolves once the engine has sent the
 terms, with the attempt, the terms digest and the exact `trade` read from
 the terms this side confirmed (`units`, and `bitcoinMsat`, which the fee is
 in), or without `trade` when an abandon took them first.
+
+`gives` is the amount a person confirmed, that is, what the wallet gives, as a
+`bigint` from the `estimate` of the quote: to an asset sats, the fee included
+and a part of a sat counted whole, `(estimate.bitcoinMsat + 999n) / 1000n`,
+and to bitcoin units, `estimate.units`. The start then converts for that
+amount or not at all. It is compared with the terms the engine is about to
+send, so a payment that settled just before counts too. When they give
+another amount the start is refused (`changed`) before anything is sent,
+signed or spent. `details.gives` is then what a start gives now, in the same
+unit, and the quote stays unused: show the person the new amount, and start
+with it under the same quote while that lives. Without `gives` a start
+converts whatever the channel holds by then.
+
 `conversionStatus(channelId)` is undefined while the channel has had none,
 and otherwise the engine's status of its newest
 attempt (`engine`, unchanged) with this wallet's record beside it (`host`:
@@ -2341,12 +2355,12 @@ commitment fee and anchors it pays. From Beignet 0.47.9 both engines refuse
 a start while either side is below it, and terms that would leave a side
 below it, before anything is signed or funded. A fresh plain channel the
 wallet funded alone holds nothing at its acceptor, so pay over it first. The
-node lists no commitment feerate, so the two calls count the opener's fee
-at the least one, and the engine can still refuse a start they let through:
-its quote then stays unused, and starts the conversion once a payment has
-settled, while it lives. On a channel under 54,600 sats it can be the
-primary's engine alone that refuses: the start then resolves, the attempt
-ends, and its quote is used. A node whose
+node does not tell the commitment feerate of an asset channel, so to bitcoin
+the two calls count the opener's fee at the least one, and the engine can
+still refuse a start they let through: its quote then stays unused, and
+starts the conversion once a payment has settled, while it lives. On such a
+channel under 54,600 sats it can be the primary's engine alone that refuses:
+the start then resolves, the attempt ends, and its quote is used. A node whose
 wallet is not of generation 6 converts nothing, and the engine refuses every
 start there ("Asset conversion is not offered by this node"). It is regtest
 only, as generation 6 is, and apps may call it there, within
@@ -2370,6 +2384,7 @@ application does not know as `failed`.
 | `expired` | The quote is used or over, or does not fit the channel any more. | Ask for a new quote. |
 | `no-price` | The primary gave no price: none is set, it is too old, it does not trade that way now, or no answer came. | Ask again later. |
 | `feerate` | The feerate is not known, out of range, or below the node's floor. | Ask again, at a higher feerate. |
+| `changed` | The wallet would give another amount than was confirmed (`gives` of `startConversion`), since the channel changed after the quote. | Look at the new amount, `details.gives`, and confirm that one: the same quote still starts. |
 | `failed` | A step on this side failed, or the conversion's transaction was replaced or never confirmed. | Ask again, and report it when it stays. |
 | `declined` | It was refused, or ended before both sides had agreed, and nothing says why. | Ask again, and ask the primary's operator when it stays. |
 | `unfit` | The channel can never convert so: it is closed, too small or no final channel, its parameters do not fit, or it holds another asset or several issuances. | Use another channel. |
@@ -2390,7 +2405,7 @@ opened before Beignet 0.47.9, whose parameters do not fit the asset type, and
 `not-offered` for a peer whose node converts no channels.
 
 `conversionStatus` says what became of the channel's newest attempt, the
-same after a restart but for one hold, below:
+same after a restart but for one hold and a peer's close, below:
 
 - `reasonCode`: why it ended, one of the words above. Absent while it runs,
   beside `traded: 'everything'`, and for an attempt an earlier version of
@@ -2399,15 +2414,17 @@ same after a restart but for one hold, below:
   it runs, and where it is not known: under a hold, also one of an earlier
   conversion, and where the node's record of it does not read. A conversion
   that is `stuck` itself converted `nothing`, and one that was `late`
-  converted `everything` once the wallet has settled its part.
+  converted `everything` once the wallet has settled its part. Of a channel
+  that was held for the conversion and closed, it is there once that is
+  certain.
 - `hold`, exactly while `held` is set: `reorganization` (the block of a
   finished conversion left the chain), `stuck` (that conversion can never
   confirm any more), `late` (one that counted as ended confirmed after all)
   or `refused` (the node did not take the channel up on a conversion that is
   in a block). A channel stays held until it is closed by force, after a
   `reorganization` also when the conversion confirms again; only a `refused`
-  hold can end by itself. After the close this status still says `held`, so
-  look at the channel's own state first. The node holds the channel, so the
+  one can end by itself. Once the channel is closed it is not `held` any
+  more, and `close` says what came back. The node holds the channel, so the
   hold can be an earlier conversion's than the attempt it stands beside.
   Beside an attempt that has ended it also reads `reorganization` while this
   wallet's records do not say which conversion it is: read it again after a
@@ -2418,14 +2435,22 @@ same after a restart but for one hold, below:
   name the hold of an earlier conversion until it starts again: the status
   shows none and no event tells it, though the channel converts nothing and
   `channels()` still lists an asset channel as held.
-- `close`, only where the channel closed before its conversion was done:
-  `open` until it is certain which side of the conversion came back and, for
-  `asset`, this wallet's units are in the wallet; then that side, `asset` or
-  `bitcoin`. `bitcoin` does not say that the bitcoin is back: the closing
-  transaction can still be unconfirmed, and after a force close the node
-  sweeps the bitcoin only after the channel's delay. A wallet restored from a
-  backup has no record of the conversion, so a close on the new funding stays
-  `open` there.
+- `close`, only where the channel closed before its conversion was done, or
+  while it was held for it: `open` until it is certain which side of the
+  conversion came back and, for `asset`, this wallet's units are in the
+  wallet; then that side, `asset` or `bitcoin`. `bitcoin` does not say that
+  the bitcoin is back: the closing transaction can still be unconfirmed, and
+  after a force close the node sweeps the bitcoin only after the channel's
+  delay. After a `reorganization` it is certain once the conversion is six
+  blocks deep again and the close has spent its output. After a restart a
+  peer's close shows only once the node has read it from the chain again.
+
+  It stays `open` in three cases. A wallet restored from a backup has no
+  record of the conversion, so it cannot tell of a close on the new funding.
+  After a `reorganization`, nothing tells of a peer that closes the channel as
+  it was before the conversion while that is out of the chain; nor, on an
+  engine before 0.47.9, that the units of one to an asset are back after a
+  force close.
 
 `onEvent` gets a `conversion` event at each change of a conversion this
 wallet agreed to, at both sides: its `channelId`, `attempt`, `direction` and
