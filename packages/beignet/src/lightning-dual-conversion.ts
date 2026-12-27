@@ -75,6 +75,7 @@ import {
 import {
 	CONVERSION_PROPOSE_TEXTS,
 	conversionProofsFit,
+	conversionStock,
 	giverCoin,
 	storedConversionLocal,
 	storedConversionProposal,
@@ -1707,6 +1708,21 @@ export class DualConversionHost {
 	/** The wallet's asset records; `NotReady` while no wallet is attached. */
 	listAssets(): Promise<tapgarden.OwnedAssetRecord[]> {
 		return this.readAssets(this.ready().wallet);
+	}
+
+	/** The units of `assetId` one conversion could bring from `records` (`conversionStock`). */
+	conversionStock(
+		records: tapgarden.OwnedAssetRecord[],
+		assetId: Buffer
+	): Promise<bigint> {
+		const { proofs } = this.ready().wallet.stores;
+		return conversionStock(
+			records,
+			assetId,
+			async (r) =>
+				(await proofs.getProofFile(r.assetId, r.scriptKey, r.anchorOutPoint))
+					?.length
+		);
 	}
 
 	/**

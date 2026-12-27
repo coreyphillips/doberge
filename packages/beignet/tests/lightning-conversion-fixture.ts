@@ -57,7 +57,26 @@ export interface ConversionQuoteOptions {
 	marker?: Buffer;
 	/** Leave the TLV out: an ordinary quote. */
 	plain?: boolean;
+	/**
+	 * The most units the request asks the giver to bring beside the sale, or
+	 * the record's raw value. Left out, the highest with `room`, else no ask.
+	 */
+	ask?: bigint | Buffer | false;
+	/** The units the accept says the giver brings, or the record's raw value. */
+	room?: bigint | Buffer;
 }
+
+/** The highest u64: an ask for as many units as the giver offers. */
+export const MOST = 0xffff_ffff_ffff_ffffn;
+/** The record of 65,539 as the wire has it: version 1 and a u64, or a raw value. */
+export const roomRecord = (
+	units: bigint | Buffer
+): { type: bigint; value: Buffer } => ({
+	type: 65_539n,
+	value: Buffer.isBuffer(units)
+		? units
+		: Buffer.from('01' + units.toString(16).padStart(16, '0'), 'hex')
+});
 
 /** The conversion request a taker sends. */
 export const conversionRequest = (
@@ -66,6 +85,7 @@ export const conversionRequest = (
 	const toAsset = options.toAsset ?? true;
 	const bitcoin = { assetId: Buffer.alloc(32) };
 	const asset = options.asset ?? { assetId: ASSET };
+	const ask = options.ask ?? (options.room === undefined ? false : MOST);
 	return {
 		version: 1,
 		id: options.id ?? Buffer.alloc(32, options.seed ?? 0x31),
@@ -86,7 +106,8 @@ export const conversionRequest = (
 							: conversionMarkerRecord({
 									channelId: options.channelId ?? CHANNEL,
 									feeratePerKw: options.feeratePerKw ?? 1_000
-								})
+								}),
+						...(ask === false ? [] : [roomRecord(ask)])
 					]
 				})
 	};
@@ -113,7 +134,10 @@ export const conversionAccepted = (
 			signature: Buffer.alloc(64),
 			inAssetRate: toAsset ? rate : rfq.BTC_RATE,
 			outAssetRate: toAsset ? rfq.BTC_RATE : rate,
-			maxInAsset: options.fill ?? (toAsset ? 2_000_000n : 2_000_000_000n)
+			maxInAsset: options.fill ?? (toAsset ? 2_000_000n : 2_000_000_000n),
+			...(options.room !== undefined && {
+				unknownOddTypes: [roomRecord(options.room)]
+			})
 		}),
 		NOW
 	) as rfq.AcceptedQuote;
@@ -229,6 +253,8 @@ export interface ConversionSide {
 	/** The wallet's asset records; `listAssets` waits for `gate` while it is set. */
 	records: tapgarden.OwnedAssetRecord[];
 	gate?: Promise<void>;
+	/** The bytes of the proof history of a coin's record, undefined for none, in place of the wallet's store. */
+	history?(anchorOutPoint: string): number | undefined;
 	/** Every row under `dual-conversion/`, by its key in the store. */
 	conversionRows(): Record<string, string>;
 	/** Writes the channel's opening and a round at state 7 in this side's store. */
@@ -279,6 +305,17 @@ export const conversionSide = async (
 	> => {
 		if (side.gate) await side.gate;
 		return side.records;
+	};
+	const { proofs } = wallet.stores;
+	const stored = proofs.getProofFile.bind(proofs);
+	proofs.getProofFile = async (
+		assetId,
+		scriptKey,
+		anchorOutPoint
+	): Promise<Buffer | undefined> => {
+		if (!side.history) return stored(assetId, scriptKey, anchorOutPoint);
+		const bytes = side.history(anchorOutPoint!);
+		return bytes === undefined ? undefined : Buffer.alloc(bytes);
 	};
 	const node = {
 		listChannels: (): unknown[] => side.rows,

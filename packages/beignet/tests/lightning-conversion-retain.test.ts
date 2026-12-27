@@ -414,9 +414,13 @@ describe('retainConversionExits of the wallet host (#2151 T3b)', function () {
 
 	describe('R1: retain to an asset, both roles', () => {
 		for (const giverInitiates of [false, true])
-			it(`the giver ${giverInitiates ? 'initiating' : 'accepting'}: the receipt's branches field for field, the plain parent at 3 with no depth named, the giver's own candidate output with no unit, no withdrawal; the record retained with its digest, and a replay byte-equal`, async function () {
+			it(`the giver ${giverInitiates ? 'initiating' : 'accepting'}: the receipt's branches field for field, the plain parent at 3 with no depth named, the giver's own candidate output with ${giverInitiates ? 'units of its own' : 'no unit'}, no withdrawal; the record retained with its digest, and a replay byte-equal`, async function () {
 				if (!revocable()) return this.skip();
-				const v = await verified({ toAsset: true, giverInitiates });
+				const v = await verified({
+					toAsset: true,
+					giverInitiates,
+					...(giverInitiates && { room: 10n })
+				});
 				const { w } = v;
 				for (const x of v.sides) {
 					const receipt = await retain(x);
@@ -444,7 +448,7 @@ describe('retainConversionExits of the wallet host (#2151 T3b)', function () {
 					expect(JSON.stringify(await retain(x))).to.equal(part);
 					expect(x.s.conversionRows()).to.deep.equal(rows);
 				}
-				// The giver holds no unit on the candidate, yet names its own outputs.
+				// With no unit on the candidate too, the giver names its own outputs.
 				const g = v.giver;
 				const receipt = readConversionJson<IAssetConversionExitReceipt>(
 					partOf(g.s, w, 'exits')!
@@ -456,7 +460,7 @@ describe('retainConversionExits of the wallet host (#2151 T3b)', function () {
 				const own = tapchannelmsg.decodeCommitment(
 					Buffer.from(c.localProofs, 'hex')
 				);
-				expect(own.localAssets).to.have.length(0);
+				expect(own.localAssets).to.have.length(giverInitiates ? 1 : 0);
 				expect(own.remoteAssets.length).to.be.greaterThan(0);
 				expect(c.localRecovery.ownedOutputIndex).to.be.a('number');
 				expect(c.localRecovery.ownedOutputIndex).to.equal(
@@ -465,7 +469,7 @@ describe('retainConversionExits of the wallet host (#2151 T3b)', function () {
 				const peer = tapchannelmsg.decodeCommitment(
 					Buffer.from(c.remoteProofs, 'hex')
 				);
-				expect(peer.remoteAssets).to.have.length(0);
+				expect(peer.remoteAssets).to.have.length(giverInitiates ? 1 : 0);
 				expect(c.remoteRecovery.ownedOutputIndex).to.be.a('number');
 				expect(c.remoteRecovery.ownedOutputIndex).to.equal(
 					g.views.candidate.remote.outputMap.toRemote
@@ -1555,6 +1559,7 @@ describe('retainConversionExits of the wallet host (#2151 T3b)', function () {
 				{
 					toAsset: true,
 					giverInitiates: true,
+					room: 10n,
 					parentChannelType: FINAL_TYPE,
 					attempt: 0xe5
 				},
@@ -1574,7 +1579,7 @@ describe('retainConversionExits of the wallet host (#2151 T3b)', function () {
 					for (const b of ['parent', 'candidate'] as const) {
 						expect(
 							engine.exits.canonicalFinalExitBranch(copyJson(receipt[b])),
-							`${b} of ${JSON.stringify(o)}`
+							`${b} of attempt ${o.attempt}`
 						).to.deep.equal(receipt[b]);
 						checked++;
 					}
@@ -1818,135 +1823,137 @@ describe('retainConversionExits of the wallet host (#2151 T3b)', function () {
 			return refusals;
 		};
 
-		it("to an asset: the receipt of each role over the round's own views passes the round's own checkReceipt, and each field changed is refused", async function () {
-			const engine = internals();
-			if (!engine?.round || !named('assetConversion:v1') || !revocable())
-				return this.skip();
-			const w = await conversionWorld({
-				plan: true,
-				toAsset: true,
-				parentChannelType: FINAL_TYPE,
-				attempt: 0xe8
-			});
-			const f = await finalized(w);
-			const rounds = new Map<WorldSide, Round>();
-			const views = new Map<WorldSide, IAssetConversionHostExitViews>();
-			for (const s of sidesOf(w)) {
-				const me = s.ctx.isOpener ? 0 : 1;
-				const mine = s.ctx.isOpener ? 'opener' : 'acceptor';
-				const theirs = s.ctx.isOpener ? 'acceptor' : 'opener';
-				const keys: [Buffer, Buffer] = [
-					w.parent.keys[mine],
-					w.parent.keys[theirs]
-				];
-				const terms = sessionTerms(me, keys);
-				// A plain opening the engine's checks take: one P2WPKH coin of the opener's.
-				const prev = new Transaction();
-				prev.version = 2;
-				prev.addInput(Buffer.alloc(32, 3), 0);
-				prev.addOutput(
-					Buffer.concat([Buffer.of(0, 20), Buffer.alloc(20, 9)]),
-					1_010_000
-				);
-				const funding = new Transaction();
-				funding.version = 2;
-				funding.addInput(prev.getHash(), 0, 0xfffffffd);
-				funding.addOutput(
-					scripts().createTaprootFundingScript(keys[0], keys[1], undefined)
-						.p2trOutput,
-					1_000_000
-				);
-				const opening = {
-					channelId: channelIdOf(
-						bp(me).revocationBasepoint,
-						bp(1 - me).revocationBasepoint
-					),
-					channelType: FINAL_TYPE,
-					localFundingPubkey: hex(keys[0]),
-					remoteFundingPubkey: hex(keys[1]),
-					fundingTxHex: funding.toHex(),
-					fundingOutputIndex: 0,
-					isInitiator: s.ctx.isOpener,
-					fundingFeeratePerKw: 253,
-					minimumDepth: 3,
-					localContributionSats: s.ctx.isOpener ? 1_000_000 : 0,
-					remoteContributionSats: s.ctx.isOpener ? 0 : 1_000_000,
-					inputs: [
-						{
-							prevTxHex: prev.toHex(),
-							isLocal: s.ctx.isOpener,
-							serialId: '1000'
-						}
-					],
-					outputSerialIds: ['0']
-				};
-				// The parent at N on the world's own plain funding.
-				const N = BigInt(s.ctx.parent.stateNumber);
-				const parentTx = Transaction.fromBuffer(proof.encodeTx(w.parent.tx));
-				const parentRef = {
-					fundingTxHex: parentTx.toHex(),
-					fundingOutputIndex: w.parent.index,
-					localFundingPubkey: hex(keys[0]),
-					remoteFundingPubkey: hex(keys[1]),
-					localFundingKeyIndex: 7
-				};
-				const balances = {
-					localBalanceMsat: BigInt(s.terms.facts.balanceMsat[mine]),
-					remoteBalanceMsat: BigInt(s.terms.facts.balanceMsat[theirs])
-				};
-				const point = (holder: 'local' | 'remote'): Buffer =>
-					updatePoint(holder === 'local' ? me : 1 - me, Number(N));
-				const commitment = (holder: 'local' | 'remote'): string =>
-					engine
-						.round!.buildFinalCommitmentView(
-							opening,
-							terms,
-							holder,
-							point(holder),
-							N,
-							balances,
-							[],
-							parentRef,
-							{ channelType: FINAL_TYPE }
-						)
-						.tx.toHex();
-				// At quiescence the resolution states' feerate is the facts' (TR reads the store's).
-				const recovery = (
-					holder: 'local' | 'remote'
-				): Record<string, unknown> & {
-					point: string;
-				} => ({
-					point: hex(point(holder)),
-					localBalanceMsat: String(balances.localBalanceMsat),
-					remoteBalanceMsat: String(balances.remoteBalanceMsat),
-					feeratePerKw: w.terms.firstCommitment.commitmentFeeratePerKw,
-					htlcs: []
+		for (const room of [undefined, 10n])
+			it(`to an asset, the giver with ${room ?? 'no'} units of its own: the receipt of each role over the round's own views passes the round's own checkReceipt, and each field changed is refused`, async function () {
+				const engine = internals();
+				if (!engine?.round || !named('assetConversion:v1') || !revocable())
+					return this.skip();
+				const w = await conversionWorld({
+					plan: true,
+					toAsset: true,
+					room,
+					parentChannelType: FINAL_TYPE,
+					attempt: 0xe8
 				});
-				const r = fakeRound(engine, w, f, s, {
-					opening,
-					session: { terms },
-					parentBranch: {
-						type: 'plain',
+				const f = await finalized(w);
+				const rounds = new Map<WorldSide, Round>();
+				const views = new Map<WorldSide, IAssetConversionHostExitViews>();
+				for (const s of sidesOf(w)) {
+					const me = s.ctx.isOpener ? 0 : 1;
+					const mine = s.ctx.isOpener ? 'opener' : 'acceptor';
+					const theirs = s.ctx.isOpener ? 'acceptor' : 'opener';
+					const keys: [Buffer, Buffer] = [
+						w.parent.keys[mine],
+						w.parent.keys[theirs]
+					];
+					const terms = sessionTerms(me, keys);
+					// A plain opening the engine's checks take: one P2WPKH coin of the opener's.
+					const prev = new Transaction();
+					prev.version = 2;
+					prev.addInput(Buffer.alloc(32, 3), 0);
+					prev.addOutput(
+						Buffer.concat([Buffer.of(0, 20), Buffer.alloc(20, 9)]),
+						1_010_000
+					);
+					const funding = new Transaction();
+					funding.version = 2;
+					funding.addInput(prev.getHash(), 0, 0xfffffffd);
+					funding.addOutput(
+						scripts().createTaprootFundingScript(keys[0], keys[1], undefined)
+							.p2trOutput,
+						1_000_000
+					);
+					const opening = {
+						channelId: channelIdOf(
+							bp(me).revocationBasepoint,
+							bp(1 - me).revocationBasepoint
+						),
 						channelType: FINAL_TYPE,
-						// The engine's opening record's depth; its views name none.
+						localFundingPubkey: hex(keys[0]),
+						remoteFundingPubkey: hex(keys[1]),
+						fundingTxHex: funding.toHex(),
+						fundingOutputIndex: 0,
+						isInitiator: s.ctx.isOpener,
+						fundingFeeratePerKw: 253,
 						minimumDepth: 3,
-						funding: parentRef,
-						fundingTxid: parentTx.getId(),
-						outputIndex: w.parent.index,
-						localCommitment: commitment('local'),
-						remoteCommitment: commitment('remote'),
-						localRecovery: recovery('local'),
-						remoteRecovery: recovery('remote')
-					}
-				});
-				const v = r.hostViews();
-				expect(v.parent.type).to.equal('plain');
-				expect(v.candidate.type).to.equal('asset');
-				rounds.set(s, r);
-				views.set(s, v);
-			}
-			expect(await checked(w, f, rounds, views)).to.be.greaterThan(60);
-		});
+						localContributionSats: s.ctx.isOpener ? 1_000_000 : 0,
+						remoteContributionSats: s.ctx.isOpener ? 0 : 1_000_000,
+						inputs: [
+							{
+								prevTxHex: prev.toHex(),
+								isLocal: s.ctx.isOpener,
+								serialId: '1000'
+							}
+						],
+						outputSerialIds: ['0']
+					};
+					// The parent at N on the world's own plain funding.
+					const N = BigInt(s.ctx.parent.stateNumber);
+					const parentTx = Transaction.fromBuffer(proof.encodeTx(w.parent.tx));
+					const parentRef = {
+						fundingTxHex: parentTx.toHex(),
+						fundingOutputIndex: w.parent.index,
+						localFundingPubkey: hex(keys[0]),
+						remoteFundingPubkey: hex(keys[1]),
+						localFundingKeyIndex: 7
+					};
+					const balances = {
+						localBalanceMsat: BigInt(s.terms.facts.balanceMsat[mine]),
+						remoteBalanceMsat: BigInt(s.terms.facts.balanceMsat[theirs])
+					};
+					const point = (holder: 'local' | 'remote'): Buffer =>
+						updatePoint(holder === 'local' ? me : 1 - me, Number(N));
+					const commitment = (holder: 'local' | 'remote'): string =>
+						engine
+							.round!.buildFinalCommitmentView(
+								opening,
+								terms,
+								holder,
+								point(holder),
+								N,
+								balances,
+								[],
+								parentRef,
+								{ channelType: FINAL_TYPE }
+							)
+							.tx.toHex();
+					// At quiescence the resolution states' feerate is the facts' (TR reads the store's).
+					const recovery = (
+						holder: 'local' | 'remote'
+					): Record<string, unknown> & {
+						point: string;
+					} => ({
+						point: hex(point(holder)),
+						localBalanceMsat: String(balances.localBalanceMsat),
+						remoteBalanceMsat: String(balances.remoteBalanceMsat),
+						feeratePerKw: w.terms.firstCommitment.commitmentFeeratePerKw,
+						htlcs: []
+					});
+					const r = fakeRound(engine, w, f, s, {
+						opening,
+						session: { terms },
+						parentBranch: {
+							type: 'plain',
+							channelType: FINAL_TYPE,
+							// The engine's opening record's depth; its views name none.
+							minimumDepth: 3,
+							funding: parentRef,
+							fundingTxid: parentTx.getId(),
+							outputIndex: w.parent.index,
+							localCommitment: commitment('local'),
+							remoteCommitment: commitment('remote'),
+							localRecovery: recovery('local'),
+							remoteRecovery: recovery('remote')
+						}
+					});
+					const v = r.hostViews();
+					expect(v.parent.type).to.equal('plain');
+					expect(v.candidate.type).to.equal('asset');
+					rounds.set(s, r);
+					views.set(s, v);
+				}
+				expect(await checked(w, f, rounds, views)).to.be.greaterThan(60);
+			});
 
 		it("to bitcoin at state 0: the asset parent the store's openingAssetBranch reads from the world's opening, its exits signed over the round's own parent views, and each field changed refused", async function () {
 			const engine = internals();

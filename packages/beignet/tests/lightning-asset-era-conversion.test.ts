@@ -559,6 +559,7 @@ const build = async (): Promise<Built> => {
 		toAsset: true,
 		change: true,
 		takerRole: 'acceptor',
+		room: 10n,
 		attempt: 0x92
 	});
 	const b1 = await staged({
@@ -1887,6 +1888,44 @@ describe('a channel conversion era, read by the profile view through one reader 
 			expect(
 				await pins(d.channelId, b().w1.reconciling[0], issuance)
 			).to.deep.equal(unpayable(d.channelId));
+		});
+
+		it("a wallet whose peer brought units of its own to the conversion can be paid at once as many as its trade says, and pay with those it bought; the peer's side is the mirror", () => {
+			for (const [n, d] of b().w2.devices.entries()) {
+				const { made, id } = paying(d.channelId, b().w2.confirmed[n]);
+				const trade = conversionStatus(
+					{
+						node: {
+							listChannels: (): unknown[] => [
+								{
+									channelId: id,
+									conversion: {
+										state: 'confirmed',
+										attempt: d.attempt,
+										direction: 'to-asset'
+									}
+								}
+							]
+						},
+						store: made.store
+					} as unknown as ConversionStartContext,
+					id
+				)!.host!.trade!;
+				expect([trade.units, trade.receiveUnits], d.name).to.deep.equal([
+					383n,
+					10n
+				]);
+				const limits = made.service.paymentLimits();
+				expect(limits, d.name).to.have.length(1);
+				const [own, peers] =
+					d.name === 'world 2 taker'
+						? [trade.units, trade.receiveUnits]
+						: [trade.receiveUnits, trade.units];
+				expect(limits[0], d.name).to.deep.include({
+					maxSend: own,
+					maxReceive: peers
+				});
+			}
 		});
 
 		it('ER3: payments over a stuck conversion to bitcoin of an asset opening, the opening current and held, take nothing', async () => {

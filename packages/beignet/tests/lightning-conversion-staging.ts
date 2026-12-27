@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
-import { proof, tapfreighter, tapgarden } from 'ts-tap';
+import { proof, tapfreighter, tapgarden, type rfq } from 'ts-tap';
 import type { ConversionProposal } from '../src/lightning-conversion-propose';
 import { conversionAttemptKey } from '../src/lightning-dual-conversion-store';
 import {
@@ -329,6 +329,10 @@ export const staged = async (o: {
 	attempt: number;
 	change?: boolean;
 	takerRole?: 'opener' | 'acceptor';
+	/** To an asset: the units the giver brings beside the sale. */
+	room?: bigint;
+	/** To bitcoin: the quote's rate, the world's own when left out. */
+	rate?: rfq.FixedPoint;
 	/** To an asset (#2151 T5b4b): the parent's state N, the world's 7 when left out. */
 	parentState?: string;
 	/**
@@ -351,6 +355,8 @@ export const staged = async (o: {
 		toAsset: o.toAsset,
 		takerRole,
 		attempt: o.attempt,
+		...(o.room !== undefined && { room: o.room }),
+		...(o.rate && { rate: o.rate }),
 		...(o.parentState !== undefined && { parentState: o.parentState }),
 		...(o.converted && { converted: o.converted }),
 		coins: [

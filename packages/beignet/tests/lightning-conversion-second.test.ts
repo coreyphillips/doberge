@@ -236,11 +236,16 @@ const secondWorld = (era: Era, at: SecondParent): Promise<World> => {
 	});
 };
 /** `era`'s conversion to bitcoin over `at` through retain, signed at both sides and mined. */
-const secondOf = (era: Era, at: SecondParent): Promise<Staged> =>
+const secondOf = (
+	era: Era,
+	at: SecondParent,
+	rate?: rfq.FixedPoint
+): Promise<Staged> =>
 	staged({
 		toAsset: false,
 		takerRole: takerRole(era),
 		attempt: nextSecond(),
+		rate,
 		converted: convertedOf(era, at)
 	});
 /** The world's side on seat `s`'s store. */
@@ -353,10 +358,11 @@ const childAtSeed = async (
 };
 /** The era's first two rounds over its record funding, A paid at N + 1 and fulfilled at N + 2. */
 const aboveSeed = async (
-	era: Era
+	era: Era,
+	pays?: Parameters<typeof paidRounds>[3]
 ): Promise<SecondParent & { digest: Buffer }> => {
 	const f = recordFunding(era);
-	const paid = await paidRounds(era, f, era.name + ' second');
+	const paid = await paidRounds(era, f, era.name + ' second', pays);
 	return {
 		state: paid.state,
 		digest: paid.digest,
@@ -1227,6 +1233,37 @@ describe('the second conversion (#2151 T5b4c)', function () {
 					.reduce((n, r) => n + BigInt(r.amount), 0n);
 				expect(held, era.name).to.equal(units.total);
 			}
+		});
+
+		it("the taker, paid out of the giver's own units, sells back more than the channel's bitcoin is worth: the giver brings the rest from its wallet, and every unit of both sides is its own again", async () => {
+			const era = await world(2, '4');
+			const g = giver(era);
+			// The taker holds 383 of the 393 units, then 391.
+			const at = await aboveSeed(era, { offerer: g.me, units: 8n });
+			const before = era.x.w.terms.firstCommitment.balanceMsat;
+			expect(before).to.deep.equal({
+				opener: '986000000',
+				acceptor: '14000000'
+			});
+			// 2,560 sats a unit: 1,000,960 sats less the fee of 3,000. The giver
+			// is 11,960 sats short, and keeps a hundredth of the channel and the
+			// opener's fee with one payment live, 948 sats.
+			const x = await secondOf(era, at, { coefficient: 390_625n, scale: 1 });
+			const { contributions, firstCommitment, units } = x.w.terms;
+			expect(contributions).to.deep.equal({ opener: '23139', acceptor: '0' });
+			expect(firstCommitment.balanceMsat.opener).to.equal('11179000');
+			expect(units.issuances[0].amount).to.equal('393');
+			for (const p of [x.giver, x.taker]) await confirm(x, p);
+			expect(x.tx.txOut[x.index].value).to.equal(1_023_139n);
+			const held = (await g.p.s.wallet.stores.assets.listAssets()).filter(
+				(r) => r.anchorOutPoint.startsWith(x.txid + ':') && !r.watchOnly
+			);
+			expect(held.reduce((n, r) => n + BigInt(r.amount), 0n)).to.equal(393n);
+			for (const s of era.seats)
+				expect(
+					JSON.parse(rowsOf(s.store)[eraKey(s.channelId)]),
+					s.name
+				).to.deep.include({ index: 2, type: 'plain' });
 		});
 	});
 

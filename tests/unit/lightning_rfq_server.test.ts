@@ -69,6 +69,60 @@ describe('durable native quote server', () => {
 		await rejects(server.receive(message(11n)), 'different quote terms');
 		server.close();
 	});
+	it('sends, keeps and replays the odd records a price names beside its terms, and rejects the request where they cannot be sent', async () => {
+		for (const [unknownOddTypes, kept] of [
+			[undefined, []],
+			[
+				[{ type: 65_539n, value: Buffer.of(1, 2) }],
+				[{ type: 65_539n, value: Buffer.of(1, 2) }]
+			],
+			// An even type, and one that names a field of the accept.
+			[[{ type: 65_538n, value: Buffer.of(1) }], 'rejected'],
+			[[{ type: 11n, value: Buffer.of(1) }], 'rejected']
+		] as const) {
+			const quotes = new lightning.QuoteBook(
+				new lightning.MemoryLightningStore(),
+				{ now: (): bigint => 100n }
+			);
+			const sent: lightning.PeerMessage[] = [];
+			const server = new lightning.RfqServer(
+				{
+					subscribe: () => (): void => {},
+					send: (msg): void => {
+						sent.push(msg);
+					}
+				},
+				quotes,
+				{
+					now: (): bigint => 100n,
+					price: (): lightning.AssetQuotePrice => ({
+						assetRate: { coefficient: 1000n, scale: 0 },
+						expiry: 190n,
+						unknownOddTypes: unknownOddTypes && [...unknownOddTypes]
+					})
+				}
+			);
+			if (kept === 'rejected') {
+				await rejects(server.receive(message()), 'ERR_RFQ_');
+				expect(sent.map((m) => m.type)).to.deep.equal([rfq.RFQ_REJECT_TYPE]);
+				expect(quotes.list()).to.deep.equal([]);
+				continue;
+			}
+			await server.receive(message());
+			await server.receive(message());
+			expect(sent.map((m) => m.type)).to.deep.equal([
+				rfq.RFQ_ACCEPT_TYPE,
+				rfq.RFQ_ACCEPT_TYPE
+			]);
+			for (const m of sent)
+				expect(rfq.decodeAccept(m.payload).unknownOddTypes).to.deep.equal(kept);
+			expect(sent[1].payload.equals(sent[0].payload)).to.equal(true);
+			expect(quotes.get(peer, request().id)!.accept).to.equal(
+				sent[0].payload.toString('hex')
+			);
+			server.close();
+		}
+	});
 	it('coalesces identical requests and refuses changed or excessive pending requests', async () => {
 		const sent: lightning.PeerMessage[] = [],
 			quotes = new lightning.QuoteBook(new lightning.MemoryLightningStore(), {

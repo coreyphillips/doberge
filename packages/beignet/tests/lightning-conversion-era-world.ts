@@ -375,12 +375,15 @@ export const eraAt = async (o: {
 	takerRole: 'opener' | 'acceptor';
 	change: boolean;
 	attempt: number;
+	/** The units the giver brings beside the sale. */
+	room?: bigint;
 }): Promise<Era> => {
 	const x = await staged({
 		toAsset: true,
 		change: o.change,
 		takerRole: o.takerRole,
 		attempt: o.attempt,
+		...(o.room !== undefined && { room: o.room }),
 		parentState: o.N
 	});
 	for (const p of [x.giver, x.taker]) await confirm(x, p);
@@ -856,7 +859,7 @@ export const nextAttempt = (): number => {
 };
 /** The next splice's tag: its attempt byte, and the next two its layout and final digest. */
 export const nextTag = (): number => 3 + 3 * tags++;
-/** A fresh converted era: world 1 (the taker the opener) or world 2 (the taker the acceptor, with a giver change), at a seed of 0 or 4. */
+/** A fresh converted era: world 1 (the taker the opener) or world 2 (the taker the acceptor, with a giver change and units on both sides), at a seed of 0 or 4. */
 export const world = (w: 1 | 2, N: '0' | '4'): Promise<Era> => {
 	const attempt = ATTEMPTS[attempts++];
 	if (attempt === undefined) throw Error('no attempt byte left');
@@ -865,6 +868,7 @@ export const world = (w: 1 | 2, N: '0' | '4'): Promise<Era> => {
 		N,
 		takerRole: w === 1 ? 'opener' : 'acceptor',
 		change: w === 2,
+		...(w === 2 && { room: 10n }),
 		attempt
 	});
 };
@@ -1205,19 +1209,22 @@ export const roundParent = (s: Seat, f: EraFunding, ran: Ran): ParentOf => {
 /**
  * The taker pays A (70 units, its seed id) at N + 1 and A is fulfilled at
  * N + 2, so the giver holds units above the seed: the era's first two
- * rounds over `f`, the first binding the engine's seed digest.
+ * rounds over `f`, the first binding the engine's seed digest. With `pays`,
+ * that seat pays that many instead.
  */
 export const paidRounds = async (
 	era: Era,
 	f: EraFunding,
-	tag: string
+	tag: string,
+	pays: { offerer: number; units: bigint } = {
+		offerer: taker(era).me,
+		units: 70n
+	}
 ): Promise<{ last: Ran; digest: Buffer; state: bigint }> => {
-	const t = taker(era).me;
 	const assetId = hex(issuanceOf(era));
 	const A: Logical = {
-		offerer: t,
-		id: IDS[t],
-		units: 70n,
+		...pays,
+		id: IDS[pays.offerer],
 		preimage: sha(tag + ' A')
 	};
 	const N = era.N;

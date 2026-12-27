@@ -1,5 +1,5 @@
 import { lightning, rfq, TapError } from 'ts-tap';
-import { BeignetLightningErrorCode } from './lightning-errors';
+import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 
 /*
  * The conversion quote kind (#2151 T1b): an RFQ quote whose request
@@ -87,6 +87,83 @@ export const conversionMarkerOf = (
 	// version sends is never priced.
 	conversionMarkerRecord(marker);
 	return marker;
+};
+
+/**
+ * The TLV for the units a giver brings beside those it sells, so that the
+ * taker can be paid as soon as it converted: in a request to an asset the
+ * most the taker wants, in the accept what the giver brings. Odd, and never
+ * sent unasked, so a peer that knows none of it converts as before.
+ */
+export const CONVERSION_ROOM_TLV = 65_539n;
+/** u8 version and the units (u64). */
+const ROOM_BYTES = 9;
+const ROOM_VERSION = 1;
+/** An ask for as many units as the giver offers. */
+export const CONVERSION_ROOM_MOST = 0xffff_ffff_ffff_ffffn;
+
+/** What the room records of a conversion quote are refused with. */
+export const CONVERSION_ROOM_TEXTS = {
+	malformed:
+		'the room to be paid in the conversion quote is no version 1 record of 9 bytes',
+	toBitcoin: 'a conversion quote to bitcoin has no room to be paid',
+	unasked: 'the conversion quote gives room to be paid that was not asked for',
+	above: 'the conversion quote gives more room to be paid than was asked for'
+} as const;
+
+/** The room record for `units`: the highest u64 in a request asks for as many as are offered. */
+export const conversionRoomRecord = (
+	units: bigint
+): { type: bigint; value: Buffer } => {
+	const value = Buffer.alloc(ROOM_BYTES);
+	value[0] = ROOM_VERSION;
+	value.writeBigUInt64BE(units, 1);
+	return { type: CONVERSION_ROOM_TLV, value };
+};
+
+/** The units the room record of `message`, the request itself or its accept, names; undefined without one. */
+const roomIn = (
+	request: rfq.QuoteRequest,
+	message: Pick<rfq.QuoteAccept, 'unknownOddTypes'>
+): bigint | undefined => {
+	const value = message.unknownOddTypes?.find(
+		(record) => record.type === CONVERSION_ROOM_TLV
+	)?.value;
+	if (!value) return undefined;
+	if (request.transferType !== rfq.TransferType.ReceivePayment)
+		refuse(
+			BeignetLightningErrorCode.ConversionRefused,
+			CONVERSION_ROOM_TEXTS.toBitcoin
+		);
+	if (value.length !== ROOM_BYTES || value[0] !== ROOM_VERSION)
+		refuse(
+			BeignetLightningErrorCode.ConversionRefused,
+			CONVERSION_ROOM_TEXTS.malformed
+		);
+	return value.readBigUInt64BE(1);
+};
+
+/** The most units a conversion request asks the giver to bring, undefined when it asks for none. */
+export const conversionRoomAsked = (
+	request: rfq.QuoteRequest
+): bigint | undefined => roomIn(request, request);
+
+/**
+ * The units of its own the giver brings under a conversion quote: what the
+ * accept names, never more than the request asked for, and 0 where it names
+ * none. The one reader of it for the terms at both sides.
+ */
+export const conversionRoomOf = (
+	request: rfq.QuoteRequest,
+	accept: rfq.QuoteAccept
+): bigint => {
+	const code = BeignetLightningErrorCode.ConversionRefused;
+	const given = roomIn(request, accept);
+	if (given === undefined) return 0n;
+	const asked = conversionRoomAsked(request);
+	if (asked === undefined) return refuse(code, CONVERSION_ROOM_TEXTS.unasked);
+	if (given > asked) refuse(code, CONVERSION_ROOM_TEXTS.above);
+	return given;
 };
 
 /** The refusal of a conversion request by a node that gives none. */

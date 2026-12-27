@@ -46,14 +46,20 @@ import {
 } from './lightning-profile-view';
 import {
 	CONVERSION_PRICES_NO_PAYMENT,
+	CONVERSION_ROOM_MOST,
 	conversionMarkerOf,
 	conversionMarkerRecord,
+	conversionRoomAsked,
+	conversionRoomOf,
+	conversionRoomRecord,
 	isConversionQuote,
 	isConversionRequest,
 	NO_CONVERSION_QUOTE
 } from './lightning-conversion-quote';
+import { listingFacts } from './lightning-conversion-start';
 import {
 	CONVERSION_TERMS_TEXTS,
+	conversionKeepMsat,
 	mostUnitsWithin,
 	unitsWorthMsat
 } from './lightning-conversion-terms';
@@ -3309,8 +3315,10 @@ export class AssetPayments {
 	 * conversion's flat fee is priced at. It asks for the most the peer
 	 * fills, so the accept's fill is the peer's cap for the channel, and
 	 * refuses an accept that names none (`ERR_BEIGNET_LN_NO_QUOTE`): the
-	 * session would read that as the request's maximum. The quote is kept
-	 * as the peer's, and its ID is the agreement's reference.
+	 * session would read that as the request's maximum. To an asset it also
+	 * asks for as many units beside the sale as the peer offers, so that this
+	 * wallet can be paid right after it. The quote is kept as the peer's, and
+	 * its ID is the agreement's reference.
 	 */
 	async askConversionQuote(params: {
 		peer: Buffer;
@@ -3350,7 +3358,9 @@ export class AssetPayments {
 			outAsset: params.toAsset ? bitcoin : asset,
 			maxInAsset: most,
 			executionPolicy: rfq.ExecutionPolicy.ImmediateOrCancel,
-			unknownOddTypes: [marker]
+			unknownOddTypes: params.toAsset
+				? [marker, conversionRoomRecord(CONVERSION_ROOM_MOST)]
+				: [marker]
 		});
 		const fill = accepted.accept.maxInAsset;
 		if (!fill || fill === most)
@@ -5987,6 +5997,18 @@ export interface PrimaryAssetPrice {
 	maxUnitsIn: bigint;
 	/** Seconds a quote lives, at most and by default 3600. A request's own expiry stands when it is sooner. */
 	lifetimeSeconds?: number;
+	/**
+	 * The units of its own the node brings to a wallet's conversion to the
+	 * asset beside those it sells, so that the wallet can be paid right after
+	 * it; left out, none. For one channel at most `sharePpm` millionths of the
+	 * units its whole capacity buys at the quote's rate, and at most
+	 * `maxUnits`; fewer when the wallet asks for fewer, when this node's
+	 * wallet holds fewer beyond what its live conversion quotes may take, or
+	 * when the channel's units would pass `maxUnitsIn`, under which it converts
+	 * back; none on a channel too small for units on both sides. They stay the
+	 * node's, so they count toward no `maxUnitsOut`.
+	 */
+	conversionRoom?: { sharePpm: number; maxUnits: bigint };
 }
 
 /**
@@ -6126,6 +6148,18 @@ const checkPrimaryPolicy = (policy: PrimaryPricePolicy): void => {
 			lifetime > PRIMARY_QUOTE_MAX_LIFETIME_SECONDS
 		)
 			bad(`the lifetime of asset ${index} is not from 1 to 3600 seconds`);
+		const room = entry.conversionRoom;
+		if (
+			room !== undefined &&
+			!(
+				whole(room?.sharePpm, 0, 1_000_000) &&
+				typeof room.maxUnits === 'bigint' &&
+				room.maxUnits >= 0n
+			)
+		)
+			bad(
+				`the conversion room of asset ${index} is not a share from 0 to 1,000,000 millionths and a cap in units`
+			);
 		// The lengths distinguish an asset ID from a group key.
 		const key = (asset.assetId ?? asset.groupKey!).toString('hex');
 		if (seen.has(key)) bad(`asset ${index} is priced twice`);
@@ -6202,6 +6236,8 @@ interface PricedQuote {
 	expiry: bigint;
 	/** A conversion quote's channel: no payment of its peer counts it. */
 	conversion?: string;
+	/** A conversion quote's to an asset: what it may take from the node's wallet. */
+	takes?: { assetId: Buffer; units: bigint };
 }
 
 /**
@@ -6382,15 +6418,43 @@ export const primaryNodePrice = (
 		return total;
 	};
 	/**
+	 * What the node's unexpired quotes of conversions to `assetId` may take
+	 * from its wallet: the fill of each and the units it brings beside it. One
+	 * a start used still counts, as in `committed`.
+	 */
+	const promised = (
+		book: readonly lightning.StoredQuote[],
+		now: bigint,
+		assetId: Buffer
+	): bigint => {
+		let total = 0n;
+		for (const quote of book) {
+			const terms = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
+			const accept = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
+			if (
+				quote.origin === 'local' &&
+				accept.expiry > now &&
+				isConversionRequest(terms) &&
+				terms.inAsset.assetId?.equals(assetId)
+			)
+				total += (accept.maxInAsset ?? 0n) + conversionRoomOf(terms, accept);
+		}
+		for (const { takes } of priced.values())
+			if (takes?.assetId.equals(assetId)) total += takes.units;
+		return total;
+	};
+	/**
 	 * A conversion quote (#2151 T1b) for the channel its request names,
 	 * with `conversions`: refused before any await for what the request and
 	 * the channel's row show, then priced by the policy's entry for the
 	 * asset ID or its group, with the book, the priced map and the clock
-	 * read afresh after the one await. To an asset at the bid, to bitcoin
+	 * read afresh after the wallet's records. To an asset at the bid, to bitcoin
 	 * at the ask, without the payments' carrier adjustment, since no HTLC
 	 * carries a conversion; its fill the cap no payment of the channel
 	 * passes. One live, unused conversion quote per channel, and
-	 * `CONVERSION_QUOTES_PER_DAY` a UTC day.
+	 * `CONVERSION_QUOTES_PER_DAY` a UTC day. To an asset, a request that asks
+	 * for units beside the sale is told how many the node brings, by the
+	 * entry's `conversionRoom`.
 	 */
 	const conversionPrice = async (
 		host: DualConversionHost,
@@ -6423,6 +6487,7 @@ export const primaryNodePrice = (
 				BeignetLightningErrorCode.Invalid,
 				'a conversion request asks the most, immediate or cancel, with no minimum or rate limit'
 			);
+		const asked = conversionRoomAsked(request);
 		const row = host.channelRow(marker.channelId);
 		if (!row || row.peerPubkey !== peerHex || !conversionRowOpen(row))
 			return refuse(
@@ -6465,9 +6530,9 @@ export const primaryNodePrice = (
 					if (item.assetId.equals(assetId)) held += item.units;
 			viewGroup = view.groupKey?.toString('hex');
 		}
-		// The one await: the giver's records give the asset's group. To an
-		// asset it gives units it holds; to bitcoin the units may be the
-		// wallet's own, so the channel's group stands in.
+		// The one await before the quote is counted: the giver's records give
+		// the asset's group. To an asset it gives units it holds; to bitcoin
+		// the units may be the wallet's own, so the channel's group stands in.
 		const records = await host.listAssets();
 		const group =
 			records.find((record) => record.assetId === assetId.toString('hex'))
@@ -6486,7 +6551,8 @@ export const primaryNodePrice = (
 				BeignetLightningErrorCode.NoQuote,
 				'this node gives no price for that asset'
 			);
-		// From here no await: what the await may have changed is read now.
+		// From here no await until the quote is counted: what the await may
+		// have changed is read now.
 		const now = clock();
 		const book = current(now);
 		const scid = ownAlias(book, request);
@@ -6561,7 +6627,7 @@ export const primaryNodePrice = (
 		const limit =
 			now + BigInt(entry.lifetimeSeconds ?? PRIMARY_QUOTE_MAX_LIFETIME_SECONDS);
 		const expiry = request.expiry < limit ? request.expiry : limit;
-		priced.set(`${peerHex}:${request.id.toString('hex')}`, {
+		const quoted: PricedQuote = {
 			peer: peerHex,
 			scid,
 			asset: entry.asset,
@@ -6569,8 +6635,42 @@ export const primaryNodePrice = (
 			units,
 			expiry,
 			conversion: marker.channelId
-		});
-		return { assetRate: rate, expiry, maxInAsset: fill };
+		};
+		if (toAsset) quoted.takes = { assetId, units: fill };
+		priced.set(`${peerHex}:${request.id.toString('hex')}`, quoted);
+		let room = 0n;
+		if (asked && quoted.takes && entry.conversionRoom) {
+			const { sharePpm, maxUnits } = entry.conversionRoom;
+			// Both sides of the channel keep what a side with units keeps, or
+			// the terms leave these units out.
+			const facts = listingFacts(row, marker.feeratePerKw);
+			const keeps = [true, false].reduce(
+				(sum, opener) =>
+					sum + conversionKeepMsat(opener, row.fundingSatoshis, facts, true),
+				0n
+			);
+			if (1000n * row.fundingSatoshis >= keeps) {
+				// The quote holds the channel's slot and its fill by now, so the
+				// requests this read lets in count both.
+				const stock = await host.conversionStock(records, assetId);
+				room = [
+					(fill * BigInt(sharePpm)) / PPM,
+					maxUnits,
+					asked,
+					// A quote back to bitcoin counts every unit in the channel.
+					entry.maxUnitsIn - fill,
+					stock - promised(current(now), now, assetId)
+				].reduce((least, most) => (most < least ? most : least));
+				if (room < 0n) room = 0n;
+				quoted.takes.units += room;
+			}
+		}
+		return {
+			assetRate: rate,
+			expiry,
+			maxInAsset: fill,
+			...(room > 0n && { unknownOddTypes: [conversionRoomRecord(room)] })
+		};
 	};
 	return (peer, request) => {
 		if (isConversionRequest(request))

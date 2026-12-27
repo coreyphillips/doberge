@@ -485,6 +485,7 @@ const build = async (): Promise<Built> => {
 		toAsset: true,
 		change: true,
 		takerRole: 'acceptor',
+		room: 10n,
 		attempt: 0xd2
 	});
 	const b1 = await staged({

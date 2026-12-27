@@ -935,6 +935,7 @@ const build = async (): Promise<Built> => {
 			toAsset: true,
 			change: takerRole === 'acceptor',
 			takerRole,
+			...(takerRole === 'acceptor' && { room: 10n }),
 			attempt
 		});
 	const snap = (x: Staged): Rows[] => sides(x).map((p) => rowsOf(p.s.store));
@@ -2216,20 +2217,22 @@ describe('claims on a converted channel, by funding (#2151 T5b2)', function () {
 	});
 
 	describe("E15: the engine's own claim views and a signed payout (0.47.0 and 0.47.4)", () => {
-		it("on T4a2's chain staging with the commitment mined, recoverOutput signs (i) before the lock and (ii) at the seed with the conversion era's owner, and the receipt gate answers each record", async function () {
-			for (const [shape, attempt] of [
-				['candidate', 0xb1],
-				['seed', 0xb2]
+		it("on T4a2's chain staging with the commitment mined, recoverOutput signs (i) before the lock and (ii) at the seed, there for a giver with units of its own too, with the conversion era's owner, and the receipt gate answers each record", async function () {
+			for (const [shape, attempt, room, units] of [
+				['candidate', 0xb1, undefined, 600n],
+				['seed', 0xb2, undefined, 600n],
+				['seed', 0xb4, 10n, 10n]
 			] as const) {
 				const x = await staged({
 					toAsset: true,
-					change: false,
+					change: !!room,
 					takerRole: 'opener',
+					room,
 					attempt
 				});
-				const p = x.taker;
+				const p = room ? x.giver : x.taker;
 				if (shape === 'seed') await confirm(x, p);
-				const seat = seatsOf('signed', x)[1];
+				const seat = seatsOf('signed', x)[room ? 0 : 1];
 				const rows = rowsOf(p.s.store);
 				const parts = partsOf(rows, seat.attempt);
 				const views = exitViewsOf(x, p);
@@ -2335,9 +2338,14 @@ describe('claims on a converted channel, by funding (#2151 T5b2)', function () {
 					await x.env.chain.waitForConfirmation(sweep, 1);
 					// The staged wallet imports nothing; the import is the
 					// wallet's, past the restore's checks.
+					const amounts = new Set<bigint>();
 					(
 						p.s.wallet.freighter as unknown as Record<string, unknown>
-					).importProof = async (): Promise<object> => ({});
+					).importProof = async (file: Buffer): Promise<object> => {
+						const last = proof.fileLastProof(proof.decodeFile(file));
+						amounts.add(last.asset.amount);
+						return {};
+					};
 					const locator = p.s.store.transaction((tx) =>
 						originalDualRecoveryLocator(tx, seat.channelId, parts.outpoint)
 					)!;
@@ -2366,6 +2374,7 @@ describe('claims on a converted channel, by funding (#2151 T5b2)', function () {
 						)(payout!),
 						shape + ' imported'
 					).to.equal(true);
+					expect([...amounts], `${shape} ${seat.name}`).to.deep.equal([units]);
 					expect(
 						(
 							JSON.parse(

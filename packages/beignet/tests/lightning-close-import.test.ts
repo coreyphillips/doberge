@@ -313,19 +313,19 @@ describe('the import of a confirmed cooperative close (#202 TC3)', function () {
 			for (const parent of await splicedParents()) await wholeImport(parent);
 		});
 
-		for (const [w, N, initiator] of [
-			[1, '0', 1],
-			[2, '4', 0]
+		for (const [w, N, initiator, seeded] of [
+			[1, '0', 1, 'every unit at one side'],
+			[2, '4', 0, 'units at both']
 		] as const)
-			it(`role world ${w} at a seed of ${N}: the seed with every unit at one side, after rounds, and after rounds over a splice`, async () => {
+			it(`role world ${w} at a seed of ${N}: the seed with ${seeded}, after rounds, and after rounds over a splice`, async () => {
 				const era = await world(w, N);
 				const record = recordFunding(era);
 				const total = lockedUnits(record);
 				const at = seedAt(era);
 				const seed = await wholeImport(eraParent(era, 'its seed', at, total));
-				// The side with none has nothing to import, and its row all the same.
+				// A side with none has nothing to import, and its row all the same.
 				const none = [0, 1].filter((i) => !seed.final(i).receipts.length);
-				expect(none.length).to.equal(1);
+				expect(none.length).to.equal(w === 1 ? 1 : 0);
 				const paid: Era = {
 					...era,
 					seats: pair(era.seats.map((x) => copyOf(x, rowsOf(x.store))))

@@ -539,7 +539,20 @@ describe('the price of a primary', () => {
 			['a spread of 100%', [{ ...good, spreadPpm: 1_000_000 }]],
 			['a negative bound', [{ ...good, maxUnitsIn: -1n }]],
 			['a lifetime over an hour', [{ ...good, lifetimeSeconds: 3601 }]],
-			['one asset twice', [good, good]]
+			['one asset twice', [good, good]],
+			...[
+				null,
+				{ sharePpm: 1_000_001, maxUnits: 1n },
+				{ sharePpm: -1, maxUnits: 1n },
+				{ sharePpm: 0.5, maxUnits: 1n },
+				{ maxUnits: 1n },
+				{ sharePpm: 1, maxUnits: -1n },
+				{ sharePpm: 1, maxUnits: 1 },
+				{ sharePpm: 1 }
+			].map(
+				(conversionRoom, n) =>
+					[`conversion room ${n}`, [{ ...good, conversionRoom }]] as const
+			)
 		] as const)
 			expect(
 				codeOf(() =>
@@ -549,6 +562,13 @@ describe('the price of a primary', () => {
 				),
 				why
 			).to.equal('ERR_BEIGNET_LN_INVALID');
+		for (const conversionRoom of [
+			{ sharePpm: 0, maxUnits: 0n },
+			{ sharePpm: 1_000_000, maxUnits: 1n }
+		])
+			primaryNodePrice(node.payments, {
+				assets: [{ ...good, conversionRoom }]
+			});
 	});
 });
 

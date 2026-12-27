@@ -7,7 +7,11 @@ import {
 	lightningStore,
 	type AssetLightningHost
 } from '../src/lightning';
-import { conversionMarkerRecord } from '../src/lightning-conversion-quote';
+import {
+	conversionMarkerOf,
+	conversionMarkerRecord
+} from '../src/lightning-conversion-quote';
+import { conversionTermsOf } from '../src/lightning-conversion-terms';
 import {
 	conversionEraKey,
 	conversionQuotaKey,
@@ -29,11 +33,17 @@ import {
 	conversionAccepted,
 	conversionRequest,
 	conversionSide,
+	facts,
+	GIVER,
+	MOST,
 	NOMINAL,
+	NOW,
 	OTHER_ASSET,
 	ownedRecords,
+	roomRecord,
 	TAKER,
 	TAKER_HEX,
+	termsContext,
 	type ConversionQuoteOptions,
 	type ConversionSide
 } from './lightning-conversion-fixture';
@@ -98,6 +108,21 @@ const entry = (over: Partial<PrimaryAssetPrice> = {}): PrimaryAssetPrice => ({
 	...over
 });
 
+/**
+ * The wire bytes of a conversion to an asset before a request could ask for
+ * units beside the sale: a wallet's request, and a primary's accept of it at
+ * `entry()`. Made by the build before that record.
+ */
+const REQUEST_BEFORE =
+	'00010102203131313131313131313131313131313131313131313131313131313131313131040102060800000000000004600920a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a50d2000000000000000000000000000000000000000000000000000000000000000001008ffffffffffffffff1f0100fe000100012501cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd000003e8';
+const ACCEPT_BEFORE =
+	'000101022031313131313131313131313131313131313131313131313131313131313131310408000000000000046006400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008050005e69ec00a0609174876e8000b0800000000000f1b30';
+/** The record of 65,539 for `units` as either message carries it, its last. */
+const wired = (units: bigint): string =>
+	'fe00010003' + '09' + '01' + units.toString(16).padStart(16, '0');
+/** The same request as a wallet sends it now. */
+const REQUEST_NOW = REQUEST_BEFORE + wired(MOST);
+
 /** A giver's price over a channel with the taker: plain to an asset, the profile's to bitcoin. */
 interface Giving {
 	side: ConversionSide;
@@ -108,7 +133,10 @@ interface Giving {
 		peer?: Buffer
 	) => Promise<lightning.AssetQuotePrice>;
 	/** Prices `request` and keeps the quote, as the rfq server does. */
-	serve: (request: rfq.QuoteRequest) => Promise<lightning.AssetQuotePrice>;
+	serve: (
+		request: rfq.QuoteRequest,
+		peer?: Buffer
+	) => Promise<lightning.AssetQuotePrice>;
 	request: (options?: ConversionQuoteOptions) => rfq.QuoteRequest;
 	/** Marks a quote used by an attempt, as a giver's verify does. */
 	use: (request: rfq.QuoteRequest) => void;
@@ -153,12 +181,15 @@ const giving = async (
 		side,
 		channels,
 		price: call,
-		serve: async (request): Promise<lightning.AssetQuotePrice> => {
-			const priced = await call(request);
+		serve: async (
+			request,
+			peer = TAKER
+		): Promise<lightning.AssetQuotePrice> => {
+			const priced = await call(request, peer);
 			const buy = request.transferType === rfq.TransferType.ReceivePayment;
 			side.book.put(
-				new rfq.QuoteSession(TAKER, request, side.clock.now).receive(
-					TAKER,
+				new rfq.QuoteSession(peer, request, side.clock.now).receive(
+					peer,
 					rfq.RFQ_ACCEPT_TYPE,
 					rfq.encodeAccept({
 						version: 1,
@@ -167,7 +198,8 @@ const giving = async (
 						signature: Buffer.alloc(64),
 						inAssetRate: buy ? priced.assetRate : rfq.BTC_RATE,
 						outAssetRate: buy ? rfq.BTC_RATE : priced.assetRate,
-						maxInAsset: priced.maxInAsset
+						maxInAsset: priced.maxInAsset,
+						unknownOddTypes: priced.unknownOddTypes
 					}),
 					side.clock.now
 				) as rfq.AcceptedQuote,
@@ -355,6 +387,22 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					'group key',
 					'ERR_BEIGNET_LN_INVALID a conversion quote names an asset ID, not a group key',
 					(g): rfq.QuoteRequest => g.request({ asset: { groupKey: GROUP } })
+				],
+				[
+					'an ask for room of 8 bytes',
+					`${REFUSED} the room to be paid in the conversion quote is no version 1 record of 9 bytes`,
+					(g): rfq.QuoteRequest => g.request({ ask: Buffer.alloc(8, 1) })
+				],
+				[
+					'an ask for room of another version',
+					`${REFUSED} the room to be paid in the conversion quote is no version 1 record of 9 bytes`,
+					(g): rfq.QuoteRequest => g.request({ ask: Buffer.alloc(9, 2) })
+				],
+				[
+					'an ask for room to bitcoin',
+					`${REFUSED} a conversion quote to bitcoin has no room to be paid`,
+					(g): rfq.QuoteRequest => g.request({ ask: MOST }),
+					false
 				],
 				[
 					'no row',
@@ -703,6 +751,426 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 			);
 		});
 
+		describe('the units of its own it brings, so that the wallet can be paid', () => {
+			const RECEIVER = OTHER;
+			const ELSEWHERE = 'ce'.repeat(32);
+			/** A giver of `units`, its entry offering up to half of what the capacity buys. */
+			const holding = async (
+				units: bigint,
+				over: Partial<NonNullable<PrimaryAssetPrice['conversionRoom']>> = {},
+				price: Partial<PrimaryAssetPrice> = {}
+			): Promise<Giving> => {
+				const g = await giving(true, [
+					entry({
+						conversionRoom: {
+							sharePpm: 500_000,
+							maxUnits: 10_000_000n,
+							...over
+						},
+						...price
+					})
+				]);
+				g.side.records = ownedRecords(units);
+				g.side.history = (): number => 1_000;
+				// A second channel, with another wallet.
+				g.side.rows.push({
+					...g.side.rows[0],
+					channelId: Buffer.from(ELSEWHERE, 'hex'),
+					peerPubkey: RECEIVER.toString('hex')
+				});
+				return g;
+			};
+			/** The answer for the whole capacity at the bid, as before, with `room` beside it. */
+			const answer = (room?: bigint): lightning.AssetQuotePrice => ({
+				assetRate: BID,
+				expiry: 1_120n,
+				maxInAsset: 990_000n,
+				...(room !== undefined && { unknownOddTypes: [roomRecord(room)] })
+			});
+
+			it('are the least of its share, its cap, the ask and what its wallet holds beyond the sale, and the answer is as before where that is none', async () => {
+				for (const [name, over, units, ask, room] of [
+					['a half', {}, 2_000_000n, MOST, 495_000n],
+					['a third', { sharePpm: 333_333 }, 2_000_000n, MOST, 329_999n],
+					['all of it', { sharePpm: 1_000_000 }, 2_000_000n, MOST, 990_000n],
+					['no share', { sharePpm: 0 }, 2_000_000n, MOST, undefined],
+					['the cap', { maxUnits: 1_000n }, 2_000_000n, MOST, 1_000n],
+					['a cap of none', { maxUnits: 0n }, 2_000_000n, MOST, undefined],
+					['the ask', {}, 2_000_000n, 700n, 700n],
+					['an ask for none', {}, 2_000_000n, 0n, undefined],
+					['no ask', {}, 2_000_000n, false, undefined],
+					['the wallet', {}, 990_005n, MOST, 5n],
+					['a wallet of the sale alone', {}, 990_000n, MOST, undefined],
+					['a wallet short of the sale', {}, 989_999n, MOST, undefined],
+					['an empty wallet', {}, 0n, MOST, undefined]
+				] as [string, object, bigint, bigint | false, bigint | undefined][]) {
+					const g = await holding(units, over);
+					if (!units) g.side.records = [];
+					expect(await g.price(g.request({ ask })), name).to.deep.equal(
+						answer(room)
+					);
+				}
+			});
+
+			it('are no more than maxUnitsIn leaves beyond the sale, so that the channel can convert back', async () => {
+				for (const [maxUnitsIn, room] of [
+					[1_000_000n, 10_000n],
+					[990_001n, 1n],
+					[990_000n, undefined],
+					[500_000n, undefined]
+				] as [bigint, bigint | undefined][]) {
+					const g = await holding(2_000_000n, {}, { maxUnitsIn });
+					expect(
+						await g.price(g.request({ ask: MOST })),
+						`${maxUnitsIn}`
+					).to.deep.equal(answer(room));
+				}
+				// The way back counts all of them, whoever holds which.
+				for (const [local, quoted] of [
+					[10_000n, true],
+					[10_001n, false]
+				] as [bigint, boolean][]) {
+					const g = await giving(false, [entry({ maxUnitsIn: 1_000_000n })], {
+						local,
+						peer: 990_000n
+					});
+					expect(
+						await outcome(g.price(g.request())),
+						`${local} of the primary's own`
+					).to.equal(
+						quoted
+							? 'priced'
+							: 'ERR_BEIGNET_LN_PRICE_BOUND live quotes would commit this node to take in more of the asset than maxUnitsIn'
+					);
+				}
+			});
+
+			it('are none, and no proof is read, without a setting for them or an ask; a request it refuses reads none either', async () => {
+				for (const [name, assets, ask] of [
+					['no setting', [entry()], MOST],
+					['no ask', undefined, false]
+				] as [string, PrimaryAssetPrice[] | undefined, bigint | false][]) {
+					const g = assets ? await giving(true, assets) : await holding(1n);
+					g.side.records = ownedRecords(2_000_000n);
+					let read = 0;
+					g.side.history = (): number => {
+						read++;
+						return 1_000;
+					};
+					expect(await g.price(g.request({ ask })), name).to.deep.equal(
+						answer()
+					);
+					expect(read, name).to.equal(0);
+				}
+				const g = await holding(2_000_000n);
+				let read = 0;
+				g.side.history = (): number => {
+					read++;
+					return 1_000;
+				};
+				await g.price(g.request({ ask: MOST }));
+				const first = read;
+				expect(first > 0).to.equal(true);
+				expect(
+					await outcome(g.price(g.request({ seed: 0x32, ask: MOST })))
+				).to.equal(
+					'ERR_BEIGNET_LN_PRICE_BOUND the channel has a live conversion quote'
+				);
+				expect(read).to.equal(first);
+			});
+
+			it('leave what its other live quotes of a conversion to the asset may take, kept or not yet, until each expires', async () => {
+				// The other wallet's quote may take 990,000 and as many beside it.
+				const all = { sharePpm: 1_000_000 };
+				const others = 1_980_000n;
+				for (const kept of [true, false]) {
+					const g = await holding(990_000n + others + 123n, all);
+					const theirs = g.request({
+						seed: 0x41,
+						channelId: ELSEWHERE,
+						ask: MOST
+					});
+					expect(
+						await (kept ? g.serve : g.price)(theirs, RECEIVER),
+						String(kept)
+					).to.deep.equal(answer(990_000n));
+					expect(
+						await g.price(g.request({ ask: MOST })),
+						String(kept)
+					).to.deep.equal(answer(123n));
+					g.side.clock.now += 121n;
+					expect(
+						(await g.price(g.request({ seed: 0x32, ask: MOST })))
+							.unknownOddTypes,
+						String(kept)
+					).to.deep.equal([roomRecord(990_000n)]);
+				}
+				// Two asked for at once share what there is.
+				const both = await holding(990_000n + others + 123n, all);
+				expect(
+					await Promise.all([
+						both.price(both.request({ ask: MOST })),
+						both.price(
+							both.request({ seed: 0x41, channelId: ELSEWHERE, ask: MOST }),
+							RECEIVER
+						)
+					])
+				).to.deep.equal([answer(990_000n), answer(123n)]);
+				// One a start used counts until it expires.
+				const g = await holding(990_000n + others + 123n, all);
+				await g.serve(g.request({ ask: MOST }));
+				g.use(g.request({ ask: MOST }));
+				expect(
+					await g.price(g.request({ seed: 0x32, ask: MOST }))
+				).to.deep.equal(answer(123n));
+				// No other quote takes units of this wallet's: of another
+				// issuance, to bitcoin, for a payment, or one it was given.
+				const free = await holding(990_000n + 123n, all);
+				for (const [seed, options, origin] of [
+					[0x51, { asset: { assetId: OTHER_ASSET } }, 'local'],
+					[0x52, { toAsset: false }, 'local'],
+					[0x53, { plain: true }, 'local'],
+					[0x54, { room: 5n }, 'peer']
+				] as [number, ConversionQuoteOptions, lightning.QuoteOrigin][])
+					free.side.book.put(
+						conversionAccepted(RECEIVER, {
+							seed,
+							channelId: ELSEWHERE,
+							...options
+						}),
+						origin
+					);
+				expect(await free.price(free.request({ ask: MOST }))).to.deep.equal(
+					answer(123n)
+				);
+			});
+
+			it("are none on a channel too small for units on both sides, at the feerate its listing names, else the quote's own, and the sale is priced", async () => {
+				// The smallest of the terms' own table at each feerate.
+				for (const [listed, feeratePerKw, smallest] of [
+					[253, 5_000, 9_320n],
+					[5_000, 253, 20_240n],
+					[undefined, 253, 9_320n],
+					[undefined, 5_000, 20_240n]
+				] as const)
+					for (const short of [0n, 1n]) {
+						const g = await holding(2_000_000n);
+						g.side.rows[0].fundingSatoshis = smallest - short;
+						if (listed !== undefined) g.side.rows[0].feeratePerKw = listed;
+						const priced = await g.price(
+							g.request({ feeratePerKw, ask: MOST })
+						);
+						const row = `${listed} ${feeratePerKw} short ${short}`;
+						const fill = ((smallest - short) * 99n) / 100n;
+						expect(priced.maxInAsset, row).to.equal(fill);
+						expect(priced.unknownOddTypes, row).to.deep.equal(
+							short ? undefined : [roomRecord(fill / 2n)]
+						);
+					}
+			});
+
+			it("count against no maxUnitsOut: a payment's quote is priced as if the giver brought none", async () => {
+				for (const kept of [true, false])
+					for (const [maxUnitsOut, said] of [
+						[
+							990_099n,
+							'ERR_BEIGNET_LN_PRICE_BOUND live quotes would commit this node to pay out more of the asset than maxUnitsOut'
+						],
+						[990_100n, 'priced']
+					] as const) {
+						const g = await holding(2_000_000n, {}, { maxUnitsOut });
+						g.channels.push({
+							peerPubkey: TAKER_HEX,
+							state: native.channel.ChannelState.NORMAL,
+							localAssetBalance: 200n,
+							remoteAssetBalance: 200n,
+							dustLimitSatoshis: 354n
+						});
+						const conversion = g.request({ ask: MOST });
+						expect(await (kept ? g.serve : g.price)(conversion)).to.deep.equal(
+							answer(495_000n)
+						);
+						expect(
+							await outcome(g.price(paymentRequest(0x61))),
+							`${kept ? 'in the book' : 'priced'}, bound ${maxUnitsOut}`
+						).to.equal(said);
+					}
+			});
+
+			it('come out of what one conversion can bring: whole free coins in the order it takes them, before one that carries something else, six at most, with a proof each and as many proofs as fit', async () => {
+				const all = { sharePpm: 1_000_000, maxUnits: 10_000_000n };
+				type Records = ReturnType<typeof ownedRecords>;
+				/** `n` coins of `units` each, one record on each. */
+				const coins = (n: number, units: bigint): Records =>
+					Array.from({ length: n }, (_, i) => ({
+						...ownedRecords(units * 2n)[0],
+						scriptKey: '02' + String(i).padStart(64, '0'),
+						anchorOutPoint: 'ee'.repeat(32) + ':' + i
+					}));
+				const on = (record: Records[0], over: object): Records[0] => ({
+					...record,
+					...over
+				});
+				const at = (n: number): string => 'ee'.repeat(32) + ':' + n;
+				for (const [name, records, history, room] of [
+					['six of eight', coins(8, 300_000n), undefined, 810_000n],
+					[
+						'two before one with another asset on it',
+						[
+							...coins(4, 600_000n),
+							on(coins(1, 1n)[0], {
+								assetId: OTHER_ASSET.toString('hex'),
+								anchorOutPoint: at(2)
+							})
+						],
+						undefined,
+						210_000n
+					],
+					[
+						'the free ones, past one another use holds and one spent',
+						coins(4, 600_000n).map((r, i) =>
+							on(
+								r,
+								i === 0 ? { reservedBy: 'x' } : i === 1 ? { spent: true } : {}
+							)
+						),
+						undefined,
+						210_000n
+					],
+					[
+						'all that a coin holds',
+						[
+							...coins(1, 700_000n),
+							on(coins(1, 700_000n)[0], { scriptKey: '03' + '0'.repeat(64) })
+						],
+						undefined,
+						410_000n
+					],
+					[
+						'up to one with no proof',
+						coins(4, 600_000n),
+						(outpoint: string): number | undefined =>
+							outpoint === at(2) ? undefined : 1_000,
+						210_000n
+					],
+					[
+						'up to one whose proof cannot be read',
+						coins(4, 600_000n),
+						(outpoint: string): number => {
+							if (outpoint === at(2)) throw Error('no such row');
+							return 1_000;
+						},
+						210_000n
+					],
+					[
+						'as many as their proofs fit',
+						coins(4, 600_000n),
+						(): number => 600_000,
+						210_000n
+					],
+					[
+						'none where the first has no proof',
+						coins(4, 600_000n),
+						(): undefined => undefined,
+						undefined
+					]
+				] as [
+					string,
+					Records,
+					((outpoint: string) => number | undefined) | undefined,
+					bigint | undefined
+				][]) {
+					const g = await holding(1n, all);
+					g.side.records = records;
+					if (history) g.side.history = history;
+					expect(
+						(await g.price(g.request({ ask: MOST }))).unknownOddTypes,
+						name
+					).to.deep.equal(room === undefined ? undefined : [roomRecord(room)]);
+				}
+			});
+
+			it('versions mix, by their bytes on the wire: only a request that asks, at a primary with the setting, is answered with the record', async () => {
+				const served = async (g: Giving, request: string): Promise<string> => {
+					const sent: lightning.PeerMessage[] = [];
+					const server = new lightning.RfqServer(
+						{
+							subscribe: () => (): void => {},
+							send: (message): void => {
+								sent.push(message);
+							}
+						},
+						g.side.book,
+						{
+							now: (): bigint => g.side.clock.now,
+							price: (peer, asked): ReturnType<Giving['price']> =>
+								g.price(asked, peer)
+						}
+					);
+					await server.receive({
+						peer: TAKER,
+						type: rfq.RFQ_REQUEST_TYPE,
+						payload: Buffer.from(request, 'hex')
+					});
+					server.close();
+					expect(sent.map((m) => m.type)).to.deep.equal([rfq.RFQ_ACCEPT_TYPE]);
+					return sent[0].payload.toString('hex');
+				};
+				for (const request of [REQUEST_BEFORE, REQUEST_NOW])
+					expect(await served(await giving(), request)).to.equal(ACCEPT_BEFORE);
+				const setting = (): Promise<Giving> => holding(2_000_000n);
+				expect(await served(await setting(), REQUEST_BEFORE)).to.equal(
+					ACCEPT_BEFORE
+				);
+				expect(await served(await setting(), REQUEST_NOW)).to.equal(
+					ACCEPT_BEFORE + wired(495_000n)
+				);
+				// The wallet reads the marker as before, and an answer without
+				// the record builds the terms it built before.
+				const terms = (request: string, accept: string): string => {
+					const asked = rfq.decodeRequest(Buffer.from(request, 'hex'));
+					expect(conversionMarkerOf(asked)).to.deep.equal({
+						channelId: CHANNEL,
+						feeratePerKw: 1_000
+					});
+					return JSON.stringify(
+						conversionTermsOf(
+							termsContext(),
+							facts(),
+							new lightning.QuoteBook(new lightning.MemoryLightningStore(), {
+								now: (): bigint => NOW
+							}).put(
+								new rfq.QuoteSession(GIVER, asked, NOW).receive(
+									GIVER,
+									rfq.RFQ_ACCEPT_TYPE,
+									Buffer.from(accept, 'hex'),
+									NOW
+								) as rfq.AcceptedQuote,
+								'peer'
+							)
+						)
+					);
+				};
+				const before = terms(REQUEST_BEFORE, ACCEPT_BEFORE);
+				expect(JSON.parse(before).firstCommitment.units[0].acceptor).to.equal(
+					'0'
+				);
+				expect(terms(REQUEST_NOW, ACCEPT_BEFORE)).to.equal(before);
+				expect(
+					JSON.parse(terms(REQUEST_NOW, ACCEPT_BEFORE + wired(495_000n)))
+						.firstCommitment.units[0].acceptor
+				).to.equal('495000');
+			});
+
+			it("are priced from the entry of the asset's group, whose key its records carry", async () => {
+				const g = await holding(2_000_000n, {}, { asset: { groupKey: GROUP } });
+				g.side.records = ownedRecords(2_000_000n, ASSET, GROUP);
+				expect(await g.price(g.request({ ask: MOST }))).to.deep.equal(
+					answer(495_000n)
+				);
+			});
+		});
+
 		it('refuses a conversion request without the conversion host, whatever its asset', async () => {
 			const price = primaryNodePrice(
 				{
@@ -763,9 +1231,20 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					rfq.ExecutionPolicy.ImmediateOrCancel
 				);
 				expect(request.expiry).to.equal(made.clock.now + 120n);
+				// Beside the marker, as many units to be paid as the peer offers.
 				expect(request.unknownOddTypes).to.deep.equal([
-					conversionMarkerRecord({ channelId: CHANNEL, feeratePerKw: 1_000 })
+					conversionMarkerRecord({ channelId: CHANNEL, feeratePerKw: 1_000 }),
+					roomRecord(MOST)
 				]);
+				expect(
+					rfq
+						.encodeRequest({
+							...request,
+							id: Buffer.alloc(32, 0x31),
+							expiry: 1_120n
+						})
+						.toString('hex')
+				).to.equal(REQUEST_NOW);
 				expect(stored.origin).to.equal('peer');
 				expect(stored.peer).to.equal(KEY.toString('hex'));
 				expect(stored.id).to.equal(request.id.toString('hex'));
@@ -784,6 +1263,9 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				expect(asked[1].transferType).to.equal(rfq.TransferType.PayInvoice);
 				expect(asked[1].outAsset).to.deep.equal({ assetId: ASSET });
 				expect(asked[1].expiry).to.equal(made.clock.now + 600n);
+				expect(asked[1].unknownOddTypes).to.deep.equal([
+					conversionMarkerRecord({ channelId: CHANNEL, feeratePerKw: 253 })
+				]);
 				expect(sold.origin).to.equal('peer');
 				made.service.close();
 			});
