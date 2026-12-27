@@ -15,6 +15,7 @@ import {
 	TransferType,
 	validateQuoteRequest,
 	type FixedPoint,
+	type QuoteAccept,
 	type QuoteRequest
 } from '../rfq';
 import { LightningErrorCode as E } from './errors';
@@ -25,6 +26,8 @@ export interface AssetQuotePrice {
 	assetRate: FixedPoint;
 	expiry: bigint;
 	maxInAsset?: bigint;
+	/** Odd records the accept carries beside its terms, for a requester that knows them. */
+	unknownOddTypes?: QuoteAccept['unknownOddTypes'];
 }
 export interface RfqServerOptions {
 	/** Application-owned price and liquidity policy. Prices are asset units/BTC. */
@@ -139,7 +142,8 @@ export class RfqServer {
 					expiry: price.expiry,
 					maxInAsset: price.maxInAsset,
 					inAssetRate: buy ? price.assetRate : BTC_RATE,
-					outAssetRate: buy ? BTC_RATE : price.assetRate
+					outAssetRate: buy ? BTC_RATE : price.assetRate,
+					unknownOddTypes: price.unknownOddTypes
 				};
 				const bytes = encodeAccept(accept);
 				const result = new QuoteSession(peer, request, this.now()).receive(

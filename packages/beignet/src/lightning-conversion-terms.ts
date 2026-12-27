@@ -1,7 +1,10 @@
 import { encoding, lightning, rfq, TapError } from 'ts-tap';
 import { HELD } from './lightning-asset-era';
 import { carrierMsat } from './lightning-carrier';
-import { conversionMarkerOf } from './lightning-conversion-quote';
+import {
+	conversionMarkerOf,
+	conversionRoomOf
+} from './lightning-conversion-quote';
 import type {
 	IAssetConversionParentFacts,
 	IAssetConversionTerms,
@@ -43,6 +46,8 @@ export const CONVERSION_TERMS_TEXTS = {
 	exceeds: 'Asset conversion exceeds its quote',
 	balances: 'Asset conversion parent balances do not add up',
 	reserve: "Asset conversion would breach the quote giver's reserve",
+	tooMany:
+		'Asset conversion quote and its room to be paid pass the most units an amount holds',
 	several: 'Asset conversion of several issuances needs a later version',
 	another: 'Asset conversion quote names another asset',
 	ledger: "Asset conversion host ledger is not at the parent's state"
@@ -51,6 +56,9 @@ export const CONVERSION_TERMS_TEXTS = {
 const refuse = (text: string): never => {
 	throw new TapError(BeignetLightningErrorCode.ConversionRefused, text);
 };
+
+/** The most units an amount holds: a u64. */
+const MOST_UNITS = 0xffff_ffff_ffff_ffffn;
 
 /** The flat fee `B` in sats a conversion at `feeratePerKw` charges its taker. */
 export const conversionFeeSats = (feeratePerKw: number): bigint =>
@@ -244,20 +252,24 @@ const byRole = <T>(
  * give: one function, run by the taker's start, by both sides' verify and
  * by an app's estimate, so equal inputs give equal bytes. Pure: the
  * to-bitcoin ledger is read by the caller. Throws a refusal with its text,
- * in this order: the balances add up; to bitcoin, the ledger is at the
- * parent's state, the channel is not held, and it holds exactly the
- * quote's asset; there is something to trade, within the quote's
- * fill; to an asset, the giver keeps its reserve, and its output could pay
- * the recovery of the units the taker's first payment brings it.
+ * in this order: the quote's room reads; the balances add up; to bitcoin,
+ * the ledger is at the parent's state, the channel is not held, and it holds
+ * exactly the quote's asset; there is something to trade, within the quote's
+ * fill; to an asset, the giver keeps its reserve, its output could pay the
+ * recovery of the units the taker's first payment brings it, and the units
+ * of both sides fit an amount.
  *
  * The giver is this side when the quote is `'local'` (this book issued
  * it) and the peer when it is `'peer'`. To an asset the taker pays its
  * whole balance less what it keeps, its units' carrier and the room for
  * its asset payments included, and the flat fee for the most units that
  * buys, at the quote's rate, and the giver funds the fee from its own
- * coin. To bitcoin the taker sells every unit it holds at the rate, less
- * the fee, and the giver brings on chain only what its balance cannot pay
- * of the units' worth and its own keep; its own units come home unpriced.
+ * coin. The giver also brings the quote's room (`conversionRoomOf`), units
+ * that stay its own and move no sat, or none where the sale leaves it less
+ * than a side with units keeps. To bitcoin the taker sells every unit it
+ * holds at the rate, less the fee, and the giver brings on chain only what
+ * its balance cannot pay of the units' worth and its own keep; its own units
+ * come home unpriced.
  */
 export function conversionTermsOf(
 	ctx: Pick<
@@ -280,6 +292,7 @@ export function conversionTermsOf(
 	const asset = assetId.toString('hex');
 	const rate = lightning.quoteAssetRate(request, accept);
 	const fill = accept.maxInAsset ?? 0n;
+	const offered = conversionRoomOf(request, accept);
 	const mine: OpeningRole = ctx.isOpener ? 'opener' : 'acceptor';
 	const g: OpeningRole = quote.origin === 'local' ? mine : other(mine);
 	const t = other(g);
@@ -304,8 +317,8 @@ export function conversionTermsOf(
 	if (toAsset) {
 		// The most units the taker's balance buys above its keep and the fee.
 		// Its keep holds the carrier of the units it buys and the room for
-		// its asset payments; the giver holds none on the candidate and keeps
-		// its plain reserve below, and the floor its first payment needs.
+		// its asset payments; the giver keeps its plain reserve below, and the
+		// floor its first payment needs.
 		const units = mostUnitsWithin(
 			balance[t] - keep(t, parent, true) - 1000n * fee,
 			rate
@@ -329,8 +342,12 @@ export function conversionTermsOf(
 			1000n * carrierFloorSats(F)
 		)
 			refuse(x.reserve);
-		issuance = units;
-		const split = byRole(g, '0', String(units));
+		// Units of the giver's own need what the taker keeps for its units. On
+		// a channel too small for both it brings none, at both sides alike.
+		const room = after[g] < keep(g, parent, true) ? 0n : offered;
+		issuance = units + room;
+		if (issuance > MOST_UNITS) refuse(x.tooMany);
+		const split = byRole(g, String(room), String(units));
 		firstUnits = [
 			{ assetId: asset, opener: split.opener, acceptor: split.acceptor }
 		];
