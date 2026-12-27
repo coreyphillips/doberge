@@ -133,8 +133,8 @@ describe('@ts-tap/beignet/extension', function () {
 			],
 			[
 				"a primary's option of a wallet",
-				wallet({ price: () => undefined }),
-				/"price" is an option of a primary/
+				wallet({ forwardingTerms: {} }),
+				/"forwardingTerms" is an option of a primary/
 			],
 			[
 				"a wallet's option of a primary",
@@ -145,16 +145,6 @@ describe('@ts-tap/beignet/extension', function () {
 				'a peer that is no function',
 				wallet({ primaryPeer: PRIMARY }),
 				/primaryPeer must be a function/
-			],
-			[
-				'a reconnect that is no function',
-				wallet({ reconnect: true }),
-				/reconnect must be a function/
-			],
-			[
-				'a price that is no function',
-				primary({ price: 5 }),
-				/price must be a function/
 			],
 			['a lock that is no function', wallet({ lock: {} }), /lock must be/],
 			['a fetch that is no function', wallet({ fetch: 'tor' }), /fetch must/],
@@ -194,22 +184,19 @@ describe('@ts-tap/beignet/extension', function () {
 				wallet({ courier: { ...at, endpoint: 'u:1' } }),
 				/courier/
 			],
-			['limits of another kind', wallet({ limits: 5 }), /limits must be/],
-			[
-				'a limit there is not',
-				wallet({ limits: { feeSats: 5 } }),
-				/there is no option "limits.feeSats"/
-			],
-			...[0, -1, 1.5, '5', NaN].map((value): [string, unknown, RegExp] => [
-				`a limit of ${JSON.stringify(value)}`,
-				wallet({ limits: { claimFeeSats: value } }),
-				/limits.claimFeeSats must be/
-			]),
-			[
-				'a rate past what the engine takes',
-				wallet({ limits: { splitFeeRate: 10_001 } }),
-				/limits.splitFeeRate must be/
-			],
+			...[-1, 1.5, '5', NaN, 2 ** 32].map(
+				(value): [string, unknown, RegExp] => [
+					`terms with a fee of ${JSON.stringify(value)}`,
+					primary({
+						forwardingTerms: {
+							feeBaseMsat: value,
+							feeProportionalMillionths: 1,
+							cltvExpiryDelta: 40
+						}
+					}),
+					/forwardingTerms.feeBaseMsat must be/
+				]
+			),
 			[
 				'terms with a missing fee',
 				primary({ forwardingTerms: { feeBaseMsat: 1, cltvExpiryDelta: 40 } }),
@@ -239,8 +226,7 @@ describe('@ts-tap/beignet/extension', function () {
 
 		it('is not made by an option that is undefined, which is one left out', () => {
 			for (const options of [
-				wallet({ courier: undefined, limits: undefined, price: undefined }),
-				wallet({ limits: { claimFeeSats: undefined }, misspelt: undefined }),
+				wallet({ courier: undefined, backup: undefined, misspelt: undefined }),
 				primary({ forwardingTerms: undefined, primaryPeer: undefined })
 			])
 				entry.createAssetExtension(options);
@@ -254,26 +240,14 @@ describe('@ts-tap/beignet/extension', function () {
 				fetch: async (): Promise<never> => {
 					throw new Error('not reached');
 				},
-				backup: 'app',
-				limits: {
-					claimFeeSats: 1,
-					splitFeeSats: 1,
-					totalFeeSats: 1,
-					splitFeeRate: 1
-				}
+				backup: 'app'
 			};
 			entry.createAssetExtension(
-				wallet({
-					...every,
-					primaryPeer: () => PRIMARY,
-					reconnect: () => undefined
-				})
+				wallet({ ...every, primaryPeer: () => PRIMARY })
 			);
 			entry.createAssetExtension(
 				primary({
 					...every,
-					backup: () => undefined,
-					price: () => undefined,
 					forwardingTerms: {
 						feeBaseMsat: 0,
 						feeProportionalMillionths: 0,
@@ -431,14 +405,7 @@ describe('@ts-tap/beignet/extension', function () {
 				for (const node of [bank, device])
 					expect(await get(node, '/info')).to.deep.include({
 						ready: true,
-						converts: true,
-						feeBudget: {
-							totalSats: 100_000_000,
-							reservedSats: 0,
-							spentSats: 0,
-							remainingSats: 100_000_000,
-							reason: null
-						}
+						converts: true
 					});
 				// Asked over the wire, of a primary that offers none yet.
 				expect(await get(device, '/assets')).to.deep.equal([]);
@@ -544,17 +511,13 @@ describe('@ts-tap/beignet/extension', function () {
 			}
 		};
 
-		it('one asset channel provider, with the fee limits of the network and the role', async () => {
-			for (const [options, total] of [
-				[wallet(), 100_000_000n],
-				[primary(), 100_000_000n],
-				[wallet({ limits: { totalFeeSats: 77 } }), 77n]
-			] as const) {
+		it('one asset channel provider, with the same pool of fee coins for either role', async () => {
+			for (const options of [wallet(), primary()]) {
 				const booted = await up(options, { attachOnly: true });
 				expect(booted.supply()?.fixedOutputFees).to.deep.equal({
 					maxFeeSatoshis: 10_000n,
 					maxPreparationFeeSatoshis: 10_000n,
-					maxTotalFeeSatoshis: total,
+					maxTotalFeeSatoshis: 100_000_000n,
 					feeCoinCount: 4,
 					preparationFeeRatePerVbyte: 1
 				});
@@ -734,7 +697,7 @@ describe('@ts-tap/beignet/extension', function () {
 		const failing = async (booted: Booted): Promise<string[]> =>
 			(await booted.get<Info>('/info')).failing.map(({ step }) => step);
 
-		for (const step of ['minter', 'freighter', 'receives', 'reconcile'])
+		for (const step of ['freighter', 'receives', 'reconcile'])
 			it(`runs without its ${step}, says so and tries again`, async () => {
 				flows.instead.set(step, broken);
 				const booted = await up(wallet());
@@ -743,14 +706,12 @@ describe('@ts-tap/beignet/extension', function () {
 				expect(booted.host.describe()[0].state).to.equal('ready');
 				expect(await failing(booted)).to.deep.equal([step]);
 				expect(await booted.get<Info>('/info')).to.include({ ready: true });
-				await until(() => flows.calls.length === 8);
+				await until(() => flows.calls.length === 6);
 				expect(flows.calls).to.deep.equal([
-					'minter',
 					'freighter',
 					'receives',
 					'lightning',
 					'recovery',
-					'minted-proofs',
 					'proofs',
 					'reconcile'
 				]);
@@ -758,12 +719,11 @@ describe('@ts-tap/beignet/extension', function () {
 				booted.node.emit('block:processed', 121);
 				await until(async () => !(await failing(booted)).length);
 				await until(() => flows.calls.at(-1) === 'reconcile');
-				expect(flows.calls.slice(8)).to.deep.equal([
+				expect(flows.calls.slice(6)).to.deep.equal([
 					// The units on chain are looked at in every pass.
 					...(step === 'reconcile' ? [] : [step]),
 					'lightning',
 					'recovery',
-					'minted-proofs',
 					'proofs',
 					'reconcile'
 				]);
@@ -805,8 +765,11 @@ describe('@ts-tap/beignet/extension', function () {
 		it('runs while the chain server is down, and mends once it answers', async () => {
 			const chain = { height: 120, down: true };
 			const booted = await up(wallet(), { chain });
-			await until(async () => (await failing(booted)).length === 2);
-			expect(await failing(booted)).to.deep.equal(['minted-proofs', 'proofs']);
+			// The cue comes last in a pass, so every step had its turn.
+			await until(() =>
+				booted.events.some(({ name }) => name === 'assets:state')
+			);
+			expect(await failing(booted)).to.deep.equal(['proofs']);
 			expect(await booted.get('/state')).to.include({ unit: null });
 			chain.down = false;
 			booted.node.emit('block:processed', 121);
@@ -875,13 +838,7 @@ describe('@ts-tap/beignet/extension', function () {
 			flows = watchFlows();
 		});
 		afterEach(() => flows.undo());
-		const EVERY = [
-			'lightning',
-			'recovery',
-			'minted-proofs',
-			'proofs',
-			'reconcile'
-		];
+		const EVERY = ['lightning', 'recovery', 'proofs', 'reconcile'];
 		const started = async (): Promise<Booted> => {
 			const booted = await up(wallet({ primaryPeer: () => PRIMARY }));
 			await until(() => flows.calls.includes('reconcile'));
@@ -1107,7 +1064,7 @@ describe('@ts-tap/beignet/extension', function () {
 			const flows = watchFlows();
 			let booted: Booted | undefined;
 			try {
-				flows.instead.set('minter', async () => {
+				flows.instead.set('freighter', async () => {
 					throw new Error(`cannot read ${secrets.join(' or ')}\u{7}\u{a}end`);
 				});
 				booted = await up(wallet());

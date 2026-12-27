@@ -12,7 +12,7 @@ import { createRequire } from 'module';
 import net from 'net';
 import path from 'path';
 import tls from 'tls';
-import { tapfreighter, tapgarden, type lightning } from 'ts-tap';
+import { tapfreighter, type lightning } from 'ts-tap';
 import { unwrap } from '../src';
 import {
 	createAssetExtension,
@@ -293,13 +293,11 @@ export const boot = async (
 
 /** The flows a pass runs through, by the step that calls them. */
 const FLOWS: readonly [string, object, string][] = [
-	['minter', tapgarden.Minter.prototype, 'resume'],
 	['freighter', tapfreighter.Freighter.prototype, 'resume'],
 	['receives', tapfreighter.Freighter.prototype, 'resumeReceives'],
 	['reconcile', tapfreighter.Freighter.prototype, 'reconcile'],
 	['lightning', AssetLightningService.prototype, 'resume'],
 	['recovery', AssetRecoveryService.prototype, 'resume'],
-	['minted-proofs', tapgarden.Minter.prototype, 'repairProofs'],
 	['proofs', tapfreighter.Freighter.prototype, 'repairProofs']
 ];
 

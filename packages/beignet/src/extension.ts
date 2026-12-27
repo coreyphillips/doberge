@@ -11,7 +11,7 @@ import {
 	isNotYet,
 	loggable
 } from './extension-codes';
-import { FEE_COINS, NETWORKS } from './extension-networks';
+import { NETWORKS } from './extension-networks';
 import {
 	checkOptions,
 	type AssetExtensionOptions,
@@ -42,10 +42,7 @@ import { lightningStore } from './lightning-store';
 
 export { ASSET_EXTENSION_CODES } from './extension-codes';
 export type { AssetExtensionCode } from './extension-codes';
-export type {
-	AssetExtensionLimits,
-	AssetExtensionRole
-} from './extension-networks';
+export type { AssetExtensionRole } from './extension-networks';
 export type {
 	AssetExtensionOptions,
 	AssetPrimaryOptions,
@@ -75,9 +72,6 @@ const SURFACES = [
 	'assetConversion:v1'
 ];
 const PRIMARY_SURFACE = 'prepareForward';
-
-/** How much more than the engine's least a switch pays, in sat per 1,000 weight units. */
-const CONVERSION_MARGIN = 250;
 
 const networkOf = (name: string): ExtensionCore['network'] => {
 	if (!Object.keys(NETWORKS).includes(name))
@@ -126,7 +120,6 @@ const createHost = (
 	settings: ExtensionSettings,
 	onError: (error: unknown) => void
 ): ExtensionCore['host'] => {
-	const limits = { ...network.limits[settings.role], ...settings.limits };
 	const declined = async (): Promise<never> => {
 		throw new Error('This wallet takes no asset opening and no asset splice');
 	};
@@ -134,19 +127,13 @@ const createHost = (
 		return createAssetLightningHost({
 			store: lightningStore(storage, ROWS.lightning),
 			hrp: address.TapHrp[network.tap],
-			fixedOutputFees: {
-				maxFeeSatoshis: BigInt(limits.claimFeeSats),
-				maxTotalFeeSatoshis: BigInt(limits.totalFeeSats),
-				maxPreparationFeeSatoshis: BigInt(limits.splitFeeSats),
-				feeCoinCount: FEE_COINS,
-				preparationFeeRatePerVbyte: limits.splitFeeRate
-			},
+			fixedOutputFees: network.feeCoins,
 			forwards: settings.role === 'primary',
 			// A channel gets its units by a switch alone.
 			dualFunding: {
 				assetSpliceRecovery: true,
 				assetSplicePayments: true,
-				assetConversion: { feerateMarginPerKw: CONVERSION_MARGIN },
+				assetConversion: {},
 				contribution: () => undefined,
 				selectContribution: declined,
 				selectSplice: declined
@@ -198,11 +185,6 @@ const ownSteps = (
 	{ name: 'start', once: true, run: start },
 	// What the wallet had under way when it stopped.
 	{
-		name: 'minter',
-		once: true,
-		run: async () => waits(await adapter.minter.resume())
-	},
-	{
 		name: 'freighter',
 		once: true,
 		run: async () => waits(await adapter.freighter.resume())
@@ -224,10 +206,6 @@ const ownSteps = (
 				reports.some(({ pending }) => pending.length)
 			);
 		}
-	},
-	{
-		name: 'minted-proofs',
-		run: async () => waits(await adapter.minter.repairProofs())
 	},
 	{
 		name: 'proofs',

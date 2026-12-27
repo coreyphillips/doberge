@@ -34,21 +34,8 @@ export interface AssetExtensionInfo {
 		converts: boolean | null;
 		reason: Reason;
 	} | null;
-	backup: {
-		/** `missing` when the app keeps none. Whether one is due is not followed yet. */
-		state: 'missing' | 'unknown';
-		dueSince: number | null;
-		/** A backup repairs this wallet. None moves it to another device. */
-		movesWallet: false;
-	};
-	/** What is left of the option `limits`. No claim of a switched channel draws on it. */
-	feeBudget: {
-		totalSats: number | null;
-		reservedSats: number | null;
-		spentSats: number | null;
-		remainingSats: number | null;
-		reason: Reason;
-	};
+	/** `missing` when the app keeps none. Whether one is due is not followed yet. */
+	backup: { state: 'missing' | 'unknown' };
 	/** What the module could not do, and tries again. */
 	failing: FailingStep[];
 }
@@ -205,32 +192,6 @@ const primaryOf = async (
 	};
 };
 
-const feeBudgetOf = (core: ExtensionCore): AssetExtensionInfo['feeBudget'] => {
-	const unknownFor = (reason: Reason): AssetExtensionInfo['feeBudget'] => ({
-		totalSats: null,
-		reservedSats: null,
-		spentSats: null,
-		remainingSats: null,
-		reason
-	});
-	try {
-		const status = core.host.fixedOutputFeeStatus();
-		if (!status) return unknownFor('ASSETS_STARTING');
-		if (!status.available) return unknownFor('FEE_POLICY_REFUSED');
-		const { budget } = status;
-		return {
-			totalSats: Number(budget.totalSatoshis),
-			reservedSats: Number(budget.reservedSatoshis),
-			spentSats: Number(budget.spentSatoshis),
-			remainingSats: Number(budget.remainingSatoshis),
-			reason: null
-		};
-	} catch (error) {
-		core.fault(error);
-		return unknownFor('RECORDS_UNREADABLE');
-	}
-};
-
 const infoOf = async (core: ExtensionCore): Promise<AssetExtensionInfo> => {
 	const { role, backup } = core.settings;
 	const primary = role === 'wallet' ? await primaryOf(core) : null;
@@ -243,12 +204,7 @@ const infoOf = async (core: ExtensionCore): Promise<AssetExtensionInfo> => {
 		network: core.network.name,
 		converts: converts(node?.getLocalFeatures?.()),
 		primary,
-		backup: {
-			state: backup === undefined ? 'missing' : 'unknown',
-			dueSince: null,
-			movesWallet: false
-		},
-		feeBudget: feeBudgetOf(core),
+		backup: { state: backup === undefined ? 'missing' : 'unknown' },
 		failing: core.failing()
 	};
 };

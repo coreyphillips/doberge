@@ -13,11 +13,6 @@ export const ASSET_EXTENSION_CODES = {
 		status: 503,
 		message: 'The assets of this wallet are still starting: try again soon.'
 	},
-	INVALID_PARAMS: {
-		status: 400,
-		message: 'The request is not one this route takes, so nothing was done.'
-	},
-	NOT_FOUND: { status: 404, message: 'There is nothing here by that name.' },
 	WALLET_ERROR: {
 		status: 502,
 		message: 'Something went wrong in the wallet, and its log says what.'
@@ -35,15 +30,6 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'The database holds the records of the older Umbrel host, which this module does not open.'
 	},
-	FEE_POLICY_REFUSED: {
-		status: 409,
-		message:
-			'The node did not take the fee limits it was given, so it opens no asset channel.'
-	},
-	SERVICE_DRAINING: {
-		status: 409,
-		message: 'The wallet is shutting down, so it takes on nothing new.'
-	},
 	// The primary and its prices.
 	NO_PRIMARY: {
 		status: 409,
@@ -54,25 +40,9 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'The other side is not connected or does not answer: try again soon.'
 	},
-	PEER_NO_ASSET_CHANNELS: {
-		status: 409,
-		message: 'The primary does not take asset channels.'
-	},
 	PEER_GAVE_NO_PRICE: {
 		status: 502,
 		message: 'The primary gave no price, so nothing was done.'
-	},
-	QUOTE_EXPIRED: {
-		status: 410,
-		message: 'That quote has expired: ask for a new one.'
-	},
-	QUOTE_CHANGED: {
-		status: 409,
-		message: 'The price moved since the quote, so nothing was done.'
-	},
-	RATE_TOO_COARSE: {
-		status: 409,
-		message: 'At this price a Lightning invoice cannot name that amount.'
 	},
 	// The wallet's channel.
 	NO_CHANNEL: { status: 409, message: 'This wallet has no asset channel.' },
@@ -125,109 +95,10 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'This side of the channel has too little bitcoin left to carry a payment.'
 	},
-	BAD_INVOICE: {
-		status: 400,
-		message: 'That is not a Lightning invoice this wallet can read.'
-	},
-	INVOICE_EXPIRED: {
-		status: 400,
-		message: 'That invoice has expired: ask for a new one.'
-	},
-	AMOUNT_REQUIRED: {
-		status: 400,
-		message: 'The invoice names no amount, so one is needed.'
-	},
-	ALREADY_PAID: {
-		status: 409,
-		message: 'This wallet has paid that invoice, or is paying it now.'
-	},
-	SPENDING_LIMIT: {
-		status: 409,
-		message: "The wallet's own spending limit refused it, so nothing was paid."
-	},
-	PAYMENT_NOT_ADMITTED: {
-		status: 409,
-		message:
-			'The channel did not take the payment for now, so nothing was paid.'
-	},
-	PAYMENT_UNSUPPORTED: {
-		status: 409,
-		message: 'This wallet cannot pay that invoice with an asset.'
-	},
-	OUTCOMES_UNDELIVERED: {
-		status: 409,
-		message:
-			'The wallet has not taken in how earlier payments ended, so nothing was paid.'
-	},
-	PAYMENT_NOT_SENT: {
-		status: 502,
-		message: 'The payment could not be made, so nothing was paid.'
-	},
-	// What a primary offers.
-	PRICE_MISSING: {
-		status: 409,
-		message: 'The asset has no price, so it is not offered.'
-	},
-	PRICE_STALE: {
-		status: 409,
-		message: 'The price of the asset is too old to quote by.'
-	},
-	CAP_MISSING: {
-		status: 409,
-		message: 'The asset has no daily limit, so it is not offered.'
-	},
 	// Switching the channel between bitcoin and an asset.
-	SWITCH_NOTHING: {
-		status: 409,
-		message: 'There is nothing in the channel to switch.'
-	},
-	SWITCH_BELOW_RESERVE: {
-		status: 409,
-		message: 'A switch would leave a side of the channel below its reserve.'
-	},
-	SWITCH_BUSY: {
-		status: 409,
-		message: 'The channel is busy with something else: try again soon.'
-	},
 	SWITCH_IN_PROGRESS: {
 		status: 409,
 		message: 'The channel is being switched, and takes no payment until it is.'
-	},
-	SWITCH_UNFIT: {
-		status: 409,
-		message: 'This channel cannot be switched.'
-	},
-	SWITCH_RECORDS: {
-		status: 409,
-		message: 'The records of the channel do not add up, so nothing was traded.'
-	},
-	SWITCH_PROOFS_TOO_BIG: {
-		status: 409,
-		message: 'The history of the units is too long to send in a switch.'
-	},
-	PRIMARY_SHORT: {
-		status: 409,
-		message: 'The primary has too little to make this switch.'
-	},
-	PRIMARY_DECLINED: {
-		status: 409,
-		message: 'The primary declined the switch, so nothing was traded.'
-	},
-	SWITCH_NOT_OFFERED: {
-		status: 409,
-		message: 'The primary does not offer this switch.'
-	},
-	SWITCH_FEERATE: {
-		status: 409,
-		message: 'There is no usable fee rate for the switch.'
-	},
-	SWITCH_FAILED: {
-		status: 502,
-		message: 'The switch did not go through, so nothing was traded.'
-	},
-	BACKUP_MISSING: {
-		status: 409,
-		message: 'The wallet has no backup, so it does not switch to an asset.'
 	}
 } satisfies Record<string, { status: number; message: string }>;
 

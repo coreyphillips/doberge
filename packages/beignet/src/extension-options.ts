@@ -1,8 +1,5 @@
 import { courier, type tapgarden } from 'ts-tap';
-import type {
-	AssetExtensionLimits,
-	AssetExtensionRole
-} from './extension-networks';
+import type { AssetExtensionRole } from './extension-networks';
 import { within } from './extension-pass';
 import type { AssetForwardingTerms } from './lightning-payments';
 
@@ -23,14 +20,10 @@ interface SharedOptions {
 	/** Reaches the courier, for an app that goes through a proxy. The global `fetch` when left out. */
 	fetch?: courier.CourierFetch;
 	/**
-	 * Who keeps a copy of the wallet's records: `'app'` when the app copies
-	 * the wallet's database, or a function that is given what to keep. Left
-	 * out, `/info` says that a backup is missing. No part of this version
-	 * calls the function.
+	 * `'app'` when the app copies the wallet's database. Left out, `/info`
+	 * says that a backup is missing.
 	 */
-	backup?: 'app' | ((bundle: unknown) => unknown);
-	/** What the engine's pool of fee coins may spend, each in place of the network's own limit. */
-	limits?: Partial<AssetExtensionLimits>;
+	backup?: 'app';
 }
 
 /** The options of an app's wallet, which holds its units in one channel with its primary. */
@@ -42,21 +35,11 @@ export interface AssetWalletOptions extends SharedOptions {
 	 * `NO_PRIMARY`; a channel that is there runs all the same.
 	 */
 	primaryPeer?: () => string | undefined | Promise<string | undefined>;
-	/**
-	 * Connects to the primary again, for an app whose engine does not. No
-	 * part of this version calls it.
-	 */
-	reconnect?: (peer: string) => unknown;
 }
 
 /** The options of a primary, the node that converts for the wallets behind it. */
 export interface AssetPrimaryOptions extends SharedOptions {
 	role: 'primary';
-	/**
-	 * What one asset costs now, by its ID. No part of this version calls
-	 * it, and a primary offers no asset yet.
-	 */
-	price?: (assetId: string) => unknown;
 	/**
 	 * The daemon's own routing options, which an extension is not told:
 	 * wallets name them in the invoices they make. Left out, the engine's
@@ -74,11 +57,8 @@ export interface ExtensionSettings {
 	lock?: tapgarden.FlowLock;
 	/** Refuses every courier but the app's own. */
 	courier?: (address: string) => courier.UniverseRpcCourier;
-	backup: 'app' | ((bundle: unknown) => unknown) | undefined;
-	limits: Partial<AssetExtensionLimits>;
+	backup: 'app' | undefined;
 	primaryPeer?: AssetWalletOptions['primaryPeer'];
-	reconnect?: AssetWalletOptions['reconnect'];
-	price?: AssetPrimaryOptions['price'];
 	forwardingTerms: AssetForwardingTerms;
 }
 
@@ -90,19 +70,9 @@ const OPTIONS = new Map<string, AssetExtensionRole | 'both'>([
 	['courier', 'both'],
 	['fetch', 'both'],
 	['backup', 'both'],
-	['limits', 'both'],
 	['primaryPeer', 'wallet'],
-	['reconnect', 'wallet'],
-	['price', 'primary'],
 	['forwardingTerms', 'primary']
 ]);
-/** The most each limit may be: what the engine takes for a rate, and all the bitcoin there is. */
-const MOST: AssetExtensionLimits = {
-	claimFeeSats: 21e14,
-	splitFeeSats: 21e14,
-	totalFeeSats: 21e14,
-	splitFeeRate: 10_000
-};
 /** The bounds BOLT 7 gives a node's forwarding terms. */
 const TERMS: { [name in keyof AssetForwardingTerms]: [number, number] } = {
 	feeBaseMsat: [0, 0xffff_ffff],
@@ -139,19 +109,6 @@ const only = (name: string, value: object, known: object): void => {
 	for (const key of Object.keys(value))
 		if (!Object.keys(known).includes(key))
 			fail(`there is no option "${name}.${key}"`);
-};
-
-const checkedLimits = (value: unknown): Partial<AssetExtensionLimits> => {
-	if (value === undefined) return {};
-	const limits = record('limits', value);
-	only('limits', limits, MOST);
-	const given = Object.entries(limits).filter(([, each]) => each !== undefined);
-	for (const [name, each] of given)
-		whole(`limits.${name}`, each, [
-			1,
-			MOST[name as keyof AssetExtensionLimits]
-		]);
-	return Object.fromEntries(given);
 };
 
 const checkedTerms = (value: unknown): AssetForwardingTerms => {
@@ -235,18 +192,14 @@ export const checkOptions = (given: unknown): ExtensionSettings => {
 	}
 	if (!Number.isFinite(time))
 		fail('now must be a function that answers milliseconds');
-	if (backup !== undefined && backup !== 'app' && typeof backup !== 'function')
-		fail("backup must be 'app' or a function");
+	if (backup !== undefined && backup !== 'app') fail("backup must be 'app'");
 	return {
 		role,
 		now,
 		lock: callable('lock', options.lock),
 		courier: checkedCourier(options.courier, callable('fetch', options.fetch)),
 		backup,
-		limits: checkedLimits(options.limits),
 		primaryPeer: callable('primaryPeer', options.primaryPeer),
-		reconnect: callable('reconnect', options.reconnect),
-		price: callable('price', options.price),
 		forwardingTerms: checkedTerms(options.forwardingTerms)
 	};
 };

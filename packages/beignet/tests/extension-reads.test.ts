@@ -743,7 +743,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				const pass = async (height: number): Promise<void> => {
 					const before = flows.calls.length;
 					booted.node.emit('block:processed', height);
-					await booted.until(() => flows.calls.length === before + 5);
+					await booted.until(() => flows.calls.length === before + 4);
 					await new Promise((resolve) => setTimeout(resolve, 20));
 				};
 				await booted.until(() => cues().length === 1);
@@ -767,12 +767,6 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 		});
 		const info = (booted: Booted): Promise<AssetExtensionInfo> =>
 			booted.get<AssetExtensionInfo>('/info');
-		const UNKNOWN_BUDGET = {
-			totalSats: null,
-			reservedSats: null,
-			spentSats: null,
-			remainingSats: null
-		};
 
 		it('says how a wallet is doing', async () => {
 			const booted = await up();
@@ -788,8 +782,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 					converts: null,
 					reason: null
 				},
-				backup: { state: 'missing', dueSince: null, movesWallet: false },
-				feeBudget: { ...UNKNOWN_BUDGET, reason: 'ASSETS_STARTING' },
+				backup: { state: 'missing' },
 				failing: []
 			});
 		});
@@ -845,48 +838,9 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 		});
 
 		it('says that the app keeps a backup, and not that none is due', async () => {
-			for (const backup of ['app', (): void => undefined])
-				expect((await info(await up({ backup }))).backup).to.deep.equal({
-					state: 'unknown',
-					dueSince: null,
-					movesWallet: false
-				});
-		});
-
-		it('has what is left of the fee limits, or why that is not known', async () => {
-			const booted = await up();
-			const node = booted.node as unknown as Record<string, unknown>;
-			node.getFixedOutputFeeStatus = (): unknown => ({
-				available: true,
-				budget: {
-					totalSatoshis: 250_000n,
-					reservedSatoshis: 20_000n,
-					spentSatoshis: 5_000n,
-					remainingSatoshis: 225_000n
-				}
+			expect((await info(await up({ backup: 'app' }))).backup).to.deep.equal({
+				state: 'unknown'
 			});
-			expect((await info(booted)).feeBudget).to.deep.equal({
-				totalSats: 250_000,
-				reservedSats: 20_000,
-				spentSats: 5_000,
-				remainingSats: 225_000,
-				reason: null
-			});
-			node.getFixedOutputFeeStatus = (): unknown => ({ available: false });
-			expect((await info(booted)).feeBudget).to.deep.equal({
-				...UNKNOWN_BUDGET,
-				reason: 'FEE_POLICY_REFUSED'
-			});
-			node.getFixedOutputFeeStatus = (): unknown => {
-				throw new Error('Invalid fixed-output fee journal');
-			};
-			expect((await info(booted)).feeBudget).to.deep.equal({
-				...UNKNOWN_BUDGET,
-				reason: 'RECORDS_UNREADABLE'
-			});
-			expect(booted.log.map(({ message }) => message)).to.include(
-				'[assets] Invalid fixed-output fee journal'
-			);
 		});
 	});
 
