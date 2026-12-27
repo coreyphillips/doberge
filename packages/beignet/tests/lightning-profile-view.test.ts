@@ -421,10 +421,19 @@ describe('the view of a channel of the private splice profile', function () {
 		expect(profileChannelView(missing, channelId, [], report)).to.deep.include(
 			empty
 		);
+		// The head's receipt names a funding proof bundle the store lacks (#247).
+		const bare = copyOf(at(3, 'I').store);
+		bare.transaction((tx) => {
+			for (const row of tx.keys(`dual-splice/v1/bundle/${ch}/`)) tx.remove(row);
+		});
+		expect(profileChannelView(bare, channelId, [], report)).to.deep.include(
+			empty
+		);
 		expect(faults).to.deep.equal([
 			'disk',
 			'Funding reorganization is awaiting reconciliation',
-			'Missing updated holder recovery evidence'
+			'Missing updated holder recovery evidence',
+			'Missing funding proof bundle of an asset update'
 		]);
 	});
 

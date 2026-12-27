@@ -8,7 +8,7 @@ import {
 	payments as bitcoinPayments,
 	script
 } from 'bitcoinjs-lib';
-import { asset, proof, tapchannelmsg } from '../../../src';
+import { asset, encoding, proof, tapchannelmsg } from '../../../src';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
 import { isSpliceParentObservationPending } from '../src/lightning-dual-splice-proposal';
@@ -42,8 +42,12 @@ import {
 	fundingPrivateKey
 } from './lightning-dual-splice-test-keys';
 import { base, bp, point, view } from './lightning-dual-update-fixture';
+import { updateKey } from '../src/lightning-dual-update-state';
 import type { UpdateRound } from '../src/lightning-dual-update-types';
-import { loadWalletUpdateReceipt } from '../src/lightning-dual-update';
+import {
+	loadWalletPeerUpdateReceipt,
+	loadWalletUpdateReceipt
+} from '../src/lightning-dual-update';
 import {
 	openingFixture,
 	ownSpliceRows,
@@ -843,7 +847,57 @@ describe('splice commitment proof retention', function () {
 						await assert.rejects(
 							wallet[i].retainAssetUpdateViews(rounds[i], signed.slice(1))
 						);
+						// Each live funding's bundle is its own (#247): both rows of the
+						// round name the two, each stands once under its name, and the
+						// readers give each member the one of its own funding.
+						const bundles = rounds[i].members.map((m) => ({
+							name: hex(encoding.sha256(m.fundingProofs)),
+							text: bytes(m.fundingProofs)
+						}));
+						assert.notEqual(bundles[0].name, bundles[1].name);
+						const readBy = (
+							load: typeof loadWalletPeerUpdateReceipt
+						): string[] =>
+							signed.map(
+								(a) =>
+									load(
+										devices[i].store,
+										ctx[i].channelId,
+										hex(updateDigest),
+										'1',
+										a.outpoint
+									).fundingProofs
+							);
+						const texts = bundles.map((b) => b.text);
+						await wallet[i].retainAssetUpdatePeerViews(
+							rounds[i],
+							signed.map(({ outpoint, remote, remoteEvidence }) => ({
+								outpoint,
+								remote,
+								remoteEvidence
+							}))
+						);
+						assert.deepEqual(readBy(loadWalletPeerUpdateReceipt), texts);
 						await wallet[i].retainAssetUpdateViews(rounds[i], signed);
+						assert.deepEqual(readBy(loadWalletUpdateReceipt), texts);
+						for (const kind of ['peer-retained', 'retained'])
+							assert.deepEqual(
+								readSpliceRecord<{ members: { fundingProofs: unknown }[] }>(
+									devices[i].store,
+									updateKey(rounds[i]) + kind
+								).members.map((m) => m.fundingProofs),
+								bundles.map((b) => ({ bundle: b.name })),
+								kind
+							);
+						const at = `${spliceNamespace}bundle/${ctx[i].channelId}/`;
+						assert.deepEqual(
+							devices[i].store.transaction((tx) =>
+								tx
+									.keys(spliceNamespace + 'bundle/')
+									.map((key) => [key, tx.get(key)])
+							),
+							bundles.map((b) => [at + b.name, JSON.stringify(b.text)]).sort()
+						);
 						for (const a of signed)
 							assert.equal(
 								loadWalletUpdateReceipt(

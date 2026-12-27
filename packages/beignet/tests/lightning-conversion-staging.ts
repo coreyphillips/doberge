@@ -347,6 +347,8 @@ export const staged = async (o: {
 	parentState?: string;
 	/** The giver's own store, as a world takes it. */
 	giverStore?: KeptIn;
+	/** To bitcoin: over the opened channel's one round at state 1, which the world runs (#247). */
+	secured?: boolean;
 	/**
 	 * To bitcoin (#2151 T5b4c): a converted era as the parent, its
 	 * candidate mined on `env`, the chain the era's histories are on.
@@ -371,6 +373,7 @@ export const staged = async (o: {
 		...(o.rate && { rate: o.rate }),
 		...(o.parentState !== undefined && { parentState: o.parentState }),
 		giverStore: o.giverStore,
+		...(o.secured && { secured: true }),
 		...(o.converted && { converted: o.converted }),
 		coins: [
 			{
