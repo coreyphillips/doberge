@@ -458,7 +458,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 		const refused = await booted.refused('/switch/start', { quoteId });
 		expect(refused).to.deep.include({
 			code: 'SWITCH_FAILED',
-			details: { retryAt: expiresAt, started: false }
+			details: { retryAt: expiresAt, now: clock.ms, started: false }
 		});
 		expect(JSON.stringify(refused)).to.not.include('the peer wrote');
 		expect(await wallet.status(quoteId)).to.include({
@@ -512,9 +512,10 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 			to: ASSET_HEX
 		});
 		expect(code).to.equal('PRIMARY_DAILY_LIMIT');
-		const { retryAt } = details as { retryAt: number };
+		const { retryAt, now } = details as { retryAt: number; now: number };
 		expect(retryAt % DAY).to.equal(0);
-		expect(Math.abs(retryAt - clock.ms)).to.be.at.most(DAY);
+		expect(Math.abs(retryAt - now)).to.be.at.most(DAY);
+		expect(now).to.equal(clock.ms);
 	});
 
 	it('is refused by a code when its peer gives no quote, and never in its words', async () => {

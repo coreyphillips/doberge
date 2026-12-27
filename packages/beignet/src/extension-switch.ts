@@ -51,6 +51,8 @@ export interface AssetExtensionSwitchCheck {
 	needs: { side: 'wallet' | 'primary'; sats: number } | null;
 	/** When a quote that is in the way has ended, in milliseconds. */
 	retryAt: number | null;
+	/** The wallet's own time beside it: the clock of an app may be off. */
+	now: number | null;
 	warnings: Warning[];
 }
 
@@ -154,12 +156,14 @@ class Switches {
 			if (!refusal && quote && !this.fits(quote, to))
 				refusal = this.after(quote);
 		}
+		const { needs = null, retryAt = null } = (refusal?.details ??
+			{}) as Partial<AssetExtensionSwitchCheck>;
 		return {
 			can: !refusal,
 			reason: refusal?.extensionCode ?? null,
-			needs: null,
-			retryAt: null,
-			...refusal?.details,
+			needs,
+			retryAt,
+			now: retryAt && this.core.settings.now(),
 			warnings: refusal ? [] : this.warnings(to)
 		};
 	}

@@ -284,7 +284,12 @@ const attach = (
 	};
 	/** What the engine or a route's caller reads of an error: a code and its sentence. */
 	const refusalOf = (error: unknown): AssetRefusal => {
-		if (error instanceof AssetRefusal) return error;
+		if (error instanceof AssetRefusal) {
+			const { details } = error;
+			// The clock of an app may be off.
+			if (details?.retryAt !== undefined) details.now = settings.now();
+			return error;
+		}
 		const code = codeFor(error);
 		if (code === 'WALLET_ERROR') fault(error);
 		return new AssetRefusal(code);

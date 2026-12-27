@@ -3384,8 +3384,8 @@ token can receive, and the admin alone can send and switch. Units are decimal
 strings of whole base units, sats are numbers, and times are milliseconds.
 Where an amount has a part of a sat, what leaves is rounded up and what comes
 in is rounded down. What is not known is null, never 0, and the `reason` beside
-it is a code. A quote has the wallet's own time beside its `expiresAt`, as `now`,
-for an app whose clock is another.
+it is a code. A quote's `expiresAt` and every `retryAt` have the wallet's own
+time beside them, as `now`, for an app whose clock is another.
 
 - `GET /info`: `role`, `ready`, `network`, whether this node and its
   `primary` can convert a channel (`converts`), whether the primary is

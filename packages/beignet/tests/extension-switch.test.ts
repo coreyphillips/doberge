@@ -103,7 +103,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 		channel.state = 'FORCE_CLOSED';
 		Object.assign(node.channels[0]?.info ?? {}, { state: 'FORCE_CLOSED' });
 	};
-	const NO = { needs: null, retryAt: null, warnings: [] };
+	const NO = { needs: null, retryAt: null, now: null, warnings: [] };
 
 	describe('GET /switch', () => {
 		it('says that the channel can switch, and asks the primary for nothing', async () => {
@@ -391,7 +391,10 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 		it('says until when a live one keeps another from being given', async () => {
 			const wallet = await up();
 			const { expiresAt } = await quote(wallet, ASSET);
-			const busy = { code: 'SWITCH_BUSY', details: { retryAt: expiresAt } };
+			wallet.clock.ms += 5_000;
+			// With the time of the answer beside it, for an app whose clock is off.
+			const wait = { retryAt: expiresAt, now: START + 5_000 };
+			const busy = { code: 'SWITCH_BUSY', details: wait };
 			expect(
 				await wallet.refused('/switch/quote', { to: OTHER })
 			).to.deep.include(busy);
@@ -402,14 +405,15 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				can: false,
 				reason: 'SWITCH_BUSY',
 				...NO,
-				retryAt: expiresAt
+				...wait
 			});
 			expect(await check(wallet, ASSET)).to.include({ can: true });
 			// What the host sees comes first: no time ends that.
 			wallet.standIn.no = { reason: 'nothing' };
 			expect(await check(wallet, OTHER)).to.include({
 				reason: 'SWITCH_NOTHING',
-				retryAt: null
+				retryAt: null,
+				now: null
 			});
 			delete wallet.standIn.no;
 			wallet.clock.ms = expiresAt;
@@ -442,7 +446,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 					status: 409,
 					message:
 						'The primary has reached a limit for the day, so nothing was done: a new day begins at 00:00 UTC.',
-					details: { retryAt }
+					details: { retryAt, now }
 				});
 			}
 		});
@@ -459,7 +463,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				for (let i = 0; i < 2; i++) {
 					// The primary gives no other one before it has ended.
 					expect(await wallet.refused('/switch/quote', { to })).to.deep.include(
-						{ code: 'SWITCH_BUSY', details: { retryAt } }
+						{ code: 'SWITCH_BUSY', details: { retryAt, now: START } }
 					);
 					expect(await check(wallet, to)).to.include({
 						can: false,
@@ -849,7 +853,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 					code: 'SWITCH_FAILED',
 					status: 502,
 					message: 'Something went wrong with the switch.',
-					details: { retryAt: given.expiresAt, started: false }
+					details: { retryAt: given.expiresAt, now: START, started: false }
 				});
 				expect(await status(wallet, given)).to.deep.include({
 					phase: 'returned',
@@ -863,7 +867,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 					await wallet.refused('/switch/quote', { to: ASSET })
 				).to.deep.include({
 					code: 'SWITCH_BUSY',
-					details: { retryAt: given.expiresAt }
+					details: { retryAt: given.expiresAt, now: START }
 				});
 				expect(await check(wallet, ASSET)).to.include({
 					can: false,
@@ -901,12 +905,12 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				await wallet.refused('/switch/quote', { to: ASSET })
 			).to.deep.include({
 				code: 'SWITCH_BUSY',
-				details: { retryAt: expiresAt }
+				details: { retryAt: expiresAt, now: START }
 			});
 			wallet.clock.ms = expiresAt;
 			const refused = await wallet.refused('/switch/quote', { to: ASSET });
 			expect(refused).to.include({ code: 'SWITCH_BUSY' });
-			expect(refused.details ?? {}).to.not.have.property('retryAt');
+			expect(refused.details ?? {}).to.not.have.any.keys('retryAt', 'now');
 		});
 
 		it('answers instead of refusing when the host has it in spite of what it said', async () => {
@@ -987,7 +991,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 					holdsNow(wallet, amount);
 					expect(await wallet.refused('/switch/start', given)).to.deep.include({
 						code: 'QUOTE_EXPIRED',
-						details: { retryAt: given.expiresAt, started: false }
+						details: { retryAt: given.expiresAt, now: START, started: false }
 					});
 					expect(wallet.standIn.starts).to.deep.equal([]);
 					expect(await wallet.refused(pathOf(given))).to.include({
@@ -1020,7 +1024,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				const given = await asked;
 				expect(await wallet.refused('/switch/start', given)).to.deep.include({
 					code: 'QUOTE_EXPIRED',
-					details: { retryAt: given.expiresAt, started: false }
+					details: { retryAt: given.expiresAt, now: START, started: false }
 				});
 				expect(wallet.standIn.starts).to.deep.equal([]);
 			}
@@ -1515,7 +1519,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			wallet.standIn.goes = 'refused';
 			const given = await quote(wallet, ASSET);
 			expect(await wallet.refused('/switch/start', given)).to.deep.include({
-				details: { retryAt: given.expiresAt, started: false }
+				details: { retryAt: given.expiresAt, now: START, started: false }
 			});
 			expect(await status(wallet, given)).to.include({ phase: 'returned' });
 		});
