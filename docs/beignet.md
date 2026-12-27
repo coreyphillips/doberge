@@ -3422,7 +3422,9 @@ engine does not say more exactly.
 
 A channel that closes before its switch is done is `closing` with `unit`
 null, since nobody knows yet which side of the switch comes back. It leaves
-`/state` once that is in the wallet.
+`/state` once that is certain. Units that come back are in the wallet by then.
+Bitcoin may not be: the closing transaction can still be unconfirmed, and after
+a force close the bitcoin stays locked for the channel's delay.
 
 A refusal is a code with an HTTP status and one sentence, which the daemon
 answers as `error.extension.code` and `error.message`.
@@ -3445,11 +3447,12 @@ the channel carries no payment until that has 3 confirmations. `to` is
 - `GET /switch?to=` says whether the channel can switch now: `can`, and the
   `reason` when it cannot. `needs` is the bitcoin that is missing at least,
   on the `side` of the `wallet` or the `primary`. It asks the primary
-  nothing, so its price and its means are not in the answer.
+  nothing: whether that one makes the switch, and at what price, only the
+  quote says.
 - `POST /switch/quote { to, satPerVbyte? }` says what the switch `gives` and
   `getsAbout`, with `feeSats` counted in. `keepsSats` is the wallet's bitcoin
   that stays in the channel, and `receiveUnits` about what it can be paid
-  right after a switch to an asset. `expiresAt` is about two minutes away.
+  right after a switch to an asset. `expiresAt` is two minutes away at most.
 - `POST /switch/start { quoteId }` starts it, once for a quote, and answers
   within ten seconds with the switch as it stands then.
 - `GET /switch/status?id=` says how it stands, also long after its end. The
@@ -3468,9 +3471,9 @@ sides have agreed.
 |`done`|the channel holds what it was switched to|
 |`returned`|nothing was traded, and the channel is as it was. `reason` says why|
 |`cancelling`|it is being taken back on chain. It ends as `returned`, or as `done` if the switch confirms first|
-|`closed`|the channel closed before the switch was done. What it held comes back on chain|
+|`closed`|the channel closed before the switch was done. One side of the switch comes back on chain, and this does not say that it has|
 |`stuck`|its transaction can never confirm any more. Force close the channel|
-|`uncertain`|nothing can tell now what became of it: the wallet's record does not read. It ends by itself once the record does|
+|`uncertain`|it is not known now what became of it: its block left the chain, the channel is held for an earlier switch, or a record does not read. It ends by itself once that is known|
 
 `held` says that the channel carries no payment until the wallet has taken over
 what is on chain. After a reorganization a few blocks bring it back. Force close
@@ -3507,17 +3510,20 @@ them.
 |`INVALID_PARAMS`|mend the field the message names|
 |`SWITCH_NOTHING`|nothing: the wallet holds that already, or has too little to trade|
 |`SWITCH_BELOW_RESERVE`|one side of the channel has too little bitcoin. Pay over the channel first when it is the primary's, and be paid when it is the wallet's|
-|`SWITCH_BUSY`|try again at `retryAt`, or in a moment where there is none|
+|`SWITCH_BUSY`|try again at `retryAt`. Where there is none, in a moment, or on the next day: a primary gives a channel only so many quotes a day|
 |`SWITCH_IN_PROGRESS`|show the switch that is under way|
 |`QUOTE_EXPIRED`|ask for a new quote|
 |`PEER_GAVE_NO_PRICE`, `PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
 |`SWITCH_FEERATE`|name a higher `satPerVbyte`, or try later|
-|`SWITCH_NOT_OFFERED`, `SWITCH_UNFIT`|use another primary, or another channel|
+|`SWITCH_NOT_OFFERED`|use another primary. A wallet that was restored from a backup makes no switch at all: only a new wallet does|
+|`SWITCH_UNFIT`|use another channel|
 |`SWITCH_PROOFS_TOO_BIG`|close the channel: the proofs of its units are too long to send|
-|`PRIMARY_SHORT`, `PRIMARY_DECLINED`|try later, and ask the primary's operator when it stays|
+|`PRIMARY_SHORT`|try later, and ask the primary's operator when it stays|
+|`PRIMARY_DECLINED`|ask for a new quote. The two sides did not agree, and nothing says which of them refused: the price can have ended meanwhile. Ask the primary's operator when it stays|
 |`NO_PRIMARY`, `NO_CHANNEL`, `SEVERAL_CHANNELS`, `CHANNEL_CLOSING`|`/state` shows why there is no one channel to switch|
-|`CHANNEL_HELD`, `SWITCH_RECORDS`|force close the channel, after a few blocks more where it is only held|
-|`SWITCH_FAILED`, `RECORDS_UNREADABLE`, `WALLET_ERROR`|the daemon's log says more|
+|`CHANNEL_HELD`, `SWITCH_RECORDS`|wait a few blocks, and force close the channel when it stays so|
+|`SWITCH_FAILED`|ask for a new quote. A step failed, which the daemon's log names, or the transaction was taken back, by either side, or never confirmed|
+|`RECORDS_UNREADABLE`, `WALLET_ERROR`|the daemon's log says more|
 
 ### Receiving units
 
