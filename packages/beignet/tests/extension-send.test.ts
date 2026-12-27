@@ -453,6 +453,25 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 			expect(await found(wallet, answer)).to.include({ phase: 'paid' });
 		});
 
+		it('is on its way also for a listener that asks for it in the moment it is told', async () => {
+			const wallet = await up();
+			const { bolt11, paymentHash, preimage } = invoiceFor(wallet, FACE, 0x41);
+			const quoted = await quote(wallet, bolt11);
+			const asked: Promise<AssetExtensionSend>[] = [];
+			wallet.host.onEvent((name) => {
+				if (name === 'assets:payment') asked.push(found(wallet, quoted));
+			});
+			endsAtOnce(wallet, preimage);
+			expect(await send(wallet, quoted)).to.include({ phase: 'paid' });
+			expect(
+				(await Promise.all(asked)).map(({ phase }) => phase)
+			).to.deep.equal(['sending', 'paid']);
+			expect(told(wallet, 'payment')).to.deep.equal([
+				{ paymentHash, phase: 'sending' },
+				{ paymentHash, phase: 'paid' }
+			]);
+		});
+
 		it('answers a payment that failed as failed, and the invoice can be tried again', async () => {
 			const wallet = await up();
 			const { bolt11, preimage } = invoiceFor(wallet, FACE, 0x41);

@@ -128,7 +128,7 @@ const alreadyPaid = (phase: string): AssetRefusal =>
 /** Paying in units. */
 export class Sends {
 	private readonly quotes: Quotes<Quote>;
-	/** The payments the host is being handed: it may have no record of them yet. */
+	/** The payments that begin: the host may have no record of them yet. */
 	private readonly leaving = new Set<Send>();
 	/** Who waits for a payment to end. */
 	private readonly waiting = new Map<Send, (() => void)[]>();
@@ -351,6 +351,8 @@ export class Sends {
 			{ key, before: before && tryOf(before) },
 			true
 		);
+		// Before anybody is told: who hears of it may ask at once how it stands.
+		this.leaving.add(act);
 		this.tell(act);
 		return act;
 	}
@@ -363,7 +365,6 @@ export class Sends {
 	): Promise<void> {
 		const { quoteId, paymentHash } = act.row;
 		let refusal: unknown;
-		this.leaving.add(act);
 		try {
 			await service.payInvoice({
 				quoteId: Buffer.from(quoteId, 'hex'),
