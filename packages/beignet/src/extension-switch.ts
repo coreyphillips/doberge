@@ -68,16 +68,20 @@ export interface AssetExtensionSwitchQuote {
 	receiveUnits: string | null;
 	/** Milliseconds since the Unix epoch. No switch starts from then on. */
 	expiresAt: number;
+	/** The wallet's own time when it answered: the clock of an app may be off. */
+	now: number;
 	warnings: Warning[];
 }
 
 /** The last quote as it is kept: a restart ends none. */
-interface Quote extends Omit<AssetExtensionSwitchQuote, 'warnings'> {
+interface Quote extends Omit<AssetExtensionSwitchQuote, 'now' | 'warnings'> {
 	channelId: string;
 	peer: string;
 	to: string;
 	assetId: string;
 	satPerVbyte: number;
+	/** All that the wallet had to trade. A start trades all that it has by then. */
+	holds: string;
 }
 const QUOTE = `${ROWS.app}switch/quote`;
 
@@ -183,6 +187,7 @@ class Switches {
 			keepsSats,
 			receiveUnits,
 			expiresAt,
+			now: this.core.settings.now(),
 			warnings: this.warnings(to)
 		};
 	}
@@ -204,8 +209,11 @@ class Switches {
 
 	/** `GET /switch/status?id=` */
 	find({ query }: ExtensionRequest): AssetExtensionSwitch {
-		const act = this.begun(idOf('id', query.get('id')));
-		if (!act) throw new AssetRefusal('NOT_FOUND');
+		const id = idOf('id', query.get('id'));
+		const act = this.begun(id);
+		// A start that is still at its check may begin it in a moment.
+		if (!act)
+			throw new AssetRefusal(this.starts.has(id) ? 'SWITCH_BUSY' : 'NOT_FOUND');
 		return answerOf(act.row);
 	}
 
@@ -304,7 +312,25 @@ class Switches {
 		return (
 			quote.to === to &&
 			(named === undefined || named === quote.satPerVbyte) &&
-			!this.begun(quote.quoteId)
+			!this.begun(quote.quoteId) &&
+			this.stands(quote)
+		);
+	}
+
+	/** Whether the wallet has what a quote was made for. A payment changes that. */
+	private stands({ channelId, to, holds }: Quote): boolean {
+		return this.holds(channelId, to) === holds;
+	}
+
+	/** All that a switch would trade now: the units, or the bitcoin in msat. */
+	private holds(channelId: string, to: string): string {
+		const id = bytes(channelId);
+		return String(
+			to === 'bitcoin'
+				? this.service()
+						.channels()
+						.find((view) => view.channelId?.equals(id))?.assets?.[0]?.local
+				: listedChannel(this.core.node()!, id)?.localBalanceMsat
 		);
 	}
 
@@ -370,8 +396,10 @@ class Switches {
 		const satPerVbyte = await this.feeRate(named);
 		const back = to === 'bitcoin';
 		const channelId = bytes(id);
-		// The host refuses a channel that is gone by now.
+		// The host refuses a channel that is gone by now, and estimates by what is
+		// there at the call.
 		const row = listedChannel(core.node()!, channelId);
+		const holds = this.holds(id, to);
 		let view: AssetConversionQuoteView;
 		try {
 			view = await this.service().quoteConversion({
@@ -402,7 +430,8 @@ class Switches {
 			peer: hex(view.peer),
 			to,
 			assetId: hex(assetId),
-			satPerVbyte
+			satPerVbyte,
+			holds
 		};
 		core.storage.set(QUOTE, JSON.stringify(quote));
 		return quote;
@@ -437,6 +466,11 @@ class Switches {
 			// meanwhile may have begun it, and then this one reads nothing more.
 			const given = this.startable(id);
 			if (refusal) throw refusal;
+			// The host trades all that there is, and not what a person has seen.
+			if (!this.stands(given))
+				throw new AssetRefusal('QUOTE_EXPIRED', undefined, {
+					retryAt: given.expiresAt
+				});
 			// Nothing is waited for from here to the host's call.
 			service = this.service();
 			act = this.write(given);

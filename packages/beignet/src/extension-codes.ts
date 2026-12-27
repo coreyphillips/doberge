@@ -56,7 +56,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	QUOTE_EXPIRED: {
 		status: 410,
-		message: 'That quote has expired: ask for a new one.'
+		message: 'That quote is over: ask for a new one.'
 	},
 	QUOTE_CHANGED: {
 		status: 409,
