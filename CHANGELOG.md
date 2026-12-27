@@ -5,6 +5,13 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: the conversion docs follow Beignet 0.47.9. With 0.47.9
+  at both ends, a plain final channel between two nodes that both offer
+  conversion opens ready to convert to an asset; a conversion or an asset
+  splice that would leave a side below its channel reserve is refused
+  before anything is signed; and a conversion refused at adoption holds
+  its channel until a force close. The open limits in
+  `docs/lightning-limits.md` are brought up to date. Docs only.
 - Asset Lightning: a channel of the private splice profile closed by
   force now lists `recovery: 'complete'` once the engine reads its close
   recovered (#256), and `forgetChannel()` drops the row of a channel of
