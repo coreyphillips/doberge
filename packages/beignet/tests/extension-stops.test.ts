@@ -31,16 +31,18 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 	const calls = standIns();
 	let running: Wallet[] = [];
 	let slow: () => void;
-	const up = async (): Promise<Wallet> => {
-		const wallet = await openWallet();
+	/** With an app in the same process that reads again in the moment it is told of a payment. */
+	const read = (wallet: Wallet): Wallet => {
 		running.push(wallet);
+		wallet.host.onEvent((name) => {
+			if (name === 'assets:payment')
+				wallet.get('/history').catch(() => undefined);
+		});
 		return wallet;
 	};
-	const restarted = async (wallet: Wallet): Promise<Wallet> => {
-		const next = await again(wallet);
-		running.push(next);
-		return next;
-	};
+	const up = async (): Promise<Wallet> => read(await openWallet());
+	const restarted = async (wallet: Wallet): Promise<Wallet> =>
+		read(await again(wallet));
 	beforeEach(() => {
 		slow = cutShort(WAITS.end);
 	});
