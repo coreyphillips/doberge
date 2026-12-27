@@ -440,12 +440,16 @@ may offer it on regtest
   `quoteConversion` does not check this. `startConversion` is refused with
   `ERR_BEIGNET_LN_CONVERSION_REFUSED` and that text, and its quote stays
   unused, so the same quote starts the conversion once the payment has
-  settled, while it lives. The same rule holds an asset splice: one whose
-  result would leave either side below its reserve at the new capacity, as
-  a splice that adds funds can while the peer holds less than a hundredth
-  of it, is refused before it is signed ("Asset splice requires both sides
-  at their channel reserve"), both sides drop it, the wallet's inputs
-  released, and the channel moves as before.
+  settled, while it lives. On a channel under 54,600 sats the primary
+  keeps 546 sats where the wallet's check asks less of it: a start that
+  only the primary refuses resolves, then ends with that text as its
+  `reason`, and its quote is used, so ask for another once that one
+  expires. The same rule holds an asset splice: one whose result would
+  leave either side below its reserve at the new capacity, as a splice
+  that adds funds can while the peer holds less than a hundredth of it, is
+  refused before it is signed ("Asset splice requires both sides at their
+  channel reserve"), both sides drop it, the wallet's inputs released, and
+  the channel moves as before.
 - **The whole balance converts.** To an asset, the wallet's bitcoin in the
   channel buys units at the quote's rate, less what it keeps to carry ten
   asset payments in a row. To bitcoin, the wallet sells all its units. Part
@@ -514,8 +518,9 @@ may offer it on regtest
   Beignet: close the channel first. An earlier build of this library
   cannot read a splice this one finalized, nor claim a converted channel's
   outputs above its seed, and an earlier Beignet cannot read an update
-  round that 0.47.8 ran. A channel held by a refused adoption must be force
-  closed, or leave the hold, before going back from Beignet 0.47.9: an
+  round that 0.47.8 or later ran. A channel held by a refused adoption
+  must be force closed, or leave the hold, before going back from Beignet
+  0.47.9: an
   earlier Beignet cannot read the hold's rows, and refuses every wallet
   send, open and splice, and that channel's force close, until the wallet
   runs 0.47.9 again. Funds stay safe. Before moving to 0.47.9, let a
@@ -531,14 +536,18 @@ may offer it on regtest
   ended confirms after all. A held channel lists `held: true`, shows
   nothing to pay or be paid, and takes no payment, splice, conversion or
   cooperative close. It stays held, and its units come home by its force
-  close, but for the case below.
+  close, but for the deep reorganisation after payments below.
 - **A refused adoption holds the channel.** From Beignet 0.47.9, a
   conversion whose adoption the engine refuses once its transaction is in
   a block holds the channel: the node lists it `ERRORED`, with
   `htlcUsable: false` and `conversion.held: true`, and
-  `conversionStatus(channelId)` reads `held: true`. Its payments, splices
-  and cooperative close are refused ("Asset conversion funding confirmed
-  but its adoption was refused"). It stays held until it is force closed,
+  `conversionStatus(channelId)` reads `held: true`. Unlike the holds above,
+  the service's `channels()` row does not mark it: a channel of the profile
+  converting to bitcoin lists `state: 'ERRORED'` with no `held`, its units
+  as before, and a plain channel converting to an asset has no row there.
+  Its payments, splices and cooperative close are refused ("Asset
+  conversion funding confirmed but its adoption was refused"). It stays
+  held until it is force closed,
   its transaction leaves the chain, or a restart finds the adoption's
   rules passing. Force close it through the node to bring its funds home.
   An upgrade can cause it (see "Going back"). Before 0.47.9 such a channel

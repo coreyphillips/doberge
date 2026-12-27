@@ -5286,7 +5286,9 @@ export class AssetLightningService {
 	 * Beignet 0.47.9 the engine refuses that start before anything is
 	 * signed or funded ("Asset conversion requires both sides at their
 	 * channel reserve"), and the quote stays unused, so it starts once a
-	 * payment has put that side at its reserve.
+	 * payment has put that side at its reserve. On a channel under 54,600
+	 * sats a start that only the peer's own check refuses resolves instead,
+	 * then ends with that text as its reason, and its quote is used.
 	 */
 	async startConversion(params: {
 		channelId: Buffer;

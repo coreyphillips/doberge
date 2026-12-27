@@ -2170,8 +2170,9 @@ listed in states beyond `pending` and `withdrawn`; the engine's
 `CHANNEL_ERROR` texts come, and a channel it holds is listed `ERRORED`,
 from Beignet 0.47.9 also one whose conversion's adoption it refused once
 the funding was in a block (beignet#2375), with `htlcUsable: false` and
-`conversion.held: true`, which `conversionStatus` reads as `held: true`,
-and whose way out is a force close; payments, splices and the cooperative
+`conversion.held: true`, which `conversionStatus` reads as `held: true`
+(the service's `channels()` row does not mark it `held`), and whose way
+out is a force close; payments, splices and the cooperative
 close of a channel are refused while its conversion holds it quiet or its
 candidate is released; and the init
 carries bit 463. After an adoption the host's view and listing of the
