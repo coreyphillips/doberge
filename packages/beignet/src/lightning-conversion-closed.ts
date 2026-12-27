@@ -91,10 +91,11 @@ export const conversionClosedBlock = (
 };
 
 /**
- * The cue: each attempt the listing names `funded` or `released` on a
- * channel it lists `CLOSED` or `FORCE_CLOSED`, which the engine lists so
- * only once it observed a close or requested an exit. A cue only: the pass
- * proves each attempt on the chain.
+ * The cue: each attempt the listing names `funded`, `released` or
+ * `cancelled` on a channel it lists `CLOSED` or `FORCE_CLOSED`, which the
+ * engine lists so only once it observed a close or requested an exit. One
+ * whose cancel lost stays `cancelled` until the adoption that the close
+ * prevented. A cue only: the pass proves each attempt on the chain.
  */
 export const closedConversionCue = (
 	rows: readonly ConversionChannelInfo[]
@@ -103,7 +104,9 @@ export const closedConversionCue = (
 		const c = row.conversion;
 		return (String(row.state) === 'CLOSED' ||
 			String(row.state) === 'FORCE_CLOSED') &&
-			(c?.state === 'funded' || c?.state === 'released') &&
+			(c?.state === 'funded' ||
+				c?.state === 'released' ||
+				c?.state === 'cancelled') &&
 			typeof c.attempt === 'string'
 			? [c.attempt.toLowerCase()]
 			: [];
