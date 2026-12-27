@@ -201,6 +201,24 @@ describe('the prices of @ts-tap/beignet/extension', () => {
 			expect(quote(prices)).to.equal('PRICE_MISSING');
 		});
 
+		it('counts for 120 seconds from when it came, when it lay ahead then', async () => {
+			// The app says the same each time it is asked.
+			const prices = make(() => ({ rate: 250, time: START + 100_000 }));
+			await prices.ask();
+			pass(99_999);
+			await prices.ask();
+			expect(quote(prices)).to.equal('PRICE_MISSING');
+			pass(1);
+			await prices.ask();
+			expect(quote(prices)).to.equal(250);
+			pass(20_000);
+			await prices.ask();
+			expect(quote(prices)).to.equal(250);
+			pass(1);
+			await prices.ask();
+			expect(quote(prices)).to.equal('PRICE_STALE');
+		});
+
 		it('is dropped at once when the app answers that there is none, or no price', async () => {
 			for (const none of [
 				null,

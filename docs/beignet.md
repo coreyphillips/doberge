@@ -3321,11 +3321,12 @@ names the field. The list is there again after a restart.
 **The price.** `price(assetId)` answers `{ rate, time }`, null for none, or a
 promise of it. `rate` is a number, the asset's smallest units for one
 bitcoin: 64,000,000,000 for a token with six decimals that trades at 64,000.
-`time` is when that was read, by this machine's clock. The module asks every
-30 seconds and waits 10 for an answer. A quote is given only on a price that
-is at most 120 seconds old, by that clock and by one that nobody can set.
-Without one there is no quote of any kind, for a switch or for a payment. The
-asset stays on the list, and wallets can ask again.
+`time` is when that was read, by this machine's clock; one that lies ahead
+does not count before then. The module asks every 30 seconds and waits 10 for
+an answer. A quote is given only on a price that is at most 120 seconds old,
+by that clock and by one that nobody can set. Without one there is no quote
+of any kind, for a switch or for a payment. The asset stays on the list, and
+wallets can ask again.
 
 **What it can lose.**
 

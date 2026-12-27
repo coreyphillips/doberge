@@ -156,14 +156,14 @@ export class Prices {
 		const now = this.given.now();
 		const { rate, time } = (price ?? {}) as Partial<AssetPrice>;
 		const point = pricePoint(rate);
-		const kept = this.kept.get(assetId);
-		if (point && kept && kept.time === time) {
-			// Read when the kept one was, so it is as old as that is.
-			this.kept.set(assetId, { ...kept, rate: rate!, point });
+		if (!point || !Number.isFinite(time)) {
+			this.kept.delete(assetId);
 			return;
 		}
-		if (!point || !Number.isFinite(time) || time! > now) {
-			this.kept.delete(assetId);
+		const kept = this.kept.get(assetId);
+		if (kept?.time === time) {
+			// Read when the kept one was, so it is as old as that is.
+			this.kept.set(assetId, { ...kept!, rate: rate!, point });
 			return;
 		}
 		if (kept && kept.time > time! && kept.time <= now) return;
@@ -171,7 +171,8 @@ export class Prices {
 			rate: rate!,
 			time: time!,
 			point,
-			age: now - time!,
+			// One that lies ahead counts from its time on, and gets old from now on.
+			age: Math.max(now - time!, 0),
 			came: performance.now()
 		});
 	}
