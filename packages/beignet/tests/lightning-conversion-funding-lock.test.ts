@@ -464,7 +464,8 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 			toAsset: true,
 			change: true,
 			takerRole: 'acceptor' as const,
-			name: 'to an asset with a giver change, the taker the acceptor'
+			room: 10n,
+			name: 'to an asset with a giver change and units on both sides, the taker the acceptor'
 		},
 		{
 			toAsset: true,

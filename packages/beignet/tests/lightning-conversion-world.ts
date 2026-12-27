@@ -505,6 +505,8 @@ export interface WorldOptions {
 	attempt?: number;
 	/** Leaves the giver's minted coin out of its wallet. */
 	noUnits?: boolean;
+	/** To an asset: the units the giver brings beside the sale, as its quote says. */
+	room?: bigint;
 	/**
 	 * For describe and prepare (#2151 T2b): to an asset a plain parent
 	 * transaction paying the engine's funding script, to bitcoin the asset
@@ -776,7 +778,11 @@ export const conversionWorld = async (o: WorldOptions): Promise<World> => {
 	const quote = {
 		toAsset: o.toAsset,
 		feeratePerKw: o.feeratePerKw ?? 1_000,
-		...(o.toAsset && { asset: { assetId: coin.assetId }, rate: DEAR }),
+		...(o.toAsset && {
+			asset: { assetId: coin.assetId },
+			rate: DEAR,
+			room: o.room
+		}),
 		...(channel && {
 			channelId: channel.attempt,
 			asset: { assetId: channel.idA },

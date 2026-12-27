@@ -213,7 +213,13 @@ describe('describeConversion, prepareConversion and the plan of the wallet host 
 				for (const takerRole of ['opener', 'acceptor'] as const)
 					it(`${toAsset ? 'to an asset' : 'to bitcoin'}, the giver ${giverInitiates ? 'initiating' : 'accepting'}, the taker the ${takerRole}: the inputs, outputs, movements, parent units, budgets and record limits`, async function () {
 						if (!toAsset && !revocable()) return this.skip();
-						const w = await world({ toAsset, giverInitiates, takerRole });
+						// As the initiator, the giver brings units of its own too.
+						const w = await world({
+							toAsset,
+							giverInitiates,
+							takerRole,
+							...(toAsset && giverInitiates && { room: 10n })
+						});
 						const { pair, descriptions } = await describedBoth(w);
 						const [d, other] = descriptions;
 						expect(d).to.deep.equal(other);
@@ -287,8 +293,16 @@ describe('describeConversion, prepareConversion and the plan of the wallet host 
 						const issuance = w.terms.units.issuances[0];
 						const units = BigInt(issuance.amount);
 						if (toAsset) {
-							// T0's movements: the giver's units into the funding output
-							// and the rest of its 600 back as its change.
+							// T0's movements: the giver's units into the funding output,
+							// those of both sides, and the rest of its 600 back as its
+							// change.
+							expect(w.terms.firstCommitment.units).to.deep.equal([
+								{
+									assetId: issuance.assetId,
+									[takerRole]: takerRole === 'opener' ? '582' : '383',
+									[w.terms.giver]: giverInitiates ? '10' : '0'
+								}
+							]);
 							expect(d.movements).to.deep.equal([
 								{
 									assetId: issuance.assetId,
@@ -1455,7 +1469,7 @@ describe('describeConversion, prepareConversion and the plan of the wallet host 
 			[false, true, 'opener'],
 			[false, true, 'acceptor']
 		] as const)
-			it(`${toAsset ? 'to an asset' : 'to bitcoin'}, the giver ${giverInitiates ? 'initiating' : 'accepting'}${!toAsset && giverInitiates ? ' and bringing coin' : ''}, the taker the ${takerRole}: both descriptions pass the layout checks with equal digests, the finalized funding passes the frozen-candidate check, and a fee past B fails check 7`, async function () {
+			it(`${toAsset ? 'to an asset' : 'to bitcoin'}, the giver ${giverInitiates ? 'initiating' : 'accepting'}${giverInitiates ? (toAsset ? ' and bringing units of its own' : ' and bringing coin') : ''}, the taker the ${takerRole}: both descriptions pass the layout checks with equal digests, the finalized funding passes the frozen-candidate check, and a fee past B fails check 7`, async function () {
 				const engine = internals();
 				if (
 					!engine?.layout ||
@@ -1469,10 +1483,10 @@ describe('describeConversion, prepareConversion and the plan of the wallet host 
 					toAsset,
 					giverInitiates,
 					takerRole,
-					...(!toAsset &&
-						giverInitiates && {
-							facts: takerRole === 'opener' ? BRINGS : BRINGS_OPENER
-						})
+					...(giverInitiates &&
+						(toAsset
+							? { room: 10n }
+							: { facts: takerRole === 'opener' ? BRINGS : BRINGS_OPENER }))
 				});
 				if (!toAsset && giverInitiates)
 					expect(BigInt(w.terms.contributions[w.terms.giver]) > 0n).to.equal(
@@ -1577,10 +1591,10 @@ describe('describeConversion, prepareConversion and the plan of the wallet host 
 					toAsset,
 					giverInitiates,
 					takerRole,
-					...(!toAsset &&
-						giverInitiates && {
-							facts: takerRole === 'opener' ? BRINGS : BRINGS_OPENER
-						})
+					...(giverInitiates &&
+						(toAsset
+							? { room: 10n }
+							: { facts: takerRole === 'opener' ? BRINGS : BRINGS_OPENER }))
 				});
 				const { pair, descriptions } = await describedBoth(w);
 				const base = layoutBase(engine, w, pair);

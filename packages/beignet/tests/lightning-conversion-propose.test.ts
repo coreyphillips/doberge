@@ -121,6 +121,7 @@ const keysOf = async (
 const anchorKey = (key: tapgarden.KeyRecord): string =>
 	hex(tapgarden.keyFromRecord(key).pubKey);
 
+type Outputs = ConversionProposal['outputs'];
 const decoded = (raw: Buffer): ConversionProposal =>
 	JSON.parse(raw.toString('utf8')) as ConversionProposal;
 const localOf = (side: WorldSide, attempt: Buffer): ConversionLocalPlan => {
@@ -368,6 +369,48 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 			expect(p.outputs.map((o) => o.role)).to.deep.equal(['bitcoin']);
 			expect(p.outputs[0].serial).to.equal('9');
 		});
+	});
+
+	it('a giver that brings units of its own beside those it sells takes both from its coin: its change is the rest, left out at none, and what it pays in sats is as without them', async () => {
+		const proposed = async (
+			room?: bigint
+		): Promise<{ issuance: string; outputs: Outputs; fee: bigint }> => {
+			const w = await conversionWorld({
+				toAsset: true,
+				...(room && { room })
+			});
+			const { inputs, outputs } = decoded(await w.giver.propose());
+			expect(inputs).to.have.length(2);
+			const local = localOf(w.giver, w.attempt);
+			expect(
+				local.selected.map((r) => [r.anchorOutPoint, r.amount])
+			).to.deep.equal([[w.minted.record.anchorOutPoint, '600']]);
+			return {
+				issuance: w.terms.units.issuances[0].amount,
+				outputs,
+				fee: BigInt(local.fee!)
+			};
+		};
+		// 582 sold of the 600 its one coin holds.
+		const without = await proposed();
+		expect(without.issuance).to.equal('582');
+		expect(without.outputs.map((o) => o.role)).to.deep.equal([
+			'asset-change',
+			'bitcoin'
+		]);
+		for (const room of [1n, 17n])
+			expect(await proposed(room), String(room)).to.deep.equal({
+				...without,
+				issuance: String(582n + room)
+			});
+		const all = await proposed(18n);
+		expect(all.issuance).to.equal('600');
+		expect(all.outputs.map((o) => o.role)).to.deep.equal(['bitcoin']);
+		// It keeps the change's 1,000 sats and pays for the smaller weight.
+		expect(all.fee < without.fee).to.equal(true);
+		expect(BigInt(all.outputs[0].sats)).to.equal(
+			BigInt(without.outputs[1].sats) + 1_000n + without.fee - all.fee
+		);
 	});
 
 	describe('PR2: the coin, the fee and the change', () => {

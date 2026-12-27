@@ -42,7 +42,6 @@ import {
 	seedDigest,
 	sha,
 	storeOf,
-	taker,
 	type Era,
 	type EraFunding,
 	type Rows
@@ -505,7 +504,7 @@ export const openingParent = (
 	context: channel.verification.context,
 	...over
 });
-/** Era `era` at a state, `moved` of the taker's units with the giver. */
+/** Era `era` at a state, `moved` of the taker's units with the giver beside those it brought. */
 export const eraParent = (
 	era: Era,
 	name: string,
@@ -513,10 +512,10 @@ export const eraParent = (
 	total: bigint,
 	moved = 0n
 ): Parent => {
-	const t = taker(era).me;
-	const units: [bigint, bigint] = t
-		? [moved, total - moved]
-		: [total - moved, moved];
+	const { giver, firstCommitment } = era.x.w.terms;
+	const held = BigInt(firstCommitment.units![0][giver]) + moved;
+	const units: [bigint, bigint] =
+		giver === 'opener' ? [held, total - held] : [total - held, held];
 	const s = era.seats[0];
 	return {
 		name: `${era.name}, ${name}`,

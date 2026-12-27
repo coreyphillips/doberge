@@ -47,7 +47,8 @@ const naming = (log: unknown[], pattern: RegExp): unknown[] =>
 
 /**
  * The cases of the builder's B1 and B2 (#2151 T1b): to an asset with the
- * taker as each opening role, and to bitcoin with the giver bringing coin
+ * taker as each opening role, the same with units of the giver's own beside
+ * the sale, and to bitcoin with the giver bringing coin
  * and with it bringing none. Loaded when a test runs, so that this file
  * loads on a tree without the builder and only those tests fail there.
  */
@@ -57,6 +58,8 @@ const builderCases = async (): Promise<
 		ctx: import('../src/lightning-engine').IAssetConversionTermsContext;
 		quote: lightning.StoredQuote;
 		ledger?: import('../src/lightning-conversion-terms').ConversionLedger;
+		/** To an asset: the units the giver holds on the first commitment. */
+		giverUnits?: string;
 	}[]
 > => {
 	const f = await import('./lightning-conversion-fixture');
@@ -69,7 +72,14 @@ const builderCases = async (): Promise<
 		...(['opener', 'acceptor'] as const).map((role) => ({
 			name: `to an asset, the taker the ${role}`,
 			ctx: context(role, 'to-asset'),
-			quote: f.storedQuote('peer')
+			quote: f.storedQuote('peer'),
+			giverUnits: '0'
+		})),
+		...(['opener', 'acceptor'] as const).map((role) => ({
+			name: `to an asset with units on both sides, the taker the ${role}`,
+			ctx: context(role, 'to-asset'),
+			quote: f.storedQuote('peer', { room: 250_000n }),
+			giverUnits: '250000'
 		})),
 		...(['opener', 'acceptor'] as const).map((role) => ({
 			name: `to bitcoin, the taker the ${role}`,
@@ -219,9 +229,12 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 		const { conversionTermsDigest, conversionTermsOf } =
 			await import('../src/lightning-conversion-terms');
 		const cases = await builderCases();
-		expect(cases).to.have.length(4);
-		for (const { name, ctx, quote, ledger } of cases) {
+		expect(cases).to.have.length(6);
+		for (const { name, ctx, quote, ledger, giverUnits } of cases) {
 			const terms = conversionTermsOf(ctx, ctx.facts, quote, ledger);
+			expect(terms.firstCommitment.units?.[0][terms.giver], name).to.equal(
+				giverUnits
+			);
 			const bytes = JSON.stringify(terms);
 			expect(
 				JSON.stringify(engine.terms.canonicalAssetConversionTerms(terms)),
@@ -419,6 +432,94 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 		});
 
 	for (const role of ['opener', 'acceptor'] as const)
+		it(`E2, to an asset with units on both sides, the taker the ${role}: on the smallest channel the builder gives them, the engine's final reserve and carrier checks pass and either side sends ten asset HTLCs in a row, the giver before any payment of the taker's`, async function () {
+			const engine = e2Engine();
+			if (!engine) return this.skip();
+			const { conversionTermsOf } =
+				await import('../src/lightning-conversion-terms');
+			const { carrierMsat } = await import('../src/lightning-payments');
+			const f = await import('./lightning-conversion-fixture');
+			const t = role;
+			const g = t === 'opener' ? 'acceptor' : 'opener';
+			const at = (
+				sats: bigint
+			): import('../src/lightning-engine').IAssetConversionTerms => {
+				const ctx = f.termsContext({
+					isOpener: t === 'opener',
+					facts: f.facts({
+						parentValueSats: String(sats),
+						balanceMsat: {
+							[t]: String(1000n * sats),
+							[g]: '0'
+						} as { opener: string; acceptor: string }
+					})
+				});
+				return conversionTermsOf(
+					ctx,
+					ctx.facts,
+					f.storedQuote('peer', { room: 7n, feeratePerKw: 253 })
+				);
+			};
+			// One sat less, and the giver brings none.
+			expect(at(9_319n).firstCommitment.units![0][g]).to.equal('0');
+			const capacity = 9_320n;
+			const terms = at(capacity);
+			const units = terms.firstCommitment.units![0];
+			expect(units[g]).to.equal('7');
+			expect(BigInt(units[t]) > 0n).to.equal(true);
+			const after = terms.firstCommitment.balanceMsat;
+			expect(
+				engine.carrier!.auxiliaryCarrierError({
+					feeratePerKw: 253,
+					fundingSatoshis: capacity,
+					pushMsat: BigInt(after.acceptor),
+					dustLimitSatoshis: 354n,
+					openerAssetBalance: BigInt(units.opener),
+					acceptorAssetBalance: BigInt(units.acceptor)
+				})
+			).to.equal(undefined);
+			const reserve = (
+				side: 'opener' | 'acceptor',
+				local: bigint,
+				remote: bigint,
+				htlcs: readonly { amountMsat: bigint }[] = []
+			): string | undefined =>
+				reserveOf(
+					engine,
+					capacity,
+					local,
+					remote,
+					side === 'opener',
+					[true, true],
+					htlcs
+				);
+			const carrier = carrierMsat(354n);
+			for (const [from, to] of [
+				[g, t],
+				[t, g]
+			] as const) {
+				const [local, remote] = [BigInt(after[from]), BigInt(after[to])];
+				expect(reserve(from, local, remote), from).to.equal(undefined);
+				// The k-th add is live, alone, with k - 1 carriers paid for good.
+				const add = (k: number): (string | undefined)[] => {
+					const sender = local - BigInt(k) * carrier;
+					const payee = remote + BigInt(k - 1) * carrier;
+					const sent = [{ amountMsat: carrier }];
+					return [
+						reserve(from, sender, payee, sent),
+						reserve(to, payee, sender, sent)
+					];
+				};
+				for (let k = 1; k <= 10; k++)
+					expect(add(k), `${from}, add ${k}`).to.deep.equal([
+						undefined,
+						undefined
+					]);
+				expect(add(11)[0], `${from}, add 11`).to.equal(BREACH);
+			}
+		});
+
+	for (const role of ['opener', 'acceptor'] as const)
 		it(`E2, to bitcoin, the taker the ${role}: at the builder's coin the giver keeps its reserve and the carrier check passes, and a sat less of what it brings breaks the reserve`, async function () {
 			const engine = e2Engine();
 			if (!engine) return this.skip();
@@ -566,7 +667,9 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 							toAsset,
 							giverInitiates,
 							feeratePerKw: F,
-							coins: [{ kind, value: 200_000n }]
+							coins: [{ kind, value: 200_000n }],
+							// As the initiator, units of the giver's own too.
+							...(toAsset && giverInitiates && { room: 10n })
 						});
 						const c = BigInt(w.terms.contributions[w.terms.giver]);
 						const B = BigInt(w.terms.fees.budgets[w.terms.giver]);

@@ -2305,11 +2305,15 @@ export const payable = (
 
 /**
  * How a peer answers one quote request: an accept at `rate`, of no more
- * than `fill` where it is given (the accept's `maxInAsset`), or a reject
- * with its code and message.
+ * than `fill` where it is given (the accept's `maxInAsset`), with `odd`'s
+ * records beside its own, or a reject with its code and message.
  */
 export type FakeQuoteAnswer =
-	| { rate: rfq.FixedPoint; fill?: bigint }
+	| {
+			rate: rfq.FixedPoint;
+			fill?: bigint;
+			odd?: { type: bigint; value: Buffer }[];
+	  }
 	| { reject: { code: number; message: string } };
 
 /** Decides how a peer answers a request, by the request and the peer it was sent to. */
@@ -2368,7 +2372,8 @@ export const quotingPeer = (
 							outAssetRate: selling ? accepted.rate : rfq.BTC_RATE,
 							...(accepted.fill === undefined
 								? {}
-								: { maxInAsset: accepted.fill })
+								: { maxInAsset: accepted.fill }),
+							...(accepted.odd && { unknownOddTypes: accepted.odd })
 						})
 					: rfq.encodeReject({
 							version: 1,

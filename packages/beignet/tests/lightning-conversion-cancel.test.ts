@@ -494,7 +494,12 @@ describe('signConversionCancel of the wallet host (#2151 T4b1)', function () {
 				it(`${toAsset ? 'to an asset' : 'to bitcoin'}, the taker the ${takerRole}: its reserved coins alone when they suffice, one output to its wallet, version 2, locktime 0, final sequences, the floors' fee at the worst-case weight, every stack valid, the part exactly the answer, and nothing else written or frozen`, async function () {
 					if (!revocable()) return this.skip();
 					const v = await signedAttempt(
-						{ toAsset, takerRole, attempt: toAsset ? 0x10 : 0x11 },
+						{
+							toAsset,
+							takerRole,
+							...(toAsset && takerRole === 'acceptor' && { room: 10n }),
+							attempt: toAsset ? 0x10 : 0x11
+						},
 						COINS,
 						// A spare coin the wallet holds, which a sufficient cancel never takes.
 						[{ kind: 'p2tr', value: 900_000n }]

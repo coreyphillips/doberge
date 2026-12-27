@@ -942,7 +942,8 @@ describe('revertConversionFunding of the wallet host (#2151 T4b2)', function () 
 				toAsset: true,
 				change: true,
 				takerRole: 'acceptor' as const,
-				name: 'to an asset'
+				room: 10n,
+				name: 'to an asset with units on both sides'
 			},
 			{
 				toAsset: false,

@@ -273,9 +273,13 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 
 	describe('S1: sign to an asset, both roles', () => {
 		for (const giverInitiates of [false, true])
-			it(`the giver ${giverInitiates ? 'initiating' : 'accepting'}: each candidate holder's joint commitment digests at N on the candidate's outpoint, initiator's holder first, signed by the fresh joint key only; a replay byte-equal with no new signature`, async function () {
+			it(`the giver ${giverInitiates ? 'initiating, with units of its own' : 'accepting'}: each candidate holder's joint commitment digests at N on the candidate's outpoint, initiator's holder first, signed by the fresh joint key only; a replay byte-equal with no new signature`, async function () {
 				if (!revocable()) return this.skip();
-				const e = await exited({ toAsset: true, giverInitiates });
+				const e = await exited({
+					toAsset: true,
+					giverInitiates,
+					...(giverInitiates && { room: 10n })
+				});
 				const candidate = Transaction.fromBuffer(e.f.funding.transaction);
 				for (const s of sidesOf(e.w)) {
 					const used = recordSignatures(s);
@@ -427,9 +431,13 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 
 	describe('V1: verify to an asset', () => {
 		for (const giverInitiates of [false, true])
-			it(`the giver ${giverInitiates ? 'initiating' : 'accepting'}: both hosts' evidence equal by holder, its leaves and proofs decoding, the parent written as null; a replay the same object`, async function () {
+			it(`the giver ${giverInitiates ? 'initiating, with units of its own' : 'accepting'}: both hosts' evidence equal by holder, its leaves and proofs decoding, the parent written as null; a replay the same object`, async function () {
 				if (!revocable()) return this.skip();
-				const e = await exited({ toAsset: true, giverInitiates });
+				const e = await exited({
+					toAsset: true,
+					giverInitiates,
+					...(giverInitiates && { room: 10n })
+				});
 				const shares = await signedBoth(e);
 				const [a, b] = [
 					await verify(e, e.w.initiator, shares),
@@ -455,6 +463,9 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 					);
 					const c = tapchannelmsg.decodeCommitment(
 						Buffer.from(exit.proofs, 'hex')
+					);
+					expect(c.localAssets.length + c.remoteAssets.length).to.equal(
+						giverInitiates ? 2 : 1
 					);
 					// The proofs anchor the holder's own outputs, values unmoved.
 					const holder = e.views(s).candidate[side];
@@ -1386,7 +1397,8 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 			takerRole: 'opener' | 'acceptor',
 			f: IAssetConversionParentFacts,
 			rate: rfq.FixedPoint = HUNDRED,
-			feeratePerKw = 253
+			feeratePerKw = 253,
+			room?: bigint
 		): ReturnType<typeof conversionTermsOf> =>
 			conversionTermsOf(
 				termsContext({
@@ -1394,10 +1406,10 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 					direction: 'to-asset'
 				}),
 				f,
-				storedQuote('peer', { rate, feeratePerKw })
+				storedQuote('peer', { rate, feeratePerKw, room })
 			);
 
-		it("T1b's terms at 253, 1,000 and 2,500 sat/kw over capacities from 20,000 to 200,000 sats, each opening role taking: the taker keeps its carrier, and updateRequest accepts both commitments at both hosts", async function () {
+		it("T1b's terms at 253, 1,000 and 2,500 sat/kw over capacities from 20,000 to 200,000 sats, each opening role taking, with and without units of the giver's: each side that holds units keeps its carrier, and updateRequest accepts both commitments at both hosts", async function () {
 			if (!revocable()) return this.skip();
 			const coin = await mintedCoin();
 			const bundle = encodeFundingEvidence('ab'.repeat(32), [
@@ -1422,8 +1434,13 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 					186_000n,
 					200_000n
 				])
-					for (const takerRole of ['opener', 'acceptor'] as const) {
-						const row = `${F} sat/kw, ${capacity} sats, the taker the ${takerRole}`;
+					for (const [takerRole, room] of [
+						['opener', undefined],
+						['acceptor', undefined],
+						['opener', 7n],
+						['acceptor', 7n]
+					] as const) {
+						const row = `${F} sat/kw, ${capacity} sats, the taker the ${takerRole}, ${room ?? 'no'} units of the giver's`;
 						const giverRole = takerRole === 'opener' ? 'acceptor' : 'opener';
 						const f = parentFacts({
 							commitmentFeeratePerKw: F,
@@ -1456,7 +1473,7 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 						if (over > 0n) floored++;
 						let terms: ReturnType<typeof conversionTermsOf>;
 						try {
-							terms = termsOver(takerRole, f);
+							terms = termsOver(takerRole, f, HUNDRED, 253, room);
 						} catch (error) {
 							// Refused before any host could be asked to sign it.
 							expect(
@@ -1475,17 +1492,25 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 						const carrier = (role: 'opener' | 'acceptor'): number =>
 							Number(balance[role] / 1000n) -
 							(role === 'opener' ? openerCostSats(F) : 0);
-						expect(carrier(takerRole) >= floor, row).to.equal(true);
 						const units = terms.firstCommitment.units![0];
+						expect(units[giverRole], row).to.equal(room ? '7' : '0');
+						const holders: ('opener' | 'acceptor')[] = room
+							? [takerRole, giverRole]
+							: [takerRole];
+						for (const role of holders)
+							expect(carrier(role) >= floor, row).to.equal(true);
 						const funding = new Transaction();
 						funding.version = 2;
 						funding.addInput(Buffer.alloc(32, 1), 0);
 						funding.addOutput(fundingScript, Number(capacity));
 						const roleOf = (i: number): 'opener' | 'acceptor' =>
 							i === 0 ? 'opener' : 'acceptor';
-						const requests = (me: number, taker = carrier(takerRole)): void => {
+						const requests = (
+							me: number,
+							short?: 'opener' | 'acceptor'
+						): void => {
 							const value = (role: 'opener' | 'acceptor'): number =>
-								role === takerRole ? taker : carrier(role);
+								role === short ? floor - 1 : carrier(role);
 							const holder = (h: number): ReturnType<typeof holderView> =>
 								holderView({
 									me,
@@ -1559,17 +1584,18 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 						for (const me of [0, 1]) {
 							expect(() => requests(me), `${row}, host ${me}`).not.to.throw();
 							// The rule is live: a carrier a sat below the floor is refused.
-							expect(
-								() => requests(me, floor - 1),
-								`${row}, host ${me}`
-							).to.throw(
-								'Asset output cannot pay the agreed recovery fee and dust'
-							);
+							for (const role of holders)
+								expect(
+									() => requests(me, role),
+									`${row}, host ${me}, the ${role}`
+								).to.throw(
+									'Asset output cannot pay the agreed recovery fee and dust'
+								);
 						}
 					}
-			// The payout floor raised the reserve in rows of every feerate: 30
-			// of the 54.
-			expect(floored).to.be.greaterThan(6);
+			// The payout floor raised the reserve in rows of every feerate: 60
+			// of the 108.
+			expect(floored).to.be.greaterThan(12);
 		});
 
 		it("the giver, which holds no unit on the candidate, keeps its plain reserve, but is refused where the taker's first payment would leave its output short of the units' recovery (TF2)", () => {
