@@ -12,7 +12,6 @@ import {
 	BeignetLightningErrorCode
 } from '../src/lightning';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
-import { conversionAttemptKey } from '../src/lightning-dual-conversion-store';
 import { AssetLightningService } from '../src/lightning-service';
 import {
 	allRows,
@@ -1213,11 +1212,6 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 						reason: null
 					});
 			}
-			// Its transaction was named once: a record that is gone says nothing.
-			const rows = viewOf(wallet.rows);
-			for (const { key } of rows.list(`ln/${conversionAttemptKey('')}`))
-				rows.delete(key);
-			expect(await status(wallet, given)).to.include({ phase: 'uncertain' });
 			// It is for good then, and keeps no other switch from the channel.
 			wallet.standIn.moves({ state: 'adopted', traded: 'everything' }, false);
 			await status(wallet, given);
@@ -1225,6 +1219,20 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			expect(await check(wallet, ASSET)).to.include({ can: true });
 			wallet = await restarted(wallet);
 			expect(await status(wallet, given)).to.include({ phase: 'uncertain' });
+		});
+
+		it('says that nothing began where nobody has it on record, unless its transaction was named', async () => {
+			for (const [change, phase] of [
+				[{}, 'returned'],
+				[{ state: 'released', txid: TXID }, 'uncertain']
+			] as const) {
+				const wallet = await up();
+				const given = await begun(wallet);
+				wallet.standIn.moves(change, false);
+				await status(wallet, given);
+				wallet.standIn.forgets();
+				expect(await status(wallet, given)).to.include({ phase });
+			}
 		});
 
 		it('goes on by the word of the engine where the host has no record of it left', async () => {

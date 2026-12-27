@@ -431,6 +431,14 @@ export class StandIn {
 		});
 	}
 
+	/** Neither the engine nor the host has a switch on record any more. */
+	forgets(): void {
+		const rows = viewOf(this.life.rows);
+		for (const { key } of rows.list(`ln/${conversionAttemptKey('')}`))
+			rows.delete(key);
+		rows.delete(RECORD);
+	}
+
 	/** What the engine and the host make at their start of what they find. */
 	restarts(): void {
 		// The engine names one that ended early only while it runs, and after that
