@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { Transaction } from 'bitcoinjs-lib';
 import { lightning, proof } from '../../../src';
 import type { DualRecoveryLocator } from '../src/lightning-dual-backup';
-import { PayoutWallet, type PendingPayout } from '../src/lightning-dual-payout';
+import {
+	payoutsHome,
+	PayoutWallet,
+	type PendingPayout
+} from '../src/lightning-dual-payout';
 import {
 	payoutReceiptBytes,
 	payoutReceiptKey
@@ -99,6 +103,42 @@ function payouts(
 		put: (key, value): void => store.transaction((t) => t.put(key, value))
 	};
 }
+
+describe("a channel's payouts", () => {
+	it('are home once each one is confirmed, a retired one of an HTLC left out', () => {
+		const store = new lightning.MemoryLightningStore();
+		const put = (key: string, tx: Transaction, confirmed?: true): void =>
+			store.transaction((t) =>
+				t.put(
+					key,
+					record(
+						tx,
+						confirmed && { confirmed: { height: 120, header: '00'.repeat(80) } }
+					)
+				)
+			);
+		const home = (): boolean | undefined =>
+			store.transaction((t) => payoutsHome(t, channelId));
+		assert.equal(home(), undefined);
+		put('dual-opening/payout/' + '2f'.repeat(32) + '/' + parent, plain());
+		assert.equal(home(), undefined, "another channel's");
+		put(base, sponsored(40));
+		assert.equal(home(), false);
+		put(base, sponsored(40), true);
+		assert.equal(home(), true);
+		// The one it replaced never confirms.
+		put(base + '/' + plain().getId(), plain());
+		assert.equal(home(), true, 'a retired one');
+		const second = 'dual-opening/payout/' + channelId + '/' + parent + '/0';
+		put(second, plain());
+		assert.equal(home(), false, 'a second output');
+		put(second, plain(), true);
+		assert.equal(home(), true);
+		// Of a channel from before each output had its own key.
+		put('dual-opening/payout/' + channelId + '/' + parent, plain());
+		assert.equal(home(), false, 'one for the whole transaction');
+	});
+});
 
 describe('the wallet host keys a receipt for each HTLC payout', () => {
 	it('U0: keys a signed one-input, one-output payout at its outpoint and refuses an unsigned one', () => {

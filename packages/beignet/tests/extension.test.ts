@@ -104,19 +104,44 @@ describe('@ts-tap/beignet/extension', function () {
 			);
 		});
 
-		it('returns what the engine loads: the routes are reads, the events cues', () => {
+		it('returns what the engine loads: who may call each route, and the cues', () => {
 			// Held to the engine's own type by the type check of the tests.
 			const extension: IBeignetExtension = entry.createAssetExtension(wallet());
 			expect(extension.id).to.equal('assets');
 			expect(extension.api).to.equal(1);
-			expect(
-				extension.routes?.map((r) => [r.method, r.path, r.scopes])
-			).to.deep.equal([
-				['GET', '/info', ['readonly']],
-				['GET', '/state', ['readonly']],
-				['GET', '/assets', ['readonly']]
+			const shown = ({ routes }: IBeignetExtension): unknown[] =>
+				(routes ?? []).map((route) => [
+					route.method,
+					route.path,
+					...(route.scopes ?? ['admin alone']),
+					...(route.idempotent ? ['once'] : [])
+				]);
+			const reads = [
+				['GET', '/info', 'readonly'],
+				['GET', '/state', 'readonly'],
+				['GET', '/assets', 'readonly']
+			];
+			expect(shown(extension)).to.have.deep.members([
+				...reads,
+				['POST', '/receive/quote', 'invoice'],
+				['POST', '/receive', 'invoice', 'once'],
+				['GET', '/receive', 'readonly', 'invoice'],
+				['POST', '/send/quote', 'admin alone'],
+				['POST', '/send', 'admin alone', 'once'],
+				['GET', '/send', 'readonly'],
+				['GET', '/history', 'readonly']
 			]);
-			expect(extension.events).to.deep.equal(['status', 'error', 'state']);
+			expect(extension.events).to.have.members([
+				'status',
+				'error',
+				'state',
+				'receive',
+				'payment'
+			]);
+			// A primary holds no units of its own to pay with.
+			const other: IBeignetExtension = entry.createAssetExtension(primary());
+			expect(shown(other)).to.have.deep.members(reads);
+			expect(other.events).to.have.members(['status', 'error', 'state']);
 		});
 	});
 
@@ -801,11 +826,11 @@ describe('@ts-tap/beignet/extension', function () {
 			}
 		});
 
-		it('waits five seconds for a primary that the app never names, and no longer', async () => {
+		it('waits a second and a half for a primary that the app never names, and no longer', async () => {
 			const real = globalThis.setTimeout;
 			let waits = 0;
 			globalThis.setTimeout = ((run: () => void, ms?: number) => {
-				if (ms !== 5_000) return real(run, ms);
+				if (ms !== 1_500) return real(run, ms);
 				waits++;
 				return real(run, 5);
 			}) as typeof setTimeout;

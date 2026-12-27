@@ -394,6 +394,38 @@ describe('the ends of HTLCs over a channel of the private splice profile', () =>
 		expect(payments(made).invoices.get(OTHER)).to.equal(undefined);
 	});
 
+	it('takes no failure from the record of a cancelled payment while its HTLC can still settle: listed by the channel, gone from it with its end not told yet, or in a channel that cannot be read', () => {
+		const { made, channel } = withProfile();
+		const { sent } = payments(made);
+		sent.put(HASH, {
+			assetAmount: '25',
+			channelId: channel.info.channelId.toString('hex'),
+			at: '1000',
+			status: 'pending',
+			handedOver: true,
+			accepted: true,
+			htlcId: '0'
+		});
+		made.node.payments.set(HASH.toString('hex'), {
+			paymentHash: HASH,
+			direction: native.node.PaymentDirection.OUTGOING,
+			status: native.node.PaymentStatus.FAILED,
+			failureReason: 'Payment failed locally'
+		});
+		const status = (): unknown =>
+			sent.refresh(HASH, made.node as never)!.status;
+		listOffered(channel, 0n, HASH);
+		expect(status()).to.equal('pending');
+		(channel.state.htlcs as Map<string, unknown>).clear();
+		Object.assign(channel.info, { undelivered: 1 });
+		expect(status()).to.equal('pending');
+		Object.assign(channel.info, { undelivered: undefined });
+		made.node.profileInfoThrows = true;
+		expect(status()).to.equal('pending');
+		made.node.profileInfoThrows = false;
+		expect(status()).to.equal('failed');
+	});
+
 	it("O6: releases in reconcile a reservation at the profile info's next id with no HTLC listed there, so a send of every free unit then goes; keeps one at a listed id, one at a lower id and a received one; and writes down an outcome two reservations name as unmatched", async () => {
 		const { made, channel } = withProfile();
 		const paying = payable(made, 40n);

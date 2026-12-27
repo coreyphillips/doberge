@@ -36,7 +36,11 @@ import {
 	type LocalPlan,
 	type Proposal
 } from '../src/lightning-dual-funding-data';
-import { PayoutWallet, type PendingPayout } from '../src/lightning-dual-payout';
+import {
+	payoutsHome,
+	PayoutWallet,
+	type PendingPayout
+} from '../src/lightning-dual-payout';
 import { retainSplice } from '../src/lightning-dual-splice-store';
 import {
 	payoutReceiptBytes,
@@ -62,6 +66,7 @@ import { pub } from '../../../tests/unit/dual_funding_fixtures';
 import { CHANNEL } from './lightning-conversion-fixture';
 import { OUTPUT_PREFIX, ownedRowsOf } from './lightning-conversion-owned-row';
 import {
+	closeSays,
 	confirm,
 	ctxOf,
 	retract,
@@ -2265,9 +2270,26 @@ describe('claims on a converted channel, by funding (#2151 T5b2)', function () {
 					{} as DualFundingPolicy,
 					{} as AssetLightningStartOptions
 				);
+				/** Whether the units are home, and before the lock what the channel's status makes of it. */
+				const says = (): unknown[] => [
+					p.s.store.transaction((tx) => payoutsHome(tx, seat.channelId)),
+					...(shape === 'candidate' ? [closeSays(x, p)] : [])
+				];
+				const open =
+					shape === 'candidate'
+						? [{ traded: 'everything', close: 'open' }]
+						: [];
+				if (shape === 'candidate') {
+					// The conversion's own part is settled first, once it is deep.
+					p.unspent = false;
+					x.env.chain.mine(6);
+					await p.s.host.closedPass([hex(x.w.attempt)]);
+				}
+				expect(says(), shape).to.deep.equal([undefined, ...open]);
 				try {
 					const payout = await w.recoverOutput(ctx);
 					expect(payout, shape).to.be.instanceOf(Transaction);
+					expect(says(), shape).to.deep.equal([false, ...open]);
 					expect(
 						payout!.ins.map((i) => [
 							hex(Buffer.from(i.hash).reverse()),
@@ -2383,6 +2405,10 @@ describe('claims on a converted channel, by funding (#2151 T5b2)', function () {
 						).confirmed,
 						shape + ' confirmed'
 					).to.not.equal(undefined);
+					expect(says(), shape).to.deep.equal([
+						true,
+						...open.map((of) => ({ ...of, close: 'asset' }))
+					]);
 				} finally {
 					w.close();
 				}

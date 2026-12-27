@@ -347,7 +347,8 @@ export class BeignetWallet implements AnchorWallet {
 		feeRate: number,
 		anchorValue = 0,
 		extraFee: number,
-		reservationId: string,
+		/** Undefined for a preview: nothing is frozen, and coins held elsewhere are left out. */
+		reservationId: string | undefined,
 		maxFee?: bigint,
 		/** Set for a channel's funding and for its reclaim: native witness coins only. */
 		channel?: 'funding' | 'reclaim'
@@ -372,12 +373,15 @@ export class BeignetWallet implements AnchorWallet {
 				address: address.fromOutputScript(o.pkScript, this.network),
 				amount: sat(o.value) + (i === 0 ? padding : 0)
 			}));
-			const tag = fundingTag(reservationId);
+			const tag =
+				reservationId === undefined ? undefined : fundingTag(reservationId);
 			const key = (u: { tx_hash: string; tx_pos: number }): string =>
 				`${u.tx_hash}:${u.tx_pos}`;
 			const frozen = this.wallet.listFrozenUtxos();
 			const reserved = new Set(
-				frozen.filter((u) => u.freezeTag === tag).map(key)
+				tag === undefined
+					? []
+					: frozen.filter((u) => u.freezeTag === tag).map(key)
 			);
 			const blocked = new Set(frozen.map(key));
 			// A retry reuses its own reserved coins, and only those.
@@ -590,6 +594,7 @@ export class BeignetWallet implements AnchorWallet {
 						? ECoinSelectPreference.consolidate
 						: this.wallet.coinSelectPreference
 				);
+			if (reservationId === undefined || tag === undefined) return funded;
 			const { psbt, fee } = funded;
 			const reservation: FundingReservation = {
 				id: reservationId,
@@ -670,18 +675,12 @@ export class BeignetWallet implements AnchorWallet {
 						input.prevOut.index
 					}`
 				);
-			const anchorValue = template.inputs.reduce(
-				(sum, i) => sum + i.anchor.value,
-				0n
-			);
-			const { psbt: walletPsbt, fee } = await this.fundOutputs(
+			const { psbt: walletPsbt, fee } = await this.fundBeside(
 				template.tx.txOut,
+				template.inputs.map((input) => input.anchor.value),
 				feeRate,
-				sat(anchorValue),
-				Math.ceil(60 * template.inputs.length * feeRate),
 				reservationId!,
-				limits.maxFee,
-				limits.nativeWitnessOnly === true ? 'funding' : undefined
+				limits
 			);
 			const combined = new Psbt({ network: this.network });
 			for (const item of walletPsbt.data.globalMap.unknownKeyVals ?? [])
@@ -753,6 +752,61 @@ export class BeignetWallet implements AnchorWallet {
 				template: { ...template, tx, outputs },
 				fee: BigInt(fee),
 				vsize: estimateVsize(combined)
+			};
+		});
+	}
+	/** The wallet's part of a transaction that spends asset anchors of `anchorSats` and pays `outputs`. */
+	private fundBeside(
+		outputs: proof.TxOut[],
+		anchorSats: readonly bigint[],
+		feeRate: number,
+		reservationId: string | undefined,
+		limits: tapfreighter.FundingLimits
+	): Promise<{ psbt: Psbt; fee: number }> {
+		return this.fundOutputs(
+			outputs,
+			feeRate,
+			sat(anchorSats.reduce((sum, value) => sum + value, 0n)),
+			Math.ceil(60 * anchorSats.length * feeRate),
+			reservationId,
+			limits.maxFee,
+			limits.nativeWitnessOnly === true ? 'funding' : undefined
+		);
+	}
+	/**
+	 * The coins `fundTransfer` would add now for `outputs` beside asset
+	 * anchors that hold `anchorSats`, by the same selection and limits and
+	 * with its refusals. Nothing is reserved or signed, so a funding later can
+	 * still be refused.
+	 */
+	async previewFunding(
+		outputs: proof.TxOut[],
+		anchorSats: readonly bigint[],
+		feeRate: number,
+		limits: tapfreighter.FundingLimits = {}
+	): Promise<
+		{
+			prevOut: { hash: Buffer; index: number };
+			script: Buffer;
+			value: bigint;
+			internalKey?: Buffer;
+		}[]
+	> {
+		this.checkFeeRate(feeRate);
+		const { psbt } = await this.fundBeside(
+			outputs,
+			anchorSats,
+			feeRate,
+			undefined,
+			limits
+		);
+		return psbt.txInputs.map((input, i) => {
+			const { witnessUtxo, tapInternalKey } = psbt.data.inputs[i];
+			return {
+				prevOut: { hash: Buffer.from(input.hash), index: input.index },
+				script: witnessUtxo?.script ?? Buffer.alloc(0),
+				value: BigInt(spentValue(psbt, i)),
+				...(tapInternalKey && { internalKey: tapInternalKey })
 			};
 		});
 	}

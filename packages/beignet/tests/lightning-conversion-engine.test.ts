@@ -18,6 +18,18 @@ import {
 // outside the checkout, nothing else gives this bitcoinjs-lib its curve.
 initEccLib(ecc);
 
+/**
+ * From 0.47.9 the engine checks both sides' reserve before a conversion's
+ * terms are built. Read from its own package.json, as the host reads its
+ * version.
+ */
+const checksReserveFirst = ((): boolean => {
+	// eslint-disable-next-line @typescript-eslint/no-var-requires
+	const { version } = require('beignet/package.json') as { version: string };
+	const [major, minor, patch] = version.split('.').map(Number);
+	return major > 0 || minor > 47 || (minor === 47 && patch >= 9);
+})();
+
 type Host = Parameters<typeof createAssetLightningHost>[0];
 const named = (surface: string): boolean =>
 	(
@@ -818,6 +830,7 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 			outbox: 'Asset conversion requires no pending asset payment change',
 			undelivered: 'Asset conversion requires every asset update delivered',
 			round: 'Asset conversion requires no asset update round in progress',
+			reserve: 'Asset conversion requires both sides at their channel reserve',
 			declined: 'Asset conversion host declined the terms'
 		});
 		const starts = Object.values(engine.startTexts);
@@ -838,6 +851,7 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 		for (const [key, text] of Object.entries(CONVERSION_ENGINE_TEXTS)) {
 			if (starts.includes(text)) continue;
 			expect(text.startsWith('Asset conversion requires '), key).to.equal(true);
+			if (key === 'reserve' && !checksReserveFirst) continue;
 			expect(source.includes(`'${text}'`), key).to.equal(true);
 		}
 	});

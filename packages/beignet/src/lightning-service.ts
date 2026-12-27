@@ -50,6 +50,7 @@ import {
 	payableView,
 	type AssetForwardEnd,
 	type AssetForwardingTerms,
+	type AssetInvoiceStatus,
 	type PrimaryPricePolicy,
 	type AssetHtlcOutcome,
 	type UnmatchedOutcome,
@@ -77,16 +78,32 @@ import {
 import { confirmAssetFunding } from './lightning-funding-proof';
 import {
 	CONVERSION_START_TEXTS,
+	canConvert,
 	conversionStatus,
 	quoteConversion,
 	startConversion,
+	type AssetConversionCheck,
+	type AssetConversionDirection,
 	type AssetConversionQuoteView,
 	type AssetConversionStart,
 	type AssetConversionStatusView,
 	type ConversionStartContext
 } from './lightning-conversion-start';
+import { recordedHold } from './lightning-asset-era';
 import { closedConversionCue } from './lightning-conversion-closed';
-import type { DualConversionHost } from './lightning-dual-conversion';
+import {
+	conversionHold,
+	type AssetConversionHold
+} from './lightning-conversion-outcome';
+import { withReason } from './lightning-conversion-reasons';
+import {
+	ConversionWatch,
+	type AssetConversionChange
+} from './lightning-conversion-watch';
+import {
+	listedChannel,
+	type DualConversionHost
+} from './lightning-dual-conversion';
 import { openerNeverPays } from './lightning-close-layout';
 import { importedChannels } from './lightning-close-store';
 import {
@@ -137,6 +154,25 @@ export interface AssetLightningWallet {
 		): Promise<Map<number, Buffer[]>>;
 		/** The internal key of a taproot address the Bitcoin wallet itself watches. */
 		taprootInternalKey(): Promise<Buffer>;
+		/**
+		 * The coins `fundTransfer` would add now for `outputs` beside asset
+		 * anchors that hold `anchorSats`, or its refusal, with nothing
+		 * reserved. Without it a primary quotes a conversion with no look at
+		 * whether its bitcoin covers it.
+		 */
+		previewFunding?(
+			outputs: proof.TxOut[],
+			anchorSats: readonly bigint[],
+			feeRate: number,
+			limits?: tapfreighter.FundingLimits
+		): Promise<
+			{
+				prevOut: asset.OutPoint;
+				script: Buffer;
+				value: bigint;
+				internalKey?: Buffer;
+			}[]
+		>;
 		/**
 		 * A signed transaction, not broadcast, that spends the Bitcoin
 		 * reserved under `reservationId` back to the wallet at `feeRate`.
@@ -238,7 +274,16 @@ export type AssetLightningEvent =
 	 * worth at the quote's rate. `loss` marks an incoming leg the payer took
 	 * back on the chain after the node had paid the outgoing one.
 	 */
-	| ({ type: 'forward' } & AssetForwardEnd);
+	| ({ type: 'forward' } & AssetForwardEnd)
+	/**
+	 * A conversion this wallet agreed to moved, at either side of it: one
+	 * event for each new state, for a hold that begins or ends, and for the
+	 * close of a channel that closed before it was done. One that came while
+	 * the wallet was not running is sent at the next start. A state that
+	 * lasts a second or two may be passed over, and the one after it is
+	 * sent. `conversionStatus` has the reason and the rest.
+	 */
+	| ({ type: 'conversion' } & AssetConversionChange);
 
 export interface AssetLightningStartOptions {
 	/** The complete confirmed history of an asset a peer funds a channel with. */
@@ -501,12 +546,15 @@ export interface AssetChannelView {
 	 */
 	converted?: true;
 	/**
-	 * A channel of the profile the engine holds on its current era's funding
-	 * (`AssetProfileChannelView`'s `held`): its payment balances are 0. Not
+	 * A channel of the profile the engine holds, on its current era's funding
+	 * (`AssetProfileChannelView`'s `held`) or for a conversion in a block that
+	 * it refused to take the channel up on: its payment balances are 0. Not
 	 * `engine: 'held'`, which says only that the engine node holds the
 	 * channel at all.
 	 */
 	held?: true;
+	/** Why, exactly while `held` is set. */
+	hold?: AssetConversionHold;
 }
 
 export interface AssetFundingQuote {
@@ -568,6 +616,20 @@ export interface AssetInvoiceStatusView {
 	/** As the engine keeps them, while it keeps the invoice. */
 	bolt11?: string;
 	description?: string;
+}
+
+/** What `AssetLightningService.invoice` says of an invoice, whether its record is still kept or not. */
+export interface AssetInvoiceEndView extends Pick<
+	AssetInvoiceStatusView,
+	'paymentHash' | 'receivedAssetAmount' | 'status'
+> {
+	/**
+	 * Set while the end of an HTLC that pays it is still to come, such as that
+	 * of one part of a payment when another was lost.
+	 */
+	held?: true;
+	/** Set once the record has gone with its time. */
+	dropped?: true;
 }
 
 export interface AssetPaymentQuoteView extends AssetInvoiceQuoteView {
@@ -773,6 +835,8 @@ interface PayQuoteRow {
 	asset: { assetId?: string; groupKey?: string };
 	channelId: string;
 	amountMsat?: string;
+	/** The fee limit the quote was asked with, where it was given one. */
+	maxFeeMsat?: string;
 	paymentHash: string;
 	assetAmount: string;
 	expiresAt: string;
@@ -932,6 +996,15 @@ const NO_CHANNEL = 'no asset channel has this channel ID';
 const message = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 const codeOf = (error: unknown): unknown => (error as { code?: unknown })?.code;
+/** The status of an invoice on record in the words of the service. */
+const invoiceWord = (
+	status: AssetInvoiceStatus['status']
+): AssetInvoiceStatusView['status'] =>
+	status === 'settled'
+		? 'paid'
+		: status === 'lost' || status === 'open'
+			? status
+			: 'expired';
 /** Why the sending of a payment in parts stopped, as its row keeps it. */
 const stoppedBy = (error: unknown): string => {
 	const code = codeOf(error);
@@ -1058,6 +1131,8 @@ export class AssetLightningService {
 	private readonly decimals = new Map<string, number>();
 	private readonly noted = new Set<string>();
 	private recoveryKnown?: Map<string, AssetChannelView['recovery']>;
+	/** Says the changes of conversions, for a host that converts and an app that listens. */
+	private readonly conversionWatch?: ConversionWatch;
 	private readonly now: () => bigint;
 	private readonly depth: number;
 	private stopped = false;
@@ -1227,6 +1302,23 @@ export class AssetLightningService {
 			closes.imported(() => {
 				if (!this.stopped) this.recoveryChanged();
 			});
+		}
+		if (options.conversions && options.onEvent) {
+			this.conversionWatch = new ConversionWatch(
+				store,
+				(channelId) => listedChannel(node, channelId),
+				(row) => conversionStatus(this.converting(), row.channelId, row),
+				(change) => this.emit({ type: 'conversion', ...change }),
+				(error) => {
+					try {
+						this.options.onError?.(error);
+					} catch {
+						// A reporter that fails stops no look.
+					}
+				}
+			);
+			// What a restart ended, or moved, since the last event.
+			this.conversionWatch.moved();
 		}
 	}
 
@@ -2454,6 +2546,7 @@ export class AssetLightningService {
 		)
 			return;
 		const peer = unhex(pubkey.toLowerCase());
+		this.conversionWatch?.moved();
 		this.funding.connected(peer);
 		if (!this.funding.list().some((flow) => flow.terms.peer.equals(peer)))
 			return;
@@ -2881,7 +2974,9 @@ export class AssetLightningService {
 				.then(() => conversions.settlePass(held))
 				.then(() => conversions.importPass())
 				.then(() => conversions.reanchorPass())
-				.then(() => conversions.closedPass(closed));
+				.then(() => conversions.closedPass(closed))
+				// What a close brought back is known after that pass.
+				.then(() => this.conversionWatch?.moved());
 		}
 		this.seedRecovery();
 		try {
@@ -3878,7 +3973,7 @@ export class AssetLightningService {
 	 * display is the issuance's meta's where the current era's proposals
 	 * hold it, else 0. A converted channel's row is its current era's, with
 	 * the view's `converted` and `held`; a held one's payment balances are
-	 * 0.
+	 * 0, as are those of a channel the engine holds for a conversion.
 	 */
 	private profileRow(
 		info: PaymentProfileInfo,
@@ -3888,6 +3983,20 @@ export class AssetLightningService {
 		const read = this.payments.profileReadOf(info);
 		const view = read && !read.view.unreadable ? read.view : undefined;
 		const root = view?.fundings[0];
+		// The engine lists a channel it holds as ERRORED, and one that closed
+		// since as closed. Its word for the hold comes before the era's.
+		const channel = hex(info.channelId);
+		const hold =
+			(this.options.conversions && String(info.state) === ERRORED
+				? conversionHold(
+						this.store,
+						channel,
+						listedChannel(this.node, info.channelId)?.conversion
+					)
+				: undefined) ??
+			(read?.view.held
+				? (recordedHold(this.store, channel) ?? 'reorganization')
+				: undefined);
 		const remote = (id: Buffer): bigint =>
 			view?.peer.find((item) => item.assetId.equals(id))?.units ?? 0n;
 		// The funding amount of an issuance, as an overlay row gives it: the
@@ -3930,9 +4039,9 @@ export class AssetLightningService {
 			// held era's units are listed, and its payment balances are 0
 			// (`payableView`).
 			...(read?.view.converted ? { converted: true as const } : {}),
-			...(read?.view.held ? { held: true as const } : {}),
-			localAssetBalance: info.localAssetBalance,
-			remoteAssetBalance: info.remoteAssetBalance,
+			...(hold ? { held: true as const, hold } : {}),
+			localAssetBalance: hold ? 0n : info.localAssetBalance,
+			remoteAssetBalance: hold ? 0n : info.remoteAssetBalance,
 			reserved: view && info.state === NORMAL ? this.reserved(info) : 0n,
 			...(info.state === NORMAL ? this.bitcoinOf(info) : {}),
 			...(typeof info.undeliveredOutcomes === 'number' &&
@@ -4569,6 +4678,12 @@ export class AssetLightningService {
 		return reports;
 	}
 
+	/**
+	 * Whether `resume()` went by once: its first look drops no payment, so who
+	 * reads at a start sees every end.
+	 */
+	private pruned = false;
+
 	/** Drops the quotes of invoices and payments whose time has passed. */
 	private pruneQuotes(): void {
 		const now = this.now();
@@ -4585,21 +4700,22 @@ export class AssetLightningService {
 					}
 					if (expiresAt <= now) tx.remove(key);
 				}
-			// A payment is kept a week, for the host to read how it ended.
+			// A payment is kept a week after it ended, for the host to read how.
+			// One whose end is not known is kept.
 			for (const key of tx.keys(prefix + 'sent/')) {
-				// A week after it ended. One whose end is not known is kept.
 				try {
 					const row = JSON.parse(tx.get(key)!) as SentRow;
-					if (
-						(row.status === 'complete' || row.status === 'failed') &&
-						BigInt(row.at) + 604_800n <= now
-					)
+					if (row.status !== 'complete' && row.status !== 'failed') continue;
+					if (row.endedAt === undefined)
+						tx.put(key, JSON.stringify({ ...row, endedAt: now.toString() }));
+					else if (this.pruned && BigInt(row.endedAt) + 604_800n <= now)
 						tx.remove(key);
 				} catch {
 					// A row that does not read back is kept: it may be a payment.
 				}
 			}
 		});
+		this.pruned = true;
 	}
 
 	private open(asset: rfq.AssetSpecifier): PaymentChannelInfo[] {
@@ -4752,6 +4868,32 @@ export class AssetLightningService {
 		};
 	}
 
+	/**
+	 * Where one asset invoice of this wallet stands, or how it ended once its
+	 * record has gone with its time (`dropped`): nothing is taken for its hash
+	 * any more. Undefined for a hash no asset invoice was made under.
+	 */
+	invoice(paymentHash: Buffer): AssetInvoiceEndView | undefined {
+		this.active();
+		const kept = this.payments.invoiceStatus(paymentHash);
+		if (kept)
+			return {
+				paymentHash: kept.paymentHash,
+				status: invoiceWord(kept.status),
+				receivedAssetAmount: kept.received,
+				...(this.payments.holdsFor(kept) ? { held: true as const } : {})
+			};
+		const gone = this.payments.prunedInvoice(paymentHash);
+		return (
+			gone && {
+				paymentHash: Buffer.from(paymentHash),
+				status: gone.status,
+				receivedAssetAmount: BigInt(gone.received),
+				dropped: true
+			}
+		);
+	}
+
 	/** Every asset invoice kept, with where it stands. */
 	invoices(): AssetInvoiceStatusView[] {
 		this.active();
@@ -4763,12 +4905,7 @@ export class AssetLightningService {
 				receivedAssetAmount: invoice.received,
 				milliSatoshi: invoice.milliSatoshi,
 				expiresAt: invoice.expiresAt,
-				status:
-					invoice.status === 'settled'
-						? 'paid'
-						: invoice.status === 'lost' || invoice.status === 'open'
-							? invoice.status
-							: 'expired',
+				status: invoiceWord(invoice.status),
 				...(typeof kept?.bolt11 === 'string' ? { bolt11: kept.bolt11 } : {}),
 				...(typeof kept?.description === 'string'
 					? { description: kept.description }
@@ -4801,7 +4938,9 @@ export class AssetLightningService {
 	 * its own peer. Over a channel of the private splice profile the route
 	 * leaves over the channel's alias, and goes on by the engine's
 	 * pathfinding from the peer. `amountMsat` is for an invoice that names
-	 * no amount.
+	 * no amount. `maxFeeMsat` is the most its route may cost, one percent of
+	 * the amount and a satoshi by default: the payment of the quote keeps to
+	 * it too.
 	 *
 	 * A payment one HTLC cannot carry, because no channel holds its units
 	 * or no route carries it whole, goes in parts over the asset channels of
@@ -4833,6 +4972,7 @@ export class AssetLightningService {
 		invoice: string;
 		asset: rfq.AssetSpecifier;
 		amountMsat?: bigint;
+		maxFeeMsat?: bigint;
 		channelId?: Buffer;
 	}): Promise<AssetPaymentQuoteView> {
 		this.active();
@@ -4886,7 +5026,10 @@ export class AssetLightningService {
 			asset: params.asset,
 			...(params.amountMsat === undefined
 				? {}
-				: { amountMsat: params.amountMsat })
+				: { amountMsat: params.amountMsat }),
+			...(params.maxFeeMsat === undefined
+				? {}
+				: { maxFeeMsat: params.maxFeeMsat })
 		});
 		const split = quote.parts.length > 1;
 		this.write('pay-quote/' + hex(quote.quoteId), {
@@ -4896,6 +5039,9 @@ export class AssetLightningService {
 			...(params.amountMsat === undefined
 				? {}
 				: { amountMsat: params.amountMsat.toString() }),
+			...(params.maxFeeMsat === undefined
+				? {}
+				: { maxFeeMsat: params.maxFeeMsat.toString() }),
 			paymentHash: hex(quote.paymentHash),
 			assetAmount: quote.assetAmount.toString(),
 			expiresAt: quote.expiresAt.toString(),
@@ -5073,6 +5219,9 @@ export class AssetLightningService {
 				...(row.amountMsat === undefined
 					? {}
 					: { amountMsat: BigInt(row.amountMsat) }),
+				...(row.maxFeeMsat === undefined
+					? {}
+					: { maxFeeMsat: BigInt(row.maxFeeMsat) }),
 				...(parts
 					? {
 							parts: parts.map((part) => ({
@@ -5292,8 +5441,11 @@ export class AssetLightningService {
 	 * peer is asked, in this order: a closed service, a host without the
 	 * option, a channel the node does not list, a peer not connected, a
 	 * conversion in progress, an HTLC, a pending asset payment change, an
-	 * undelivered update, a round in progress, and to bitcoin a ledger the
-	 * host cannot convert.
+	 * undelivered update, a round in progress, to bitcoin a ledger the host
+	 * cannot convert or proofs over their limit, and balances that leave
+	 * nothing to trade or put a side below the channel's reserve. Each refusal
+	 * names its reason, one of `ASSET_CONVERSION_REASONS`, as
+	 * `details.reason`.
 	 */
 	async quoteConversion(params: {
 		channelId: Buffer;
@@ -5301,7 +5453,7 @@ export class AssetLightningService {
 		feeRate: number;
 		lifetimeSeconds?: number;
 	}): Promise<AssetConversionQuoteView> {
-		return quoteConversion(this.converting(), params);
+		return withReason(async () => quoteConversion(this.converting(), params));
 	}
 
 	/**
@@ -5311,30 +5463,58 @@ export class AssetLightningService {
 	 * with the exact trade from the terms this side confirmed. Refused
 	 * early as `quoteConversion` is, with a quote this wallet cannot start
 	 * (`ERR_BEIGNET_LN_QUOTE_EXPIRED`) after the peer; any refusal of the
-	 * engine's is `ERR_BEIGNET_LN_CONVERSION_REFUSED` with its text.
-	 * Neither call refuses early a side below its channel reserve: from
-	 * Beignet 0.47.9 the engine refuses that start before anything is
-	 * signed or funded ("Asset conversion requires both sides at their
-	 * channel reserve"), and the quote stays unused, so it starts once a
-	 * payment has put that side at its reserve. On a channel under 54,600
-	 * sats a start that only the peer's own check refuses resolves instead,
-	 * then ends with that text as its reason, and its quote is used.
+	 * engine's is `ERR_BEIGNET_LN_CONVERSION_REFUSED` with its text. Each
+	 * names its reason as `details.reason`. One refused before the terms were
+	 * agreed leaves the quote unused: it starts once the channel can.
+	 *
+	 * A side below the channel's reserve is refused early at the least
+	 * feerate its commitment can have, since the listing may not name it. The
+	 * engine refuses what that leaves, and on a channel under 54,600 sats
+	 * sometimes only the peer's does, which ends the conversion after this
+	 * resolved, with its quote used.
 	 */
 	async startConversion(params: {
 		channelId: Buffer;
 		quoteId: Buffer;
 	}): Promise<AssetConversionStart> {
-		return startConversion(this.converting(), params);
+		return withReason(async () => startConversion(this.converting(), params));
 	}
 
 	/**
-	 * The conversion of `channelId`: undefined while the engine lists none,
-	 * else its status of the newest attempt with this wallet's record of
+	 * Whether a conversion of `channelId` could start now, by the checks
+	 * `startConversion` makes before it goes to the engine. `target` is
+	 * `'to-asset'`, `'to-bitcoin'`, or the asset ID to convert to, which may
+	 * be the one the channel holds. The peer is not asked, and nothing is
+	 * written or reserved: `ok: true` does not say that the peer gives a
+	 * price or has the units and the bitcoin for it. Otherwise `reason` is one
+	 * of `ASSET_CONVERSION_REASONS`, and `needs` says which side lacks how
+	 * many sats at least, where a payment to that side would do.
+	 */
+	async canConvert(
+		channelId: Buffer,
+		target: AssetConversionDirection | Buffer
+	): Promise<AssetConversionCheck> {
+		this.active();
+		return this.options.conversions
+			? canConvert(this.converting(), channelId, target)
+			: { ok: false, reason: 'not-offered' };
+	}
+
+	/**
+	 * The conversion of `channelId`: undefined while there was none, else
+	 * the engine's status of the newest attempt with this wallet's record of
 	 * it, and the trade only while both its terms and its quote are kept,
-	 * which is one to three minutes after the start.
+	 * which is one to three minutes after the start. Of one that ended,
+	 * `reasonCode` says why and `traded` whether anything was converted, also
+	 * after a restart, when the engine names it no more.
 	 */
 	conversionStatus(channelId: Buffer): AssetConversionStatusView | undefined {
 		return conversionStatus(this.converting(), channelId);
+	}
+
+	/** The engine called the host for a conversion, which may have moved it. */
+	conversionMoved(): void {
+		this.conversionWatch?.moved();
 	}
 
 	/**
@@ -5355,6 +5535,7 @@ export class AssetLightningService {
 	private conversionCues(): { held: string[]; closed: string[] } {
 		try {
 			const rows = this.node.listChannels() as ConversionChannelInfo[];
+			this.conversionWatch?.listed(rows);
 			return {
 				held: rows
 					.filter(
@@ -5431,6 +5612,7 @@ export class AssetLightningService {
 		this.node.off('channel:voided', this.voided);
 		this.node.off('peer:connect', this.peerConnected);
 		this.node.off('node:error', this.channelError);
+		this.conversionWatch?.stop();
 		this.recoveryService.stop();
 		this.funding.stop();
 		this.transport.close();

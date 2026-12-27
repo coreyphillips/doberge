@@ -706,6 +706,47 @@ describe('RFQ peer-bound sessions', () => {
 		);
 	});
 
+	it('says in its details that the amount comes to nothing at the rate, and of no other refusal', () => {
+		/** How a request for all of `amount` or nothing is refused, at `coefficient` units a BTC. */
+		const refusal = (
+			sell: boolean,
+			amount: bigint,
+			coefficient: bigint,
+			fill?: bigint
+		): unknown => {
+			const asked = { ...request(sell), maxInAsset: amount };
+			const answer = accept(sell);
+			if (sell) asked.minOutAsset = amount;
+			else asked.minInAsset = amount;
+			(sell ? answer.outAssetRate : answer.inAssetRate).coefficient =
+				coefficient;
+			if (fill !== undefined) answer.maxInAsset = fill;
+			try {
+				new rfq.QuoteSession(peer, asked, now).receive(
+					peer,
+					rfq.RFQ_ACCEPT_TYPE,
+					rfq.encodeAccept(answer),
+					now
+				);
+			} catch (error) {
+				const { code, details } = error as TapError;
+				return { code, details };
+			}
+			return undefined;
+		};
+		const code = rfq.RfqErrorCode.Constraint;
+		const tooSmall = { code, details: { tooSmall: true } };
+		// A unit for 10,000 msat, and one of which 10,000 are worth a msat.
+		expect(refusal(true, 9_999n, 10_000_000n)).to.deep.equal(tooSmall);
+		expect(refusal(true, 10_000n, 10_000_000n)).to.equal(undefined);
+		expect(refusal(false, 9_999n, 10n ** 15n)).to.deep.equal(tooSmall);
+		expect(refusal(false, 10_000n, 10n ** 15n)).to.equal(undefined);
+		// The peer takes less than was asked, or it comes to more than fits.
+		const other = { code, details: undefined };
+		expect(refusal(true, 10_000n, 10_000_000n, 9_999n)).to.deep.equal(other);
+		expect(refusal(false, U64_MAX, 1n)).to.deep.equal(other);
+	});
+
 	it('rejects unsupported directions and contradictory constraints before sending', () => {
 		for (const req of [
 			{ ...request(), transferType: rfq.TransferType.Unspecified },

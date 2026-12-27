@@ -20,7 +20,8 @@ import {
 	conversionAttemptKey,
 	conversionEraKey,
 	conversionQuoteUseKey,
-	conversionTermsKey
+	conversionTermsKey,
+	conversionToldKey
 } from '../src/lightning-dual-conversion-store';
 import { payoutFloorSats } from '../src/lightning-dual-funding-data';
 import type {
@@ -1139,7 +1140,12 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 				}),
 				[conversionTermsKey(ID)]: JSON.stringify(terms),
 				[conversionQuoteUseKey(TAKER_HEX, REFERENCE.toString('hex'))]:
-					JSON.stringify({ version: 1, attempt: ID })
+					JSON.stringify({ version: 1, attempt: ID }),
+				// The attempt the events are about, none said yet.
+				[conversionToldKey(CHANNEL)]: JSON.stringify({
+					version: 1,
+					attempt: ID
+				})
 			});
 			expect(declined(side)).to.deep.equal({ said: [], kept: undefined });
 		});

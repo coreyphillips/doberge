@@ -701,6 +701,69 @@ describe('a payment of the Lightning entry, and the record the wallet keeps of i
 		});
 	});
 
+	describe('the record of a payment that has ended', () => {
+		const WEEK = 604_800n;
+
+		it('stands for a week from when the end was found, however long the payment was out', async () => {
+			for (const [outcome, status] of [
+				['fulfilled', 'complete'],
+				['failed', 'failed']
+			] as const)
+				for (const heard of [true, false]) {
+					const made = ready();
+					await made.pay();
+					const found = async (): Promise<string | undefined> => {
+						await made.service.resume();
+						return made.service.payment(made.paymentHash)?.status;
+					};
+					made.clock.now += WEEK + 86_400n;
+					expect(await found()).to.equal('pending');
+					if (heard)
+						made.node.endHtlc(made.channel, 0n, outcome, {
+							preimage: made.preimage
+						});
+					else endUnheard(made, 0n, outcome);
+					expect(await found()).to.equal(status);
+					made.clock.now += WEEK - 1n;
+					expect(await found()).to.equal(status);
+					made.clock.now += 1n;
+					expect(await found()).to.equal(undefined);
+				}
+		});
+
+		it('is still there for whoever starts with a service after that week, until its second look', async () => {
+			const made = ready();
+			await made.pay();
+			made.node.endHtlc(made.channel, 0n, 'fulfilled', {
+				preimage: made.preimage
+			});
+			await made.service.resume();
+			made.service.close();
+			made.clock.now += 2n * WEEK;
+			const next = made.host.start(made.wallet, {
+				fetchProvenance,
+				now: () => made.clock.now
+			});
+			await next.resume();
+			expect(next.payment(made.paymentHash)).to.include({
+				status: 'complete'
+			});
+			await next.resume();
+			expect(next.payment(made.paymentHash)).to.equal(undefined);
+		});
+
+		it('is not dropped for one that does not read back, which may be a payment', async () => {
+			const made = ready();
+			await made.pay();
+			made.backend.rows.set(ROWS + 'sent/' + made.key, 'not a row');
+			made.clock.now += 10n * WEEK;
+			await made.service.resume();
+			expect(made.backend.rows.get(ROWS + 'sent/' + made.key)).to.equal(
+				'not a row'
+			);
+		});
+	});
+
 	describe('an engine that forgets', () => {
 		it('never makes a payment that was handed over read as failed: it stays pending and says the engine has no record', async () => {
 			const made = ready();
@@ -793,11 +856,23 @@ describe('a payment of the Lightning entry, and the record the wallet keeps of i
 				status: FAILED,
 				failureReason: 'temporary'
 			});
+			const noRecord = (): unknown =>
+				made.service.payment(made.paymentHash)!.engineHasNoRecord;
+			const htlcs = made.channel.state.htlcs as Map<string, unknown>;
+			htlcs.set('offered-1', { id: 1n, paymentHash: made.paymentHash });
 			await made.service.resume();
-			expect(made.service.payment(made.paymentHash)).to.deep.include({
-				status: 'pending',
-				attempt: 2
-			});
+			expect(noRecord()).to.equal(undefined);
+			htlcs.clear();
+			// Nor does the engine know anything of this one, however often it is
+			// asked.
+			for (let n = 0; n < 2; n++) {
+				await made.service.resume();
+				expect(made.service.payment(made.paymentHash)).to.deep.include({
+					status: 'pending',
+					attempt: 2,
+					engineHasNoRecord: true
+				});
+			}
 			expect(payments(made)).to.deep.equal([]);
 			expect(await rejection(made.pay())).to.equal(
 				'ERR_BEIGNET_LN_ALREADY_PAID'
@@ -812,6 +887,7 @@ describe('a payment of the Lightning entry, and the record the wallet keeps of i
 				failure: 'temporary',
 				attempt: 2
 			});
+			expect(noRecord()).to.equal(undefined);
 		});
 	});
 

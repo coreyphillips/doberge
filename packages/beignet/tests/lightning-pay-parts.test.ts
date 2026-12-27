@@ -1538,6 +1538,48 @@ describe('a payment sent in parts over the asset channels of one peer', () => {
 			});
 		});
 
+		it('says that the engine has no record of a try it never had, where it holds the failure of an earlier one', async () => {
+			const { made } = await outInTwo();
+			for (const channel of made.channels)
+				made.node.endHtlc(channel, 0n, 'failed');
+			await settle();
+			expect(made.row()).to.deep.include({ status: 'failed', attempt: 1 });
+			// The daemon stops in the next try, between the wallet's record of
+			// its first part and the engine's.
+			const key = ROWS + 'sent/' + made.paymentHash.toString('hex');
+			let written = '';
+			const { quoteId } = await made.quote();
+			made.node.sendPaymentToRoute = (): never => {
+				written = made.backend.rows.get(key)!;
+				throw new Error('the daemon has stopped');
+			};
+			await rejection(made.pay(quoteId, 250n));
+			made.backend.rows.set(key, written);
+			const stands = (): PartsView => made.service.payment(made.paymentHash)!;
+			const htlcs = made.channels[0].state.htlcs as Map<string, unknown>;
+			htlcs.set('offered-1', { id: 1n, paymentHash: made.paymentHash });
+			expect(stands()).to.include({ status: 'pending', attempt: 2 });
+			expect(stands().engineHasNoRecord).to.equal(undefined);
+			htlcs.clear();
+			for (let n = 0; n < 2; n++)
+				expect(stands()).to.include({
+					status: 'pending',
+					attempt: 2,
+					engineHasNoRecord: true
+				});
+			// A part of this try in the engine's listing makes the failure its own.
+			made.node.getAuxiliaryPaymentHtlcs = (): unknown[] => [
+				{
+					channelId: made.channels[0].info.channelId,
+					htlcId: 1n,
+					amountMsat: 0n,
+					failed: true
+				}
+			];
+			expect(stands()).to.include({ status: 'failed', attempt: 2 });
+			expect(stands().engineHasNoRecord).to.equal(undefined);
+		});
+
 		it('reads and ends a row of one HTLC without parts as today, and the end of another HTLC changes nothing of it', async () => {
 			const made = world({
 				channels: [{ local: 300n }],

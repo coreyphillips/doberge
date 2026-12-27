@@ -62,13 +62,19 @@ export const BeignetLightningErrorCode = {
 	 * Nothing was reserved.
 	 */
 	PriceBound: 'ERR_BEIGNET_LN_PRICE_BOUND',
-	/** The peer's rate is too coarse for the amount: an invoice at it could be settled with fewer units. */
+	/**
+	 * The peer's rate is too coarse for the amount: an invoice at it could be
+	 * settled with fewer units. This wallet found it, or a primary refused for
+	 * it, with `details` as for `NoQuote`.
+	 */
 	RateTooCoarse: 'ERR_BEIGNET_LN_RATE_TOO_COARSE',
 	/**
 	 * The wallet declined the terms of an asset conversion (beignet#2151),
 	 * or will not quote a conversion of the channel as it stands. The
-	 * message says which check failed. A declined attempt wrote nothing,
-	 * and its quote stays usable while it lasts.
+	 * message says which check failed, and `details.reason` names it in one
+	 * word of `ASSET_CONVERSION_REASONS`, as every refusal of
+	 * `quoteConversion` and `startConversion` does. A declined attempt wrote
+	 * nothing, and its quote stays usable while it lasts.
 	 */
 	ConversionRefused: 'ERR_BEIGNET_LN_CONVERSION_REFUSED',
 	/**
@@ -195,7 +201,11 @@ export const BeignetLightningErrorCode = {
 	ServiceDraining: 'ERR_BEIGNET_LN_SERVICE_DRAINING',
 	/** No channel can send that much of the asset. */
 	InsufficientOutbound: 'ERR_BEIGNET_LN_INSUFFICIENT_OUTBOUND',
-	/** No channel can receive that much of the asset. */
+	/**
+	 * No channel can receive that much of the asset, or a primary refused for
+	 * its side of the channel, which holds less beside the quotes and unpaid
+	 * invoices this wallet has, with `details` as for `NoQuote`.
+	 */
 	InsufficientInbound: 'ERR_BEIGNET_LN_INSUFFICIENT_INBOUND',
 	/**
 	 * This wallet's side of the channel has too little Bitcoin left to
@@ -229,7 +239,10 @@ export const BeignetLightningErrorCode = {
 	Channel: 'ERR_BEIGNET_LN_CHANNEL',
 	/** A step of a channel open cannot be taken. */
 	Funding: 'ERR_BEIGNET_LN_FUNDING',
-	/** An asset payment or invoice cannot be made as asked. */
+	/**
+	 * An asset payment or invoice cannot be made as asked. `details.noRoute`
+	 * is true where no route carries the payment within its fee limit.
+	 */
 	Payment: 'ERR_BEIGNET_LN_PAYMENT',
 	/** The assets of a closed channel cannot be brought back yet. */
 	Recovery: 'ERR_BEIGNET_LN_RECOVERY',

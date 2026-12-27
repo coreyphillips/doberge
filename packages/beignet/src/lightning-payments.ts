@@ -31,7 +31,8 @@ import {
 	type IPaymentInfo,
 	type IProfileChannelInfo,
 	type ITrackedOutput,
-	type ConversionChannelInfo
+	type ConversionChannelInfo,
+	type IAssetConversionTerms
 } from './lightning-engine';
 import { HELD } from './lightning-asset-era';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
@@ -56,12 +57,26 @@ import {
 	isConversionRequest,
 	NO_CONVERSION_QUOTE
 } from './lightning-conversion-quote';
-import { listingFacts } from './lightning-conversion-start';
+import {
+	CODE_OF_RECEIVE_WORD,
+	CONVERSION_REJECT_WORDS,
+	RECEIVE_REJECT_WORDS,
+	rejecting,
+	rejectWordOf,
+	type RejectWord
+} from './lightning-conversion-reasons';
+import {
+	belowReserve,
+	CONVERSION_ENGINE_TEXTS,
+	listingFacts,
+	listingTerms
+} from './lightning-conversion-start';
 import {
 	CONVERSION_TERMS_TEXTS,
 	conversionKeepMsat,
 	mostUnitsWithin,
-	unitsWorthMsat
+	unitsWorthMsat,
+	type ConversionLedger
 } from './lightning-conversion-terms';
 import {
 	conversionInProgress,
@@ -753,12 +768,11 @@ const placeParts = (
 	}));
 };
 
-/** A refusal that says no route carries the payment within its fee limit. */
-const NO_ROUTE = new WeakSet<object>();
-const noRoute = (message: string): never => {
-	const error = new TapError(BeignetLightningErrorCode.Payment, message);
-	NO_ROUTE.add(error);
-	throw error;
+/** Refuses a payment that no route carries within its fee limit. */
+const noRoute = (message: string, details?: object): never => {
+	throw new TapError(BeignetLightningErrorCode.Payment, message, {
+		details: { noRoute: true, ...details }
+	});
 };
 
 /**
@@ -919,6 +933,11 @@ const { PENDING: HTLC_PENDING, COMMITTED: HTLC_COMMITTED } =
  * invoice, so a hash made here is never again called someone else's.
  */
 const GONE_PREFIX = 'tap/channel/v1/invoice-gone/';
+interface GoneRow {
+	status: 'paid' | 'lost' | 'expired';
+	received: string;
+	at: string;
+}
 /**
  * An invoice that is being made, by the quote it is made under: written
  * before the engine is asked for the invoice, since only the engine's
@@ -1139,6 +1158,18 @@ export class AssetPayments {
 			return this.madeHere(context.paymentHash)
 				? this.lostReceived(context)
 				: this.lostIncoming(context);
+		// The units first: after a stop in between the HTLC is still reserved,
+		// which keeps the quote and the invoice until its end is told again.
+		let received: bigint | undefined;
+		if (context.direction === RECEIVED && outcome === 'settled')
+			received = this.taking(context, () =>
+				this.noteReceived(
+					context.paymentHash,
+					context.channelId,
+					context.htlcId,
+					context.auxiliaryAmount
+				)
+			);
 		this.taking(context, () =>
 			this.resolveReservation(
 				context.peerPubkey,
@@ -1150,16 +1181,6 @@ export class AssetPayments {
 				outcome
 			)
 		);
-		let received: bigint | undefined;
-		if (context.direction === RECEIVED && outcome === 'settled')
-			received = this.taking(context, () =>
-				this.noteReceived(
-					context.paymentHash,
-					context.channelId,
-					context.htlcId,
-					context.auxiliaryAmount
-				)
-			);
 		if (context.direction === OFFERED)
 			this.taking(context, () =>
 				this.sent.resolve(
@@ -1251,7 +1272,7 @@ export class AssetPayments {
 	 * reserved. Said through `onHtlc` with `lost`.
 	 */
 	private lostReceived(context: IAuxiliaryHtlcResolved): void {
-		this.taking(context, () => this.lostReservation(context));
+		// The units first, as for one that settled.
 		const received = this.taking(context, () =>
 			this.noteLost(
 				context.paymentHash,
@@ -1260,6 +1281,7 @@ export class AssetPayments {
 				context.auxiliaryAmount
 			)
 		);
+		this.taking(context, () => this.lostReservation(context));
 		this.announce({
 			direction: 'received',
 			channelId: Buffer.from(context.channelId),
@@ -1594,6 +1616,14 @@ export class AssetPayments {
 			tx.get(LOST_PREFIX + paymentHash.toString('hex'))
 		);
 		return sumUnitsRow(readUnitsRow(raw));
+	}
+
+	/** How an invoice ended whose record was pruned. */
+	prunedInvoice(paymentHash: Buffer): GoneRow | undefined {
+		const raw = this.options.store.transaction((tx) =>
+			tx.get(GONE_PREFIX + paymentHash.toString('hex'))
+		);
+		return raw === undefined ? undefined : (JSON.parse(raw) as GoneRow);
 	}
 
 	private gone(paymentHash: Buffer): boolean {
@@ -2869,6 +2899,13 @@ export class AssetPayments {
 					this.quotes.prune();
 					return this.options.price!(peer, request);
 				},
+				rejectMessage: (error, request): string | undefined =>
+					rejectWordOf(
+						error,
+						isConversionRequest(request)
+							? CONVERSION_REJECT_WORDS
+							: RECEIVE_REJECT_WORDS
+					),
 				now: this.now,
 				onError: (error): void => this.options.onError?.(error)
 			});
@@ -3149,6 +3186,7 @@ export class AssetPayments {
 				const ends = [...retired].map((hash) => {
 					const paymentHash = Buffer.from(hash, 'hex');
 					const received = this.receivedUnits(paymentHash);
+					const lost = received === 0n && this.lostUnits(paymentHash) > 0n;
 					const payment = node.getPayment(paymentHash);
 					const paid =
 						received > 0n ||
@@ -3157,10 +3195,10 @@ export class AssetPayments {
 					return {
 						hash,
 						row: JSON.stringify({
-							status: paid ? 'paid' : 'expired',
+							status: lost ? 'lost' : paid ? 'paid' : 'expired',
 							received: received.toString(),
 							at: now.toString()
-						})
+						} satisfies GoneRow)
 					};
 				});
 				// The record goes and its hash stays, in one write: no moment
@@ -3281,12 +3319,13 @@ export class AssetPayments {
 	 * A quote from the peer, or `ERR_BEIGNET_LN_NO_QUOTE` when it gives none:
 	 * with the code and message of its reject in `details` when it refused,
 	 * and with the cause when it gave no answer or one that could not be
-	 * taken.
+	 * taken. A reject whose message is one of `words` has the code of that word.
 	 */
 	private async ask(
 		client: lightning.RfqClient,
 		peer: Buffer,
-		request: Parameters<lightning.RfqClient['requestQuote']>[1]
+		request: Parameters<lightning.RfqClient['requestQuote']>[1],
+		words?: ReadonlyMap<string, BeignetLightningErrorCode>
 	): Promise<rfq.AcceptedQuote> {
 		let response: Awaited<ReturnType<lightning.RfqClient['requestQuote']>>;
 		try {
@@ -3300,10 +3339,11 @@ export class AssetPayments {
 		}
 		if (response.kind !== 'accepted') {
 			const { code, message } = (response as rfq.RejectedQuote).reject;
+			const peerMessage = peerMessageOf(message);
 			throw new TapError(
-				BeignetLightningErrorCode.NoQuote,
+				words?.get(peerMessage) ?? BeignetLightningErrorCode.NoQuote,
 				'the peer refused to price the asset',
-				{ details: { peerCode: code, peerMessage: peerMessageOf(message) } }
+				{ details: { peerCode: code, peerMessage } }
 			);
 		}
 		return response as rfq.AcceptedQuote;
@@ -3984,17 +4024,22 @@ export class AssetPayments {
 		const client = this.requireClient();
 		this.reconcileReservations();
 		this.selectChannel(params.peer, params.asset, params.amount);
-		const accepted = await this.ask(client, params.peer, {
-			version: 1,
-			id: rfq.generateQuoteId(this.random),
-			transferType: rfq.TransferType.ReceivePayment,
-			expiry: this.now() + BigInt(quoteLifetime),
-			inAsset: params.asset,
-			outAsset: { assetId: Buffer.alloc(32) },
-			maxInAsset: params.amount,
-			minInAsset: params.amount,
-			executionPolicy: rfq.ExecutionPolicy.FillOrKill
-		});
+		const accepted = await this.ask(
+			client,
+			params.peer,
+			{
+				version: 1,
+				id: rfq.generateQuoteId(this.random),
+				transferType: rfq.TransferType.ReceivePayment,
+				expiry: this.now() + BigInt(quoteLifetime),
+				inAsset: params.asset,
+				outAsset: { assetId: Buffer.alloc(32) },
+				maxInAsset: params.amount,
+				minInAsset: params.amount,
+				executionPolicy: rfq.ExecutionPolicy.FillOrKill
+			},
+			CODE_OF_RECEIVE_WORD
+		);
 		// Refused before the quote is kept: the peer names the rate, and one
 		// too coarse for the amount would make an invoice far fewer units
 		// could settle.
@@ -4313,38 +4358,60 @@ export class AssetPayments {
 
 	/** Every asset invoice still on record, with where it stands. */
 	listInvoices(): AssetInvoiceStatus[] {
+		return this.invoices.list().map((invoice) => this.statusOf(invoice));
+	}
+
+	/** Where the asset invoice of a payment hash stands, while it is on record. */
+	invoiceStatus(paymentHash: Buffer): AssetInvoiceStatus | undefined {
+		const invoice = this.invoices.get(paymentHash);
+		return invoice && this.statusOf(invoice);
+	}
+
+	/**
+	 * Whether the end of an HTLC that pays an invoice is still to come. Its
+	 * reservation ends last, after its units are written down.
+	 */
+	holdsFor({ paymentHash, quotes }: lightning.AssetInvoice): boolean {
+		const hash = paymentHash.toString('hex');
+		return quotes.some(({ peer, id }) =>
+			this.quotes
+				.get(peer, id)
+				?.reservations.some(
+					(each) => each.paymentHash === hash && each.state === 'reserved'
+				)
+		);
+	}
+
+	private statusOf(invoice: lightning.AssetInvoice): AssetInvoiceStatus {
 		const node = this.requireNode();
-		const now = this.now();
-		return this.invoices.list().map((invoice) => {
-			const hash = invoice.paymentHash;
-			const received = this.receivedUnits(hash);
-			const lost = this.lostUnits(hash);
-			const kept = node.getInvoice(hash.toString('hex'));
-			// The wallet's own record of what an HTLC brought counts first: the
-			// engine forgets a payment a day after it ended. An invoice whose
-			// HTLCs the payer took back, with none left received, is lost,
-			// whatever the engine says of its settling.
-			const settled =
-				received > 0n ||
-				(lost === 0n &&
-					(!!kept?.settledAt ||
-						node.getPayment(hash)?.status ===
-							native.node.PaymentStatus.COMPLETED));
-			const cancelled = !!kept?.cancelledAt;
-			return {
-				...invoice,
-				received,
-				status: settled
-					? 'settled'
-					: lost > 0n
-						? 'lost'
-						: cancelled
-							? 'cancelled'
-							: invoice.expiresAt <= now
-								? 'expired'
-								: 'open'
-			};
-		});
+		const hash = invoice.paymentHash;
+		const received = this.receivedUnits(hash);
+		const lost = this.lostUnits(hash);
+		const kept = node.getInvoice(hash.toString('hex'));
+		// The wallet's own record of what an HTLC brought counts first: the
+		// engine forgets a payment a day after it ended. An invoice whose
+		// HTLCs the payer took back, with none left received, is lost,
+		// whatever the engine says of its settling.
+		const settled =
+			received > 0n ||
+			(lost === 0n &&
+				(!!kept?.settledAt ||
+					node.getPayment(hash)?.status ===
+						native.node.PaymentStatus.COMPLETED));
+		const cancelled = !!kept?.cancelledAt;
+		return {
+			...invoice,
+			received,
+			status: settled
+				? 'settled'
+				: lost > 0n
+					? 'lost'
+					: cancelled
+						? 'cancelled'
+						: invoice.expiresAt <= this.now()
+							? 'expired'
+							: 'open'
+		};
 	}
 
 	/** Reads an invoice and refuses what an asset payment cannot honour. */
@@ -5044,7 +5111,7 @@ export class AssetPayments {
 				}
 				return one;
 			} catch (error) {
-				if (NO_ROUTE.has(error as object)) {
+				if ((error as TapError | undefined)?.details?.noRoute) {
 					short = true;
 					whole.set(id.toString('hex'), null);
 				}
@@ -5350,10 +5417,9 @@ export class AssetPayments {
 					}
 				}
 				if (limit === undefined)
-					throw new TapError(
-						BeignetLightningErrorCode.Payment,
+					return noRoute(
 						`no route carries the payment within the fee limit in ${MAX_ASSET_PAYMENT_PARTS} parts or fewer`,
-						{ details: { partsNeeded: MAX_ASSET_PAYMENT_PARTS + 1 } }
+						{ partsNeeded: MAX_ASSET_PAYMENT_PARTS + 1 }
 					);
 			}
 			// A peer that refused the whole for its size prices a channel at a
@@ -6241,6 +6307,53 @@ interface PricedQuote {
 }
 
 /**
+ * The terms a start of the quote `price` makes would build now, over the
+ * listing row; undefined where they do not build, which the asking wallet
+ * finds by the same rule.
+ */
+const quotedTerms = (
+	row: ConversionChannelInfo,
+	peer: string,
+	request: rfq.QuoteRequest,
+	price: lightning.AssetQuotePrice,
+	ledger: ConversionLedger | undefined
+): IAssetConversionTerms | undefined => {
+	const [inAssetRate, outAssetRate] =
+		request.transferType === rfq.TransferType.ReceivePayment
+			? [price.assetRate, rfq.BTC_RATE]
+			: [rfq.BTC_RATE, price.assetRate];
+	const { expiry, maxInAsset, unknownOddTypes } = price;
+	const accept = rfq.encodeAccept({
+		version: request.version,
+		id: request.id,
+		signature: Buffer.alloc(64),
+		expiry,
+		maxInAsset,
+		inAssetRate,
+		outAssetRate,
+		unknownOddTypes
+	});
+	try {
+		return listingTerms(
+			row,
+			{
+				version: 1,
+				peer,
+				id: request.id.toString('hex'),
+				origin: 'local',
+				request: rfq.encodeRequest(request).toString('hex'),
+				accept: accept.toString('hex'),
+				createdAt: '0',
+				reservations: []
+			},
+			ledger
+		);
+	} catch {
+		return undefined;
+	}
+};
+
+/**
  * The price policy of a primary: a node that converts between bitcoin and
  * an asset for the wallets behind it, at a rate the application supplies.
  * It answers both requests of a peer that shares an asset channel with it.
@@ -6253,7 +6366,9 @@ interface PricedQuote {
  *   request is refused when the wallet asking would refuse the rate (one
  *   unit, for instance), when no channel with the peer holds U on this
  *   side, when the peer's live quotes and U pass what those channels hold,
- *   and when all live quotes of the asset and U pass `maxUnitsOut`.
+ *   and when all live quotes of the asset and U pass `maxUnitsOut`. The
+ *   reject says the first three in a word (`RECEIVE_REJECT_WORDS`), which the
+ *   wallet can find out for itself, and never the last.
  * - **To pay** (`PayInvoice`: the peer pays R millisatoshis through the
  *   node with units) at the ask, the mid and the spread, rounded up. The
  *   payer sends the units R comes to at the rate, rounded down, and the
@@ -6282,6 +6397,14 @@ export const primaryNodePrice = (
 	conversions?: DualConversionHost
 ): lightning.RfqServerOptions['price'] => {
 	checkPrimaryPolicy(policy);
+	/** Refuses, and the reject says why in `word`. */
+	const told = (
+		word: RejectWord,
+		code: BeignetLightningErrorCode,
+		text: string
+	): never => {
+		throw rejecting(word, new TapError(code, text));
+	};
 	const clock =
 		policy.now ?? ((): bigint => BigInt(Math.floor(Date.now() / 1000)));
 	/** By peer and quote ID: dropped once the book holds one, or its time is over. */
@@ -6454,7 +6577,12 @@ export const primaryNodePrice = (
 	 * passes. One live, unused conversion quote per channel, and
 	 * `CONVERSION_QUOTES_PER_DAY` a UTC day. To an asset, a request that asks
 	 * for units beside the sale is told how many the node brings, by the
-	 * entry's `conversionRoom`.
+	 * entry's `conversionRoom`. Last, and so at most as often as the day has
+	 * quotes, the node's own units and coins are held against the conversion:
+	 * one it could not fund now is not quoted, and frees the channel's slot.
+	 *
+	 * What a peer can act on travels in the reject as one word
+	 * (`CONVERSION_REJECT_WORDS`); the refusal itself is for the node's log.
 	 */
 	const conversionPrice = async (
 		host: DualConversionHost,
@@ -6494,6 +6622,7 @@ export const primaryNodePrice = (
 				BeignetLightningErrorCode.UnknownChannel,
 				'the conversion quote names no open channel with the peer'
 			);
+		host.requireConvertible(row.channelId);
 		if ((row.auxiliary === true) === toAsset)
 			refuse(
 				refused,
@@ -6506,11 +6635,14 @@ export const primaryNodePrice = (
 		/** To bitcoin, every unit of the asset the channel holds. */
 		let held = 0n;
 		let viewGroup: string | undefined;
-		if (!toAsset) {
-			// The current era's ledger (#2151 T5b4c): a converted channel's
-			// units are its era's. A held one prices nothing, after the read
-			// check and before the issuances, as the build refuses it.
-			const { view } = host.conversionLedger(marker.channelId);
+		// The current era's ledger (#2151 T5b4c): a converted channel's
+		// units are its era's. A held one prices nothing, after the read
+		// check and before the issuances, as the build refuses it.
+		const ledger = toAsset
+			? undefined
+			: host.conversionLedger(marker.channelId);
+		if (ledger) {
+			const { view } = ledger;
 			if (!view || view.unreadable)
 				return refuse(
 					refused,
@@ -6530,6 +6662,9 @@ export const primaryNodePrice = (
 					if (item.assetId.equals(assetId)) held += item.units;
 			viewGroup = view.groupKey?.toString('hex');
 		}
+		// Neither engine starts it: refused before a quota slot is spent.
+		if (belowReserve(row))
+			told('below-reserve', refused, CONVERSION_ENGINE_TEXTS.reserve);
 		// The one await before the quote is counted: the giver's records give
 		// the asset's group. To an asset it gives units it holds; to bitcoin
 		// the units may be the wallet's own, so the channel's group stands in.
@@ -6547,7 +6682,8 @@ export const primaryNodePrice = (
 						(candidate) => candidate.asset.groupKey?.toString('hex') === group
 					));
 		if (!entry)
-			return refuse(
+			return told(
+				'no-price',
 				BeignetLightningErrorCode.NoQuote,
 				'this node gives no price for that asset'
 			);
@@ -6578,12 +6714,18 @@ export const primaryNodePrice = (
 				(quote) => quote.conversion === marker.channelId
 			)
 		)
-			refuse(
+			told(
+				'live-quote',
 				BeignetLightningErrorCode.PriceBound,
 				'the channel has a live conversion quote'
 			);
-		const mid = entry.rate();
-		rfq.requirePositiveRate(mid);
+		let mid: rfq.FixedPoint;
+		try {
+			mid = entry.rate();
+			rfq.requirePositiveRate(mid);
+		} catch (error) {
+			throw rejecting('no-price', error);
+		}
 		const spread = BigInt(entry.spreadPpm);
 		const rate: rfq.FixedPoint = {
 			coefficient: toAsset
@@ -6614,13 +6756,19 @@ export const primaryNodePrice = (
 		if (
 			committed(book, now, entry, toAsset) + units >
 			(toAsset ? entry.maxUnitsOut : entry.maxUnitsIn)
-		)
+		) {
+			const code = BeignetLightningErrorCode.PriceBound;
+			if (toAsset)
+				told(
+					'primary-short',
+					code,
+					'live quotes would commit this node to pay out more of the asset than maxUnitsOut'
+				);
 			refuse(
-				BeignetLightningErrorCode.PriceBound,
-				toAsset
-					? 'live quotes would commit this node to pay out more of the asset than maxUnitsOut'
-					: 'live quotes would commit this node to take in more of the asset than maxUnitsIn'
+				code,
+				'live quotes would commit this node to take in more of the asset than maxUnitsIn'
 			);
+		}
 		// Counted in its own transaction before the quote is priced: a
 		// store fault leaves no quote in the map, only a count.
 		host.countQuote(marker.channelId, now);
@@ -6637,7 +6785,8 @@ export const primaryNodePrice = (
 			conversion: marker.channelId
 		};
 		if (toAsset) quoted.takes = { assetId, units: fill };
-		priced.set(`${peerHex}:${request.id.toString('hex')}`, quoted);
+		const slot = `${peerHex}:${request.id.toString('hex')}`;
+		priced.set(slot, quoted);
 		let room = 0n;
 		if (asked && quoted.takes && entry.conversionRoom) {
 			const { sharePpm, maxUnits } = entry.conversionRoom;
@@ -6665,12 +6814,21 @@ export const primaryNodePrice = (
 				quoted.takes.units += room;
 			}
 		}
-		return {
+		const price = {
 			assetRate: rate,
 			expiry,
 			maxInAsset: fill,
 			...(room > 0n && { unknownOddTypes: [conversionRoomRecord(room)] })
 		};
+		const terms = quotedTerms(row, peerHex, request, price, ledger);
+		if (terms)
+			try {
+				await host.covers(records, terms);
+			} catch (error) {
+				priced.delete(slot);
+				throw rejecting('primary-short', error);
+			}
+		return price;
 	};
 	return (peer, request) => {
 		if (isConversionRequest(request))
@@ -6709,11 +6867,14 @@ export const primaryNodePrice = (
 		let units: bigint;
 		if (buy) {
 			units = request.maxInAsset;
-			if (!channels.some((info) => info.localAssetBalance >= units))
-				refuse(
-					BeignetLightningErrorCode.InsufficientOutbound,
-					'no asset channel with the peer holds that many units on this side'
-				);
+			if (!channels.some((info) => info.localAssetBalance >= units)) {
+				const code = BeignetLightningErrorCode.InsufficientOutbound;
+				const text =
+					'no asset channel with the peer holds that many units on this side';
+				// With no channel that takes a payment, fewer units would not do.
+				if (channels.length) told('channel-short', code, text);
+				refuse(code, text);
+			}
 			const bid = rates.bid.coefficient;
 			const carrier = channels.reduce((most, info) => {
 				const own = carrierMsat(info.dustLimitSatoshis);
@@ -6734,7 +6895,8 @@ export const primaryNodePrice = (
 			// quote that fails it: refused here, with the reason.
 			const back = unitsAfterRoundTrip(units, rate);
 			if (back === 0n || back < units - 1n)
-				refuse(
+				told(
+					'rate-too-coarse',
 					BeignetLightningErrorCode.RateTooCoarse,
 					`at this node's rate an invoice for ${units} unit${
 						units === 1n ? '' : 's'
@@ -6745,7 +6907,8 @@ export const primaryNodePrice = (
 				0n
 			);
 			if (committed(book, now, entry, buy, peerHex) + units > holds)
-				refuse(
+				told(
+					'channel-short',
 					BeignetLightningErrorCode.InsufficientOutbound,
 					"the peer's live quotes and this one pass what its channels hold on this side"
 				);

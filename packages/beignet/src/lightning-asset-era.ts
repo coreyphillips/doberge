@@ -96,6 +96,8 @@ export const SEED_MISMATCH =
 
 /** The conversion attempts' records and parts, every channel's. */
 const ATTEMPTS = conversionNamespace + 'attempt/';
+/** The revert rows by final digest, every channel's. */
+const REVERTS = conversionNamespace + 'revert/';
 /**
  * A conversion era's seed mismatch, by the era's final digest (#2151
  * T5b3): written once, by the round that finds it, and never deleted.
@@ -964,6 +966,40 @@ export const headlessHold = (
 		}
 	}
 	return false;
+};
+
+/**
+ * Why the engine holds the channel, by this host's own rows, whichever
+ * conversion the engine names newest: the hold of its head, else that of a
+ * conversion no head names, which is stuck, or confirmed after its revert.
+ * Undefined where the rows say nothing. One that does not read says nothing
+ * either, so this never throws.
+ */
+export const recordedHold = (
+	store: lightning.LightningStore,
+	channelId: string
+): 'reorganization' | 'stuck' | 'late' | undefined => {
+	const read = <T>(row: () => T): T | undefined => {
+		try {
+			return row();
+		} catch {
+			return undefined;
+		}
+	};
+	const tx = getOnly(storeRows(store));
+	const head = read(() => readConversionEra(tx, channelId));
+	if (head?.ended === 'stuck') return 'stuck';
+	if (head?.reconciling) return 'reorganization';
+	for (const key of read(() => storeKeys(store)(REVERTS)) ?? []) {
+		const revert = read(() =>
+			readConversionRevert(tx, key.slice(REVERTS.length))
+		);
+		if (revert?.channelId !== channelId) continue;
+		if (revert.cause === 'stuck') return 'stuck';
+		// A revert alone is how one that was cancelled ends.
+		if (revert.settle !== undefined) return 'late';
+	}
+	return undefined;
 };
 
 /**

@@ -15,7 +15,11 @@ export const LightningErrorCode = {
 	InvalidInvoice: 'ERR_LIGHTNING_INVALID_INVOICE',
 	/** A custom record or an option is malformed, shadows a known type, or is below 65536. */
 	InvalidRecord: 'ERR_LIGHTNING_INVALID_RECORD',
-	/** An asset amount is not a uint64, a sum overflows one, or it has no value at the quoted price. */
+	/**
+	 * An asset amount is not a uint64, a sum overflows one, or it has no value
+	 * at the quoted price. `details.tooSmall` is true where a payment comes to
+	 * no unit at it.
+	 */
 	InvalidAmount: 'ERR_LIGHTNING_INVALID_AMOUNT',
 	/** A record is over 65535 bytes, or lists more entries than tapd allows. */
 	RecordTooLarge: 'ERR_LIGHTNING_RECORD_TOO_LARGE',

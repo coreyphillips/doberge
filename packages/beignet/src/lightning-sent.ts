@@ -18,6 +18,8 @@ export interface SentRow {
 	/** The channel the try left on. */
 	channelId: string;
 	at: string;
+	/** When the end was first seen on record: the row stands for a week from then. */
+	endedAt?: string;
 	/** Absent in a row written before the status was kept: pending. */
 	status?: 'pending' | 'complete' | 'failed';
 	feeMsat?: string;
@@ -301,9 +303,10 @@ export class SentPayments {
 	/**
 	 * Reads what the engine knows of a pending row's try, and writes its end
 	 * when the engine gives one: `complete` only with the preimage, `failed`
-	 * only for a failure the engine reports of this very try. An engine with
-	 * no record of the payment, on a channel that holds no HTLC of it, ends
-	 * nothing: the row stays pending and says so in `engineHasNoRecord`.
+	 * only for a failure the engine reports of this very try, once its HTLC
+	 * has left the channel. An engine with no record of the try, on a channel
+	 * that holds no HTLC of the payment, ends nothing: the row stays pending
+	 * and says so in `engineHasNoRecord`.
 	 */
 	refresh(paymentHash: Buffer, node: IAssetNode): SentRow | undefined {
 		const row = this.get(paymentHash);
@@ -311,8 +314,13 @@ export class SentPayments {
 		if (row.parts) return this.refreshParts(row, paymentHash, node);
 		const { COMPLETED, FAILED } = native.node.PaymentStatus;
 		const info = node.getPayment(paymentHash) ?? undefined;
+		const failed = info?.status === FAILED;
 		let next: SentRow | undefined;
-		if (outgoing(info)) {
+		// The failure of an earlier try is no record of this one.
+		if (
+			outgoing(info) &&
+			(!failed || this.failedThisTry(row, paymentHash, node))
+		) {
 			const fee = feeOf(info);
 			const preimage = preimageOf(info, paymentHash);
 			const { engineHasNoRecord: _gone, ...kept } = row;
@@ -323,9 +331,10 @@ export class SentPayments {
 					preimage: hex(preimage),
 					...(fee === undefined ? {} : { feeMsat: fee.toString() })
 				};
+			// A cancel fails the record while the HTLC is out and can settle.
 			else if (
-				info.status === FAILED &&
-				this.failedThisTry(row, paymentHash, node)
+				failed &&
+				!this.inChannel(row.channelId, paymentHash, node, true)
 			)
 				next = {
 					...kept,
@@ -408,7 +417,11 @@ export class SentPayments {
 			return part;
 		});
 		let next: SentRow = changed ? { ...row, parts: ends } : row;
-		if (known) {
+		// As in `refresh`, by any of its parts.
+		if (
+			known &&
+			(known.status !== FAILED || row.accepted || parts.some(listed))
+		) {
 			const preimage = preimageOf(known, paymentHash);
 			const { engineHasNoRecord: _gone, ...kept } = next;
 			if (known.status === COMPLETED && preimage)
@@ -456,12 +469,14 @@ export class SentPayments {
 	/**
 	 * Whether the channel, as the engine holds it, has an HTLC of the hash.
 	 * A channel of the private splice profile has no raw `Channel`: its
-	 * info lists its HTLCs. An info that cannot be read, or none, says no.
+	 * info lists its HTLCs, and one that settled leaves that list before its
+	 * end is told. No info says no, and one that cannot be read `unread`.
 	 */
 	private inChannel(
 		channelId: string,
 		paymentHash: Buffer,
-		node: IAssetNode
+		node: IAssetNode,
+		unread = false
 	): boolean {
 		const id = Buffer.from(channelId, 'hex');
 		const channel = node.getRawChannel(id);
@@ -470,10 +485,11 @@ export class SentPayments {
 				const info = node.getAuxiliaryChannelInfo(id);
 				return (
 					info?.kind === 'profile' &&
-					info.htlcs.some((htlc) => htlc.paymentHash.equals(paymentHash))
+					(!!info.undelivered ||
+						info.htlcs.some((htlc) => htlc.paymentHash.equals(paymentHash)))
 				);
 			} catch {
-				return false;
+				return unread;
 			}
 		}
 		const state = channel.getFullState();

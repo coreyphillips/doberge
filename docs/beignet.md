@@ -755,8 +755,9 @@ Beignet subpath (`beignet/lightning`, from one module).
   `quoteFunding()`,
   `openChannel()`, `cancelChannel()`, `closeChannel()`, `resume()`,
   `recovery.resume()`, `rebroadcastFunding()`, `quoteInvoice()`,
-  `createInvoice()`, `invoices()`, `quotePayment()`, `payInvoice()`,
-  `payment()`, `paymentLimits()`, `unmatchedOutcomes()`, `forgetChannel()`,
+  `createInvoice()`, `invoices()`, `invoice()`, `quotePayment()`,
+  `payInvoice()`, `payment()`, `paymentLimits()`, `unmatchedOutcomes()`,
+  `forgetChannel()`,
   `settleFundingReservations()`, `reclaimFundingInputs()` and `close()`. It funds channels through
   the adapter's own `Freighter`, stores and lock, so a send and a channel
   open never select the same assets. Each call refuses with one of the
@@ -1114,6 +1115,9 @@ up while a part of it is still out, one that would mix asset HTLCs with
 HTLCs that carry no units, or a blinded path that starts at the node. A
 payment in parts is not among them: the wallet sends each part itself
 ([a payment sent in parts](#a-payment-sent-in-parts)).
+`ERR_BEIGNET_LN_PAYMENT` with `details.noRoute` is a payee no route reaches
+within the fee limit: `maxFeeMsat` of `quotePayment`, which the payment then
+keeps to as well, or one percent of the amount and a satoshi without it.
 `ERR_BEIGNET_LN_OUTCOMES_UNDELIVERED` is a channel that
 holds more than 1,000 ends of earlier asset HTLCs this wallet has not
 taken: the count is in the error's `details` (`undeliveredOutcomes`) and,
@@ -1191,7 +1195,12 @@ Each call of `payInvoice` is one try, and the record stands for the latest:
 - The engine forgets a payment a day after it ended. A pending record the
   engine has no record of, on a channel that holds no HTLC of it, stays
   `pending` and carries `engineHasNoRecord: true`: nothing can say any more
-  how it ended, and it may have been paid.
+  how it ended, and it may have been paid. So does one whose try the engine
+  has no record of, beside the failure of an earlier one: the daemon stopped
+  as it was handed over.
+- A record that has ended is kept for a week from the first `resume()` that
+  finds it so, however long the payment was out. One that has not ended is
+  kept.
 - An invoice is tried again only once the failure of the try before is on
   record from the engine. While a record is pending, for whatever reason,
   `quotePayment` and `payInvoice` refuse with `ERR_BEIGNET_LN_ALREADY_PAID`,
@@ -1319,6 +1328,10 @@ wallet holds it to the amount:
   engine reports each one settled, less those the payer took back on the
   chain after. The `invoice` event carries both, once for each HTLC. A paid
   invoice keeps reading `paid` after the engine has forgotten the payment.
+- `invoice(paymentHash)` says where one of them stands, and also how one
+  ended whose record has been pruned (`dropped: true`). `held: true` says
+  that the end of an HTLC for it is still to come: one part of a payment can
+  be lost while another arrives after it.
 
 The engine keeps an invoice past its expiry, looks at no expiry when an HTLC
 arrives, and has no call that removes an invoice. The hook's answer is
@@ -1328,8 +1341,8 @@ face, and a payment hash made here is never answered `undefined`:
 - The record of an invoice is pruned once it has expired and
   `invoiceRetentionSeconds` have passed (a day unless the host is made with
   another number). Its payment hash then stays on record for good, with how
-  the invoice ended (`paid` or `expired`, and the units received), and every
-  HTLC for it is refused with `ERR_BEIGNET_LN_INVOICE_EXPIRED`.
+  the invoice ended (`paid`, `lost` or `expired`, and the units received),
+  and every HTLC for it is refused with `ERR_BEIGNET_LN_INVOICE_EXPIRED`.
 - The engine makes the invoice and gives its payment hash, so the record
   cannot be written first. A row naming the quote is written before the
   engine is asked instead. If the record's own write then fails, or the
@@ -1542,9 +1555,8 @@ library has no example of it yet. Such a run takes these steps:
   (`startConversion`). On Beignet 0.47.9 a fresh plain channel the wallet
   funded alone converts only once a payment over it has put the primary,
   its acceptor, at its channel reserve, a hundredth of the capacity and at
-  least 546 sats: make that payment first, as the run did, or the start is
-  refused ("Asset
-  conversion requires both sides at their channel reserve"). Mine the
+  least 546 sats: make that payment first, as the run did, or the quote is
+  refused (`canConvert` says how much is missing). Mine the
   candidate to its lock depth, 3 blocks: both
   hosts confirm it at the adoption, and
   `conversionStatus(channelId).engine.state` reads `adopted`. A channel
@@ -2115,7 +2127,8 @@ and whose channel is then closed on the candidate's own branch before the
 lock. The engine keeps that release, never confirms or reverts it, and once
 it has seen the close it never adopts, so each host settles its own part
 itself. The pass runs from `resume()` after the re-anchor: the listing is
-its cue (each attempt it names `funded` or `released` on a channel it lists
+its cue (each attempt it names `funded`, `released` or, as one whose cancel
+lost stays, `cancelled` on a channel it lists
 `CLOSED` or `FORCE_CLOSED`), and the host's own chain reads are its proof:
 the candidate buried at the larger of its lock depth and six blocks, and
 its funding output spent. Confirm's transition is then repeated over this
@@ -2173,8 +2186,9 @@ listed in states beyond `pending` and `withdrawn`; the engine's
 `CHANNEL_ERROR` texts come, and a channel it holds is listed `ERRORED`,
 from Beignet 0.47.9 also one whose conversion's adoption it refused once
 the funding was in a block (beignet#2375), with `htlcUsable: false` and
-`conversion.held: true`, which `conversionStatus` reads as `held: true`
-(the service's `channels()` row does not mark it `held`), and whose way
+`conversion.held: true`, which `conversionStatus` and the service's
+`channels()` row of an asset channel read as `held: true` with
+`hold: 'refused'`, and whose way
 out is a force close; payments, splices and the cooperative
 close of a channel are refused while its conversion holds it quiet or its
 candidate is released; and the init
@@ -2229,8 +2243,10 @@ record and its parts for good, since its claims, its backup rows and its
 holds read them, so a primary's work at each payment round, splice and
 listing still grows with every conversion it ever ran, across its channels
 ([#234](https://github.com/coreyphillips/ts-tap/issues/234)). A backup is
-the same with the prune as without it. Three things change where they
-show. A peer that reuses an attempt ID after its record went is refused
+the same with the prune as without it, and so is `conversionStatus`: one
+small copy of a channel's last ended attempt stays until its next one is
+agreed. Two things change where they show. A peer that reuses an attempt
+ID after its record went is refused
 for the quote the ID commits to, "Asset conversion quote was used", where
 it was refused "Asset conversion attempt was abandoned". Once the quote
 expires, the engine refuses the terms as expired before it asks the host,
@@ -2238,9 +2254,7 @@ as before. Only a host whose clock runs ahead of the engine's can refuse
 them first, with "Asset conversion names no conversion quote of this
 peer", once its book has let the quote go. A quote ID a taker reuses
 after the old quote's use row went starts a conversion as a new quote,
-counted toward the channel's 24 a day. And `conversionStatus` keeps the
-host's block of the attempt each channel lists; after a restart, an older
-attempt whose record went shows none.
+counted toward the channel's 24 a day.
 
 With the option on, the service has the calls of the conversion's taker,
 the wallet that asks its primary for a conversion quote and starts it.
@@ -2276,10 +2290,12 @@ balance at its rate and fee. It resolves once the engine has sent the
 terms, with the attempt, the terms digest and the exact `trade` read from
 the terms this side confirmed (`units`, and `bitcoinMsat`, which the fee is
 in), or without `trade` when an abandon took them first.
-`conversionStatus(channelId)` is undefined while the node lists no
-conversion of the channel, and otherwise the engine's status of its newest
+`conversionStatus(channelId)` is undefined while the channel has had none,
+and otherwise the engine's status of its newest
 attempt (`engine`, unchanged) with this wallet's record beside it (`host`:
-its state, role and quote). `host.trade` shows while the terms this side
+its state, role and quote). The engine names an attempt that ended early
+only while it runs, and after that this wallet's record gives `engine`.
+`host.trade` shows while the terms this side
 confirmed are kept: the record keeps the quote's rate and, to bitcoin, the
 units the taker sells beside them, so the trade stays after the book lets
 the quote go; an abandon deletes the terms and the trade with them. A
@@ -2288,39 +2304,126 @@ one to three minutes after the start, and to bitcoin only while the
 channel's current ledger is at the parent's state: none once its conversion
 confirmed, or while the channel is held. A `reason`
 in either is the peer's text when the peer ended the attempt: data, never
-to be trusted. Each call refuses first a closed
+to be trusted, unlike `reasonCode` (see the next section). Each call
+refuses first a closed
 service (`ERR_BEIGNET_LN_NOT_READY`) and a host without the option
 (`ERR_BEIGNET_LN_UNSUPPORTED`). The quote and the start then refuse early,
 in this order and in the engine's own words where it has them, what the
 engine would refuse later: a channel the node does not list
-(`ERR_BEIGNET_LN_UNKNOWN_CHANNEL`), a peer not connected
+(`ERR_BEIGNET_LN_UNKNOWN_CHANNEL`), with
+`ERR_BEIGNET_LN_CONVERSION_REFUSED` any channel of a wallet restored with
+asset channels ("A restored payout wallet cannot convert a channel") and
+one that is no final channel ("Asset conversion requires a final channel,
+not an ordinary one"), a peer not connected
 (`ERR_BEIGNET_LN_PEER_OFFLINE`), for the start a quote it cannot start
 (`ERR_BEIGNET_LN_QUOTE_EXPIRED`), then with
 `ERR_BEIGNET_LN_CONVERSION_REFUSED` a conversion in progress, an HTLC, a
 pending asset payment change, an asset update not delivered or a round in
 progress, and to bitcoin a ledger the host cannot convert and histories at
 the channel's funding output whose proofs would pass 4 MiB ("Asset
-conversion proofs would exceed the 4 MiB limit"). The engine's
+conversion proofs would exceed the 4 MiB limit"), and last a side below its
+channel reserve ("Asset conversion requires both sides at their channel
+reserve"). The engine's
 own refusal of a start is `ERR_BEIGNET_LN_CONVERSION_REFUSED` with its
 text, and its "Asset conversion host declined the terms" says this
-wallet's reason instead when the decline was this start's. Neither call
-refuses early a side below its channel reserve. From Beignet 0.47.9 the
-engine refuses a start while either side of the channel is below it (a
-hundredth of the capacity, and at least 546 sats; for the opener, after the
-commitment fee and anchors it pays), and terms that would leave a side
-below it, before anything is signed or funded ("Asset conversion requires
-both sides at their channel reserve"). `startConversion` then rejects with
-that text and the quote stays unused: a fresh plain channel the wallet
-funded alone holds nothing at its acceptor, so pay over it first, and the
-same quote starts while it lives. The primary holds the rule at its side
-too, and on a channel under 54,600 sats it keeps 546 sats where the
-wallet's check asks less of it: a start that only the primary refuses
-resolves, the attempt then ends with that text as its `reason`, and its
-quote is used, so ask for another once that one expires. A node whose
+wallet's reason instead when the decline was this start's. The reserve is a
+hundredth of the capacity and at least 546 sats, for the opener after the
+commitment fee and anchors it pays. From Beignet 0.47.9 both engines refuse
+a start while either side is below it, and terms that would leave a side
+below it, before anything is signed or funded. A fresh plain channel the
+wallet funded alone holds nothing at its acceptor, so pay over it first. The
+node lists no commitment feerate, so the two calls count the opener's fee
+at the least one, and the engine can still refuse a start they let through:
+its quote then stays unused, and starts the conversion once a payment has
+settled, while it lives. On a channel under 54,600 sats it can be the
+primary's engine alone that refuses: the start then resolves, the attempt
+ends, and its quote is used. A node whose
 wallet is not of generation 6 converts nothing, and the engine refuses every
 start there ("Asset conversion is not offered by this node"). It is regtest
 only, as generation 6 is, and apps may call it there, within
 [its limits](./lightning-limits.md#converting-a-channel-on-regtest).
+
+### Why a conversion is refused, and what became of one
+
+Every refusal of `quoteConversion` and `startConversion` names its reason in
+`details.reason`, one word of the exported `ASSET_CONVERSION_REASONS`; the
+message is for the log. A refusal by the engine that this library does not
+know reads `failed`. A later version may add words: treat one your
+application does not know as `failed`.
+
+| Reason | What it means | What the person can do |
+| --- | --- | --- |
+| `below-reserve` | A side holds less bitcoin than the channel's reserve. `details.needs` names the `side`, `local` or `peer`, and the `satoshis` it lacks at least; it is absent when only the engine or the terms found it. | Pay over the channel when the peer lacks it, and be paid over it when this wallet does. |
+| `nothing` | This wallet has nothing to convert, or to an asset nothing above what the channel must keep (`needs` says how much it lacks at least). From `canConvert` also: the channel is already what was asked for. | Be paid over the channel first, unless it is already what was asked for. |
+| `busy` | A payment, an update, a splice, a funding that is not confirmed yet, a live quote or the day's quotes are in the way. | Wait, and ask again. With `details.wait` at `'day'` the channel had its quotes for the day, so ask after midnight UTC. |
+| `in-progress` | A conversion of the channel is running. | Wait for it. |
+| `offline` | The peer is not connected. | Connect, and ask again. |
+| `expired` | The quote is used or over, or does not fit the channel any more. | Ask for a new quote. |
+| `no-price` | The primary gave no price: none is set, it is too old, or no answer came. | Ask again later. |
+| `feerate` | The feerate is not known, out of range, or below the node's floor. | Ask again, at a higher feerate. |
+| `failed` | A step on this side failed, or the conversion's transaction was replaced or never confirmed. | Ask again, and report it when it stays. |
+| `declined` | It was refused, or ended before both sides had agreed, and nothing says why. | Ask again, and ask the primary's operator when it stays. |
+| `unfit` | The channel can never convert so: it is closed, too small or no final channel, its parameters do not fit, or it holds another asset or several issuances. | Use another channel. |
+| `not-offered` | This node or its peer converts no channels. Nor does a wallet that was restored from a backup with asset channels in it. | Use a version or a peer that does. After such a restore, use a new wallet. |
+| `proofs-too-big` | The proof files of the units pass the 4 MiB limit. | Close the channel, and open a new one with small proofs. |
+| `primary-short` | The primary holds too few units, or too little bitcoin. | Ask its operator. |
+| `held` | The node holds the channel (`hold` below). | Close it by force. After a `reorganization`, wait a few blocks first. |
+| `records` | This wallet's records of the channel do not read, or do not fit it. | Ask again, and close it by force when it stays. |
+
+`canConvert(channelId, target)` says beforehand whether a start could pass:
+`{ ok: true }`, or `{ ok: false, reason, needs? }`. `target` is
+`'to-asset'`, `'to-bitcoin'`, or the ID of the asset to convert to. It runs
+the checks of the start itself, asks the primary nothing, and writes and
+reserves nothing. `ok: true` means that nothing this wallet can see stands in
+the way. What the primary asks, and whether it can pay, only its quote says.
+Two things only a start says, and then each time: `unfit` for a plain channel
+opened before Beignet 0.47.9, whose parameters do not fit the asset type, and
+`not-offered` for a peer whose node converts no channels.
+
+`conversionStatus` says what became of the channel's newest attempt, the
+same after a restart but for one hold, below:
+
+- `reasonCode`: why it ended, one of the words above. Absent while it runs,
+  beside `traded: 'everything'`, and for an attempt an earlier version of
+  this library ended.
+- `traded`: whether `nothing` was converted, or `everything`. Absent while
+  it runs, and where it is not known: under a hold, also one of an earlier
+  conversion, and where the node's record of it does not read. A conversion
+  that is `stuck` itself converted `nothing`, and one that was `late`
+  converted `everything` once the wallet has settled its part.
+- `hold`, exactly while `held` is set: `reorganization` (the block of a
+  finished conversion left the chain), `stuck` (that conversion can never
+  confirm any more), `late` (one that counted as ended confirmed after all)
+  or `refused` (the node did not take the channel up on a conversion that is
+  in a block). A hold stays until the channel is closed by force, after a
+  `reorganization` also when the conversion confirms again; only a `refused`
+  one can end by itself. The node holds the channel, so the hold can be an
+  earlier conversion's than the attempt it stands beside. Beside an attempt
+  that has ended it also reads `reorganization` while this wallet's records
+  do not say which conversion it is: read it again after a few blocks.
+  `channels()` lists an asset channel so held as `held: true` with the same
+  `hold`, and nothing payable on it. A bitcoin channel has no row there.
+  After an attempt that ended while the node was running, the node does not
+  name the hold of an earlier conversion until it starts again: the status
+  shows none and no event tells it, though the channel converts nothing and
+  `channels()` still lists an asset channel as held.
+- `close`, only where the channel closed before its conversion was done:
+  `open` until it is certain which side of the conversion came back and, for
+  `asset`, this wallet's units are in the wallet; then that side, `asset` or
+  `bitcoin`. `bitcoin` does not say that the bitcoin is back: the closing
+  transaction can still be unconfirmed, and after a force close the node
+  sweeps the bitcoin only after the channel's delay. A wallet restored from a
+  backup has no record of the conversion, so a close on the new funding stays
+  `open` there.
+
+`onEvent` gets a `conversion` event at each change of a conversion this
+wallet agreed to, at both sides: its `channelId`, `attempt`, `direction` and
+`state`, with `held` and `close` as `conversionStatus` gives them, and no
+amounts. A change that came while the wallet was not running is told at its
+next start. Each is stored as told before it is sent, so none comes twice;
+an application that stopped in between reads `conversionStatus` when it
+starts. A state that lasts only seconds can be left out, and the one after
+it is told.
 
 ### A cooperative close on regtest
 
@@ -2598,7 +2701,8 @@ is refused as before.
   of the peer's channels fall short
   (`ERR_BEIGNET_LN_INSUFFICIENT_OUTBOUND`, with `details.partsNeeded` when
   it is the slots or the bitcoin), when the routes would take more than 8
-  parts (`ERR_BEIGNET_LN_PAYMENT`, `partsNeeded: 9`), when a part would
+  parts (`ERR_BEIGNET_LN_PAYMENT`, `partsNeeded: 9` and `noRoute: true`),
+  when a part would
   carry as many units as one HTLC of the whole, and when a part under a
   quote of several parts would carry as many as one HTLC of that quote's
   fill, which a primary would take as the whole of its quote. A quote a
@@ -2904,6 +3008,14 @@ if (selectedId) {
   its channels hold. `maxIssuedQuotesPerPeer`, given to
   `createAssetLightningHost`, is how many live quotes one peer may hold, 8
   by default.
+- The reject of a request to be paid has one of two words as its whole
+  message where the wallet can ask for another amount: `rate-too-coarse`, and
+  `channel-short` when the primary's side of that wallet's channels holds too
+  few units beside the wallet's live quotes. The wallet's `quoteInvoice` then
+  refuses with `ERR_BEIGNET_LN_RATE_TOO_COARSE` or
+  `ERR_BEIGNET_LN_INSUFFICIENT_INBOUND`, and with `ERR_BEIGNET_LN_NO_QUOTE`
+  for any other text. A missing price, a bound that is reached and every
+  request to pay keep the usual text.
 - Each forward is checked against its quote (the asset, the units, the
   rate, the expiry, the peer) and reserved by its incoming HTLC before
   anything is offered. An expired or used quote, a second payment on one
@@ -2991,6 +3103,21 @@ if (selectedId) {
   the option, a wallet, and an application's own `price` refuse every
   conversion request with `ERR_BEIGNET_LN_NO_QUOTE`, and the application's
   price is never asked.
+- Before it gives a conversion quote, a primary checks that it can carry the
+  conversion out, by the rules that fund it later: the units it sells and
+  their proofs, and coins of its own for its part and the fee. The check
+  reserves nothing, so a start can still be refused when they went elsewhere
+  meanwhile. The quote is counted toward the channel's 24 a day first, also
+  when it is then refused; a channel that is no final one, and every channel
+  of a primary restored with asset channels, is refused before that. The
+  reject of a conversion request says why in one word, its whole message:
+  `primary-short` (too few units, too little bitcoin, or more than
+  `maxUnitsOut`), `no-price`, `live-quote`, `daily-limit` or
+  `below-reserve`. The asking wallet reads these five and no other text;
+  without one the reason is `declined`. The refusal itself, which says what
+  is short, goes to the primary's `onError`. A peer learns whether the
+  primary can carry out the conversion of that channel as it stands, at the
+  feerate the peer names, and not what it lacks.
 - `conversionRoom: { sharePpm, maxUnits }` in an asset's entry lets a
   wallet be paid right after its conversion to the asset; left out, as by
   default, it can only send at first. The primary then brings units of its
@@ -3177,8 +3304,8 @@ channel. An app writes a small loader, names it to the daemon
 (`--extension`, see `docs/EXTENSIONS.md` in Beignet), and calls the routes.
 The module makes the adapter and the Lightning host above, carries on
 after a restart with what was under way, and looks after both at each
-block. It is new and incomplete: it says what a wallet holds, and does not
-switch, receive or send yet.
+block. It is new and incomplete: a wallet receives and sends units with it,
+and does not switch its channel yet.
 
 The host runs on regtest only. An engine without asset conversion is
 refused, and every engine the package accepts has it. A daemon can switch a
@@ -3214,7 +3341,8 @@ the option: a missing role, a name that is no option, an option of the
 other role, or a value that does not fit. Nothing that is down stops it. A
 chain server, a primary or a courier that does not answer is tried again
 at the next block or within a minute, and `/info` lists what fails
-meanwhile. `primaryPeer()` has 5 seconds to answer, and the courier 30.
+meanwhile. `primaryPeer()` has 1.5 seconds to answer, after which the peer it
+named last stands, and the courier has 30.
 
 Three things no retry mends: a network the module or the host does not run
 on, an engine that lacks something, and a database that holds the rows of
@@ -3243,23 +3371,40 @@ the extension: `ln/` for the host, `t/` for the assets and their proofs,
 and `app/1/` for the module. One copy of that database holds all of it. It
 repairs the same wallet, and does not move it to another device.
 
-The routes are under `/x/assets`, and a `readonly` token can read them.
-Units are decimal strings and sats are numbers. What is not known is null,
-never 0, and the `reason` beside it is a code.
+The routes are under `/x/assets`. A `readonly` token can read, an `invoice`
+token can receive, and the admin alone can send. Units are decimal strings
+of whole base units, sats are numbers, and times are milliseconds. Where an
+amount has a part of a sat, what leaves is rounded up and what comes in is
+rounded down. What is not known is null, never 0, and the `reason` beside it
+is a code. A quote has the wallet's own time beside its `expiresAt`, as `now`,
+for an app whose clock is another.
 
 - `GET /info`: `role`, `ready`, `network`, whether this node and its
   `primary` can convert a channel (`converts`), whether the primary is
   connected, `backup`, and `failing`: each step that does not work now, with
   a code and since when.
-- `GET /state`: the wallet's one channel. `unit` is the ID of the asset it
-  holds, or `bitcoin`. It is null without a channel, and also where it
+- `GET /state`: the wallet's one channel. `unit` is the asset it holds, as
+  named below, or `bitcoin`. It is null without a channel, and also where it
   cannot be told: `send.maxUnits` is then null too, and the wallet may well
   hold an asset. `channel.state` is `opening`, `open`, `waiting`, `closing`
   or `failed`. `assetBalance` has the units in the channel, `onChain` those
   outside it, `send` and `receive` what one payment can carry now, and
   `conversion` the switch while one is under way.
-- `GET /assets`: a list of the assets the primary offers, each with its
-  `assetId` and a `shortId`. No name or price yet.
+- `GET /assets`: the assets the primary offers, at most 100, each with its
+  name and its price. `bid` is what the primary gives for one bitcoin and
+  `ask` what it takes for one, in base units, as exact decimal numbers, and
+  `priceAt` is when they came. A price is dropped after two minutes, and the
+  asset stays. A primary that does not answer within four seconds gives way
+  to the list it gave last since the daemon started. Of a primary itself the
+  list has no names and no prices yet.
+
+An asset is named in the same way everywhere:
+`{ assetId, shortId, name, ticker, decimals, source }`. The last four are
+null until the asset's own genesis has said them, which the asset ID proves:
+`source` is then `issuer`. `decimals` null is not 0: the amount can only be
+shown in base units. What was learned is kept, also while the primary is away
+and once it no longer offers the asset. Anyone can use the name of another, so
+show the `shortId` beside it: the first and the last six characters of the ID.
 
 The units of a channel that closes stay in `assetBalance` until all of them
 are back on chain, so the two are not to be added up. While one channel
@@ -3277,9 +3422,111 @@ primary again.
 A refusal is a code with an HTTP status and one sentence, which the daemon
 answers as `error.extension.code` and `error.message`.
 `ASSET_EXTENSION_CODES` lists them all. What went wrong inside goes to the
-daemon's log, with every long run of letters and digits taken out. Three
-events tell an app to read a route again, and carry no amounts:
-`assets:status`, `assets:state` and `assets:error`.
+daemon's log, with every long run of letters and digits taken out, and no
+text of a peer's is in an answer. Events tell an app to read a route again, and
+carry no amounts: `assets:status`, `assets:state` and `assets:error`, and of a
+wallet `assets:receive` and `assets:payment`, with the `paymentHash` and the
+new `phase`, also for what changed while the daemon was off.
+
+### Receiving units
+
+- `POST /receive/quote { assetId, amountUnits }` says what an invoice for
+  exactly these units asks for: `invoiceSats`, and `netUnits` and
+  `openingFeeUnits`, which add up to `amountUnits`. The channel has to hold
+  the asset already, so for now `openingFeeUnits` is `'0'` and `opensChannel`
+  is false.
+- `POST /receive { quoteId, description? }` makes the invoice, `bolt11`. The
+  same quote answers the same invoice again. After a stop in between it is
+  `QUOTE_EXPIRED`: ask anew, nobody has seen the other invoice.
+- `GET /receive?paymentHash=` says how it stands.
+
+|`phase`|What it says|
+|---|---|
+|`waiting`|nothing has come for good yet. A payment that is held is still `waiting`, also past `expiresAt`|
+|`paid`|`receivedUnits` came. Each part of a payment in parts raises it|
+|`expired`|the time is over, and nothing is held for it|
+|`lost`|the units were taken back on chain, which is possible when the channel is force closed while they come in. Final. Of a part taken back `receivedUnits` goes down. It stays `paid` while another part stays, and is `waiting` again while none does and another can still come|
+
+### Sending units
+
+- `POST /send/quote { request, amountUnits? }` says what a payment takes.
+  `request` is a Lightning invoice, alone, after `lightning:` or in a
+  `bitcoin:` link. `amountUnits` and `feeUnits` add up to `totalUnits`, all
+  that leaves in units, and `carrierSats` is the bitcoin that leaves this side
+  of the channel with them. `sats` is what the invoice asks for. An invoice
+  without an amount takes `amountUnits`, turned into whole sats at the
+  primary's price: the answer says what they come to. The way there may cost
+  one percent and a sat, or 10 sats where that is more: `feeUnits` says what
+  it does cost.
+- `POST /send { quoteId, maxUnits }` pays, once for a quote, and answers
+  within ten seconds. `maxUnits` is the most that may leave.
+- `GET /send?paymentHash=` says how the newest try of an invoice stands, with
+  the `preimage` once it is paid.
+
+|`phase`|What it says|
+|---|---|
+|`sending`|it is on its way, and may stay so for hours|
+|`paid`|it arrived, and the figures are what left|
+|`failed`|nothing left, or it came back. The invoice can be paid with a new quote|
+|`uncertain`|it may have been paid, and nothing can tell: the node has no record of it. It is not paid again by itself, and becomes `paid` or `failed` only if the node can tell after all|
+
+- An app that lost an answer asks `GET /send?paymentHash=` how the payment
+  stands. The same `quoteId` sent again pays nothing twice, but with the same
+  `X-Idempotency-Key` the daemon repeats its first answer for a day.
+- A quote starts nothing once its `expiresAt` has come or the daemon has
+  restarted. It is good for 60 seconds at most, and never for longer in a later
+  version: an app that finds no payment once they and a margin of its own are
+  over may say that none was started.
+- A refused `POST /send` means that nothing left the wallet. `NOT_FOUND` means
+  that no payment of the invoice was started here, among the newest 2,000 rows
+  of the history.
+- An invoice is paid once. While it is `sending`, `paid` or `uncertain`, a
+  quote and a start are refused with `ALREADY_PAID`, and `details.phase` says
+  which, also when the daemon's own routes paid it. From a day after that only
+  the start is refused.
+
+### What a receive or a send is refused with
+
+Beside these, each `reason` of `/state` for `send` or `receive` refuses a
+quote with its own code.
+
+|Code|What an app can do|
+|---|---|
+|`INVALID_PARAMS`|mend the field the message names|
+|`NOT_FOUND`|nothing was begun under that payment hash|
+|`QUOTE_EXPIRED`|ask for a new quote|
+|`QUOTE_CHANGED`|more than `maxUnits` would leave: show a new quote|
+|`RATE_TOO_COARSE`|choose another amount, or ask for an invoice for more: this one is worth less than a unit or a sat, or no whole number of units|
+|`INSUFFICIENT_INBOUND`|ask for fewer units, or later: the primary's side of the channel holds too few beside the quotes and invoices the wallet has. A quote nobody used and an unpaid invoice hold their units for ten minutes|
+|`PEER_GAVE_NO_PRICE`|try later: the primary has no price now. It also keeps no more than eight unused quotes of a wallet, so ask at the review and not at each key|
+|`PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
+|`PAYMENT_UNSUPPORTED`|ask for a Lightning invoice: an asset wallet pays no address and no offer|
+|`BAD_INVOICE`, `INVOICE_EXPIRED`|ask for another invoice|
+|`AMOUNT_REQUIRED`|send `amountUnits` with it|
+|`ALREADY_PAID`|show the payment `details.phase` speaks of|
+|`SPENDING_LIMIT`|the daemon's own limit refused it|
+|`PAYMENT_NOT_ADMITTED`, `OUTCOMES_UNDELIVERED`|nothing was paid: try again in a moment|
+|`NO_ROUTE`|nothing was paid: no way to the receiver was found that costs little enough. Another try soon seldom finds one|
+|`OWN_INVOICE`|nothing was paid: the invoice is this wallet's own|
+|`PAYMENT_NOT_SENT`|nothing was paid: the invoice cannot be paid now|
+|`RECORDS_UNREADABLE`, `WALLET_ERROR`|the daemon's log says more|
+
+### The history
+
+`GET /history?before=&limit=` answers `{ rows, next }`: what the wallet sent
+and received, the one that began last first, at most 100 rows, and 100 when
+`limit` is left out. Pass `next` as `before` for the rows after them. It is
+null at the end.
+
+A row has `id`, `kind` (`send` or `receive`), `phase`, `at`, `updatedAt`,
+`assetId`, `unit`, `units`, `sats`, `paymentHash`, `feeUnits`, `description`
+and `txid`, which is null for a payment, and a send has its `quoteId`.
+`units` is without the fee, and of a receive what came and stayed once it is
+`paid`, else what was asked for. A row is there from the start of the
+payment, and is changed in place, also after it ended. It keeps its place, so
+a page is the rows that began before `before`, as they stand now: new ones
+are on the first page alone, and none is missed or comes twice. The newest
+2,000 are kept, and each one that is still open.
 
 ## Scope
 
