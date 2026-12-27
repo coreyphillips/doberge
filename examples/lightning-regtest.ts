@@ -266,11 +266,20 @@ export const freePort = (): Promise<number> =>
 	new Promise((resolve, reject) => {
 		const server = net.createServer();
 		server.once('error', reject);
-		server.listen(0, '127.0.0.1', () => {
+		// Asked where a daemon listens: for 127.0.0.1 macOS also gives ports that
+		// are taken on every address.
+		server.listen(0, '0.0.0.0', () => {
 			const port = (server.address() as net.AddressInfo).port;
 			server.close((error) => (error ? reject(error) : resolve(port)));
 		});
 	});
+/** The engine starts a node whose port it was refused, and only records why. */
+export const assertListens = (node: {
+	getInfo(): { listening: boolean; listenError?: { message: string } };
+}): void => {
+	const { listening, listenError } = node.getInfo();
+	assert(listening, `The node does not listen: ${listenError?.message}`);
+};
 const noted =
 	(name: string) =>
 	(error: unknown): void => {
