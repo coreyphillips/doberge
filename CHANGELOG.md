@@ -5,6 +5,28 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: the extension an app loads receives and sends units.
+  `/x/assets/receive/quote` and `/receive` make an invoice for exactly the
+  units asked for, `/send/quote` and `/send` pay a Lightning invoice once and
+  never take more than the caller agreed to, and `/history` lists both. After a
+  stop at any point it finds out from the host's own record what became of a
+  payment, and calls one that nobody can tell of `uncertain`. Assets have a
+  name, decimals and a price both ways in `/assets`, and `unit` of `/state` is
+  such an asset now, no longer an ID. `primaryPeer()` has 1.5 seconds to answer
+  instead of 5. In the host, `service.invoice(paymentHash)` is one invoice, and
+  says how it ended also once its record has been pruned; the record of a
+  payment is kept for a week from its end, where it was a week from its start;
+  `quotePayment` takes `maxFeeMsat`, which the payment keeps to; a try the
+  engine never had is no longer pending without a word where the engine holds
+  the failure of an earlier one; and a payment cancelled while its HTLC is out
+  is failed only once that has come back. Two reasons have a place in an error's
+  `details`: `noRoute` where no route carries a payment within its fee limit,
+  and `tooSmall` where an amount comes to nothing at the rate of a quote. A
+  primary's reject of a request to be paid says in a word that the rate is too
+  coarse for the amount, or that its side of the wallet's channel holds too few
+  units beside the wallet's live quotes: `quoteInvoice` then refuses with
+  `ERR_BEIGNET_LN_RATE_TOO_COARSE` or `ERR_BEIGNET_LN_INSUFFICIENT_INBOUND`, no
+  longer `ERR_BEIGNET_LN_NO_QUOTE`. No stored byte format changes.
 - Asset Lightning: a conversion says why it cannot start, what became of it
   and when it changes. A refused `quoteConversion` or `startConversion`
   names its reason in `details.reason`, one word of the new
@@ -51,10 +73,10 @@ published yet; both packages are at 0.0.1 and marked private.
   the few things only the app knows. It makes the adapter and the Lightning
   host over the wallet's own database, starts them without holding the
   daemon up, and tries again by itself what was down. This first part
-  answers `/x/assets/info`, `/x/assets/state` and `/x/assets/assets`;
-  switching, receiving and sending follow. It needs Beignet 0.47.9 or later,
-  and says what is missing on an engine without asset conversion. No other
-  entry changes, and no stored byte format does.
+  answers `/x/assets/info`, `/x/assets/state` and `/x/assets/assets`. It
+  needs Beignet 0.47.9 or later, and says what is missing on an engine
+  without asset conversion. No other entry changes, and no stored byte
+  format does.
 - Asset Lightning: a wallet can be paid right after it converts a channel
   to an asset. A primary can now bring units of its own to the conversion,
   beside those it sells: `conversionRoom: { sharePpm, maxUnits }` in the

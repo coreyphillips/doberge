@@ -1,0 +1,206 @@
+import { AssetRefusal } from './extension-codes';
+import type { AssetExtensionUnit } from './extension-names';
+import { numberOf } from './extension-params';
+import { ROWS } from './extension-rows';
+import type { ExtensionCore, ExtensionRequest } from './extension-types';
+import type { LightningStoreBackend } from './lightning-store';
+
+interface Act {
+	/** The ID of the quote it was begun under. */
+	id: string;
+	/** When it began, in milliseconds. */
+	at: number;
+	/** When what the row says last changed. */
+	updatedAt: number;
+	/** Of the one transaction an act makes on chain. A payment makes none. */
+	txid: string | null;
+}
+interface PaymentAct extends Act {
+	assetId: string;
+	units: string;
+	/** The invoice's amount in bitcoin. */
+	sats: number;
+	paymentHash: string;
+	feeUnits: string;
+	/** The invoice's words, null when it has none. */
+	description: string | null;
+}
+/** A payment out. `units` is without the fee. */
+export interface SendAct extends PaymentAct {
+	kind: 'send';
+	/** `uncertain`: it may have been paid, and nothing tells yet. */
+	phase: 'sending' | 'paid' | 'failed' | 'uncertain';
+	quoteId: string;
+}
+/** An invoice of the wallet's. `units` is what came and stayed of a paid one, and what any other asked for. */
+export interface ReceiveAct extends PaymentAct {
+	kind: 'receive';
+	/** `lost`: it was paid, and the payer took all of it back on chain. */
+	phase: 'waiting' | 'paid' | 'expired' | 'lost';
+}
+type Side = { sats: number } | { assetId: string; units: string };
+/** A switch of the channel between bitcoin and an asset. What is not known yet is null. */
+export interface SwitchAct extends Act {
+	kind: 'switch';
+	phase: string;
+	/** The asset it trades, and the two amounts. */
+	assetId: string | null;
+	units: string | null;
+	sats: number | null;
+	gives: Side | null;
+	gets: Side | null;
+	feeSats: number | null;
+}
+export type AssetAct = SendAct | ReceiveAct | SwitchAct;
+
+/** `GET /history`: the wallet's acts, the one that began last first. */
+export interface AssetExtensionHistory {
+	rows: (AssetAct & {
+		/** What the asset is called. */
+		unit: AssetExtensionUnit | null;
+	})[];
+	/** What the next page is asked with, as `before`. Null at the end. */
+	next: string | null;
+}
+
+/** An act as it is kept. */
+export interface KeptAct<Row extends AssetAct = AssetAct, Own = unknown> {
+	/** Its place among all of them: a later act has a higher number. */
+	number: number;
+	row: Row;
+	/** What its writer keeps beside the row, which no route tells. */
+	own: Own;
+	/** Something may still come of it: it is kept, however old it is. */
+	open: boolean;
+}
+
+const KEPT = 2_000;
+const PAGE = 100;
+const PREFIX = `${ROWS.app}history/`;
+/** Wide enough for any number, so that the keys sort as the numbers do. */
+const keyOf = (number: number): string =>
+	PREFIX + String(number).padStart(16, '0');
+
+const read = ({ key, value }: { key: string; value: string }): KeptAct => {
+	const number = Number(key.slice(PREFIX.length));
+	try {
+		const { row, own, open } = JSON.parse(value) as KeptAct;
+		if (number > 0 && typeof row.id === 'string' && row.kind && row.phase)
+			return { number, row, own, open };
+	} catch {
+		// Said below, with every other row that is none.
+	}
+	throw new AssetRefusal('RECORDS_UNREADABLE');
+};
+
+/**
+ * One row for each act of the wallet, from its start, changed in place. A
+ * row that cannot be read refuses every call: without it nobody could say
+ * that an invoice was never paid.
+ */
+export class ActHistory {
+	/** The newest first. What is in here is on disk. */
+	private acts?: KeptAct[];
+
+	constructor(
+		private readonly storage: LightningStoreBackend,
+		private readonly now: () => number
+	) {}
+
+	/** Every act of one kind, the newest first. */
+	of<Kind extends AssetAct['kind'], Own>(
+		kind: Kind
+	): KeptAct<Extract<AssetAct, { kind: Kind }>, Own>[] {
+		return this.all().filter(({ row }) => row.kind === kind) as KeptAct<
+			Extract<AssetAct, { kind: Kind }>,
+			Own
+		>[];
+	}
+
+	/** Writes down an act that begins, and drops what is too old. */
+	add<Row extends AssetAct, Own>(
+		given: Omit<Row, 'at' | 'updatedAt'>,
+		own: Own,
+		open: boolean
+	): KeptAct<Row, Own> {
+		const acts = this.all();
+		const at = this.now();
+		const act: KeptAct<Row, Own> = {
+			number: (acts[0]?.number ?? 0) + 1,
+			row: { ...given, at, updatedAt: at } as unknown as Row,
+			own,
+			open
+		};
+		const old = new Set(acts.slice(KEPT - 1).filter((each) => !each.open));
+		this.storage.transaction(() => {
+			this.write(act);
+			for (const { number } of old) this.storage.delete(keyOf(number));
+		});
+		this.acts = [act, ...acts.filter((each) => !old.has(each))];
+		return act;
+	}
+
+	/** Writes down what changed of an act, if anything did. */
+	change<Row extends AssetAct, Own>(
+		act: KeptAct<Row, Own>,
+		{
+			row,
+			own,
+			open = act.open
+		}: {
+			row?: Partial<Row>;
+			own?: Partial<Own>;
+			open?: boolean;
+		}
+	): void {
+		const next = { ...act, open, own: { ...act.own, ...own } };
+		next.row = { ...act.row, ...row };
+		if (JSON.stringify(next) === JSON.stringify(act)) return;
+		if (JSON.stringify(next.row) !== JSON.stringify(act.row))
+			next.row.updatedAt = this.now();
+		this.write(next);
+		Object.assign(act, next);
+	}
+
+	page(
+		before: number,
+		limit: number
+	): { rows: AssetAct[]; next: string | null } {
+		const acts = this.all().filter(({ number }) => number < before);
+		const shown = acts.slice(0, limit);
+		return {
+			rows: shown.map(({ row }) => row),
+			next: acts.length > limit ? String(shown[shown.length - 1].number) : null
+		};
+	}
+
+	private write({ number, ...kept }: KeptAct): void {
+		this.storage.set(keyOf(number), JSON.stringify(kept));
+	}
+
+	private all(): KeptAct[] {
+		this.acts ??= this.storage
+			.list(PREFIX)
+			.map(read)
+			.sort((a, b) => b.number - a.number);
+		return this.acts;
+	}
+}
+
+/** `GET /history?before=&limit=` */
+export const historyOf = (
+	{ history, names }: ExtensionCore,
+	{ query }: ExtensionRequest
+): AssetExtensionHistory => {
+	const { rows, next } = history.page(
+		numberOf(query, 'before', Number.MAX_SAFE_INTEGER) ?? Infinity,
+		numberOf(query, 'limit', PAGE) ?? PAGE
+	);
+	return {
+		rows: rows.map((row) => ({
+			...row,
+			unit: row.assetId === null ? null : names.of(row.assetId)
+		})),
+		next
+	};
+};

@@ -1,8 +1,9 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, rfq } from 'ts-tap';
+import { lightning, rfq, type TapError } from 'ts-tap';
 import type { IAuxiliaryForwardRequest } from '../src/lightning-engine';
 import type { AssetPayments } from '../src/lightning-payments';
+import type { AssetPaymentQuoteView } from '../src/lightning-service';
 import {
 	fakeChannel,
 	FUNDED_ASSET,
@@ -55,11 +56,15 @@ const payments = (made: Started): AssetPayments =>
 /** What a call throws, as its code and message. */
 const refusal = async (
 	run: () => unknown
-): Promise<{ code?: string; message?: string }> => {
+): Promise<{
+	code?: string;
+	message?: string;
+	details?: Record<string, unknown>;
+}> => {
 	try {
 		await run();
 	} catch (error) {
-		return error as { code?: string; message?: string };
+		return error as TapError;
 	}
 	return {};
 };
@@ -293,10 +298,10 @@ describe('a wallet pays past its primary over channels of the private splice pro
 			message: string
 		): Promise<void> => {
 			const before = made.node.sends.length;
-			expect(await refusal(run)).to.include({
-				code: 'ERR_BEIGNET_LN_PAYMENT',
-				message
-			});
+			const refused = await refusal(run);
+			expect(refused).to.include({ code: 'ERR_BEIGNET_LN_PAYMENT', message });
+			// Told from what else a payment is refused with under that code.
+			expect(refused.details).to.include({ noRoute: true });
 			expect(made.node.sends.length).to.equal(before);
 			expect(reservations(made)).to.deep.equal([]);
 		};
@@ -436,6 +441,58 @@ describe('a wallet pays past its primary over channels of the private splice pro
 			asset
 		});
 		expect(late.feeMsat).to.equal(2_100n);
+	});
+
+	it('RT2: pays within the fee limit its quote was asked with, in one HTLC and in parts, and past it is refused', async () => {
+		for (const [units, mpp, amountMsat, fee, sends] of [
+			[[250n], false, 100_000n, 2_010n, 1],
+			// Each part has its share of the limit.
+			[[12n, 12n], true, 180_000n, 4_018n, 2]
+		] as const) {
+			const { made } = routedWallet([...units]);
+			quotingPeer(made, () => TEN_SAT);
+			const { invoice } = payerInvoice(made, amountMsat, 0x2a, { mpp });
+			const ask = (maxFeeMsat?: bigint): Promise<AssetPaymentQuoteView> =>
+				made.service.quotePayment({
+					invoice,
+					asset,
+					...(maxFeeMsat === undefined ? {} : { maxFeeMsat })
+				});
+			for (const limit of [undefined, fee - 1n]) {
+				const refused = await refusal(() => ask(limit));
+				expect(refused.details).to.include({ noRoute: true });
+			}
+			expect((await refusal(() => ask(-1n))).code).to.equal(
+				'ERR_BEIGNET_LN_PAYMENT'
+			);
+			const quote = await ask(fee);
+			expect(quote.feeMsat).to.equal(fee);
+			const pay = (): Promise<unknown> =>
+				made.service.payInvoice({
+					quoteId: quote.quoteId,
+					maxAssetAmount: quote.assetAmount
+				});
+			expect(await refusal(pay)).to.deep.equal({});
+			expect(sent(made)).to.have.length(sends);
+		}
+		// The way costs more by the time it is paid.
+		const { made } = routedWallet([250n]);
+		quotingPeer(made, () => TEN_SAT);
+		let cost = 5_000;
+		made.node.getGraph = (): native.gossip.NetworkGraph =>
+			graphOf([primaryToPayee(cost)]);
+		const quote = await made.service.quotePayment({
+			invoice: payerInvoice(made, 100_000n, 0x2b, { hints: [] }).invoice,
+			asset,
+			maxFeeMsat: 6_000n
+		});
+		cost = 7_000;
+		const late = await refusal(() =>
+			made.service.payInvoice({ quoteId: quote.quoteId, maxAssetAmount: 100n })
+		);
+		expect(late).to.include({ code: 'ERR_BEIGNET_LN_PAYMENT', message: T_ONE });
+		expect(late.details).to.include({ noRoute: true });
+		expect(sent(made)).to.deep.equal([]);
 	});
 
 	it("RT2b: waits out a running restore of the node's graph before routing past the primary, in the quote and in the payment, and routes over the restored graph", async () => {

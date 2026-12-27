@@ -11,13 +11,16 @@ import {
 	isNotYet,
 	loggable
 } from './extension-codes';
-import { NETWORKS } from './extension-networks';
+import { ActHistory } from './extension-history';
+import { AssetNames, names } from './extension-names';
+import { NETWORKS, type AssetExtensionRole } from './extension-networks';
 import {
 	checkOptions,
 	type AssetExtensionOptions,
 	type ExtensionSettings
 } from './extension-options';
 import { Pass, within, type PassStep } from './extension-pass';
+import { payments } from './extension-payments';
 import { reads } from './extension-reads';
 import { assetBackend, refuseOlderRows, ROWS } from './extension-rows';
 import type {
@@ -49,8 +52,20 @@ export type {
 	AssetWalletOptions
 } from './extension-options';
 export type { FailingStep } from './extension-pass';
+export type { AssetExtensionHistory } from './extension-history';
 export type {
 	AssetExtensionAssets,
+	AssetExtensionUnit
+} from './extension-names';
+export type {
+	AssetExtensionReceive,
+	AssetExtensionReceiveQuote
+} from './extension-receive';
+export type {
+	AssetExtensionSend,
+	AssetExtensionSendQuote
+} from './extension-send';
+export type {
 	AssetExtensionInfo,
 	AssetExtensionLimit,
 	AssetExtensionState
@@ -61,7 +76,9 @@ export type { AssetExtension } from './extension-types';
 const VERSION = '0.0.1';
 
 /** The reads come last: their step tells the app what the steps before it changed. */
-const PARTS: readonly ExtensionPart[] = [reads];
+const PARTS: readonly ExtensionPart[] = [payments, names, reads];
+const partsOf = (role: AssetExtensionRole): ExtensionPart[] =>
+	PARTS.filter((part) => part.role === undefined || part.role === role);
 
 /** What the engine has to name, and what a primary needs beside it. */
 const SURFACES = [
@@ -221,8 +238,8 @@ const ownSteps = (
 ];
 
 const NODE_ID = /^0[23][0-9a-f]{64}$/i;
-/** How long the app may take to name its primary. A route waits for it, and a pass. */
-const PEER_MS = 5_000;
+/** How long the app may take to name its primary: `/state` answers within two seconds. */
+const PEER_MS = 1_500;
 
 const attach = (
 	context: ExtensionContext,
@@ -273,23 +290,26 @@ const attach = (
 		settings.role === 'primary'
 			? { assets: [], forwardingTerms: settings.forwardingTerms }
 			: undefined;
+	let primary: string | undefined;
 	const core: ExtensionCore = {
 		...built,
 		settings,
 		storage,
+		names: new AssetNames(storage),
+		history: new ActHistory(storage, settings.now),
 		policy,
 		node: () => node,
 		service: () => (started ? host.service() : undefined),
 		async primaryPeer(): Promise<string | undefined> {
 			try {
 				const peer = await within(settings.primaryPeer?.(), PEER_MS, 'late');
-				if (!peer) return undefined;
-				if (NODE_ID.test(peer)) return peer.toLowerCase();
-				throw new Error('primaryPeer() did not answer a node ID');
+				if (peer && !NODE_ID.test(peer))
+					throw new Error('primaryPeer() did not answer a node ID');
+				primary = peer ? peer.toLowerCase() : undefined;
 			} catch (error) {
 				fault(error);
-				return undefined;
 			}
+			return primary;
 		},
 		failing: () => pass.failing(),
 		ask: () => pass.ask(),
@@ -312,13 +332,21 @@ const attach = (
 					}),
 			now: secondsOf(settings),
 			onError: fault,
-			onEvent: () => core.emit('state', {})
+			onEvent(event): void {
+				core.emit('state', {});
+				for (const { onEvent } of parts)
+					try {
+						onEvent?.(event);
+					} catch (error) {
+						fault(error);
+					}
+			}
 		});
 		started = true;
 		core.emit('status', { ready: true });
 	};
 
-	const parts = PARTS.map((part) => part.attach(core));
+	const parts = partsOf(settings.role).map((part) => part.attach(core));
 	const pass = new Pass(
 		[...ownSteps(core, start), ...parts.flatMap(({ steps }) => steps)],
 		{
@@ -389,12 +417,13 @@ export const createAssetExtension = (
 	options: AssetExtensionOptions
 ): AssetExtension => {
 	const settings = checkOptions(options);
+	const parts = partsOf(settings.role);
 	return {
 		id: 'assets',
 		version: VERSION,
 		api: 1,
-		routes: PARTS.flatMap(({ routes }) => routes),
-		events: ['status', 'error', ...PARTS.flatMap(({ events }) => events)],
+		routes: parts.flatMap(({ routes }) => routes),
+		events: ['status', 'error', ...parts.flatMap(({ events }) => events)],
 		attach: (context) => attach(context, settings)
 	};
 };

@@ -1,4 +1,5 @@
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
+import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionRole } from './extension-networks';
 import type { FailingStep } from './extension-pass';
 import type { ExtensionCore, ExtensionPart } from './extension-types';
@@ -10,7 +11,7 @@ import type {
 } from './lightning-service';
 
 /*
- * What the three reads answer. A value that is not known is null, never 0,
+ * What the two reads answer. A value that is not known is null, never 0,
  * and the `reason` beside it says why; `reason` is null where the values
  * stand. Units are decimal strings, sats are numbers.
  */
@@ -49,11 +50,11 @@ export interface AssetExtensionLimit {
 /** `GET /state`: what the wallet holds, and what it can do with it now. */
 export interface AssetExtensionState {
 	/**
-	 * What the wallet's channel holds: an asset's ID, or `'bitcoin'`. Null
-	 * without a channel, and where it cannot be told: the wallet may then well
-	 * hold an asset, and `send.maxUnits` is null too, with the `reason`.
+	 * What the wallet's channel holds: an asset, or `'bitcoin'`. Null without
+	 * a channel, and where it cannot be told: the wallet may then well hold an
+	 * asset, and `send.maxUnits` is null too, with the `reason`.
 	 */
-	unit: string | null;
+	unit: AssetExtensionUnit | 'bitcoin' | null;
 	/** Null too where it cannot be told which channel is the wallet's one. */
 	channel: {
 		channelId: string;
@@ -82,7 +83,8 @@ export interface AssetExtensionState {
 	} | null;
 	/** Every asset the wallet has units of on chain. */
 	onChain: {
-		assets: { assetId: string; units: string }[] | null;
+		assets:
+			{ assetId: string; unit: AssetExtensionUnit; units: string }[] | null;
 		reason: Reason;
 	};
 	send: AssetExtensionLimit;
@@ -100,13 +102,6 @@ export interface AssetExtensionState {
 		txid: string | null;
 	} | null;
 }
-
-/** `GET /assets`: what the wallet can switch to, or what a primary offers. */
-export type AssetExtensionAssets = {
-	assetId: string;
-	/** Its first 8 characters, to tell assets apart by eye. */
-	shortId: string;
-}[];
 
 type ChannelWord = 'opening' | 'open' | 'waiting' | 'closing' | 'failed';
 /** The engine's channel states in the words of `/state`. One that is not here is `waiting`. */
@@ -328,6 +323,7 @@ const onChainOf = async (
 		return {
 			assets: balances.map(({ assetId, balance }) => ({
 				assetId,
+				unit: core.names.of(assetId),
 				units: String(balance)
 			})),
 			reason: null
@@ -366,6 +362,7 @@ const carriedBy = (
 
 /** The units of a channel that holds an asset, and what a payment can carry. */
 const assetSideOf = (
+	{ names }: ExtensionCore,
 	channel: Channel,
 	onChain: AssetExtensionState['onChain'],
 	service: AssetLightningService,
@@ -391,11 +388,11 @@ const assetSideOf = (
 			send: unknown('RECORDS_UNREADABLE'),
 			receive: unknown('RECORDS_UNREADABLE')
 		};
-	const unit = hex(units.assetId);
+	const unit = names.of(hex(units.assetId));
 	const stopped = stoppedBy(channel, connected);
 	const usable = !stopped || PASSING.includes(stopped);
 	const available = local > view.reserved ? local - view.reserved : 0n;
-	const home = onChain.assets?.find(({ assetId }) => assetId === unit);
+	const home = onChain.assets?.find(({ assetId }) => assetId === unit.assetId);
 	// Of a channel that has failed, the engine may list no bitcoin at all.
 	const carried = usable ? carriedBy(view, node) : { here: null, there: null };
 	const assetBalance = {
@@ -443,7 +440,9 @@ const assetSideOf = (
 	};
 };
 
-const stateOf = async (core: ExtensionCore): Promise<AssetExtensionState> => {
+export const stateOf = async (
+	core: ExtensionCore
+): Promise<AssetExtensionState> => {
 	const primary = await core.primaryPeer();
 	const onChain = await onChainOf(core);
 	const service = core.service();
@@ -498,6 +497,7 @@ const stateOf = async (core: ExtensionCore): Promise<AssetExtensionState> => {
 				}
 			: row.auxiliary
 				? assetSideOf(
+						core,
 						channel,
 						onChain,
 						service,
@@ -522,23 +522,7 @@ const stateOf = async (core: ExtensionCore): Promise<AssetExtensionState> => {
 	};
 };
 
-const assetsOf = async (core: ExtensionCore): Promise<AssetExtensionAssets> => {
-	const service = core.service();
-	if (!service) throw new AssetRefusal('ASSETS_STARTING');
-	const ids = async (): Promise<Buffer[]> => {
-		if (core.policy)
-			return core.policy.assets.flatMap(({ asset }) => asset.assetId ?? []);
-		const peer = await core.primaryPeer();
-		if (!peer) throw new AssetRefusal('NO_PRIMARY');
-		return service.listPeerAssetIds(Buffer.from(peer, 'hex'));
-	};
-	return (await ids()).map(hex).map((assetId) => ({
-		assetId,
-		shortId: assetId.slice(0, 8)
-	}));
-};
-
-/** The three reads, and the cue that `/state` answers something else now. */
+/** The two reads, and the cue that `/state` answers something else now. */
 export const reads: ExtensionPart = {
 	routes: [
 		{
@@ -552,12 +536,6 @@ export const reads: ExtensionPart = {
 			path: '/state',
 			scopes: ['readonly'],
 			summary: 'What the wallet holds, and what it can send and receive now'
-		},
-		{
-			method: 'GET',
-			path: '/assets',
-			scopes: ['readonly'],
-			summary: 'The assets the wallet can switch to, or that a primary offers'
 		}
 	],
 	events: ['state'],
@@ -566,8 +544,7 @@ export const reads: ExtensionPart = {
 		return {
 			handlers: {
 				'GET /info': () => infoOf(core),
-				'GET /state': () => stateOf(core),
-				'GET /assets': () => assetsOf(core)
+				'GET /state': () => stateOf(core)
 			},
 			steps: [
 				{

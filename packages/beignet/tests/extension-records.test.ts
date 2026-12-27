@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { lightning, store, TapError, tapgarden } from 'ts-tap';
+import { lightning, rfq, store, TapError, tapgarden } from 'ts-tap';
 import { BeignetErrorCode } from '../src';
 import { ASSET_EXTENSION_CODES } from '../src/extension';
 import {
@@ -12,7 +12,10 @@ import {
 } from '../src/extension-codes';
 import { checkOptions } from '../src/extension-options';
 import { assetBackend, refuseOlderRows } from '../src/extension-rows';
-import { BeignetLightningErrorCode } from '../src/lightning';
+import {
+	ASSET_PAYMENT_REFUSALS,
+	BeignetLightningErrorCode
+} from '../src/lightning';
 import {
 	allRows,
 	extensionRefusal,
@@ -53,20 +56,123 @@ describe('the codes of @ts-tap/beignet/extension', () => {
 		expect(refusal.details).to.deep.equal({ network: 'testnet' });
 	});
 
+	const E = BeignetLightningErrorCode;
+	/** What a receive and a send can be refused with, in the words of the module. */
+	const PAYING = [
+		[E.Unsupported, 'ENGINE_UNSUPPORTED'],
+		[E.NotReady, 'ASSETS_STARTING'],
+		[E.PeerOffline, 'PEER_UNREACHABLE'],
+		[E.Timeout, 'PEER_UNREACHABLE'],
+		[E.ChannelSettling, 'CHANNEL_SETTLING'],
+		[E.UnknownChannel, 'NO_CHANNEL'],
+		[E.NoQuote, 'PEER_GAVE_NO_PRICE'],
+		[E.QuoteExpired, 'QUOTE_EXPIRED'],
+		[E.PriceBound, 'QUOTE_CHANGED'],
+		[E.RateTooCoarse, 'RATE_TOO_COARSE'],
+		[E.PaymentUnsupported, 'PAYMENT_NOT_SENT'],
+		[E.HtlcNotAdmitted, 'PAYMENT_NOT_ADMITTED'],
+		[E.OutcomesUndelivered, 'OUTCOMES_UNDELIVERED'],
+		[E.HtlcLimit, 'CHANNEL_PAYMENTS_FULL'],
+		[E.SpendingLimit, 'SPENDING_LIMIT'],
+		[E.ServiceDraining, 'SERVICE_DRAINING'],
+		[E.InsufficientOutbound, 'INSUFFICIENT_OUTBOUND'],
+		[E.InsufficientInbound, 'INSUFFICIENT_INBOUND'],
+		[E.CarrierUnfunded, 'CHANNEL_BITCOIN_SHORT'],
+		[E.PeerCarrierUnfunded, 'PEER_CHANNEL_BITCOIN_SHORT'],
+		[E.BadInvoice, 'BAD_INVOICE'],
+		[E.InvoiceExpired, 'INVOICE_EXPIRED'],
+		[E.AmountRequired, 'AMOUNT_REQUIRED'],
+		[E.AlreadyPaid, 'ALREADY_PAID'],
+		[E.Payment, 'PAYMENT_NOT_SENT']
+	] as const;
+	/** What neither a receive nor a send is refused with. */
+	const ELSEWHERE: readonly BeignetLightningErrorCode[] = [
+		// The module's own mistake, or a page of the primary's that does not
+		// read. What a caller got wrong is INVALID_PARAMS before the host is
+		// asked.
+		E.Invalid,
+		// The payment is on record: its row is answered, and nothing refused.
+		E.RecordsUnconfirmed,
+		// Of opening a channel, closing one, switching one, bringing units
+		// home, and an import of another wallet's.
+		E.SpliceParentObservation,
+		E.PeerUnsupported,
+		E.FundingRejected,
+		E.Cancelled,
+		E.FeeBound,
+		E.ConversionRefused,
+		E.FeePolicyRefused,
+		E.ModeUnavailable,
+		E.FundingInputs,
+		E.ChannelAssets,
+		E.GroupProof,
+		E.UpstreamImportState,
+		E.UpstreamImportHistory,
+		E.UpstreamImportCommitment,
+		E.Channel,
+		E.Funding,
+		E.Recovery,
+		E.Close,
+		E.CloseUnknown
+	];
+
 	it('stand for what the host refuses with, and one for all the rest', () => {
 		for (const [code, expected] of [
-			[BeignetLightningErrorCode.NotReady, 'ASSETS_STARTING'],
-			[BeignetLightningErrorCode.PeerOffline, 'PEER_UNREACHABLE'],
-			[BeignetLightningErrorCode.Timeout, 'PEER_UNREACHABLE'],
+			...PAYING,
 			// Eight asks of the peer wait for its answer already.
-			[lightning.LightningErrorCode.TooManyRequests, 'PEER_UNREACHABLE'],
-			// A page of the peer's that does not read has this one too.
-			[BeignetLightningErrorCode.Invalid, 'WALLET_ERROR']
+			[lightning.LightningErrorCode.TooManyRequests, 'PEER_UNREACHABLE']
 		] as const)
-			expect(codeFor(new TapError(code, 'x'))).to.equal(expected);
+			expect(codeFor(new TapError(code, 'x')), code).to.equal(expected);
+		for (const code of ELSEWHERE)
+			expect(codeFor(new TapError(code, 'x')), code).to.equal('WALLET_ERROR');
 		expect(codeFor(new AssetRefusal('NO_PRIMARY'))).to.equal('NO_PRIMARY');
 		for (const error of [new Error('NO_PRIMARY'), 'NO_PRIMARY', undefined])
 			expect(codeFor(error)).to.equal('WALLET_ERROR');
+	});
+
+	it('go by the details where one code of the host says several things', () => {
+		const noQuote = (details?: Record<string, unknown>): TapError =>
+			new TapError(E.NoQuote, 'x', {
+				cause: new TapError(rfq.RfqErrorCode.Constraint, 'x', { details })
+			});
+		for (const [error, code] of [
+			[
+				new TapError(E.Payment, 'x', { details: { noRoute: true } }),
+				'NO_ROUTE'
+			],
+			[
+				new TapError(E.Payment, 'x', { details: { partsNeeded: 9 } }),
+				'PAYMENT_NOT_SENT'
+			],
+			[noQuote({ tooSmall: true }), 'RATE_TOO_COARSE'],
+			// The peer's answer breaks another rule, or is a refusal of its own.
+			[noQuote(), 'PEER_GAVE_NO_PRICE'],
+			[
+				new TapError(E.NoQuote, 'x', { details: { peerCode: 2 } }),
+				'PEER_GAVE_NO_PRICE'
+			],
+			[
+				new TapError(lightning.LightningErrorCode.InvalidAmount, 'x', {
+					details: { tooSmall: true }
+				}),
+				'RATE_TOO_COARSE'
+			]
+		] as const)
+			expect(codeFor(error)).to.equal(code);
+	});
+
+	it('have a place for every refusal of the host, also for one that is new', () => {
+		// One that fails here needs a code of the module, or a reason why no
+		// receive and no send can be refused with it.
+		expect(
+			[...PAYING.map(([code]) => code), ...ELSEWHERE].sort()
+		).to.deep.equal(Object.values(E).sort());
+		// What the host says a payment is refused with is all in the first.
+		expect(
+			ASSET_PAYMENT_REFUSALS.filter(
+				(code) => code !== E.Invalid && !PAYING.some(([each]) => each === code)
+			)
+		).to.deep.equal([]);
 	});
 });
 

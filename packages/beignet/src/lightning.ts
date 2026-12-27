@@ -35,6 +35,7 @@ export {
 export type {
 	AssetChannelView,
 	AssetFundingQuote,
+	AssetInvoiceEndView,
 	AssetInvoiceQuoteView,
 	AssetInvoiceStatusView,
 	AssetInvoiceView,

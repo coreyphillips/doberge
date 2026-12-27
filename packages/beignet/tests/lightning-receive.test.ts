@@ -1326,6 +1326,47 @@ describe('an invoice of the Lightning entry, and what the wallet says was receiv
 			).to.equal(undefined);
 		});
 
+		it('is found by its payment hash, and says how it ended also once its record has gone', async () => {
+			for (const [status, units] of [
+				['paid', 250n],
+				['expired', 0n],
+				['lost', 0n]
+			] as const) {
+				const made = ready();
+				const { quote, invoice } = await invoiced(made);
+				const { paymentHash } = invoice;
+				const stands = (): unknown => made.service.invoice(paymentHash);
+				expect(stands()).to.deep.equal({
+					paymentHash,
+					status: 'open',
+					receivedAssetAmount: 0n
+				});
+				if (status !== 'expired') {
+					const { htlcId } = made.pays(invoice, quote.quoteId, 250n);
+					made.node.settleReceived(made.channel, htlcId);
+					await settle();
+					expect(stands()).to.include({
+						status: 'paid',
+						receivedAssetAmount: 250n
+					});
+					if (status === 'lost') {
+						made.node.loseReceived(made.channel, htlcId);
+						await settle();
+					}
+				}
+				const ended = { paymentHash, status, receivedAssetAmount: units };
+				made.clock.now += 3_600n;
+				expect(stands()).to.deep.equal(ended);
+				made.clock.now += 86_400n + 1n;
+				await made.service.resume();
+				expect(made.service.invoices()).to.deep.equal([]);
+				expect(stands()).to.deep.equal({ ...ended, dropped: true });
+			}
+			expect(ready().service.invoice(Buffer.alloc(32, 0x5e))).to.equal(
+				undefined
+			);
+		});
+
 		it('takes no second HTLC under the quote of an invoice that was paid', async () => {
 			const made = ready();
 			const { quote, invoice } = await invoiced(made);
