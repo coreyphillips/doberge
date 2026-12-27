@@ -908,6 +908,20 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 			});
 		});
 
+		it('says why, and not how an earlier try of the invoice ended', async () => {
+			const wallet = await up();
+			const { bolt11 } = invoiceFor(wallet, FACE, 0x41);
+			endsAtOnce(wallet);
+			await send(wallet, await quote(wallet, bolt11));
+			const { quoteId } = await quote(wallet, bolt11);
+			calls.put('payInvoice', async () => {
+				throw new TapError(E.PeerOffline, 'gone');
+			});
+			expect(
+				await wallet.refused('/send', { quoteId, maxUnits: '150' })
+			).to.include({ code: 'PEER_UNREACHABLE' });
+		});
+
 		it('is not one while the host cannot be read, and is looked at again', async () => {
 			const wallet = await up();
 			const { bolt11 } = invoiceFor(wallet, FACE, 0x41);

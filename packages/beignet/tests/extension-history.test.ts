@@ -19,6 +19,7 @@ import {
 import {
 	again,
 	cutShort,
+	DAY,
 	end,
 	HELD,
 	invoiceFor,
@@ -213,10 +214,19 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 		wallet.clock.ms += 5_000;
 		end(wallet, paid.proof);
 		const next = await restarted(wallet);
-		expect((await page(next)).rows).to.deep.equal([
+		const ended = [
 			{ ...sending, phase: 'paid', updatedAt: START + 15_000 },
 			rows[1]
-		]);
+		];
+		expect((await page(next)).rows).to.deep.equal(ended);
+		// What the module notes beside a row does not change it.
+		next.clock.ms += 2 * DAY;
+		const later = await restarted(next);
+		await later.until(
+			async () => allRows(later.rows)[keyOf(1)].includes('"over":true'),
+			'the end of the invoice'
+		);
+		expect((await page(later)).rows).to.deep.equal(ended);
 	});
 
 	it('writes a row down only when it says something else', async () => {
@@ -229,6 +239,23 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 		await page(wallet);
 		await page(wallet);
 		expect(wallet.life.commits).to.equal(commits);
+	});
+
+	it('says a change only once it is on disk, and tries again at the next look', async () => {
+		const rows = newRows();
+		const wallet = await up(rows);
+		const { paymentHash, proof } = await send(wallet, 0x41);
+		const now = (): Promise<AssetExtensionSend> =>
+			wallet.get(`/send?paymentHash=${paymentHash}`);
+		const { saveMetadata } = rows;
+		rows.saveMetadata = (key, value): void => {
+			if (key.includes(KEY)) throw new Error('the disk is full');
+			saveMetadata.call(rows, key, value);
+		};
+		end(wallet, proof);
+		expect(await now()).to.include({ phase: 'sending' });
+		rows.saveMetadata = saveMetadata;
+		expect(await now()).to.include({ phase: 'paid' });
 	});
 
 	it('has a switch as its writer left it, between the acts it began between', async () => {
