@@ -18,6 +18,8 @@ export interface SentRow {
 	/** The channel the try left on. */
 	channelId: string;
 	at: string;
+	/** When the end was first seen on record: the row stands for a week from then. */
+	endedAt?: string;
 	/** Absent in a row written before the status was kept: pending. */
 	status?: 'pending' | 'complete' | 'failed';
 	feeMsat?: string;

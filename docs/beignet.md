@@ -757,8 +757,9 @@ Beignet subpath (`beignet/lightning`, from one module).
   `quoteFunding()`,
   `openChannel()`, `cancelChannel()`, `closeChannel()`, `resume()`,
   `recovery.resume()`, `rebroadcastFunding()`, `quoteInvoice()`,
-  `createInvoice()`, `invoices()`, `quotePayment()`, `payInvoice()`,
-  `payment()`, `paymentLimits()`, `unmatchedOutcomes()`, `forgetChannel()`,
+  `createInvoice()`, `invoices()`, `invoice()`, `quotePayment()`,
+  `payInvoice()`, `payment()`, `paymentLimits()`, `unmatchedOutcomes()`,
+  `forgetChannel()`,
   `settleFundingReservations()`, `reclaimFundingInputs()` and `close()`. It funds channels through
   the adapter's own `Freighter`, stores and lock, so a send and a channel
   open never select the same assets. Each call refuses with one of the
@@ -1194,6 +1195,9 @@ Each call of `payInvoice` is one try, and the record stands for the latest:
   engine has no record of, on a channel that holds no HTLC of it, stays
   `pending` and carries `engineHasNoRecord: true`: nothing can say any more
   how it ended, and it may have been paid.
+- A record that has ended is kept for a week from the first `resume()` that
+  finds it so, however long the payment was out. One that has not ended is
+  kept.
 - An invoice is tried again only once the failure of the try before is on
   record from the engine. While a record is pending, for whatever reason,
   `quotePayment` and `payInvoice` refuse with `ERR_BEIGNET_LN_ALREADY_PAID`,
@@ -1322,6 +1326,8 @@ wallet holds it to the amount:
   engine reports each one settled, less those the payer took back on the
   chain after. The `invoice` event carries both, once for each HTLC. A paid
   invoice keeps reading `paid` after the engine has forgotten the payment.
+- `invoice(paymentHash)` says where one of them stands, and also how one
+  ended whose record has been pruned (`dropped: true`).
 
 The engine keeps an invoice past its expiry, looks at no expiry when an HTLC
 arrives, and has no call that removes an invoice. The hook's answer is
@@ -1331,8 +1337,8 @@ face, and a payment hash made here is never answered `undefined`:
 - The record of an invoice is pruned once it has expired and
   `invoiceRetentionSeconds` have passed (a day unless the host is made with
   another number). Its payment hash then stays on record for good, with how
-  the invoice ended (`paid` or `expired`, and the units received), and every
-  HTLC for it is refused with `ERR_BEIGNET_LN_INVOICE_EXPIRED`.
+  the invoice ended (`paid`, `lost` or `expired`, and the units received),
+  and every HTLC for it is refused with `ERR_BEIGNET_LN_INVOICE_EXPIRED`.
 - The engine makes the invoice and gives its payment hash, so the record
   cannot be written first. A row naming the quote is written before the
   engine is asked instead. If the record's own write then fails, or the

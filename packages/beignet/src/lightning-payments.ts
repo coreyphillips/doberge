@@ -931,6 +931,11 @@ const { PENDING: HTLC_PENDING, COMMITTED: HTLC_COMMITTED } =
  * invoice, so a hash made here is never again called someone else's.
  */
 const GONE_PREFIX = 'tap/channel/v1/invoice-gone/';
+interface GoneRow {
+	status: 'paid' | 'lost' | 'expired';
+	received: string;
+	at: string;
+}
 /**
  * An invoice that is being made, by the quote it is made under: written
  * before the engine is asked for the invoice, since only the engine's
@@ -1606,6 +1611,14 @@ export class AssetPayments {
 			tx.get(LOST_PREFIX + paymentHash.toString('hex'))
 		);
 		return sumUnitsRow(readUnitsRow(raw));
+	}
+
+	/** How an invoice ended whose record was pruned. */
+	prunedInvoice(paymentHash: Buffer): GoneRow | undefined {
+		const raw = this.options.store.transaction((tx) =>
+			tx.get(GONE_PREFIX + paymentHash.toString('hex'))
+		);
+		return raw === undefined ? undefined : (JSON.parse(raw) as GoneRow);
 	}
 
 	private gone(paymentHash: Buffer): boolean {
@@ -3163,6 +3176,7 @@ export class AssetPayments {
 				const ends = [...retired].map((hash) => {
 					const paymentHash = Buffer.from(hash, 'hex');
 					const received = this.receivedUnits(paymentHash);
+					const lost = received === 0n && this.lostUnits(paymentHash) > 0n;
 					const payment = node.getPayment(paymentHash);
 					const paid =
 						received > 0n ||
@@ -3171,10 +3185,10 @@ export class AssetPayments {
 					return {
 						hash,
 						row: JSON.stringify({
-							status: paid ? 'paid' : 'expired',
+							status: lost ? 'lost' : paid ? 'paid' : 'expired',
 							received: received.toString(),
 							at: now.toString()
-						})
+						} satisfies GoneRow)
 					};
 				});
 				// The record goes and its hash stays, in one write: no moment
@@ -4327,38 +4341,45 @@ export class AssetPayments {
 
 	/** Every asset invoice still on record, with where it stands. */
 	listInvoices(): AssetInvoiceStatus[] {
+		return this.invoices.list().map((invoice) => this.statusOf(invoice));
+	}
+
+	/** Where the asset invoice of a payment hash stands, while it is on record. */
+	invoiceStatus(paymentHash: Buffer): AssetInvoiceStatus | undefined {
+		const invoice = this.invoices.get(paymentHash);
+		return invoice && this.statusOf(invoice);
+	}
+
+	private statusOf(invoice: lightning.AssetInvoice): AssetInvoiceStatus {
 		const node = this.requireNode();
-		const now = this.now();
-		return this.invoices.list().map((invoice) => {
-			const hash = invoice.paymentHash;
-			const received = this.receivedUnits(hash);
-			const lost = this.lostUnits(hash);
-			const kept = node.getInvoice(hash.toString('hex'));
-			// The wallet's own record of what an HTLC brought counts first: the
-			// engine forgets a payment a day after it ended. An invoice whose
-			// HTLCs the payer took back, with none left received, is lost,
-			// whatever the engine says of its settling.
-			const settled =
-				received > 0n ||
-				(lost === 0n &&
-					(!!kept?.settledAt ||
-						node.getPayment(hash)?.status ===
-							native.node.PaymentStatus.COMPLETED));
-			const cancelled = !!kept?.cancelledAt;
-			return {
-				...invoice,
-				received,
-				status: settled
-					? 'settled'
-					: lost > 0n
-						? 'lost'
-						: cancelled
-							? 'cancelled'
-							: invoice.expiresAt <= now
-								? 'expired'
-								: 'open'
-			};
-		});
+		const hash = invoice.paymentHash;
+		const received = this.receivedUnits(hash);
+		const lost = this.lostUnits(hash);
+		const kept = node.getInvoice(hash.toString('hex'));
+		// The wallet's own record of what an HTLC brought counts first: the
+		// engine forgets a payment a day after it ended. An invoice whose
+		// HTLCs the payer took back, with none left received, is lost,
+		// whatever the engine says of its settling.
+		const settled =
+			received > 0n ||
+			(lost === 0n &&
+				(!!kept?.settledAt ||
+					node.getPayment(hash)?.status ===
+						native.node.PaymentStatus.COMPLETED));
+		const cancelled = !!kept?.cancelledAt;
+		return {
+			...invoice,
+			received,
+			status: settled
+				? 'settled'
+				: lost > 0n
+					? 'lost'
+					: cancelled
+						? 'cancelled'
+						: invoice.expiresAt <= this.now()
+							? 'expired'
+							: 'open'
+		};
 	}
 
 	/** Reads an invoice and refuses what an asset payment cannot honour. */

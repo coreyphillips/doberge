@@ -701,6 +701,48 @@ describe('a payment of the Lightning entry, and the record the wallet keeps of i
 		});
 	});
 
+	describe('the record of a payment that has ended', () => {
+		const WEEK = 604_800n;
+
+		it('stands for a week from when the end was found, however long the payment was out', async () => {
+			for (const [outcome, status] of [
+				['fulfilled', 'complete'],
+				['failed', 'failed']
+			] as const)
+				for (const heard of [true, false]) {
+					const made = ready();
+					await made.pay();
+					const found = async (): Promise<string | undefined> => {
+						await made.service.resume();
+						return made.service.payment(made.paymentHash)?.status;
+					};
+					made.clock.now += WEEK + 86_400n;
+					expect(await found()).to.equal('pending');
+					if (heard)
+						made.node.endHtlc(made.channel, 0n, outcome, {
+							preimage: made.preimage
+						});
+					else endUnheard(made, 0n, outcome);
+					expect(await found()).to.equal(status);
+					made.clock.now += WEEK - 1n;
+					expect(await found()).to.equal(status);
+					made.clock.now += 1n;
+					expect(await found()).to.equal(undefined);
+				}
+		});
+
+		it('is not dropped for one that does not read back, which may be a payment', async () => {
+			const made = ready();
+			await made.pay();
+			made.backend.rows.set(ROWS + 'sent/' + made.key, 'not a row');
+			made.clock.now += 10n * WEEK;
+			await made.service.resume();
+			expect(made.backend.rows.get(ROWS + 'sent/' + made.key)).to.equal(
+				'not a row'
+			);
+		});
+	});
+
 	describe('an engine that forgets', () => {
 		it('never makes a payment that was handed over read as failed: it stays pending and says the engine has no record', async () => {
 			const made = ready();
