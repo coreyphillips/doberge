@@ -71,7 +71,10 @@ published yet; both packages are at 0.0.1 and marked private.
   switch that does not confirm no longer fails for good because the engine
   asked for it while the daemon was starting. And for any primary, a quote
   that its book refuses, as a wallet's ninth, no longer holds a part of
-  `maxUnitsOut` or `maxUnitsIn` for as long as it would have lived. A wallet
+  `maxUnitsOut` or `maxUnitsIn` for as long as it would have lived. Where a
+  limit is in the way, a primary's reject says in a word whether less, a wait
+  or the next day would help, for a payment as for a switch, and an
+  application that counts a day gives `startOfDay` beside its limits. A wallet
   has none of these routes, no other entry changes, and no stored byte format
   does.
 - Asset Lightning: a wallet can be paid right after it converts a channel

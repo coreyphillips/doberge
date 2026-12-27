@@ -2347,18 +2347,18 @@ application does not know as `failed`.
 | --- | --- | --- |
 | `below-reserve` | A side holds less bitcoin than the channel's reserve. `details.needs` names the `side`, `local` or `peer`, and the `satoshis` it lacks at least; it is absent when only the engine or the terms found it. | Pay over the channel when the peer lacks it, and be paid over it when this wallet does. |
 | `nothing` | This wallet has nothing to convert, or to an asset nothing above what the channel must keep (`needs` says how much it lacks at least). From `canConvert` also: the channel is already what was asked for. | Be paid over the channel first, unless it is already what was asked for. |
-| `busy` | A payment, an update, a splice, a funding that is not confirmed yet, a live quote or the day's quotes are in the way. | Wait, and ask again. With `details.wait` at `'day'` the channel had its quotes for the day, so ask after midnight UTC. |
+| `busy` | A payment, an update, a splice, a funding that is not confirmed yet, live quotes, the day's quotes or what the primary trades in a day are in the way. | Wait, and ask again. With `details.wait` at `'day'` the channel had its quotes for the day, or the primary trades no more of that size today, so ask after midnight UTC. |
 | `in-progress` | A conversion of the channel is running. | Wait for it. |
 | `offline` | The peer is not connected. | Connect, and ask again. |
 | `expired` | The quote is used or over, or does not fit the channel any more. | Ask for a new quote. |
-| `no-price` | The primary gave no price: none is set, it is too old, or no answer came. | Ask again later. |
+| `no-price` | The primary gave no price: none is set, it is too old, it does not trade that way now, or no answer came. | Ask again later. |
 | `feerate` | The feerate is not known, out of range, or below the node's floor. | Ask again, at a higher feerate. |
 | `failed` | A step on this side failed, or the conversion's transaction was replaced or never confirmed. | Ask again, and report it when it stays. |
 | `declined` | It was refused, or ended before both sides had agreed, and nothing says why. | Ask again, and ask the primary's operator when it stays. |
 | `unfit` | The channel can never convert so: it is closed, too small or no final channel, its parameters do not fit, or it holds another asset or several issuances. | Use another channel. |
 | `not-offered` | This node or its peer converts no channels. Nor does a wallet that was restored from a backup with asset channels in it. | Use a version or a peer that does. After such a restore, use a new wallet. |
 | `proofs-too-big` | The proof files of the units pass the 4 MiB limit. | Close the channel, and open a new one with small proofs. |
-| `primary-short` | The primary holds too few units, or too little bitcoin. | Ask its operator. |
+| `primary-short` | The primary holds too few units or too little bitcoin, or never trades so many units at once. | Ask its operator. |
 | `held` | The node holds the channel (`hold` below). | Close it by force. After a `reorganization`, wait a few blocks first. |
 | `records` | This wallet's records of the channel do not read, or do not fit it. | Ask again, and close it by force when it stays. |
 
@@ -2973,9 +2973,12 @@ if (selectedId) {
   the price out there. `description`, when given, is what `peerAssetOffer`
   says of the asset. `spreadPpm` is what each side is off the mid.
   `maxUnitsOut` and `maxUnitsIn` bound what live quotes may commit the node
-  to pay out and to take in, and `lifetimeSeconds` is at most and by
-  default 3600. `start` refuses `forwarding` without `primary`, `primary`
-  without `forwarding`, and both with `price`. `forwardingTerms` (whole
+  to pay out and to take in, and 0 means that it does not trade that way. An
+  application that lowers them by what a UTC day traded gives what they are
+  as a day begins as `startOfDay: { out, in }`, so that a wallet is told when
+  the next day helps. `lifetimeSeconds` is at most and by default 3600.
+  `start` refuses `forwarding` without `primary`, `primary` without
+  `forwarding`, and both with `price`. `forwardingTerms` (whole
   fees from 0 to 4,294,967,295 and a CLTV delta from 1 to 65,535, else
   `ERR_BEIGNET_LN_INVALID`) states the node's own `forwarding` config on the
   terms page, at which every channel of the private splice profile forwards;
@@ -3094,13 +3097,20 @@ if (selectedId) {
   when it is then refused; a channel that is no final one, and every channel
   of a primary restored with asset channels, is refused before that. The
   reject of a conversion request says why in one word, its whole message:
-  `primary-short` (too few units, too little bitcoin, or more than
-  `maxUnitsOut`), `no-price`, `live-quote`, `daily-limit` or
-  `below-reserve`. The asking wallet reads these five and no other text;
-  without one the reason is `declined`. The refusal itself, which says what
-  is short, goes to the primary's `onError`. A peer learns whether the
-  primary can carry out the conversion of that channel as it stands, at the
-  feerate the peer names, and not what it lacks.
+  `primary-short` (too few units, too little bitcoin, or more than it ever
+  trades at once), `no-price` (also for a limit of 0), `live-quote` (the
+  channel's own, the eight of one wallet, or those that fill `maxUnitsOut` or
+  `maxUnitsIn`), `daily-limit` (the channel had its quotes, or only the next
+  day has room for so many units) or `below-reserve`. The asking wallet reads
+  these five and no other text; without one the reason is `declined`. The
+  refusal itself, which says what is short, goes to the primary's `onError`.
+  A peer learns whether the primary can carry out the conversion of that
+  channel as it stands, at the feerate the peer names, and not what it lacks.
+- The reject of a payment's quote, either way, says `primary-short`,
+  `no-price`, `live-quote` or `daily-limit` in the same cases where one of
+  the primary's limits is in the way. The wallet's call then fails with
+  `ERR_BEIGNET_LN_NO_QUOTE` as for any reject, with the word in
+  `details.peerMessage` and `details.wait` at `'day'` for the last.
 - `conversionRoom: { sharePpm, maxUnits }` in an asset's entry lets a
   wallet be paid right after its conversion to the asset; left out, as by
   default, it can only send at first. The primary then brings units of its
@@ -3443,11 +3453,11 @@ each start.
 only while the daemon that gave it runs. A stop ends it too, and so does a
 clock that is set back by more than a second, by which a quote that is over
 would be good again. So after a restart of the primary a request to be paid
-that is out takes no payment any more.
-The payer gets the payment back, and the wallet's row of that request says
-`waiting` until its time is over. An app cannot see it, and should promise no
-more than "ask for a new one if the payer says that it failed". A payment
-that this node has taken and a switch that it has signed go on.
+that is out takes no payment any more. The payer gets the payment back, and
+the wallet's row of that request says `waiting` until its time is over. An app
+cannot see it, and should promise no more than "ask for a new one if the payer
+says that it failed". A payment that this node has taken and a switch that it
+has signed go on.
 
 The quote of a payment holds its units of the limit, and of what is left of
 the day's cap, until it has traded or is over. The quote of a switch holds
@@ -3457,7 +3467,8 @@ unit in the channel for one back. One wallet can hold eight quotes and use
 none. So the limits have to be large enough for as many wallets as should
 trade within the same ten minutes, and the cap for twice that: for three that
 switch, three times and six times what such a channel buys. `quoted` shows
-what is held now.
+what is held now. A wallet that finds no room is told whether less, some
+minutes or the next day would help, and none of the numbers.
 
 **What it can lose.**
 
