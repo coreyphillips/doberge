@@ -35,6 +35,7 @@ import {
 	Freighter,
 	memoryFreighterStores,
 	type FreighterConfig,
+	type FreighterStores,
 	type TransferWallet,
 	type TransferChain
 } from '../../src/tapfreighter';
@@ -1459,9 +1460,10 @@ describe('a funding of a wallet with units marked as spent outside it', () => {
 		const courier = new MemoryCourier();
 		const wallet = new Freighter({
 			...env.cfg,
+			stores: env.cfg.stores as FreighterStores,
 			activationHeight: 1,
 			courier: (): MemoryCourier => courier
-		} as FreighterConfig);
+		});
 		const primary = env.inputs.find((item) => item.name === 'funding-primary')!;
 		const to = await wallet.createAddress({
 			genesis: decodeAsset(Buffer.from(primary.asset, 'hex')).genesis,

@@ -340,7 +340,7 @@ const recovery = async (): Promise<Closed> => {
 				freighter: freighter as never,
 				stores: c.stores,
 				store: c.store,
-				verifier: freighter.verifierContext(),
+				verifier: freighter.verifierContext() as never,
 				resolveOwnership: async (
 					_channelId,
 					_assetId,
