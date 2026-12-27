@@ -286,7 +286,6 @@ export const primary: ExtensionPart = {
 					unread.push(key.slice(OFFERS.length));
 				}
 			policy.assets = offers.map(entryOf);
-			prices.drop();
 		};
 		load();
 

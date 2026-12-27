@@ -333,21 +333,27 @@ describe('the prices of @ts-tap/beignet/extension', () => {
 			expect(told).to.deep.equal(['PRICE_STALE', 'PRICE_MISSING', undefined]);
 		});
 
-		it('is forgotten with an asset that is not offered any more, also one that was asked for', async () => {
+		it('gets no younger for an asset that is taken away and offered again', async () => {
+			const prices = make(() => ({ rate: 250, time: START }));
+			await prices.ask();
+			assets = [B];
+			pass(60_000);
+			clock.now -= 50_000;
+			assets = [A];
+			await prices.ask();
+			expect(quote(prices)).to.equal(250);
+			pass(60_001);
+			expect(quote(prices)).to.equal('PRICE_STALE');
+		});
+
+		it('is not told of an asset that is not offered any more', async () => {
 			const app = byHand();
 			const prices = make(app.source);
 			void prices.ask();
-			app.answer[0]({ rate: 250, time: START });
-			await until(() => quote(prices) === 250);
-			void prices.ask();
 			assets = [B];
-			prices.drop();
-			expect(prices.last(A)).to.equal(undefined);
-			app.answer[1]({ rate: 250, time: START });
+			app.answer[0](null);
 			await new Promise((resolve) => real.set(resolve, 5));
-			expect(prices.last(A)).to.equal(undefined);
-			assets = [A];
-			expect(quote(prices)).to.equal('PRICE_MISSING');
+			expect(told).to.deep.equal([]);
 		});
 
 		it('is not taken after the stop, and nothing is told', async () => {

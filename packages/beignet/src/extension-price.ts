@@ -49,7 +49,11 @@ export const pricePoint = (rate: unknown): rfq.FixedPoint | undefined => {
 	return coefficient ? { coefficient, scale: FINEST } : undefined;
 };
 
-/** The app's prices of the assets a primary offers, kept for as long as they count. */
+/**
+ * The app's prices of the assets a primary offers. The last one of each is
+ * kept, also while the asset is not offered: what the app says again is then
+ * known to be old.
+ */
 export class Prices {
 	private readonly kept = new Map<string, Kept>();
 	private readonly gaps = new Map<string, PriceGap>();
@@ -71,15 +75,6 @@ export class Prices {
 	/** Asks for the price of every asset that is offered. Settles once each was answered, or was late. */
 	async ask(): Promise<void> {
 		await Promise.all(this.given.assets().map((each) => this.askFor(each)));
-	}
-	/** Forgets the assets that are not offered any more. */
-	drop(): void {
-		const assets = this.given.assets();
-		for (const known of [...this.kept.keys(), ...this.gaps.keys()])
-			if (!assets.includes(known)) {
-				this.kept.delete(known);
-				this.gaps.delete(known);
-			}
 	}
 	stop(): void {
 		this.stopped = true;
@@ -152,7 +147,6 @@ export class Prices {
 			this.check(assetId);
 	}
 	private take(assetId: string, price: unknown): void {
-		if (!this.given.assets().includes(assetId)) return;
 		const now = this.given.now();
 		const { rate, time } = (price ?? {}) as Partial<AssetPrice>;
 		const point = pricePoint(rate);
