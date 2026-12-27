@@ -20,5 +20,6 @@ if (dir) {
 		return resolve.call(this, request, parent, isMain, options);
 	};
 	const { version } = require('beignet/package.json');
-	console.log(`Engine: beignet ${version} from ${root}`);
+	// Not on stdout, which belongs to the program this is loaded into.
+	console.error(`Engine: beignet ${version} from ${root}`);
 }
