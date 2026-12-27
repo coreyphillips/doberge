@@ -660,6 +660,13 @@ For any wallet:
   can read `complete`, and be forgotten, before that HTLC's outcome
   reaches the wallet, which it then does at the node's next restart
   (beignet#2377).
+- **A chain read reported as an error** (beignet#2383). The node checks
+  each conversion it adopted again at every block, also after the
+  channel's close and after a later conversion. If the block header cannot
+  be read at that moment, as can happen while blocks arrive quickly, the
+  node reports "Asset splice header unavailable" to its `onError`, and the
+  next block checks it again. It is benign: nothing is lost. An app need
+  not show this text to its user.
 - **A stuck conversion's broadcast** (beignet#2321).
   After a conversion ends stuck, the node reports its transaction's
   broadcast as failed, 12 blocks later. It is benign: nothing is lost. If
