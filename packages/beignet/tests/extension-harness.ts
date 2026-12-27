@@ -19,7 +19,11 @@ import {
 	type AssetExtensionOptions
 } from '../src/extension';
 import { lightningStore, type LightningStoreBackend } from '../src/lightning';
-import { engineApi, type IConversionStatus } from '../src/lightning-engine';
+import {
+	assetLightningSupport,
+	engineApi,
+	type IConversionStatus
+} from '../src/lightning-engine';
 import { AssetRecoveryService } from '../src/lightning-recovery-service';
 import { AssetLightningService } from '../src/lightning-service';
 import {
@@ -103,7 +107,7 @@ export const { loadExtensions } = engineFile('extension-loader.js') as {
 	) => Promise<IBeignetExtension[]>;
 };
 
-/** Whether the engine under test has all the module needs. The pin does not. */
+/** Whether the engine under test has all the module needs. */
 export const engineFits = (): boolean =>
 	engineApi()?.surfaces.includes('assetConversion:v1') === true;
 
@@ -167,8 +171,7 @@ const offlineWallet = async (
 export interface ChannelRow {
 	channelId: Buffer;
 	peerPubkey: string;
-	/** The pin has no CHANNEL_READY. */
-	state: `${native.channel.ChannelState}` | 'CHANNEL_READY';
+	state: `${native.channel.ChannelState}`;
 	auxiliary?: true;
 	conversion?: IConversionStatus;
 }
@@ -233,6 +236,8 @@ export const boot = async (
 		chain?: FakeChain;
 		channels?: ChannelRow[];
 		network?: string;
+		/** The Beignet the daemon says it runs. Left out, the one beside the module. */
+		engineVersion?: string;
 		online?: boolean;
 		/** The engine's side, kept from an earlier boot. */
 		node?: FakeNode;
@@ -259,7 +264,7 @@ export const boot = async (
 	const log: LogLine[] = [];
 	const events: Booted['events'] = [];
 	const host = new ExtensionHost([createAssetExtension(options)], {
-		engineVersion: '1.2.3',
+		engineVersion: given.engineVersion ?? assetLightningSupport().engineVersion,
 		log: (level: string, message: string, data?: unknown): void => {
 			log.push({ level, message, data });
 		}

@@ -9,7 +9,9 @@ and receive Taproot Assets. It has three entries:
 - `@ts-tap/beignet/lightning`: asset channels, for a host that runs Beignet's
   own Lightning node.
 - `@ts-tap/beignet/extension`: both of them as the extension a Beignet daemon
-  loads, with HTTP routes for an app.
+  loads, with HTTP routes for an app. It runs on regtest only. The daemon has
+  to run the Beignet installed beside the module, so start it from the
+  loader's own folder.
 
 > **Young, and not ready for mainnet.** One person writes this and runs it,
 > and nobody has reviewed its security independently. Do not use it to hold

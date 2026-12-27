@@ -88,10 +88,10 @@ together under one version.
   the few things only the app knows. It makes the adapter and the Lightning
   host over the wallet's own database, starts them without holding the
   daemon up, and tries again by itself what was down. This first part
-  answers `/x/assets/info`, `/x/assets/state` and `/x/assets/assets`. It
-  needs Beignet 0.47.9 or later, and says what is missing on an engine
-  without asset conversion. No other entry changes, and no stored byte
-  format does.
+  answers `/x/assets/info`, `/x/assets/state` and `/x/assets/assets`. The
+  daemon has to run the Beignet installed beside it: another version is
+  refused, and so is an engine without asset conversion, by what it lacks.
+  No other entry changes, and no stored byte format does.
 - Asset Lightning: a wallet can be paid right after it converts a channel
   to an asset. A primary can now bring units of its own to the conversion,
   beside those it sells: `conversionRoom: { sharePpm, maxUnits }` in the

@@ -3307,10 +3307,11 @@ after a restart with what was under way, and looks after both at each
 block. It is new and incomplete: a wallet receives and sends units with it,
 and does not switch its channel yet.
 
-The host runs on regtest only. An engine without asset conversion is
-refused, and every engine the package accepts has it. A daemon can switch a
-channel only with a wallet made for it (see "Converting a channel on
-regtest"). With any other wallet the module runs, and `/info` says
+The host runs on regtest only. The daemon has to run the Beignet installed
+beside the module, so start it from the loader's own folder. Another version
+is refused, and so is an engine without asset conversion. A daemon can
+switch a channel only with a wallet made for it (see "Converting a channel
+on regtest"). With any other wallet the module runs, and `/info` says
 `converts: false`.
 
 A wallet holds its units in one channel with its primary, the node that
@@ -3345,11 +3346,11 @@ meanwhile. `primaryPeer()` has 1.5 seconds to answer, after which the peer it
 named last stands, and the courier has 30.
 
 Three things no retry mends: a network the module or the host does not run
-on, an engine that lacks something, and a database that holds the rows of
-the older Umbrel asset host, which is left as it is. The daemon then runs
-without its assets, and `GET /extensions` and the routes say why. Nothing
-looks after an asset channel the wallet has meanwhile, so put the cause
-right before long.
+on, an engine that lacks something or is not the one beside the module, and
+a database that holds the rows of the older Umbrel asset host, which is left
+as it is. The daemon then runs without its assets, and `GET /extensions` and
+the routes say why. Nothing looks after an asset channel the wallet has
+meanwhile, so put the cause right before long.
 
 |Option|Role|When left out|
 |---|---|---|

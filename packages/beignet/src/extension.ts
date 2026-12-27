@@ -96,8 +96,18 @@ const networkOf = (name: string): ExtensionCore['network'] => {
 	return { ...NETWORKS[name], name };
 };
 
-/** Tells an engine by what it names, never by its version, and everything it lacks at once. */
+/**
+ * Tells an engine by what it names, and everything it lacks at once. Only
+ * the copy of Beignet beside this module can be asked, so `version`, the
+ * daemon's, has to be that copy's.
+ */
 const requireEngine = (role: string, version: string): void => {
+	const { engineVersion } = assetLightningSupport();
+	if (engineVersion !== version)
+		throw new AssetRefusal(
+			'ENGINE_UNSUPPORTED',
+			`the daemon runs Beignet ${version}, and this module has ${engineVersion ?? 'another'} beside it`
+		);
 	const named = engineApi()?.surfaces ?? [];
 	const needed = role === 'primary' ? [...SURFACES, PRIMARY_SURFACE] : SURFACES;
 	const missing = [
