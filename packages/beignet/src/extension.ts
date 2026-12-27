@@ -1,0 +1,419 @@
+/*
+ * The extension an app's Beignet daemon loads to hold, receive, send and
+ * switch an asset. An app writes a loader that hands its options to
+ * `createAssetExtension`, and reads the routes: docs/beignet.md.
+ */
+import { address, asset, isTapError, proof, store } from 'ts-tap';
+import {
+	AssetRefusal,
+	codeFor,
+	isFenced,
+	isNotYet,
+	loggable
+} from './extension-codes';
+import { FEE_COINS, NETWORKS } from './extension-networks';
+import {
+	checkOptions,
+	type AssetExtensionOptions,
+	type ExtensionSettings
+} from './extension-options';
+import { Pass, within, type PassStep } from './extension-pass';
+import { reads } from './extension-reads';
+import { assetBackend, refuseOlderRows, ROWS } from './extension-rows';
+import type {
+	AssetExtension,
+	ExtensionAttachment,
+	ExtensionContext,
+	ExtensionCore,
+	ExtensionHandler,
+	ExtensionPart
+} from './extension-types';
+import { createBeignetAdapter, type BeignetAdapter } from './index';
+import {
+	assetLightningSupport,
+	engineApi,
+	type IAssetNode
+} from './lightning-engine';
+import { BeignetLightningErrorCode } from './lightning-errors';
+import { createAssetLightningHost } from './lightning-host';
+import type { PrimaryPricePolicy } from './lightning-payments';
+import type { AssetLightningStartOptions } from './lightning-service';
+import { lightningStore } from './lightning-store';
+
+export { ASSET_EXTENSION_CODES } from './extension-codes';
+export type { AssetExtensionCode } from './extension-codes';
+export type {
+	AssetExtensionLimits,
+	AssetExtensionRole
+} from './extension-networks';
+export type {
+	AssetExtensionOptions,
+	AssetPrimaryOptions,
+	AssetWalletOptions
+} from './extension-options';
+export type { FailingStep } from './extension-pass';
+export type {
+	AssetExtensionAssets,
+	AssetExtensionInfo,
+	AssetExtensionLimit,
+	AssetExtensionState
+} from './extension-reads';
+export type { AssetExtension } from './extension-types';
+
+/** The package's own. */
+const VERSION = '0.0.1';
+
+/** The reads come last: their step tells the app what the steps before it changed. */
+const PARTS: readonly ExtensionPart[] = [reads];
+
+/** What the engine has to name, and what a primary needs beside it. */
+const SURFACES = [
+	'dualFunding:v1',
+	'assetSplice:v1',
+	'assetSpliceRecovery:v1',
+	'assetSplicePayments:v1',
+	'assetConversion:v1'
+];
+const PRIMARY_SURFACE = 'prepareForward';
+
+/** How much more than the engine's least a switch pays, in sat per 1,000 weight units. */
+const CONVERSION_MARGIN = 250;
+
+const networkOf = (name: string): ExtensionCore['network'] => {
+	if (!Object.keys(NETWORKS).includes(name))
+		throw new AssetRefusal('NETWORK_UNSUPPORTED', name);
+	return { ...NETWORKS[name], name };
+};
+
+/** Tells an engine by what it names, never by its version, and everything it lacks at once. */
+const requireEngine = (role: string, version: string): void => {
+	const named = engineApi()?.surfaces ?? [];
+	const needed = role === 'primary' ? [...SURFACES, PRIMARY_SURFACE] : SURFACES;
+	const missing = [
+		...assetLightningSupport().missing,
+		...needed.filter((surface) => !named.includes(surface))
+	];
+	if (missing.length)
+		throw new AssetRefusal(
+			'ENGINE_UNSUPPORTED',
+			`Beignet ${version} lacks ${missing.join(', ')}`
+		);
+};
+
+const createAdapter = (
+	{ wallet, storage }: ExtensionContext,
+	network: ExtensionCore['network'],
+	{ lock, courier }: ExtensionSettings
+): BeignetAdapter => {
+	const { stores, keyIndexes } = store.keyValueStores(assetBackend(storage));
+	return createBeignetAdapter(wallet, {
+		stores,
+		keyIndexes,
+		lock,
+		courier,
+		tapNetwork: network.tap,
+		activationHeight: network.activationHeight,
+		// One look at the chain: what is not there yet is looked for by the
+		// next pass.
+		pollIntervalMs: 50,
+		timeoutMs: 1
+	});
+};
+
+const createHost = (
+	{ storage }: ExtensionContext,
+	network: ExtensionCore['network'],
+	settings: ExtensionSettings,
+	onError: (error: unknown) => void
+): ExtensionCore['host'] => {
+	const limits = { ...network.limits[settings.role], ...settings.limits };
+	const declined = async (): Promise<never> => {
+		throw new Error('This wallet takes no asset opening and no asset splice');
+	};
+	try {
+		return createAssetLightningHost({
+			store: lightningStore(storage, ROWS.lightning),
+			hrp: address.TapHrp[network.tap],
+			fixedOutputFees: {
+				maxFeeSatoshis: BigInt(limits.claimFeeSats),
+				maxTotalFeeSatoshis: BigInt(limits.totalFeeSats),
+				maxPreparationFeeSatoshis: BigInt(limits.splitFeeSats),
+				feeCoinCount: FEE_COINS,
+				preparationFeeRatePerVbyte: limits.splitFeeRate
+			},
+			forwards: settings.role === 'primary',
+			// A channel gets its units by a switch alone.
+			dualFunding: {
+				assetSpliceRecovery: true,
+				assetSplicePayments: true,
+				assetConversion: { feerateMarginPerKw: CONVERSION_MARGIN },
+				contribution: () => undefined,
+				selectContribution: declined,
+				selectSplice: declined
+			},
+			now: secondsOf(settings),
+			onError
+		});
+	} catch (error) {
+		// The engine has all the host asks for: it is the network it refuses.
+		if (!isTapError(error, BeignetLightningErrorCode.Unsupported)) throw error;
+		onError(error);
+		throw new AssetRefusal('NETWORK_UNSUPPORTED', network.name);
+	}
+};
+
+const secondsOf =
+	({ now }: ExtensionSettings) =>
+	(): bigint =>
+		BigInt(Math.floor(now() / 1000));
+
+/** The whole history of units, which the host asks for by their last proof: the wallet's own copy. */
+const provenanceOf =
+	({ stores }: BeignetAdapter): AssetLightningStartOptions['fetchProvenance'] =>
+	async (input) => {
+		const file = await stores.proofs.getProofFile(
+			asset.assetId(input.asset).toString('hex'),
+			input.asset.scriptKey.toString('hex'),
+			asset.formatOutPoint(proof.proofOutPoint(input))
+		);
+		if (!file) throw new Error('The wallet has no history of these units');
+		return proof.decodeFile(file);
+	};
+
+/** Whether what a flow looked after is still open. The first real fault among it is thrown. */
+const waits = (results: readonly { error?: unknown }[]): boolean => {
+	const errors = results
+		.map(({ error }) => error)
+		.filter((error) => error !== undefined);
+	const fault = errors.find((error) => !isNotYet(error));
+	if (fault !== undefined) throw fault;
+	return errors.length > 0;
+};
+
+/** What every pass looks after, before what the parts add. */
+const ownSteps = (
+	{ adapter, service }: ExtensionCore,
+	start: () => void
+): PassStep[] => [
+	{ name: 'start', once: true, run: start },
+	// What the wallet had under way when it stopped.
+	{
+		name: 'minter',
+		once: true,
+		run: async () => waits(await adapter.minter.resume())
+	},
+	{
+		name: 'freighter',
+		once: true,
+		run: async () => waits(await adapter.freighter.resume())
+	},
+	{
+		name: 'receives',
+		once: true,
+		run: async () => waits(await adapter.freighter.resumeReceives())
+	},
+	{
+		name: 'reconcile',
+		once: true,
+		run: async () => void (await adapter.freighter.reconcile())
+	},
+	// Without the host there is no channel to look after, and `start` says so.
+	{ name: 'lightning', run: () => service()?.resume() },
+	{
+		name: 'recovery',
+		async run(): Promise<boolean> {
+			const reports = (await service()?.recovery.resume()) ?? [];
+			const errors = reports.flatMap((report) => report.errors);
+			return (
+				waits(errors.map((error) => ({ error }))) ||
+				reports.some(({ pending }) => pending.length)
+			);
+		}
+	},
+	{
+		name: 'minted-proofs',
+		run: async () => waits(await adapter.minter.repairProofs())
+	},
+	{
+		name: 'proofs',
+		run: async () => waits(await adapter.freighter.repairProofs())
+	}
+];
+
+const NODE_ID = /^0[23][0-9a-f]{64}$/i;
+/** How long the app may take to name its primary. A route waits for it, and a pass. */
+const PEER_MS = 5_000;
+
+const attach = (
+	context: ExtensionContext,
+	settings: ExtensionSettings
+): ExtensionAttachment => {
+	const { storage, logger } = context;
+	let node: IAssetNode | undefined;
+	let started = false;
+	let stopped = false;
+
+	// A fault is logged once, until a whole pass went by without it.
+	let told = new Set<string>();
+	let toldBefore = new Set<string>();
+	const fault = (error: unknown): void => {
+		// A refusal of the module's own is an answer, not a fault.
+		if (stopped || isFenced(error) || error instanceof AssetRefusal) return;
+		const text = loggable(error);
+		if (!told.has(text) && !toldBefore.has(text)) logger.warn(text);
+		told.add(text);
+	};
+
+	const build = (): Pick<ExtensionCore, 'network' | 'adapter' | 'host'> => {
+		const network = networkOf(context.network);
+		refuseOlderRows(storage);
+		requireEngine(settings.role, context.engineVersion);
+		return {
+			network,
+			adapter: createAdapter(context, network, settings),
+			host: createHost(context, network, settings, fault)
+		};
+	};
+	/** What the engine or a route's caller reads of an error: a code and its sentence. */
+	const refusalOf = (error: unknown): AssetRefusal => {
+		if (error instanceof AssetRefusal) return error;
+		const code = codeFor(error);
+		if (code === 'WALLET_ERROR') fault(error);
+		return new AssetRefusal(code);
+	};
+	let built: ReturnType<typeof build>;
+	try {
+		built = build();
+	} catch (error) {
+		throw refusalOf(error);
+	}
+	const { adapter, host } = built;
+
+	const policy: PrimaryPricePolicy | undefined =
+		settings.role === 'primary'
+			? { assets: [], forwardingTerms: settings.forwardingTerms }
+			: undefined;
+	const core: ExtensionCore = {
+		...built,
+		settings,
+		storage,
+		policy,
+		node: () => node,
+		service: () => (started ? host.service() : undefined),
+		async primaryPeer(): Promise<string | undefined> {
+			try {
+				const peer = await within(settings.primaryPeer?.(), PEER_MS, 'late');
+				if (!peer) return undefined;
+				if (NODE_ID.test(peer)) return peer.toLowerCase();
+				throw new Error('primaryPeer() did not answer a node ID');
+			} catch (error) {
+				fault(error);
+				return undefined;
+			}
+		},
+		failing: () => pass.failing(),
+		ask: () => pass.ask(),
+		emit: (event, data) => context.emit(event, data),
+		fault
+	};
+
+	const start = (): void => {
+		// One that failed late has left its service behind.
+		host.service()?.close();
+		host.start(adapter, {
+			fetchProvenance: provenanceOf(adapter),
+			acceptIncoming: () => false,
+			...(policy
+				? { forwarding: true, primary: policy }
+				: {
+						price: (): never => {
+							throw new AssetRefusal('PEER_GAVE_NO_PRICE');
+						}
+					}),
+			now: secondsOf(settings),
+			onError: fault,
+			onEvent: () => core.emit('state', {})
+		});
+		started = true;
+		core.emit('status', { ready: true });
+	};
+
+	const parts = PARTS.map((part) => part.attach(core));
+	const pass = new Pass(
+		[...ownSteps(core, start), ...parts.flatMap(({ steps }) => steps)],
+		{
+			now: settings.now,
+			failed({ step, code }, error): void {
+				logger.warn(`${step} failed: ${loggable(error)}`, { code });
+				core.emit('error', { step, code });
+			},
+			mended: (step): void => logger.info(`${step} works again`),
+			ended(): void {
+				toldBefore = told;
+				told = new Set();
+			}
+		}
+	);
+
+	const onBlock = (): void => pass.ask();
+	const onPeer = async (peer: unknown): Promise<void> => {
+		if (peer === (await core.primaryPeer())) pass.ask();
+	};
+	const onConnect = (peer: unknown): void => void onPeer(peer);
+	const answered =
+		(handler: ExtensionHandler): ExtensionHandler =>
+		async (request) => {
+			try {
+				return await handler(request);
+			} catch (error) {
+				throw refusalOf(error);
+			}
+		};
+	return {
+		...host.attachment,
+		handlers: Object.fromEntries(
+			parts
+				.flatMap(({ handlers }) => Object.entries(handlers))
+				.map(([route, handler]) => [route, answered(handler)])
+		),
+		bind(bound): void {
+			host.attachment.bind(bound);
+			node = bound as IAssetNode;
+		},
+		start(): void {
+			node?.on('block:processed', onBlock);
+			node?.on('peer:connect', onConnect);
+			pass.ask();
+		},
+		async stop(): Promise<void> {
+			stopped = true;
+			node?.off('block:processed', onBlock);
+			node?.off('peer:connect', onConnect);
+			await pass.stop();
+			host.close();
+		},
+		status: () => ({
+			role: settings.role,
+			ready: started,
+			failing: pass.failing().map(({ step }) => step)
+		})
+	};
+};
+
+/**
+ * What the app's loader exports as `beignetExtension`. A mistake in the
+ * options throws here, so the daemon does not start; nothing after it does.
+ */
+export const createAssetExtension = (
+	options: AssetExtensionOptions
+): AssetExtension => {
+	const settings = checkOptions(options);
+	return {
+		id: 'assets',
+		version: VERSION,
+		api: 1,
+		routes: PARTS.flatMap(({ routes }) => routes),
+		events: ['status', 'error', ...PARTS.flatMap(({ events }) => events)],
+		attach: (context) => attach(context, settings)
+	};
+};
