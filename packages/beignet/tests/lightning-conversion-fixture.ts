@@ -250,6 +250,8 @@ export interface ConversionSide {
 	errors: unknown[];
 	/** The node's listing, as the giver's price reads it. */
 	rows: Partial<ConversionChannelInfo>[];
+	/** The node runs the channels as `Channel`s of its own: they are ordinary ones. */
+	ordinary?: boolean;
 	/** The wallet's asset records; `listAssets` waits for `gate` while it is set. */
 	records: tapgarden.OwnedAssetRecord[];
 	gate?: Promise<void>;
@@ -319,6 +321,7 @@ export const conversionSide = async (
 	};
 	const node = {
 		listChannels: (): unknown[] => side.rows,
+		getRawChannel: (): unknown => (side.ordinary ? {} : null),
 		getAuxiliaryChannelInfo: (): undefined => undefined
 	} as unknown as IAssetNode;
 	if (options.linked !== false)

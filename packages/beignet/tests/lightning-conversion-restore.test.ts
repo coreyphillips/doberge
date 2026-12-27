@@ -2368,7 +2368,7 @@ describe('a restored wallet claims a converted channel by era (#2151 T7a)', func
 				for (const made of services.splice(0)) made.service.close();
 				undo();
 			});
-			it("to an asset fails with the new text under ConversionRefused, through the engine's decline; to bitcoin keeps its ledger text", async () => {
+			it('is refused with the new text under ConversionRefused before the engine is asked, to an asset and to bitcoin, whichever its ledger is', async () => {
 				const era = await eraX(1, '0');
 				const [row] = eraRows(assetLightningBackup(era.seats[0].store));
 				for (const toAsset of [true, false]) {
@@ -2379,7 +2379,13 @@ describe('a restored wallet claims a converted channel by era (#2151 T7a)', func
 						tx.put(row.key, row.value);
 					});
 					const quoteId = keptQuote(c, toAsset);
-					c.engine = engineStarts(c, toAsset);
+					// The engine would decline it with the same text, and is not asked.
+					const engine = engineStarts(c, toAsset);
+					let starts = 0;
+					c.engine = (...start): Promise<IConversionStartResult> => {
+						starts++;
+						return engine(...start);
+					};
 					expect(
 						await startOutcome(() =>
 							c.made.service.startConversion({
@@ -2389,10 +2395,9 @@ describe('a restored wallet claims a converted channel by era (#2151 T7a)', func
 						),
 						toAsset ? 'to an asset' : 'to bitcoin'
 					).to.equal(
-						toAsset
-							? 'ERR_BEIGNET_LN_CONVERSION_REFUSED A restored payout wallet cannot convert a channel'
-							: "ERR_BEIGNET_LN_CONVERSION_REFUSED Asset conversion host ledger is not at the parent's state"
+						'ERR_BEIGNET_LN_CONVERSION_REFUSED A restored payout wallet cannot convert a channel'
 					);
+					expect(starts).to.equal(0);
 				}
 			});
 		});

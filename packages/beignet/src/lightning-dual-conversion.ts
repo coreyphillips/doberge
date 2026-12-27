@@ -77,11 +77,19 @@ import {
 	conversionProofsFit,
 	conversionStock,
 	giverCoin,
+	giverCovers,
 	storedConversionLocal,
 	storedConversionProposal,
 	type ConversionLocalPlan,
 	type ConversionProposal
 } from './lightning-conversion-propose';
+import {
+	conversionReason,
+	listedReason,
+	refusalText,
+	rejecting,
+	type AssetConversionReason
+} from './lightning-conversion-reasons';
 import {
 	conversionLedgerAt,
 	conversionTermsDigest,
@@ -103,6 +111,7 @@ import {
 	conversionCancelReservation,
 	conversionDigestKey,
 	conversionJson,
+	conversionLastKey,
 	conversionLocalKey,
 	conversionNamespace,
 	conversionPartKey,
@@ -114,6 +123,7 @@ import {
 	conversionRevertedKey,
 	CONVERSION_REVERT_TEXTS,
 	conversionTermsKey,
+	putToldConversion,
 	readConversionAttempt,
 	readConversionJson,
 	readConversionQuota,
@@ -207,6 +217,16 @@ export const conversionInProgress = (
 		status.state === 'funded' ||
 		status.held === true);
 
+/** The listing row of one channel, by the node's read of that row alone where it has one. */
+export const listedChannel = (
+	node: Pick<IAssetNode, 'getChannel' | 'listChannels'>,
+	channelId: Buffer
+): ConversionChannelInfo | undefined =>
+	(node.getChannel
+		? node.getChannel(channelId)
+		: node.listChannels().find((row) => row.channelId.equals(channelId))) as
+		ConversionChannelInfo | undefined;
+
 /** What an abandon keeps of its reason, which may be a peer's text. */
 const MAX_REASON = 256;
 const RELEASES = conversionNamespace + 'release/';
@@ -250,22 +270,28 @@ const RESTART_ENDS: readonly ConversionAttemptRecord['state'][] = [
 ];
 
 /**
- * Abandon's write: the record abandoned with `reason`, every part deleted
- * and the releases owed, in the caller's transaction. The record stays
- * until its releases are done and nothing names it (#2151 T7c): a part a
- * pending member call would write after this reads it and is refused.
+ * Abandon's write: the record abandoned with `reason` and why in one word,
+ * every part deleted and the releases owed, in the caller's transaction. The
+ * record stays until its releases are done and nothing names it (#2151 T7c):
+ * a part a pending member call would write after this reads it and is
+ * refused. An attempt this side had agreed to is also its channel's last.
  */
 const abandonInTransaction = (
 	tx: lightning.LightningStoreTransaction,
 	record: Omit<ConversionAttemptRecord, 'state'>,
-	reason: string
+	reason: string,
+	reasonCode: AssetConversionReason
 ): void => {
 	const abandoned: ConversionAttemptRecord = {
 		...record,
 		state: 'abandoned',
-		reason: String(reason).slice(0, MAX_REASON)
+		reason: String(reason).slice(0, MAX_REASON),
+		reasonCode
 	};
-	tx.put(conversionAttemptKey(record.attempt), JSON.stringify(abandoned));
+	const raw = JSON.stringify(abandoned);
+	tx.put(conversionAttemptKey(record.attempt), raw);
+	if (record.role && record.reference)
+		tx.put(conversionLastKey(record.channelId), raw);
 	// The candidate was dropped and can never confirm, so nothing the
 	// attempt retained is needed again.
 	for (const key of tx.keys(conversionAttemptKey(record.attempt) + '/'))
@@ -291,7 +317,10 @@ export const CONVERSION_VERIFY_TEXTS = {
 	expired: 'Asset conversion agreement has expired',
 	takerOnly: 'Asset conversion quote is started only by its taker',
 	differ: 'Asset conversion terms differ from the quote',
-	tooFew: 'Asset conversion giver holds too few units to sell'
+	tooFew: 'Asset conversion giver holds too few units to sell',
+	/** Of a channel that this wallet can never convert (`requireConvertible`). */
+	restored: 'A restored payout wallet cannot convert a channel',
+	ordinary: 'Asset conversion requires a final channel, not an ordinary one'
 } as const;
 
 /**
@@ -310,6 +339,8 @@ export interface ConversionLink {
 	/** The bound node; undefined before the engine binds one. */
 	node: () => IAssetNode | undefined;
 	now?: () => bigint;
+	/** Told when a call of the engine that may have moved a conversion is over. */
+	moved?: () => void;
 }
 
 /** The conversion quote a call names, read once. */
@@ -324,13 +355,14 @@ interface NamedQuote {
  * no era state to run one, and a conversion there would sign funding from
  * a key store that may be behind. The two terms members are the ones every
  * conversion passes at both sides, so each refuses here first; a start
- * then fails with this text through the engine's decline.
+ * then fails with this text through the engine's decline. This wallet's own
+ * calls refuse before that (`requireConvertible`).
  */
 const restoredConversion = (store: lightning.LightningStore): void => {
 	if (restoredStore(store))
 		refuse(
 			BeignetLightningErrorCode.Recovery,
-			'A restored payout wallet cannot convert a channel'
+			CONVERSION_VERIFY_TEXTS.restored
 		);
 };
 
@@ -365,6 +397,11 @@ export class DualConversionHost {
 	private readonly declined = new Set<string>();
 	/** By channel, the last decline text of a terms member: a start's own reason. */
 	private readonly kept = new Map<string, string>();
+	/** By channel, the last attempt a member of this host refused, and why. */
+	private readonly refusals = new Map<
+		string,
+		{ attempt: string; reason: AssetConversionReason }
+	>();
 	/** The group of each asset ID the wallet's records carried at the last read, null for none. */
 	private readonly groups = new Map<string, string | null>();
 	/** A node was bound and no attach has run since: the next one ends what a restart left. */
@@ -431,6 +468,8 @@ export class DualConversionHost {
 	): Promise<void> {
 		if (!validContext(ctx)) throw Error('Invalid asset conversion context');
 		const attempt = ctx.attempt.toString('hex');
+		// Read before the transaction: a listing is the node's own read.
+		const why = this.endedWhy(ctx, attempt);
 		const owed = this.store.transaction((tx) => {
 			const record = readConversionAttempt(tx, attempt);
 			if (
@@ -464,12 +503,43 @@ export class DualConversionHost {
 						direction: conversionDirection(ctx.direction),
 						parent: ctx.parent
 					},
-					reason
+					reason,
+					why
 				);
 			return tx.get(conversionReleaseKey(attempt)) !== undefined;
 		});
+		this.linked?.moved?.();
 		const wallet = this.wallet;
 		if (owed && wallet) await this.release(wallet, attempt);
+	}
+
+	/**
+	 * Why an attempt ended, from what this side knows and never from the
+	 * engine's text, which may be the peer's: a refusal of its own member; an
+	 * end told before a node is bound, which is a restart's; a channel that
+	 * closes; a peer that is gone. Of any other end the engine does not say
+	 * which side it came from.
+	 */
+	private endedWhy(
+		ctx: Pick<IAssetConversionContext, 'channelId' | 'peer'>,
+		attempt: string
+	): AssetConversionReason {
+		const refusal = this.refusals.get(ctx.channelId);
+		if (refusal?.attempt === attempt) {
+			this.refusals.delete(ctx.channelId);
+			return refusal.reason;
+		}
+		const node = this.linked?.node();
+		if (!node) return 'failed';
+		try {
+			const row = listedChannel(node, Buffer.from(ctx.channelId, 'hex'));
+			if (row && listedReason(row) === 'unfit') return 'unfit';
+			if (!node.listPeers().some((p) => p.pubkey === ctx.peer && p.remoteInit))
+				return 'offline';
+		} catch {
+			// A listing that does not read says nothing of the end.
+		}
+		return 'declined';
 	}
 
 	/**
@@ -590,7 +660,7 @@ export class DualConversionHost {
 				this.ledgerFor(ctx)
 			);
 		} catch (error) {
-			this.kept.set(String(ctx?.channelId), textOf(error));
+			this.kept.set(String(ctx?.channelId), refusalText(error));
 			throw error;
 		}
 	}
@@ -742,6 +812,8 @@ export class DualConversionHost {
 					};
 					tx.put(conversionAttemptKey(attempt), JSON.stringify(record));
 					tx.put(conversionTermsKey(attempt), bytes);
+					tx.remove(conversionLastKey(ctx.channelId));
+					putToldConversion(tx, ctx.channelId, { attempt });
 					tx.put(
 						conversionQuoteUseKey(ctx.peer, named.stored.id),
 						JSON.stringify({ version: 1, attempt })
@@ -966,7 +1038,7 @@ export class DualConversionHost {
 				}
 			});
 		} catch (error) {
-			return this.refused(error);
+			return this.refused(error, ctx);
 		} finally {
 			landed();
 		}
@@ -998,7 +1070,7 @@ export class DualConversionHost {
 			);
 			return layout.description;
 		} catch (error) {
-			return this.refused(error);
+			return this.refused(error, ctx);
 		} finally {
 			landed();
 		}
@@ -1104,7 +1176,7 @@ export class DualConversionHost {
 			});
 			// Each call's refusal is said to onError as a member's is.
 			const guarded = <T>(call: () => Promise<T>): Promise<T> =>
-				call().catch((error: unknown) => this.refused(error));
+				call().catch((error: unknown) => this.refused(error, ctx));
 			return {
 				digest: made.digest,
 				consent: () => guarded(() => made.consent()),
@@ -1113,7 +1185,7 @@ export class DualConversionHost {
 					guarded(() => made.finalize(consents, authorizations))
 			};
 		} catch (error) {
-			return this.refused(error);
+			return this.refused(error, ctx);
 		} finally {
 			landed();
 		}
@@ -1159,7 +1231,7 @@ export class DualConversionHost {
 				return first === undefined ? share : unbytes(first);
 			});
 		} catch (error) {
-			return this.refused(error);
+			return this.refused(error, ctx);
 		} finally {
 			landed();
 		}
@@ -1229,7 +1301,7 @@ export class DualConversionHost {
 			});
 			return answer(first ?? raw);
 		} catch (error) {
-			return this.refused(error);
+			return this.refused(error, ctx);
 		} finally {
 			landed();
 		}
@@ -1315,7 +1387,7 @@ export class DualConversionHost {
 			});
 			return answer(first ?? raw);
 		} catch (error) {
-			return this.refused(error);
+			return this.refused(error, ctx);
 		} finally {
 			landed();
 		}
@@ -1368,7 +1440,7 @@ export class DualConversionHost {
 				? await answer()
 				: await wallet.lock('wallet', answer);
 		} catch (error) {
-			return this.refused(error);
+			return this.refused(error, ctx);
 		} finally {
 			landed();
 		}
@@ -1421,6 +1493,7 @@ export class DualConversionHost {
 		} catch (error) {
 			return this.refused(error);
 		}
+		this.linked?.moved?.();
 	}
 
 	/**
@@ -1440,6 +1513,7 @@ export class DualConversionHost {
 		} catch (error) {
 			return this.refused(error);
 		}
+		this.linked?.moved?.();
 	}
 
 	/**
@@ -1509,6 +1583,7 @@ export class DualConversionHost {
 		}
 		const told = tellRevert(this.store, c);
 		for (const report of told.reports) this.say(report);
+		this.linked?.moved?.();
 		const wallet = this.wallet;
 		if (told.owed && wallet)
 			void this.reverts(wallet, this.session, c.finalDigest);
@@ -1674,9 +1749,20 @@ export class DualConversionHost {
 				BeignetLightningErrorCode.NotReady,
 				'asset channels have not started on this wallet'
 			);
-		return (node.listChannels() as ConversionChannelInfo[]).find(
-			(row) => row.channelId.toString('hex') === channelId
-		);
+		return listedChannel(node, Buffer.from(channelId, 'hex'));
+	}
+
+	/**
+	 * Refuses a channel that this wallet can never convert, at either side and
+	 * before a peer is asked or a quote is counted: every one of a restored
+	 * wallet, and an ordinary one, which the node runs as a `Channel` of its own.
+	 */
+	requireConvertible(channelId: Buffer): void {
+		const code = BeignetLightningErrorCode.ConversionRefused;
+		if (restoredStore(this.store))
+			refuse(code, CONVERSION_VERIFY_TEXTS.restored);
+		if (this.linked?.node()?.getRawChannel(channelId))
+			refuse(code, CONVERSION_VERIFY_TEXTS.ordinary);
 	}
 
 	/**
@@ -1708,6 +1794,14 @@ export class DualConversionHost {
 	/** The wallet's asset records; `NotReady` while no wallet is attached. */
 	listAssets(): Promise<tapgarden.OwnedAssetRecord[]> {
 		return this.readAssets(this.ready().wallet);
+	}
+
+	/** Refuses when this wallet could not fund the conversion of `terms` now (`giverCovers`). */
+	covers(
+		records: tapgarden.OwnedAssetRecord[],
+		terms: IAssetConversionTerms
+	): Promise<void> {
+		return giverCovers(this.ready().wallet, records, terms);
 	}
 
 	/** The units of `assetId` one conversion could bring from `records` (`conversionStock`). */
@@ -1751,9 +1845,12 @@ export class DualConversionHost {
 			const row = readConversionQuota(tx, channelId);
 			const count = row?.day === day ? row.count : 0;
 			if (count >= CONVERSION_QUOTES_PER_DAY)
-				refuse(
-					BeignetLightningErrorCode.PriceBound,
-					'the channel has had its conversion quotes for the day'
+				throw rejecting(
+					'daily-limit',
+					new TapError(
+						BeignetLightningErrorCode.PriceBound,
+						'the channel has had its conversion quotes for the day'
+					)
 				);
 			tx.put(
 				conversionQuotaKey(channelId),
@@ -1909,7 +2006,7 @@ export class DualConversionHost {
 							? error
 							: new TapError(
 									BeignetLightningErrorCode.ConversionRefused,
-									textOf(error),
+									refusalText(error),
 									{ cause: error }
 								)
 					);
@@ -1927,15 +2024,27 @@ export class DualConversionHost {
 		};
 	}
 
-	/** A member's refusal: `ConversionRefused` with its cause, said to `onError`, then thrown. */
-	private refused(error: unknown): never {
+	/**
+	 * A member's refusal: `ConversionRefused` with its cause, said to
+	 * `onError`, then thrown. One before the funding signatures ends the
+	 * attempt `ctx` names, for the reason it gives.
+	 */
+	private refused(
+		error: unknown,
+		ctx?: Pick<IAssetConversionContext, 'channelId' | 'attempt'>
+	): never {
+		if (ctx)
+			this.refusals.set(ctx.channelId, {
+				attempt: ctx.attempt.toString('hex'),
+				reason: conversionReason(error)
+			});
 		const refusal =
 			error instanceof TapError &&
 			error.code === BeignetLightningErrorCode.ConversionRefused
 				? error
 				: new TapError(
 						BeignetLightningErrorCode.ConversionRefused,
-						textOf(error),
+						refusalText(error),
 						{ cause: error }
 					);
 		try {
@@ -2143,7 +2252,7 @@ export class DualConversionHost {
 		error: unknown,
 		feeds: boolean
 	): void {
-		const text = textOf(error);
+		const text = refusalText(error);
 		if (feeds && attempt) {
 			this.declined.delete(attempt);
 			this.declined.add(attempt);
@@ -2172,7 +2281,8 @@ export class DualConversionHost {
 	 * `finally` (#2151 T7c). `verifyConversionExits`,
 	 * `retainConversionExits` and the taker's `signConversionFunding` make
 	 * their last tombstone-checking write before any await, so no prune runs
-	 * while they are in flight: counting them costs nothing.
+	 * while they are in flight: counting them costs nothing. The end of each
+	 * is a cue to look at the conversion again.
 	 */
 	private flight(...keys: string[]): () => void {
 		for (const key of keys)
@@ -2183,6 +2293,7 @@ export class DualConversionHost {
 				if (left > 0) this.flights.set(key, left);
 				else this.flights.delete(key);
 			}
+			this.linked?.moved?.();
 		};
 	}
 
@@ -2321,7 +2432,12 @@ export class DualConversionHost {
 						continue;
 					}
 					if (record && RESTART_ENDS.includes(record.state))
-						abandonInTransaction(tx, record, CONVERSION_RESTART_REASON);
+						abandonInTransaction(
+							tx,
+							record,
+							CONVERSION_RESTART_REASON,
+							'failed'
+						);
 				}
 			});
 		} catch (error) {
@@ -2367,15 +2483,6 @@ export class DualConversionHost {
 		});
 	}
 }
-
-/** The text a refusal or fault carries, without the code a TapError puts before it. */
-const textOf = (error: unknown): string => {
-	if (!(error instanceof Error)) return String(error);
-	const coded = error instanceof TapError ? error.code + ': ' : undefined;
-	return coded && error.message.startsWith(coded)
-		? error.message.slice(coded.length)
-		: error.message;
-};
 
 /** To bitcoin, the units the taker holds in this side's ledger, as verify's build read them. */
 const takenUnits = (

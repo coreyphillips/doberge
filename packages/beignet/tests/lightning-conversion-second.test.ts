@@ -437,6 +437,7 @@ const hostOver = async (
 				auxiliary: true
 			}
 		],
+		getRawChannel: (): null => null,
 		getAuxiliaryChannelInfo: (): undefined => undefined,
 		startConversion: async (): Promise<unknown> => ({
 			attempt: 'aa'.repeat(32),

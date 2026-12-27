@@ -1545,9 +1545,8 @@ library has no example of it yet. Such a run takes these steps:
   (`startConversion`). On Beignet 0.47.9 a fresh plain channel the wallet
   funded alone converts only once a payment over it has put the primary,
   its acceptor, at its channel reserve, a hundredth of the capacity and at
-  least 546 sats: make that payment first, as the run did, or the start is
-  refused ("Asset
-  conversion requires both sides at their channel reserve"). Mine the
+  least 546 sats: make that payment first, as the run did, or the quote is
+  refused (`canConvert` says how much is missing). Mine the
   candidate to its lock depth, 3 blocks: both
   hosts confirm it at the adoption, and
   `conversionStatus(channelId).engine.state` reads `adopted`. A channel
@@ -2118,7 +2117,8 @@ and whose channel is then closed on the candidate's own branch before the
 lock. The engine keeps that release, never confirms or reverts it, and once
 it has seen the close it never adopts, so each host settles its own part
 itself. The pass runs from `resume()` after the re-anchor: the listing is
-its cue (each attempt it names `funded` or `released` on a channel it lists
+its cue (each attempt it names `funded`, `released` or, as one whose cancel
+lost stays, `cancelled` on a channel it lists
 `CLOSED` or `FORCE_CLOSED`), and the host's own chain reads are its proof:
 the candidate buried at the larger of its lock depth and six blocks, and
 its funding output spent. Confirm's transition is then repeated over this
@@ -2176,8 +2176,9 @@ listed in states beyond `pending` and `withdrawn`; the engine's
 `CHANNEL_ERROR` texts come, and a channel it holds is listed `ERRORED`,
 from Beignet 0.47.9 also one whose conversion's adoption it refused once
 the funding was in a block (beignet#2375), with `htlcUsable: false` and
-`conversion.held: true`, which `conversionStatus` reads as `held: true`
-(the service's `channels()` row does not mark it `held`), and whose way
+`conversion.held: true`, which `conversionStatus` and the service's
+`channels()` row of an asset channel read as `held: true` with
+`hold: 'refused'`, and whose way
 out is a force close; payments, splices and the cooperative
 close of a channel are refused while its conversion holds it quiet or its
 candidate is released; and the init
@@ -2232,8 +2233,10 @@ record and its parts for good, since its claims, its backup rows and its
 holds read them, so a primary's work at each payment round, splice and
 listing still grows with every conversion it ever ran, across its channels
 ([#234](https://github.com/coreyphillips/ts-tap/issues/234)). A backup is
-the same with the prune as without it. Three things change where they
-show. A peer that reuses an attempt ID after its record went is refused
+the same with the prune as without it, and so is `conversionStatus`: one
+small copy of a channel's last ended attempt stays until its next one is
+agreed. Two things change where they show. A peer that reuses an attempt
+ID after its record went is refused
 for the quote the ID commits to, "Asset conversion quote was used", where
 it was refused "Asset conversion attempt was abandoned". Once the quote
 expires, the engine refuses the terms as expired before it asks the host,
@@ -2241,9 +2244,7 @@ as before. Only a host whose clock runs ahead of the engine's can refuse
 them first, with "Asset conversion names no conversion quote of this
 peer", once its book has let the quote go. A quote ID a taker reuses
 after the old quote's use row went starts a conversion as a new quote,
-counted toward the channel's 24 a day. And `conversionStatus` keeps the
-host's block of the attempt each channel lists; after a restart, an older
-attempt whose record went shows none.
+counted toward the channel's 24 a day.
 
 With the option on, the service has the calls of the conversion's taker,
 the wallet that asks its primary for a conversion quote and starts it.
@@ -2279,10 +2280,12 @@ balance at its rate and fee. It resolves once the engine has sent the
 terms, with the attempt, the terms digest and the exact `trade` read from
 the terms this side confirmed (`units`, and `bitcoinMsat`, which the fee is
 in), or without `trade` when an abandon took them first.
-`conversionStatus(channelId)` is undefined while the node lists no
-conversion of the channel, and otherwise the engine's status of its newest
+`conversionStatus(channelId)` is undefined while the channel has had none,
+and otherwise the engine's status of its newest
 attempt (`engine`, unchanged) with this wallet's record beside it (`host`:
-its state, role and quote). `host.trade` shows while the terms this side
+its state, role and quote). The engine names an attempt that ended early
+only while it runs, and after that this wallet's record gives `engine`.
+`host.trade` shows while the terms this side
 confirmed are kept: the record keeps the quote's rate and, to bitcoin, the
 units the taker sells beside them, so the trade stays after the book lets
 the quote go; an abandon deletes the terms and the trade with them. A
@@ -2291,39 +2294,126 @@ one to three minutes after the start, and to bitcoin only while the
 channel's current ledger is at the parent's state: none once its conversion
 confirmed, or while the channel is held. A `reason`
 in either is the peer's text when the peer ended the attempt: data, never
-to be trusted. Each call refuses first a closed
+to be trusted, unlike `reasonCode` (see the next section). Each call
+refuses first a closed
 service (`ERR_BEIGNET_LN_NOT_READY`) and a host without the option
 (`ERR_BEIGNET_LN_UNSUPPORTED`). The quote and the start then refuse early,
 in this order and in the engine's own words where it has them, what the
 engine would refuse later: a channel the node does not list
-(`ERR_BEIGNET_LN_UNKNOWN_CHANNEL`), a peer not connected
+(`ERR_BEIGNET_LN_UNKNOWN_CHANNEL`), with
+`ERR_BEIGNET_LN_CONVERSION_REFUSED` any channel of a wallet restored with
+asset channels ("A restored payout wallet cannot convert a channel") and
+one that is no final channel ("Asset conversion requires a final channel,
+not an ordinary one"), a peer not connected
 (`ERR_BEIGNET_LN_PEER_OFFLINE`), for the start a quote it cannot start
 (`ERR_BEIGNET_LN_QUOTE_EXPIRED`), then with
 `ERR_BEIGNET_LN_CONVERSION_REFUSED` a conversion in progress, an HTLC, a
 pending asset payment change, an asset update not delivered or a round in
 progress, and to bitcoin a ledger the host cannot convert and histories at
 the channel's funding output whose proofs would pass 4 MiB ("Asset
-conversion proofs would exceed the 4 MiB limit"). The engine's
+conversion proofs would exceed the 4 MiB limit"), and last a side below its
+channel reserve ("Asset conversion requires both sides at their channel
+reserve"). The engine's
 own refusal of a start is `ERR_BEIGNET_LN_CONVERSION_REFUSED` with its
 text, and its "Asset conversion host declined the terms" says this
-wallet's reason instead when the decline was this start's. Neither call
-refuses early a side below its channel reserve. From Beignet 0.47.9 the
-engine refuses a start while either side of the channel is below it (a
-hundredth of the capacity, and at least 546 sats; for the opener, after the
-commitment fee and anchors it pays), and terms that would leave a side
-below it, before anything is signed or funded ("Asset conversion requires
-both sides at their channel reserve"). `startConversion` then rejects with
-that text and the quote stays unused: a fresh plain channel the wallet
-funded alone holds nothing at its acceptor, so pay over it first, and the
-same quote starts while it lives. The primary holds the rule at its side
-too, and on a channel under 54,600 sats it keeps 546 sats where the
-wallet's check asks less of it: a start that only the primary refuses
-resolves, the attempt then ends with that text as its `reason`, and its
-quote is used, so ask for another once that one expires. A node whose
+wallet's reason instead when the decline was this start's. The reserve is a
+hundredth of the capacity and at least 546 sats, for the opener after the
+commitment fee and anchors it pays. From Beignet 0.47.9 both engines refuse
+a start while either side is below it, and terms that would leave a side
+below it, before anything is signed or funded. A fresh plain channel the
+wallet funded alone holds nothing at its acceptor, so pay over it first. The
+node lists no commitment feerate, so the two calls count the opener's fee
+at the least one, and the engine can still refuse a start they let through:
+its quote then stays unused, and starts the conversion once a payment has
+settled, while it lives. On a channel under 54,600 sats it can be the
+primary's engine alone that refuses: the start then resolves, the attempt
+ends, and its quote is used. A node whose
 wallet is not of generation 6 converts nothing, and the engine refuses every
 start there ("Asset conversion is not offered by this node"). It is regtest
 only, as generation 6 is, and apps may call it there, within
 [its limits](./lightning-limits.md#converting-a-channel-on-regtest).
+
+### Why a conversion is refused, and what became of one
+
+Every refusal of `quoteConversion` and `startConversion` names its reason in
+`details.reason`, one word of the exported `ASSET_CONVERSION_REASONS`; the
+message is for the log. A refusal by the engine that this library does not
+know reads `failed`. A later version may add words: treat one your
+application does not know as `failed`.
+
+| Reason | What it means | What the person can do |
+| --- | --- | --- |
+| `below-reserve` | A side holds less bitcoin than the channel's reserve. `details.needs` names the `side`, `local` or `peer`, and the `satoshis` it lacks at least; it is absent when only the engine or the terms found it. | Pay over the channel when the peer lacks it, and be paid over it when this wallet does. |
+| `nothing` | This wallet has nothing to convert, or to an asset nothing above what the channel must keep (`needs` says how much it lacks at least). From `canConvert` also: the channel is already what was asked for. | Be paid over the channel first, unless it is already what was asked for. |
+| `busy` | A payment, an update, a splice, a funding that is not confirmed yet, a live quote or the day's quotes are in the way. | Wait, and ask again. With `details.wait` at `'day'` the channel had its quotes for the day, so ask after midnight UTC. |
+| `in-progress` | A conversion of the channel is running. | Wait for it. |
+| `offline` | The peer is not connected. | Connect, and ask again. |
+| `expired` | The quote is used or over, or does not fit the channel any more. | Ask for a new quote. |
+| `no-price` | The primary gave no price: none is set, it is too old, or no answer came. | Ask again later. |
+| `feerate` | The feerate is not known, out of range, or below the node's floor. | Ask again, at a higher feerate. |
+| `failed` | A step on this side failed, or the conversion's transaction was replaced or never confirmed. | Ask again, and report it when it stays. |
+| `declined` | It was refused, or ended before both sides had agreed, and nothing says why. | Ask again, and ask the primary's operator when it stays. |
+| `unfit` | The channel can never convert so: it is closed, too small or no final channel, its parameters do not fit, or it holds another asset or several issuances. | Use another channel. |
+| `not-offered` | This node or its peer converts no channels. Nor does a wallet that was restored from a backup with asset channels in it. | Use a version or a peer that does. After such a restore, use a new wallet. |
+| `proofs-too-big` | The proof files of the units pass the 4 MiB limit. | Close the channel, and open a new one with small proofs. |
+| `primary-short` | The primary holds too few units, or too little bitcoin. | Ask its operator. |
+| `held` | The node holds the channel (`hold` below). | Close it by force. After a `reorganization`, wait a few blocks first. |
+| `records` | This wallet's records of the channel do not read, or do not fit it. | Ask again, and close it by force when it stays. |
+
+`canConvert(channelId, target)` says beforehand whether a start could pass:
+`{ ok: true }`, or `{ ok: false, reason, needs? }`. `target` is
+`'to-asset'`, `'to-bitcoin'`, or the ID of the asset to convert to. It runs
+the checks of the start itself, asks the primary nothing, and writes and
+reserves nothing. `ok: true` means that nothing this wallet can see stands in
+the way. What the primary asks, and whether it can pay, only its quote says.
+Two things only a start says, and then each time: `unfit` for a plain channel
+opened before Beignet 0.47.9, whose parameters do not fit the asset type, and
+`not-offered` for a peer whose node converts no channels.
+
+`conversionStatus` says what became of the channel's newest attempt, the
+same after a restart but for one hold, below:
+
+- `reasonCode`: why it ended, one of the words above. Absent while it runs,
+  beside `traded: 'everything'`, and for an attempt an earlier version of
+  this library ended.
+- `traded`: whether `nothing` was converted, or `everything`. Absent while
+  it runs, and where it is not known: under a hold, also one of an earlier
+  conversion, and where the node's record of it does not read. A conversion
+  that is `stuck` itself converted `nothing`, and one that was `late`
+  converted `everything` once the wallet has settled its part.
+- `hold`, exactly while `held` is set: `reorganization` (the block of a
+  finished conversion left the chain), `stuck` (that conversion can never
+  confirm any more), `late` (one that counted as ended confirmed after all)
+  or `refused` (the node did not take the channel up on a conversion that is
+  in a block). A hold stays until the channel is closed by force, after a
+  `reorganization` also when the conversion confirms again; only a `refused`
+  one can end by itself. The node holds the channel, so the hold can be an
+  earlier conversion's than the attempt it stands beside. Beside an attempt
+  that has ended it also reads `reorganization` while this wallet's records
+  do not say which conversion it is: read it again after a few blocks.
+  `channels()` lists an asset channel so held as `held: true` with the same
+  `hold`, and nothing payable on it. A bitcoin channel has no row there.
+  After an attempt that ended while the node was running, the node does not
+  name the hold of an earlier conversion until it starts again: the status
+  shows none and no event tells it, though the channel converts nothing and
+  `channels()` still lists an asset channel as held.
+- `close`, only where the channel closed before its conversion was done:
+  `open` until it is certain which side of the conversion came back and, for
+  `asset`, this wallet's units are in the wallet; then that side, `asset` or
+  `bitcoin`. `bitcoin` does not say that the bitcoin is back: the closing
+  transaction can still be unconfirmed, and after a force close the node
+  sweeps the bitcoin only after the channel's delay. A wallet restored from a
+  backup has no record of the conversion, so a close on the new funding stays
+  `open` there.
+
+`onEvent` gets a `conversion` event at each change of a conversion this
+wallet agreed to, at both sides: its `channelId`, `attempt`, `direction` and
+`state`, with `held` and `close` as `conversionStatus` gives them, and no
+amounts. A change that came while the wallet was not running is told at its
+next start. Each is stored as told before it is sent, so none comes twice;
+an application that stopped in between reads `conversionStatus` when it
+starts. A state that lasts only seconds can be left out, and the one after
+it is told.
 
 ### A cooperative close on regtest
 
@@ -2994,6 +3084,21 @@ if (selectedId) {
   the option, a wallet, and an application's own `price` refuse every
   conversion request with `ERR_BEIGNET_LN_NO_QUOTE`, and the application's
   price is never asked.
+- Before it gives a conversion quote, a primary checks that it can carry the
+  conversion out, by the rules that fund it later: the units it sells and
+  their proofs, and coins of its own for its part and the fee. The check
+  reserves nothing, so a start can still be refused when they went elsewhere
+  meanwhile. The quote is counted toward the channel's 24 a day first, also
+  when it is then refused; a channel that is no final one, and every channel
+  of a primary restored with asset channels, is refused before that. The
+  reject of a conversion request says why in one word, its whole message:
+  `primary-short` (too few units, too little bitcoin, or more than
+  `maxUnitsOut`), `no-price`, `live-quote`, `daily-limit` or
+  `below-reserve`. The asking wallet reads these five and no other text;
+  without one the reason is `declined`. The refusal itself, which says what
+  is short, goes to the primary's `onError`. A peer learns whether the
+  primary can carry out the conversion of that channel as it stands, at the
+  feerate the peer names, and not what it lacks.
 - `conversionRoom: { sharePpm, maxUnits }` in an asset's entry lets a
   wallet be paid right after its conversion to the asset; left out, as by
   default, it can only send at first. The primary then brings units of its

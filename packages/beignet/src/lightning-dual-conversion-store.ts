@@ -1,4 +1,5 @@
 import type { lightning, tapgarden } from 'ts-tap';
+import type { AssetConversionReason } from './lightning-conversion-reasons';
 import { unbytes, unpack } from './lightning-dual-funding-data';
 import type { IAssetConversionContext } from './lightning-engine';
 
@@ -41,6 +42,11 @@ export interface ConversionAttemptRecord {
 	state: ConversionState;
 	/** The first reason an abandon gave, at most 256 characters: a peer's text, data only. */
 	reason?: string;
+	/**
+	 * Why it ended, in one word, in an abandoned record this version writes.
+	 * Not checked when read: a later version may write a word of its own.
+	 */
+	reasonCode?: AssetConversionReason;
 	/** From `verified` on: the agreement's quote id, 64 hex. */
 	reference?: string;
 	/**
@@ -166,6 +172,18 @@ export const conversionQuoteUseKey = (peer: string, quoteId: string): string =>
 export const conversionQuotaKey = (channelId: string): string =>
 	conversionNamespace + 'quota/' + channelId;
 /**
+ * A channel's newest attempt that ended after this side agreed to its terms,
+ * as its abandoned record: the engine names such an attempt only while it
+ * runs, unless it had recorded it. Written with the end, removed when the
+ * channel's next attempt is agreed, and read only where one channel is asked
+ * for, so it stays after a prune and after a close.
+ */
+export const conversionLastKey = (channelId: string): string =>
+	conversionNamespace + 'last/' + channelId;
+/** What the last event of a channel's conversion said, while there may be more to say. */
+export const conversionToldKey = (channelId: string): string =>
+	conversionNamespace + 'told/' + channelId;
+/**
  * A converted channel's era head (#2151 T4a2): the newest conversion this
  * host confirmed on the channel, which `confirmConversionFunding` writes in
  * both directions and a retraction of that conversion marks `reconciling`.
@@ -240,7 +258,20 @@ export function readConversionAttempt(
 	attempt: string
 ): ConversionAttemptRecord | undefined {
 	const raw = tx.get(conversionAttemptKey(attempt));
-	if (raw === undefined) return undefined;
+	return raw === undefined ? undefined : attemptOf(raw, attempt);
+}
+
+/** `conversionLastKey`'s record, or undefined when there is none; one that does not read throws. */
+export function readLastConversion(
+	tx: lightning.LightningStoreTransaction,
+	channelId: string
+): ConversionAttemptRecord | undefined {
+	const raw = tx.get(conversionLastKey(channelId));
+	return raw === undefined ? undefined : attemptOf(raw);
+}
+
+/** An attempt's record as stored, `attempt`'s when that is given; a throw when it does not read. */
+const attemptOf = (raw: string, attempt?: string): ConversionAttemptRecord => {
 	let record: Partial<ConversionAttemptRecord> | null;
 	try {
 		record = JSON.parse(raw) as Partial<ConversionAttemptRecord> | null;
@@ -250,7 +281,7 @@ export function readConversionAttempt(
 	if (
 		!record ||
 		record.version !== 1 ||
-		record.attempt !== attempt ||
+		(attempt !== undefined && record.attempt !== attempt) ||
 		!id64(record.attempt) ||
 		!id64(record.channelId) ||
 		!CONVERSION_STATES.includes(record.state as ConversionState) ||
@@ -271,7 +302,7 @@ export function readConversionAttempt(
 	)
 		throw Error('Unreadable asset conversion record');
 	return record as ConversionAttemptRecord;
-}
+};
 
 /** A row of this namespace as JSON (`parse` reads it), or a throw that names `what`. */
 const readRow = <T>(
@@ -311,6 +342,45 @@ export function readConversionQuoteUse(
 		(row) => row.version === 1 && id64(row.attempt)
 	);
 }
+
+/**
+ * The `told/<channelId>` row: the attempt the events are about and what the
+ * last of them said, with no `state` before the first.
+ */
+export interface ConversionToldRow {
+	version: 1;
+	attempt: string;
+	state?: string;
+	held?: true;
+	close?: string;
+}
+
+/** A channel's `told/` row; one that does not read counts as nothing told yet. */
+export function readToldConversion(
+	tx: lightning.LightningStoreTransaction,
+	channelId: string
+): Partial<ConversionToldRow> | undefined {
+	const raw = tx.get(conversionToldKey(channelId));
+	if (raw === undefined) return undefined;
+	try {
+		const row = JSON.parse(raw) as Partial<ConversionToldRow> | null;
+		if (row && typeof row === 'object' && row.version === 1) return row;
+	} catch {
+		// Said again below.
+	}
+	return {};
+}
+
+/** Writes a channel's `told/` row: `said` is what its next event is compared with. */
+export const putToldConversion = (
+	tx: lightning.LightningStoreTransaction,
+	channelId: string,
+	said: Omit<ConversionToldRow, 'version'>
+): void =>
+	tx.put(
+		conversionToldKey(channelId),
+		JSON.stringify({ version: 1, ...said } satisfies ConversionToldRow)
+	);
 
 /**
  * A channel's count of conversion quotes on `day`, the UTC day number.
