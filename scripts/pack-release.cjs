@@ -15,9 +15,10 @@
  *
  * `--beignet` is the Beignet version to install them with, by default the
  * one the adapter is tested on. A working tree with uncommitted changes is
- * refused unless `--allow-dirty` is given, which marks the commit `-dirty`.
- * Set SOURCE_DATE_EPOCH to fix the build time, so one commit always packs to
- * the same bytes.
+ * refused, and so is a commit on no remote branch, which nobody else could
+ * pack again. `--allow-dirty` takes both, and marks the commit `-dirty` when
+ * there are changes. Set SOURCE_DATE_EPOCH to fix the build time, so one
+ * commit always packs to the same bytes.
  */
 const childProcess = require('child_process');
 const crypto = require('crypto');
@@ -200,7 +201,7 @@ const parseArgs = (argv) => {
 	return args;
 };
 
-/** The commit being packed, refusing a tree that differs from it. */
+/** The commit being packed, refusing a tree that differs from it and a commit nobody else has. */
 const sourceCommit = (out, allowDirty) => {
 	// The output directory may sit inside the repository.
 	const inside = path.relative(root, out);
@@ -212,6 +213,13 @@ const sourceCommit = (out, allowDirty) => {
 	if (changes && !allowDirty)
 		fail(
 			`the working tree differs from HEAD, so no commit describes this build:\n${changes}\nCommit the changes, or pass --allow-dirty.`
+		);
+	if (
+		!allowDirty &&
+		!capture('git', ['branch', '-r', '--contains', 'HEAD']).trim()
+	)
+		fail(
+			'HEAD is on no remote branch, so nobody else can pack it again. Push it, or pass --allow-dirty.'
 		);
 	return (
 		capture('git', ['rev-parse', 'HEAD']).trim() + (changes ? '-dirty' : '')

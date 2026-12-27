@@ -79,7 +79,8 @@ together under one version.
   objects, classes or state cross between Beignet, the adapter and `ts-tap`.
   More copies of a library that turns bytes into bytes, `@noble/hashes`
   above all, are no fault (#190). It also refuses a tarball with any file
-  that is no part of a build.
+  that is no part of a build, and a commit that is on no remote branch,
+  which nobody else could pack again.
 - `scripts/engine-from-tarball.cjs` names the engine on stderr, so the output
   of the program it is loaded into stays whole.
 - Asset Lightning: a new entry, `@ts-tap/beignet/extension`, is the one

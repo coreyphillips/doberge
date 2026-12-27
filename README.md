@@ -354,10 +354,11 @@ It installs from the lockfile, builds both packages, and writes
 `ts-tap-<version>.tgz`, `ts-tap-beignet-<version>.tgz` and a `SHA256SUMS`
 file to `<out-dir>`. A release publishes these two files, by the steps in
 [docs/releasing.md](docs/releasing.md), and a host can install them from disk
-to try a commit no release has. It refuses a working tree that differs from
-`HEAD`, because each build is stamped with its commit: `buildInfo()`, exported
-by both packages, returns `{ commit, builtAt }` in a packed build and
-`undefined` in any other. Set `SOURCE_DATE_EPOCH` to fix `builtAt`, so the
+to try a commit no release has. Each build is stamped with its commit:
+`buildInfo()`, exported by both packages, returns `{ commit, builtAt }` in a
+packed build and `undefined` in any other. So it refuses a working tree that
+differs from `HEAD`, and a commit that is on no remote branch, unless
+`--allow-dirty` is given. Set `SOURCE_DATE_EPOCH` to fix `builtAt`, so the
 same commit packs to the same bytes and a checksum can be checked by packing
 again.
 

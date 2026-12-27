@@ -1,4 +1,5 @@
 import { expect } from 'chai';
+import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -182,6 +183,53 @@ describe('release tarballs', () => {
 			]);
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe('the commit a release is packed from', () => {
+	it('has to be on a remote branch, or nobody else could pack it again', () => {
+		const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-tap-commit-'));
+		const git = (...args: string[]): string =>
+			execFileSync(
+				'git',
+				[
+					...['user.name=x', 'user.email=x', 'commit.gpgsign=false'].flatMap(
+						(setting) => ['-c', setting]
+					),
+					...args
+				],
+				{ cwd: repo, encoding: 'utf8' }
+			);
+		// A time that is no number ends each run right after the commit was taken.
+		const taken = 'SOURCE_DATE_EPOCH is "x"';
+		const run = (...args: string[]): string =>
+			spawnSync(
+				process.execPath,
+				['scripts/pack-release.cjs', 'out', ...args],
+				{
+					cwd: repo,
+					encoding: 'utf8',
+					env: { ...process.env, SOURCE_DATE_EPOCH: 'x' }
+				}
+			).stderr;
+		try {
+			fs.mkdirSync(path.join(repo, 'scripts'));
+			fs.copyFileSync(
+				path.join(ROOT, 'scripts/pack-release.cjs'),
+				path.join(repo, 'scripts/pack-release.cjs')
+			);
+			git('init', '-q');
+			git('add', '.');
+			git('commit', '-q', '-m', 'one');
+			expect(run()).to.include('HEAD is on no remote branch');
+			expect(run('--allow-dirty')).to.include(taken);
+			git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+			expect(run()).to.include(taken);
+			git('commit', '-q', '--allow-empty', '-m', 'two');
+			expect(run()).to.include('HEAD is on no remote branch');
+		} finally {
+			fs.rmSync(repo, { recursive: true, force: true });
 		}
 	});
 });
