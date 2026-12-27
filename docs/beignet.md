@@ -2028,7 +2028,8 @@ unspent; otherwise it is signed again, since the engine never broadcasts an
 answer it did not record. Before `start()` only a kept answer is given: a
 timeout cancel asked then with none is `NotReady`, which ends the engine's
 automatic cancel for the process, while the operator's cancel works after
-the start. An abandon releases the cancel's coins with the attempt's.
+the start. (A primary in the extension below waits for its start first, ten
+seconds at most.) An abandon releases the cancel's coins with the attempt's.
 
 This version also implements the conversion's revert,
 `revertConversionFunding`, the fifteenth member, and hands it to the engine
@@ -2165,7 +2166,8 @@ host cannot bump a conversion"). It calls the lock members, and the quote
 giver's timeout cancels a released candidate at each block; a timeout cancel
 asked before `start()` with no kept answer is `NotReady`, which ends the
 engine's automatic cancel for the rest of the process, so a daemon that sees
-a block before the service starts runs without it. Every start tells the
+a block before the service starts runs without it, unless its host waits as
+the extension's does. Every start tells the
 abandons, the dropped attempts and the reverts the engine recorded, and the
 engine broadcasts a released candidate again until it confirms, and sends
 `splice_conflict` to its peers.
@@ -3180,9 +3182,9 @@ channel. An app writes a small loader, names it to the daemon
 (`--extension`, see `docs/EXTENSIONS.md` in Beignet), and calls the routes.
 The module makes the adapter and the Lightning host above, carries on
 after a restart with what was under way, and looks after both at each
-block. It is new and incomplete: it says what a wallet holds, and does not
-switch, receive or send yet. Like the rest of the package it is not
-published.
+block. It is new and incomplete: a primary sells, buys and forwards with it,
+while for a wallet it says what that holds, and does not switch, receive or
+send yet. Like the rest of the package it is not published.
 
 It needs Beignet 0.47.9 or later, and the host runs on regtest only. An
 engine without asset conversion is refused. 0.47.0 to 0.47.8 are not, but
@@ -3206,12 +3208,18 @@ exports.beignetExtension = createAssetExtension({
 });
 ```
 
-and of a primary:
+and of a primary, whose app keeps the prices up to date:
 
 ```js
 const { createAssetExtension } = require('@ts-tap/beignet/extension');
 
-exports.beignetExtension = createAssetExtension({ role: 'primary' });
+// By asset ID: { rate, time }.
+const prices = {};
+
+exports.beignetExtension = createAssetExtension({
+	role: 'primary',
+	price: (assetId) => prices[assetId]
+});
 ```
 
 A mistake in the options stops the daemon's start with a text that names
@@ -3232,7 +3240,8 @@ right before long.
 |---|---|---|
 |`role`|both|the daemon does not start|
 |`primaryPeer()`|wallet|`/assets` refuses with `NO_PRIMARY`, and `/state` cannot say which bitcoin channel it is about: `unit` is null, with the same reason. A channel that holds an asset runs all the same|
-|`forwardingTerms`|primary|1,000 msat, 1 millionth and 40 blocks, the engine's defaults. A daemon with other routing options has to give them here too: wallets name these terms in their invoices, and the log says when they are too low|
+|`price(assetId)`|primary|no asset has a price, so nothing is quoted (see "What a primary trades" below)|
+|`forwardingTerms`|primary|1,000 msat, 1 millionth and 40 blocks, the engine's defaults. A daemon with other routing options has to give them here too: wallets name these terms in their invoices. While they are known to be below what the daemon charges, nothing is quoted|
 |`now()`|both|the system clock, in milliseconds|
 |`lock`|both|a lock of this process, enough while no other program has the database open. One the app gives must come free: until it does, nothing is looked after, and `/info` does not say so|
 |`courier`|both|no units to or from an address; channels need none. `{ address, endpoint }` is a proof courier and its REST interface|
@@ -3248,9 +3257,10 @@ the extension: `ln/` for the host, `t/` for the assets and their proofs,
 and `app/1/` for the module. One copy of that database holds all of it. It
 repairs the same wallet, and does not move it to another device.
 
-The routes are under `/x/assets`, and a `readonly` token can read them.
-Units are decimal strings and sats are numbers. What is not known is null,
-never 0, and the `reason` beside it is a code.
+The routes are under `/x/assets`. A `readonly` token can read each `GET`,
+and a `POST` takes the admin's token. Units are decimal strings, sats are
+numbers and times are milliseconds. What is not known is null, never 0, and
+the `reason` beside it is a code.
 
 - `GET /info`: `role`, `ready`, `network`, whether this node and its
   `primary` can convert a channel (`converts`), whether the primary is
@@ -3265,6 +3275,8 @@ never 0, and the `reason` beside it is a code.
   `conversion` the switch while one is under way.
 - `GET /assets`: a list of the assets the primary offers, each with its
   `assetId` and a `shortId`. No name or price yet.
+- `GET /primary` and four `POST` routes under it are a primary's alone (see
+  "What a primary trades" below).
 
 The units of a channel that closes stay in `assetBalance` until all of them
 are back on chain, so the two are not to be added up. While one channel
@@ -3282,9 +3294,135 @@ primary again.
 A refusal is a code with an HTTP status and one sentence, which the daemon
 answers as `error.extension.code` and `error.message`.
 `ASSET_EXTENSION_CODES` lists them all. What went wrong inside goes to the
-daemon's log, with every long run of letters and digits taken out. Three
+daemon's log, with every long run of letters and digits taken out. Four
 events tell an app to read a route again, and carry no amounts:
-`assets:status`, `assets:state` and `assets:error`.
+`assets:status`, `assets:state`, `assets:error` and, for a primary,
+`assets:primary`.
+
+### What a primary trades, and what that risks
+
+A primary sells units and buys them back all day at the price its app gives
+it, with nobody watching. A price that is old or wrong costs its operator
+money, and each number here bounds how much. Whatever the module cannot tell
+makes it offer less, never more.
+
+`POST /primary/offers` takes `{ offers: [...] }`, the whole list, at most 20,
+and answers what `GET /primary` answers. A mistake refuses all of it and
+names the field. The list is there again after a restart.
+
+|Field of an offer|Bounds|What it is|
+|---|---|---|
+|`assetId`|64 hex characters, once in the list|the asset|
+|`spreadPpm`|0 to 500,000|what it takes beside the price on each side, in millionths: 10,000 is 1%|
+|`maxUnitsOut`, `maxUnitsIn`|0 to 2^64-1|the most units that all live quotes together may have it sell, and buy|
+|`dailyUnits`|the same, once for both or as `{ out, in }`|the most it sells, and buys, on one UTC day. An offer without it is refused with `CAP_MISSING`|
+|`room`|`{ sharePpm, maxUnits }`, 0 to 1,000,000 and as above|the units of its own that it brings to a wallet's switch. Left out: half (500,000), and `maxUnitsOut`|
+
+**The price.** `price(assetId)` answers `{ rate, time }`, null for none, or a
+promise of it. `rate` is a number, the asset's smallest units for one
+bitcoin: 64,000,000,000 for a token with six decimals that trades at 64,000.
+`time` is when that was read, by this machine's clock. The module asks every
+30 seconds and waits 10 for an answer. A quote is given only on a price that
+is at most 120 seconds old, by that clock and by one that nobody can set.
+Without one there is no quote of any kind, for a switch or for a payment. The
+asset stays on the list, and wallets can ask again.
+
+**What it can lose.**
+
+- The move of the price. A quote is good for ten minutes, on a price that was
+  up to two minutes old. So the operator can lose what the price moves in
+  twelve minutes, less the spread, on `maxUnitsOut` units sold and
+  `maxUnitsIn` bought at a time, and on `dailyUnits` a day each way.
+- A price that its app got wrong: up to `dailyUnits` a day each way.
+- Time. A payment that is on its way settles at the rate of its quote,
+  however long its recipient holds it, and a switch that is signed trades at
+  its rate whenever it confirms, unless the wallet closes the channel first.
+- The use of its units. What `room` brings to a wallet stays in that channel
+  until the wallet switches back or the channel closes, and nothing bounds
+  the room of all channels together but the units there are.
+- The fees of switches, and of claims after a force close.
+
+**What the day counts.** A payment counts when it settles, and a switch when
+this node signs it, in the same write, so no restart loses or repeats one. A
+switch that ends without a trade is taken out again. The limits for new
+quotes fall as the day fills, and the quotes that are out count against
+them. A day begins at 00:00 UTC, so one cap can be used just before that and
+the next just after. A lower limit or cap is for new quotes: those given
+before it can still trade. And a payer that sends more units than its quote
+asks for passes the buying side by those units, which are its own loss.
+
+**To stop offering an asset,** set its `maxUnitsOut` to 0 and keep the rest.
+Wallets can then no longer be paid in it or switch to it, and can still pay
+with it and switch back to bitcoin.
+
+**`POST /primary/stop` is the emergency brake.** It refuses every new trade at
+once and after a restart, also on quotes and invoices that are out, and a
+switch that is agreed and not signed. It does not end a payment that this
+node has taken or a switch it has signed: `underWay` has their units and
+sats. A stop, an offer that is removed or an old price shuts the way back
+too: a wallet that holds the asset then has a force close and nothing else.
+So does, until 00:00 UTC, a cap that is full on the buying side.
+`POST /primary/resume` ends the quotes from before the stop, and wallets can
+trade again at once: a channel with an unused quote for a switch from before
+it has to wait for that quote's end, ten minutes at most. After a new offer
+they can as soon as `price` has answered.
+
+**Units of its own in a switch.** A wallet that has just switched to an asset
+can be paid at once only with units that the primary leaves in the channel.
+`room` is their share of what the channel's whole capacity buys, with a most
+for each channel. They are not sold. The units sold go first, counted by the
+whole capacity however little the wallet holds. The way back counts every
+unit in the channel, so `maxUnitsIn` and `dailyUnits.in` have to hold both:
+with half a channel of room, one and a half times what the largest channel
+buys. With less, the primary brings fewer. When a wallet switches back with
+more units than the channel's bitcoin buys, the primary pays the rest from
+its coins on chain
+([what it must hold](./lightning-limits.md#limits-still-open)).
+
+`POST /primary/address` takes `{ assetId, units }` and answers `{ address }`,
+a version 1 address on the `courier` of the options, for exactly those units.
+The asset need not be offered yet.
+
+`GET /primary` says:
+
+- `stopped`, since when, and `day`, the UTC day that `today` counts.
+- For each asset that is offered, held or was traded today: its `offer`; its
+  last `price`, with the reason why nothing is quoted by it; `units`; what was
+  `used` and is `left` of the day's cap each way; and `underWay`. `out` is
+  what the primary sells and `in` what it buys, a wallet's way back.
+- `units`: each unit is in one place. `inChannels` are this side's in channels
+  that do not close. `coming` are sent here, or on their way back from a
+  channel that closes, until they are in a block. `onChain` is the rest, and
+  `free` the part of it that a switch can take, by coin in `pieces`. One
+  switch takes at most six coins, whole, in the order of their outpoints. A
+  coin with a second asset, or one whose history is missing, ends what it
+  can take there. `switchable` is what the next one can take.
+- `coins`: the bitcoin that is `free`; that is `kept` by a payment, a claim or
+  a switch, or is of a kind they do not take; that is `unconfirmed`; and that
+  lies `withUnits`, which no balance shows. `forSwitch` counts the free coins
+  that pay for a switch alone, and `spare` those that the claims of payments
+  need.
+- `terms`: the forwarding terms that wallets are told, and what the daemon
+  charges, once it has an ordinary channel to read that from.
+- `warnings`: each has a `code`, what it is about, and `has` and `needs` in
+  numbers.
+
+|Warning|What it means|
+|---|---|
+|`PRICE_MISSING`, `PRICE_STALE`|nothing is quoted, since when|
+|`UNITS_SHORT`|the next switch can take fewer units than the largest bitcoin channel buys|
+|`LIMIT_LOW`|a limit or the cap is below what the largest channel needs, in or out|
+|`CAP_NEAR`|four fifths of the cap are used, or less is left than the largest channel needs|
+|`BITCOIN_SHORT`|the free coins do not buy back what the wallets hold, or the eight largest, which is what one switch can take, not what one of them holds|
+|`NO_FREE_COIN`|no coin pays for a switch|
+|`SPARE_COINS_LOW`|fewer than four spare coins beyond those that claims need, so payments may be refused|
+|`ROUTING_TERMS_LOW`|`forwardingTerms` are below what the daemon charges: nothing is quoted|
+|`OFFER_MISSING`|wallets hold an asset that the primary does not buy|
+|`RECORDS_UNREADABLE`|a record does not read, and what it would say is left out|
+
+A 0 that the operator chose is no shortage. The event `assets:primary` comes
+when a warning comes or goes, and at a stop and its end. The module looks
+every 30 seconds.
 
 ## Scope
 

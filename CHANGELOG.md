@@ -24,6 +24,20 @@ published yet; both packages are at 0.0.1 and marked private.
   switching, receiving and sending follow. It needs Beignet 0.47.9 or later,
   and says what is missing on an engine without asset conversion. No other
   entry changes, and no stored byte format does.
+- Asset Lightning: `@ts-tap/beignet/extension` now runs a primary, the node
+  that sells, buys and forwards an asset for its wallets. Its app gives it
+  `price(assetId)`, and its operator says with
+  `POST /x/assets/primary/offers` what it trades: the spread, the most at a
+  time, the most on one UTC day each way, and the units of its own it brings
+  to a wallet's switch. No quote is given on a price older than 120 seconds,
+  and what was traded is counted in the write that trades it.
+  `/primary/stop` refuses every new trade at once until `/primary/resume`,
+  `/primary/address` gives an address to stock it, and `GET /primary` says
+  where each unit is, what the coins are good for and what runs short; the
+  event `assets:primary` says when to read it again. A primary's cancel of a
+  switch that does not confirm no longer fails for good because the engine
+  asked for it while the daemon was starting. A wallet has none of these
+  routes, no other entry changes, and no stored byte format does.
 - Asset Lightning: a wallet can be paid right after it converts a channel
   to an asset. A primary can now bring units of its own to the conversion,
   beside those it sells: `conversionRoom: { sharePpm, maxUnits }` in the
