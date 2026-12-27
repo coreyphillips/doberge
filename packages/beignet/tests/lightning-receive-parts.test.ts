@@ -773,19 +773,28 @@ describe('an asset invoice that a payer may pay in parts', () => {
 					held: true
 				});
 				if (comes) {
-					// The store fails between the two things that are written of an
-					// end, so the engine tells it again.
+					// The store fails at either of the two things that are written of
+					// an end, so the engine tells it again.
 					const { set } = made.backend;
-					made.backend.set = (key, value): void => {
-						if (key.includes('/received/')) throw new Error('disk');
-						set(key, value);
-					};
-					expect(() => tell(ends[1])).to.throw();
+					for (const [row, status, receivedAssetAmount] of [
+						['/received/', 'lost', 0n],
+						['/quotes/', 'paid', 100n]
+					] as const) {
+						made.backend.set = (key, value): void => {
+							if (key.includes(row)) throw new Error('disk');
+							set(key, value);
+						};
+						expect(() => tell(ends[1]), row).to.throw();
+						expect(
+							reservations(made, quote.quoteId).map(({ state }) => state)
+						).to.deep.equal(['failed', 'reserved']);
+						expect(stands()).to.include({
+							status,
+							receivedAssetAmount,
+							held: true
+						});
+					}
 					made.backend.set = set;
-					expect(
-						reservations(made, quote.quoteId).map(({ state }) => state)
-					).to.deep.equal(['failed', 'settled']);
-					expect(stands()).to.include({ status: 'lost', held: true });
 					tell(ends[1]);
 				} else made.node.loseReceived(made.channel, second.htlcId);
 				await settle();
@@ -794,6 +803,70 @@ describe('an asset invoice that a payer may pay in parts', () => {
 					status: comes ? 'paid' : 'lost',
 					receivedAssetAmount: comes ? 100n : 0n
 				});
+			}
+		});
+
+		it('counts the units of an end once that the store took half of and the engine tells again, and holds what belongs to it no longer than that', async () => {
+			for (const lost of [false, true]) {
+				const made = ready();
+				const { quote, invoice } = await invoiced(made);
+				const hooks = made.node.hooks as {
+					onHtlcResolved: (end: unknown) => void;
+				};
+				const tell = hooks.onHtlcResolved;
+				let end: unknown;
+				hooks.onHtlcResolved = (given): void => {
+					end = given;
+				};
+				const { htlcId } = made.node.receiveHtlc(made.channel, {
+					paymentHash: invoice.paymentHash,
+					wireAmountMsat: 355_000n,
+					customRecords: carrying(250n, quote.quoteId)
+				});
+				if (lost) made.node.loseReceived(made.channel, htlcId);
+				else made.node.settleReceived(made.channel, htlcId);
+				hooks.onHtlcResolved = tell;
+				// The units are written down, and the end of the reservation is not.
+				const { set } = made.backend;
+				made.backend.set = (key, value): void => {
+					if (key.includes('/quotes/')) throw new Error('disk');
+					set(key, value);
+				};
+				expect(() => tell(end)).to.throw();
+				made.backend.set = set;
+				const stands = (): object => ({
+					...made.service.invoice(invoice.paymentHash),
+					reservations: reservations(made, quote.quoteId).map(
+						({ state }) => state
+					)
+				});
+				const counted = {
+					paymentHash: invoice.paymentHash,
+					status: lost ? 'lost' : 'paid',
+					receivedAssetAmount: lost ? 0n : 250n
+				};
+				// However long the engine takes to tell it again.
+				made.clock.now += 300_000n;
+				await made.service.resume();
+				expect(stands()).to.deep.equal({
+					...counted,
+					held: true,
+					reservations: ['reserved']
+				});
+				for (let n = 0; n < 2; n++) {
+					tell(end);
+					expect(stands()).to.deep.equal({
+						...counted,
+						reservations: [lost ? 'failed' : 'settled']
+					});
+				}
+				await made.service.resume();
+				expect(stands()).to.deep.equal({
+					...counted,
+					dropped: true,
+					reservations: []
+				});
+				expect(made.service.unmatchedOutcomes()).to.deep.equal([]);
 			}
 		});
 

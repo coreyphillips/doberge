@@ -11,6 +11,7 @@ import { engineFits, plain } from './extension-harness';
 import {
 	again,
 	askedFor,
+	cancelled,
 	cutShort,
 	DAY,
 	end,
@@ -126,7 +127,8 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 				// 1,499.9 of them: what leaves is rounded up.
 				sats: 1_500,
 				carrierSats: 355,
-				expiresAt: START + 60_000
+				expiresAt: START + 60_000,
+				now: START
 			});
 			expect(out(wallet)).to.deep.equal([]);
 		});
@@ -177,6 +179,21 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 				amountUnits: '1',
 				feeUnits: '0',
 				totalUnits: '1'
+			});
+		});
+
+		it('is good for a minute from its answer at most, which an app counts on, and says the time of the wallet for whoever has another', async () => {
+			const wallet = await up();
+			calls.put('quotePayment', async (real, params) => {
+				const quoted = (await real(params)) as { expiresAt: bigint };
+				// The primary took a while, and the host holds to it for an hour.
+				wallet.clock.ms += 2_500;
+				return { ...quoted, expiresAt: quoted.expiresAt + 3_600n };
+			});
+			const { bolt11 } = invoiceFor(wallet, FACE, 0x41);
+			expect(await quote(wallet, bolt11)).to.include({
+				now: START + 2_500,
+				expiresAt: START + 62_500
 			});
 		});
 
@@ -757,6 +774,42 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 			await inTheWay(wallet, bolt11, quotes[3], 'paid');
 			expect(wallet.node.sends).to.have.length(1);
 			expect((await history(wallet)).rows).to.have.length(1);
+		});
+
+		it('is on its way for as long as its units can still be taken, also once the daemon has cancelled it', async () => {
+			for (const phase of ['paid', 'failed']) {
+				const wallet = await up();
+				const { bolt11, paymentHash, preimage } = invoiceFor(
+					wallet,
+					FACE,
+					0x41
+				);
+				const quoted = await quote(wallet, bolt11);
+				const other = await quote(wallet, bolt11);
+				await send(wallet, quoted);
+				cancelled(wallet, quoted);
+				expect(await found(wallet, quoted)).to.include({ phase: 'sending' });
+				await inTheWay(wallet, bolt11, other, 'sending');
+				const next = await restarted(wallet);
+				expect(await found(next, quoted)).to.include({ phase: 'sending' });
+				end(next, phase === 'paid' ? preimage : undefined);
+				expect(await found(next, quoted)).to.include({
+					quoteId: quoted.quoteId,
+					phase
+				});
+				expect([
+					...told(wallet, 'payment'),
+					...told(next, 'payment')
+				]).to.deep.equal([
+					{ paymentHash, phase: 'sending' },
+					{ paymentHash, phase }
+				]);
+				expect(next.node.sends).to.have.length(1);
+				// What came back can be tried again.
+				if (phase === 'paid') continue;
+				await send(next, await quote(next, bolt11));
+				expect(next.node.sends).to.have.length(2);
+			}
 		});
 
 		it("is not made of an invoice the daemon's own route has paid, or is paying", async () => {

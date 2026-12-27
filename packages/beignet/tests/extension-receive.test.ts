@@ -11,6 +11,7 @@ import { engineFits, plain, PRIMARY } from './extension-harness';
 import {
 	again,
 	askedFor,
+	claimed,
 	cutShort,
 	DAY,
 	HELD,
@@ -95,7 +96,8 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 				netUnits: '25',
 				invoiceSats: 250,
 				opensChannel: false,
-				expiresAt: START + 10 * MINUTES
+				expiresAt: START + 10 * MINUTES,
+				now: START
 			});
 			// Three units for a sat: the invoice asks for a part of one, too.
 			wallet.primary.rate = { coefficient: 300_000_000n, scale: 0 };
@@ -438,6 +440,11 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 			const wallet = await up();
 			const asked = await made(wallet);
 			const [first, second] = offerUnits(wallet, asked, [12n, 13n]);
+			claimed(wallet, asked);
+			expect(await found(wallet, asked)).to.include({
+				phase: 'waiting',
+				receivedUnits: '0'
+			});
 			settle(wallet, asked, first, 12n);
 			expect(await found(wallet, asked)).to.include({
 				phase: 'paid',
@@ -452,7 +459,7 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 			expect(phases(wallet)).to.deep.equal(['waiting', 'paid', 'paid']);
 		});
 
-		it('says the units that came, not those asked for, and these until they are counted', async () => {
+		it('waits until the units are counted, and then says those that came, not those asked for', async () => {
 			const wallet = await up();
 			const asked = await made(wallet);
 			let receivedAssetAmount = 0n;
@@ -460,27 +467,68 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 				status: 'paid',
 				receivedAssetAmount
 			}));
-			for (const units of ['25', '26']) {
+			for (const [phase, receivedUnits, units] of [
+				['waiting', '0', '25'],
+				['paid', '26', '26']
+			]) {
 				expect(await found(wallet, asked)).to.include({
-					phase: 'paid',
+					phase,
 					amountUnits: '25',
-					receivedUnits: units
+					receivedUnits
 				});
-				expect((await history(wallet)).rows[0]).to.include({ units });
+				expect((await history(wallet)).rows[0]).to.include({ phase, units });
 				receivedAssetAmount = 26n;
 			}
-			expect(phases(wallet)).to.deep.equal(['waiting', 'paid', 'paid']);
+			expect(phases(wallet)).to.deep.equal(['waiting', 'paid']);
 		});
 
-		it('is expired by the clock alone, and paid all the same when the units had come in before', async () => {
+		it('waits while the node calls it paid and its units can still go back, also for days and over a restart, and is then what became of them', async () => {
+			for (const [phase, units, came] of [
+				['paid', '25', '25'],
+				['lost', '25', '0']
+			]) {
+				const wallet = await up();
+				const asked = await made(wallet);
+				const [htlc] = offerUnits(wallet, asked, [25n]);
+				claimed(wallet, asked);
+				const waits = async (at: Wallet): Promise<void> => {
+					expect(await found(at, asked)).to.deep.equal(asked);
+					const [row] = (await history(at)).rows;
+					expect(row).to.include({ phase: 'waiting', units: '25' });
+				};
+				await waits(wallet);
+				wallet.clock.ms += 3 * DAY;
+				await waits(wallet);
+				const next = await restarted(wallet);
+				await waits(next);
+				(phase === 'paid' ? settle : takeBack)(next, asked, htlc, 25n);
+				expect(await found(next, asked)).to.deep.equal({
+					...asked,
+					phase,
+					receivedUnits: came
+				});
+				expect((await history(next)).rows[0]).to.include({ phase, units });
+				expect([...phases(wallet), ...phases(next)]).to.deep.equal([
+					'waiting',
+					phase
+				]);
+			}
+		});
+
+		it('is expired by the clock alone, and not while a payment that came in before is held', async () => {
 			const wallet = await up();
 			const asked = await made(wallet);
+			const alone = await made(wallet);
 			const [htlc] = offerUnits(wallet, asked, [25n]);
 			wallet.clock.ms = asked.expiresAt - 1;
-			expect(await found(wallet, asked)).to.include({ phase: 'waiting' });
+			expect(await found(wallet, alone)).to.include({ phase: 'waiting' });
 			wallet.clock.ms = asked.expiresAt;
-			expect(await found(wallet, asked)).to.include({
+			expect(await found(wallet, alone)).to.include({
 				phase: 'expired',
+				receivedUnits: '0'
+			});
+			expect(await found(wallet, asked)).to.include({
+				phase: 'waiting',
 				receivedUnits: '0'
 			});
 			settle(wallet, asked, htlc, 25n);
@@ -488,7 +536,12 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 				phase: 'paid',
 				receivedUnits: '25'
 			});
-			expect(phases(wallet)).to.deep.equal(['waiting', 'expired', 'paid']);
+			expect(phases(wallet)).to.deep.equal([
+				'waiting',
+				'waiting',
+				'expired',
+				'paid'
+			]);
 		});
 
 		it('is lost for good once the payer took it back on the chain, and says what had come', async () => {
@@ -541,12 +594,12 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 				settle(wallet, asked, first, 12n);
 				takeBack(wallet, asked, first, 12n, false);
 				expect(await found(wallet, asked)).to.include({
-					phase: 'paid',
+					phase: 'waiting',
 					receivedUnits: '0'
 				});
 				expect((await history(wallet)).rows[0]).to.include({
-					phase: 'paid',
-					units: '0'
+					phase: 'waiting',
+					units: '25'
 				});
 				if (comes) settle(wallet, asked, second, 13n);
 				else takeBack(wallet, asked, second, 13n);
@@ -575,16 +628,16 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 			// The daemon stops between the two things the host writes of an end.
 			wallet.life.endsAfter = wallet.life.commits + 1;
 			expect(() => settle(wallet, asked, second, 13n)).to.throw();
+			// It starts again after the quote has ended, which is kept for the end.
+			wallet.clock.ms += 11 * MINUTES;
 			const next = await restarted(wallet);
-			expect(await found(next, asked)).to.include({
-				phase: 'paid',
-				receivedUnits: '0'
-			});
-			settle(next, asked, second, 13n);
-			expect(await found(next, asked)).to.include({
-				phase: 'paid',
-				receivedUnits: '13'
-			});
+			for (const toldAgain of [false, true]) {
+				if (toldAgain) settle(next, asked, second, 13n);
+				expect(await found(next, asked)).to.include({
+					phase: 'paid',
+					receivedUnits: '13'
+				});
+			}
 		});
 
 		for (const [name, days] of [
@@ -635,6 +688,20 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 			expect(looked.splice(0)).to.deep.equal([open.paymentHash]);
 			await found(wallet, ended);
 			expect(looked).to.deep.equal([open.paymentHash, ended.paymentHash]);
+		});
+
+		it('is paid with the units asked for where the host has dropped the invoice and never counted them', async () => {
+			const wallet = await up();
+			const asked = await made(wallet);
+			calls.put('invoice' as never, () => ({
+				status: 'paid',
+				receivedAssetAmount: 0n,
+				dropped: true
+			}));
+			expect(await found(wallet, asked)).to.include({
+				phase: 'paid',
+				receivedUnits: '25'
+			});
 		});
 
 		it('stays as it was once the host has nothing more to say of it', async () => {

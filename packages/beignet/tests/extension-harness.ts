@@ -345,7 +345,7 @@ export const boot = async (
 /** What an app is told of an asset nobody has named. */
 export const unnamed = (assetId: string): object => ({
 	assetId,
-	shortId: assetId.slice(0, 8),
+	shortId: `${assetId.slice(0, 6)}\u{2026}${assetId.slice(-6)}`,
 	name: null,
 	ticker: null,
 	decimals: null,

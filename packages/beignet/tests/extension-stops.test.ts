@@ -206,6 +206,36 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 			}
 		});
 
+		it('is paid where it ended without the daemon, which then stopped before the module had looked, and was off for eight days', async () => {
+			const wallet = await up();
+			const invoice = invoiceFor(wallet, 1_499_900n, 0x41);
+			const quoted = await quote(wallet, invoice);
+			await send(wallet, quoted);
+			wallet.life.over = true;
+			ends(wallet, invoice.preimage);
+			// The host writes the end down at the start, and the daemon stops before
+			// the module gets to read it.
+			calls.put('payment', (real, hash) => {
+				real(hash);
+				throw new Error('the daemon stops');
+			});
+			const cut = await restarted(wallet);
+			await cut.until(
+				() =>
+					hostStore(cut.rows)
+						.transaction((tx) => tx.get(SENT_PREFIX + invoice.paymentHash))!
+						.includes('endedAt'),
+				'the end on record'
+			);
+			cut.life.over = true;
+			calls.undo();
+			const next = await stopIn(cut, 8);
+			expect(await found(next, quoted)).to.include({
+				phase: 'paid',
+				preimage: invoice.preimage.toString('hex')
+			});
+		});
+
 		it('is failed when it never left, however long the daemon was off', async () => {
 			const wallet = await up();
 			const invoice = invoiceFor(wallet, 1_499_900n, 0x41);
@@ -318,7 +348,7 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 			};
 			let wallet = await up();
 			const invoices = [0x41, 0x42].map((n) =>
-				invoiceFor(wallet, 1_499_900n, n)
+				invoiceFor(wallet, 1_499_900n, n, { expiry: 30 * 86_400 })
 			);
 			const quotes: (Quote & { of: Invoice })[] = [];
 			/** The quotes whose units are gone for good, or came back. */
@@ -398,7 +428,7 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 						break;
 					default:
 						note('a day');
-						wallet.clock.ms += 10_000;
+						wallet.clock.ms += DAY;
 				}
 				if (life.over) wallet = await restarted(wallet);
 				await check().catch(async (error: unknown) => {

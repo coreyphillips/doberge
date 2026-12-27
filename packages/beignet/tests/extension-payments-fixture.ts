@@ -311,6 +311,8 @@ export const invoiceFor = (
 		network?: native.invoice.Network;
 		/** What the hop past the primary asks, where that is not the usual. */
 		terms?: Partial<typeof HINT_TERMS>;
+		/** How long it is good, in seconds. An hour where nobody says. */
+		expiry?: number;
 	} = {}
 ): { bolt11: string; paymentHash: string; preimage: Buffer } => {
 	const { payee = PAYEE_PRIVATE } = options;
@@ -327,7 +329,7 @@ export const invoiceFor = (
 		paymentHash,
 		paymentSecret: Buffer.alloc(32, 9),
 		description: options.description ?? 'Lunch',
-		expiry: 3600,
+		expiry: options.expiry ?? 3600,
 		minFinalCltvExpiry: 18,
 		featureBits,
 		...(payee.equals(PEER_PAYEE)
@@ -446,6 +448,18 @@ export const offerUnits = (
 	}
 	return taken.map(({ htlcId }) => htlcId);
 };
+/** The node calls an invoice paid, which it does before the units of `offerUnits` are the wallet's for good. */
+export const claimed = (
+	{ node, clock }: Wallet,
+	{ paymentHash }: Asked
+): void => {
+	node.invoices.get(paymentHash)!.settledAt = Math.floor(clock.ms / 1000);
+	node.payments.set(paymentHash, {
+		paymentHash: Buffer.from(paymentHash, 'hex'),
+		direction: INCOMING,
+		status: COMPLETED
+	});
+};
 /** Units of `offerUnits` arrive for good. */
 export const settle = (
 	wallet: Wallet,
@@ -453,13 +467,7 @@ export const settle = (
 	htlcId: bigint,
 	units: bigint
 ): void => {
-	const { node, clock } = wallet;
-	node.invoices.get(asked.paymentHash)!.settledAt = Math.floor(clock.ms / 1000);
-	node.payments.set(asked.paymentHash, {
-		paymentHash: Buffer.from(asked.paymentHash, 'hex'),
-		direction: INCOMING,
-		status: COMPLETED
-	});
+	claimed(wallet, asked);
 	landed(wallet, asked, htlcId, units, { outcome: 'fulfilled' });
 };
 /** Units for an invoice arrive: one HTLC of each number. */
@@ -489,6 +497,16 @@ export const takeBack = (
 	landed(wallet, asked, htlcId, units, {
 		outcome: 'failed',
 		preimageRevealed: true
+	});
+};
+/** What a cancel by the daemon's own route does: the record says failed, whatever is out. */
+export const cancelled = (
+	{ node }: Wallet,
+	{ paymentHash }: { paymentHash: string }
+): void => {
+	Object.assign(node.payments.get(paymentHash) as object, {
+		status: FAILED,
+		failureReason: 'Payment failed locally'
 	});
 };
 /** The daemon pays or has paid an invoice by a route of its own. */

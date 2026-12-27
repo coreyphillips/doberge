@@ -24,13 +24,14 @@ const PLAIN = issued('No metadata');
 const ID = DOLLAR.assetId.toString('hex');
 const NAMED = {
 	assetId: ID,
-	shortId: ID.slice(0, 8),
+	shortId: `${ID.slice(0, 6)}\u{2026}${ID.slice(-6)}`,
 	name: 'Test dollar',
 	ticker: 'TUSD',
 	decimals: 2,
 	source: 'issuer'
 };
 const NO_PRICE = { bid: null, ask: null, priceAt: null };
+const HOUR = 3_600_000;
 const rate = (coefficient: bigint, scale = 0): rfq.FixedPoint => ({
 	coefficient,
 	scale
@@ -66,10 +67,11 @@ describe('what an asset is called, in @ts-tap/beignet/extension', function () {
 		await wallet.until(() => wallet.primary.asked.length > 0, 'the ask');
 		await new Promise((resolve) => setImmediate(resolve));
 	};
-	/** A wallet whose channel holds the dollar, which its primary offers. */
+	/** A wallet whose channel holds the dollar, which its primary offers, and an hour ago did not. */
 	const dollars = async (): Promise<Wallet> => {
 		const wallet = await up({ channel: { assetId: DOLLAR.assetId } });
 		await asked(wallet);
+		wallet.clock.ms += HOUR;
 		wallet.primary.offers = [
 			{
 				assetId: DOLLAR.assetId,
@@ -92,7 +94,8 @@ describe('what an asset is called, in @ts-tap/beignet/extension', function () {
 				((await unit(wallet)) as { name: string | null }).name !== null,
 			'the name'
 		);
-	const away = (wallet: Wallet): unknown => wallet.node.peers.splice(0);
+	const away = (wallet: Wallet): Wallet['node']['peers'] =>
+		wallet.node.peers.splice(0);
 
 	it('is what the issuer wrote, with its price both ways and the time of it', async () => {
 		const wallet = await dollars();
@@ -149,6 +152,29 @@ describe('what an asset is called, in @ts-tap/beignet/extension', function () {
 		);
 	});
 
+	it('is asked for again after an hour where the answer left it open, and at the next pass where none came', async () => {
+		const wallet = await dollars();
+		const [offer] = wallet.primary.offers;
+		delete offer.says;
+		const asks = async (): Promise<string[]> => {
+			wallet.primary.asked = [];
+			pass(wallet);
+			// A pass that had something to ask has asked by then.
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			return wallet.primary.asked;
+		};
+		expect(await asks()).to.deep.equal(['offer']);
+		wallet.clock.ms += HOUR - 1;
+		expect(await asks()).to.deep.equal([]);
+		offer.says = DOLLAR;
+		wallet.clock.ms += 1;
+		const peers = away(wallet);
+		expect(await asks()).to.deep.equal([]);
+		wallet.node.peers.push(...peers);
+		expect(await asks()).to.deep.equal(['offer']);
+		expect(await unit(wallet)).to.deep.equal(NAMED);
+	});
+
 	describe('of a wallet with a closed channel, whose asset nobody names', () => {
 		const both = async (): Promise<Wallet> => {
 			const closed = { state: 'CLOSED' } as const;
@@ -161,6 +187,28 @@ describe('what an asset is called, in @ts-tap/beignet/extension', function () {
 		it('is learned for the channel it has now', async () => {
 			const wallet = await both();
 			wallet.primary.offers = [{ assetId: DOLLAR.assetId, says: DOLLAR }];
+			pass(wallet);
+			await learned(wallet);
+			expect(await unit(wallet)).to.deep.equal(NAMED);
+		});
+
+		it('is asked of the peer of each channel that holds it', async () => {
+			const closed = {
+				state: 'CLOSED',
+				peerPubkey: `02${'ab'.repeat(32)}`
+			} as const;
+			const wallet = await up({
+				channel: { assetId: DOLLAR.assetId, info: closed, row: closed }
+			});
+			asset(wallet, 3, { assetId: DOLLAR.assetId });
+			calls.put('peerAssetOffer', async (_real, peer: Buffer) => ({
+				assetId: DOLLAR.assetId,
+				// The peer of the closed one knows nothing of it.
+				...(peer.toString('hex') === PRIMARY
+					? { name: 'Test dollar', ticker: 'TUSD', decimalDisplay: 2 }
+					: {}),
+				receivedAt: 0n
+			}));
 			pass(wallet);
 			await learned(wallet);
 			expect(await unit(wallet)).to.deep.equal(NAMED);
@@ -210,7 +258,14 @@ describe('what an asset is called, in @ts-tap/beignet/extension', function () {
 				decimalDisplay: 2,
 				receivedAt: 0n
 			}));
-		says('\u{202e}Test\u{0}\u{a}dollar \u{200b}\u{2066}', '\u{2028}\u{feff}');
+		// Letters that are drawn as nothing are no name.
+		says('\u{3164}\u{115f}\u{2800} \u{1d159}', '\u{ffa0}\u{34f}');
+		const [blank] = await assets(wallet);
+		expect(blank).to.include({ name: null, ticker: null, decimals: 2 });
+		says(
+			'\u{202e}Test\u{0}\u{a}\u{3164}dollar \u{200b}\u{2066}',
+			'\u{2028}\u{feff}'
+		);
 		const [row] = await assets(wallet);
 		expect(row).to.include({ name: 'Testdollar', ticker: null, decimals: 2 });
 		// What is known stands, whatever is said later.

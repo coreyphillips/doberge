@@ -731,6 +731,27 @@ describe('a payment of the Lightning entry, and the record the wallet keeps of i
 				}
 		});
 
+		it('is still there for whoever starts with a service after that week, until its second look', async () => {
+			const made = ready();
+			await made.pay();
+			made.node.endHtlc(made.channel, 0n, 'fulfilled', {
+				preimage: made.preimage
+			});
+			await made.service.resume();
+			made.service.close();
+			made.clock.now += 2n * WEEK;
+			const next = made.host.start(made.wallet, {
+				fetchProvenance,
+				now: () => made.clock.now
+			});
+			await next.resume();
+			expect(next.payment(made.paymentHash)).to.include({
+				status: 'complete'
+			});
+			await next.resume();
+			expect(next.payment(made.paymentHash)).to.equal(undefined);
+		});
+
 		it('is not dropped for one that does not read back, which may be a payment', async () => {
 			const made = ready();
 			await made.pay();
