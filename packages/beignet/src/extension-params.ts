@@ -16,6 +16,26 @@ export const idOf = (name: string, value: unknown): string =>
 		? value.toLowerCase()
 		: wrong(name, '64 hex characters');
 
+/** What a wallet can hold: bitcoin, or an asset by its ID. */
+export const targetOf = (name: string, value: unknown): string =>
+	value === 'bitcoin'
+		? value
+		: typeof value === 'string' && ID.test(value)
+			? value.toLowerCase()
+			: wrong(name, "'bitcoin' or an asset ID of 64 hex characters");
+
+/** A feerate in sat/vB. Undefined when none is named. */
+export const feeRateOf = (
+	name: string,
+	value: unknown,
+	most: number
+): number | undefined =>
+	value === undefined
+		? undefined
+		: typeof value === 'number' && value > 0 && value <= most
+			? value
+			: wrong(name, `a number above 0, and ${most} at most`);
+
 const UNITS = /^[1-9][0-9]{0,19}$/;
 const MOST_UNITS = 2n ** 64n - 1n;
 /** A number of whole base units above 0. */

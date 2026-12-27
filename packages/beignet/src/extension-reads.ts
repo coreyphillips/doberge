@@ -2,6 +2,7 @@ import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionRole } from './extension-networks';
 import type { FailingStep } from './extension-pass';
+import { switchOf, type AssetExtensionSwitch } from './extension-standing';
 import type { ExtensionCore, ExtensionPart } from './extension-types';
 import { carrierMsat } from './lightning-carrier';
 import type { IAssetNode, IConversionStatus } from './lightning-engine';
@@ -92,15 +93,7 @@ export interface AssetExtensionState {
 	/** How many other channels that held an asset close, with something still to come back. */
 	othersClosing: number;
 	/** The switch of the channel, while one is under way. */
-	conversion: {
-		/** The ID of the quote it was agreed under. */
-		id: string | null;
-		phase: SwitchPhase;
-		/** An asset's ID, or `'bitcoin'`. */
-		to: string | null;
-		/** The transaction that makes the switch, once there is one. */
-		txid: string | null;
-	} | null;
+	conversion: AssetExtensionSwitch | null;
 }
 
 type ChannelWord = 'opening' | 'open' | 'waiting' | 'closing' | 'failed';
@@ -128,29 +121,6 @@ const WORDS = new Map<string, ChannelWord>([
 /** The states of a channel that is over, once nothing of it has to come back. */
 const OVER = ['CLOSED', 'FORCE_CLOSED'];
 
-type SwitchPhase =
-	'agreeing' | 'confirming' | 'cancelling' | 'stuck' | 'uncertain';
-/** The engine's states of a switch in the words of `/state`. Null for one that has ended. */
-const PHASES: Readonly<Record<IConversionStatus['state'], SwitchPhase | null>> =
-	{
-		pending: 'agreeing',
-		released: 'confirming',
-		funded: 'confirming',
-		cancelled: 'cancelling',
-		stuck: 'stuck',
-		unreadable: 'uncertain',
-		adopted: null,
-		withdrawn: null,
-		reverted: null,
-		'parent-closed': null
-	};
-/** A state this version does not know may well be of a switch that is open. */
-const phaseOf = ({ conversion }: ChannelRow): SwitchPhase | null => {
-	if (!conversion) return null;
-	const phase = PHASES[conversion.state];
-	return phase === undefined ? 'uncertain' : phase;
-};
-
 /** The engine sets it, required or optional, only for a wallet that can switch. */
 const CONVERSION_FEATURE = 462;
 
@@ -164,7 +134,8 @@ const converts = (features: unknown): boolean | null => {
 		: null;
 };
 
-const connection = (
+/** What the peer said at its connect. Undefined while it is not connected. */
+export const connection = (
 	core: ExtensionCore,
 	peer: string | undefined
 ): { features?: unknown } | undefined =>
@@ -219,11 +190,12 @@ interface Channel {
 	view?: AssetChannelView;
 	word: ChannelWord;
 	held: boolean;
-	/** Null when no switch is open. */
-	phase: SwitchPhase | null;
+	/** The switch that is under way in it. */
+	conversion: AssetExtensionSwitch | null;
 }
 
 const channelsOf = (
+	core: ExtensionCore,
 	rows: readonly ChannelRow[],
 	service: AssetLightningService
 ): Channel[] => {
@@ -232,21 +204,24 @@ const channelsOf = (
 			.channels()
 			.map((view) => [view.channelId && hex(view.channelId), view])
 	);
-	return rows
-		.map((row): Channel => {
-			const view = row.auxiliary ? views.get(hex(row.channelId)) : undefined;
-			const held = view?.held === true || row.conversion?.held === true;
-			const phase = phaseOf(row);
-			// A channel that takes payments of an asset is open by the host's
-			// view alone: the engine lists it as ready.
-			const word = WORDS.get(view?.state ?? row.state) ?? 'waiting';
-			// The engine lists a channel it holds for a switch as failed too.
-			const waits = word === 'failed' && (held || phase);
-			return { row, view, word: waits ? 'waiting' : word, held, phase };
-		})
-		.filter(({ row, view, phase }) =>
-			view ? view.recovery !== 'complete' : phase || !OVER.includes(row.state)
-		);
+	return rows.flatMap((row): Channel[] => {
+		const { shown: conversion = null, home } = switchOf(core, service, row);
+		const view = row.auxiliary ? views.get(hex(row.channelId)) : undefined;
+		if (
+			home ||
+			(view
+				? view.recovery === 'complete'
+				: !conversion && OVER.includes(row.state))
+		)
+			return [];
+		const held = view?.held === true || row.conversion?.held === true;
+		// A channel that takes payments of an asset is open by the host's
+		// view alone: the engine lists it as ready.
+		const word = WORDS.get(view?.state ?? row.state) ?? 'waiting';
+		// The engine lists a channel it holds for a switch as failed too.
+		const waits = word === 'failed' && (held || conversion);
+		return [{ row, view, word: waits ? 'waiting' : word, held, conversion }];
+	});
 };
 
 const live = ({ word }: Channel): boolean => word !== 'closing';
@@ -254,7 +229,7 @@ const live = ({ word }: Channel): boolean => word !== 'closing';
  * It closed before its switch was done. Which side of the switch the chain
  * takes decides what comes back, and nothing here says which.
  */
-const undecided = (each: Channel): boolean => !live(each) && !!each.phase;
+const undecided = (each: Channel): boolean => !live(each) && !!each.conversion;
 /**
  * The channels `/state` could be about: those that hold an asset, else the
  * bitcoin channel that is being switched, else the bitcoin channels with the
@@ -272,9 +247,9 @@ const candidates = (
 	const kinds = [
 		asset.filter(live),
 		asset,
-		plain.filter((each) => each.phase && live(each)),
+		plain.filter((each) => each.conversion && live(each)),
 		home.filter(live),
-		plain.filter(({ phase }) => phase),
+		plain.filter(({ conversion }) => conversion),
 		home
 	];
 	return kinds.find((kind) => kind.length) ?? [];
@@ -284,35 +259,15 @@ const candidates = (
 const PASSING: Reason[] = ['PEER_UNREACHABLE', 'CHANNEL_SETTLING'];
 /** Why the channel carries no payment now, whatever it holds. */
 const stoppedBy = (
-	{ word, held, phase }: Channel,
+	{ word, held, conversion }: Channel,
 	connected: boolean
 ): Reason => {
 	if (word === 'closing') return 'CHANNEL_CLOSING';
 	if (held) return 'CHANNEL_HELD';
-	if (phase) return 'SWITCH_IN_PROGRESS';
+	if (conversion) return 'SWITCH_IN_PROGRESS';
 	if (word === 'failed') return 'CHANNEL_FAILED';
 	if (!connected) return 'PEER_UNREACHABLE';
 	return word === 'open' ? null : 'CHANNEL_SETTLING';
-};
-
-const conversionOf = (
-	{ row, phase }: Channel,
-	service: AssetLightningService
-): AssetExtensionState['conversion'] => {
-	if (!phase) return null;
-	const status = service.conversionStatus(row.channelId);
-	const asset = status?.host?.trade?.assetId;
-	return {
-		id: status?.host ? hex(status.host.quoteId) : null,
-		phase,
-		to:
-			status?.direction === 'to-bitcoin'
-				? 'bitcoin'
-				: asset
-					? hex(asset)
-					: null,
-		txid: status?.candidateTxid ?? null
-	};
 };
 
 const onChainOf = async (
@@ -450,6 +405,7 @@ export const stateOf = async (
 	if (!service || !node) throw new AssetRefusal('ASSETS_STARTING');
 	// Nothing waits from here on: all of it is of one moment.
 	const channels = channelsOf(
+		core,
 		node.listChannels() as unknown as ChannelRow[],
 		service
 	);
@@ -483,9 +439,9 @@ export const stateOf = async (
 			conversion: null
 		};
 	}
-	const { row, word, held, phase } = channel;
+	const { row, word, held, conversion } = channel;
 	const plain = none(
-		held ? 'CHANNEL_HELD' : phase ? 'SWITCH_IN_PROGRESS' : 'NO_CHANNEL'
+		held ? 'CHANNEL_HELD' : conversion ? 'SWITCH_IN_PROGRESS' : 'NO_CHANNEL'
 	);
 	return {
 		...(undecided(channel)
@@ -518,7 +474,7 @@ export const stateOf = async (
 		},
 		onChain,
 		othersClosing,
-		conversion: conversionOf(channel, service)
+		conversion
 	};
 };
 

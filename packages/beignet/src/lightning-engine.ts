@@ -1797,8 +1797,21 @@ export interface IAssetNode {
 		channelId: Buffer,
 		request: { reference: Buffer }
 	): Promise<IConversionStartResult>;
-	/** Every invoice the engine keeps. Used to find one whose record here was never written. */
-	listInvoices?(): { paymentHash: string; bolt11?: string }[];
+	/**
+	 * Every invoice the engine keeps: paid, cancelled and expired ones too. Of
+	 * one that nobody has paid, `getPayment` gives a record that is pending.
+	 */
+	listInvoices?(): {
+		paymentHash: string;
+		bolt11?: string;
+		/** Unix seconds. */
+		createdAt?: number;
+		/** In seconds from then. */
+		expiry?: number;
+		cancelledAt?: number;
+		/** Made by the engine itself for whoever asks at an offer. */
+		bolt12?: boolean;
+	}[];
 	getInvoice(paymentHash: string):
 		| {
 				cancelledAt?: number;
