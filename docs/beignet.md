@@ -3385,7 +3385,8 @@ strings of whole base units, sats are numbers, and times are milliseconds.
 Where an amount has a part of a sat, what leaves is rounded up and what comes
 in is rounded down. What is not known is null, never 0, and the `reason` beside
 it is a code. Every time in an answer has the wallet's own time beside it, as
-`now`, for an app whose clock is another.
+`now`, for an app whose clock is another. An answer that the daemon repeats for
+an idempotency key has the `now` of the first one, up to a day ago.
 
 - `GET /info`: `role`, `ready`, `network`, whether this node and its
   `primary` can convert a channel (`converts`), whether the primary is
@@ -3469,9 +3470,9 @@ the channel carries no payment until that has 3 confirmations. `to` is
   `id` is the `quoteId`.
 
 A switch is `{ id, phase, to, gives, gets, receiveUnits, feeSats, txid,
-confirmations, needed, held, reason, at }`, the same in both answers and in the
-`conversion` of `/state`. `gives` and `gets` are exact, and null until both
-sides have agreed.
+confirmations, needed, held, reason, at, now }`, the same in both answers and
+in the `conversion` of `/state`. `gives` and `gets` are exact, and null until
+both sides have agreed.
 
 |`phase`|What it says|
 |---|---|
