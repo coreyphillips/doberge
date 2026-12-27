@@ -722,18 +722,32 @@ For any wallet:
 
 For a primary:
 
-- **What bringing units takes.** A primary with a `conversionRoom` needs
-  the units it sells and those it brings, together on at most six of its
-  outputs. With fewer it brings fewer, and sells as before. It also needs
-  confirmed bitcoin on chain for the conversion back: a wallet that was
-  paid over the channel can sell units worth more than the channel's
-  bitcoin, and the primary then pays the rest: up to about the worth of the
-  units it brought, more if the asset's price has risen, and its reserve
-  and the transaction's fee on top. Without it that conversion ends before
-  anything is signed, with "Asset conversion host could not propose" as the
-  wallet's `reason`, and the channel stays as it was. Its `maxUnitsIn` must
-  leave room for the units too: a quote to bitcoin counts every unit in the
-  channel, the primary's own among them.
+- **What bringing units takes.** A primary with a `conversionRoom` needs:
+  - Units for what it may sell and for what it brings, together on at most
+    six of its outputs. A quote counts as sold what the channel's whole
+    capacity buys, however little of it the wallet holds. With fewer units
+    it brings fewer, and that wallet is sold as much as before. What it
+    brings is not there to sell to the next wallet until the channel
+    converts back or closes, and `maxUnits` is for each channel: nothing
+    limits all of them together.
+  - Those units on several outputs, each larger than a sale and what comes
+    with it. A conversion holds each output it takes units from, whole,
+    until it is 3 blocks deep, so what one wallet is brought can hold the
+    output that another's sale needs. That conversion then ends before
+    anything is signed, with "Asset conversion host declined the terms" as
+    the wallet's `reason`.
+  - A `maxUnitsIn` that allows for them. A quote to bitcoin counts every
+    unit in the channel, the primary's own among them, so the primary brings
+    no more than that limit leaves beyond the sale.
+  - A confirmed coin worth about four times the flat fee: beside six asset
+    outputs that fee pays for no more than three bitcoin inputs.
+  - Confirmed bitcoin on chain for the conversion back. A wallet that was
+    paid over the channel can sell units worth more than the channel's
+    bitcoin, and the primary then pays the rest: up to about the worth of
+    the units it brought, more if the asset's price has risen, and its
+    reserve and the transaction's fee on top. Without it that conversion
+    ends before anything is signed, with "Asset conversion host could not
+    propose" as the wallet's `reason`, and the channel stays as it was.
 - **Reservations after a restore**
   ([#229](https://github.com/coreyphillips/ts-tap/issues/229)). A restored
   primary's coins and units that a conversion held at the loss stay

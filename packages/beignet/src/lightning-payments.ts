@@ -6002,10 +6002,11 @@ export interface PrimaryAssetPrice {
 	 * asset beside those it sells, so that the wallet can be paid right after
 	 * it; left out, none. For one channel at most `sharePpm` millionths of the
 	 * units its whole capacity buys at the quote's rate, and at most
-	 * `maxUnits`; fewer when the wallet asks for fewer, or when this node's
-	 * wallet holds fewer beyond what its live conversion quotes may take; none
-	 * on a channel too small for units on both sides. They stay the node's, so
-	 * they count toward no `maxUnitsOut`.
+	 * `maxUnits`; fewer when the wallet asks for fewer, when this node's
+	 * wallet holds fewer beyond what its live conversion quotes may take, or
+	 * when the channel's units would pass `maxUnitsIn`, under which it converts
+	 * back; none on a channel too small for units on both sides. They stay the
+	 * node's, so they count toward no `maxUnitsOut`.
 	 */
 	conversionRoom?: { sharePpm: number; maxUnits: bigint };
 }
@@ -6656,6 +6657,8 @@ export const primaryNodePrice = (
 					(fill * BigInt(sharePpm)) / PPM,
 					maxUnits,
 					asked,
+					// A quote back to bitcoin counts every unit in the channel.
+					entry.maxUnitsIn - fill,
 					stock - promised(current(now), now, assetId)
 				].reduce((least, most) => (most < least ? most : least));
 				if (room < 0n) room = 0n;

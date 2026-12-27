@@ -111,7 +111,7 @@ export const CONVERSION_STOCK_ANCHORS = 6;
  * `selectAssets` takes anchor by anchor, up to the first it refuses, to six,
  * and while their histories, whose raw lengths `historyBytes` gives, read and
  * with an asset change fit the engine's 4 MiB. A giver offers units beside a
- * sale only out of these, so that they fail no sale it could make without them.
+ * sale only out of these, so that the sale it quotes with them finds its units.
  */
 export const conversionStock = async (
 	records: tapgarden.OwnedAssetRecord[],

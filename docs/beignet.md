@@ -2994,9 +2994,10 @@ if (selectedId) {
   own to the conversion beside those it sells: for one channel at most
   `sharePpm` millionths of what the channel's whole capacity buys at the
   quote's rate and at most `maxUnits`, and fewer when its wallet holds
-  fewer beyond what its live conversion quotes may take. A request asks for
-  them in the odd TLV 65,539 and the accept names them in the same one, so
-  with an earlier version at either end the conversion runs without them.
+  fewer beyond what its live conversion quotes may take or when the
+  channel's units would pass `maxUnitsIn`. A request asks for them in the
+  odd TLV 65,539 and the accept names them in the same one, so with an
+  earlier version at either end the conversion runs without them.
   They stay the primary's: the wallet pays nothing for them, they count
   against no `maxUnitsOut`, and a conversion to bitcoin brings them home
   unpriced, though its quote counts them against `maxUnitsIn` with the

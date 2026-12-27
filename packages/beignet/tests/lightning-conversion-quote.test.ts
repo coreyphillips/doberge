@@ -812,6 +812,39 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				}
 			});
 
+			it('are no more than maxUnitsIn leaves beyond the sale, so that the channel can convert back', async () => {
+				for (const [maxUnitsIn, room] of [
+					[1_000_000n, 10_000n],
+					[990_001n, 1n],
+					[990_000n, undefined],
+					[500_000n, undefined]
+				] as [bigint, bigint | undefined][]) {
+					const g = await holding(2_000_000n, {}, { maxUnitsIn });
+					expect(
+						await g.price(g.request({ ask: MOST })),
+						`${maxUnitsIn}`
+					).to.deep.equal(answer(room));
+				}
+				// The way back counts all of them, whoever holds which.
+				for (const [local, quoted] of [
+					[10_000n, true],
+					[10_001n, false]
+				] as [bigint, boolean][]) {
+					const g = await giving(false, [entry({ maxUnitsIn: 1_000_000n })], {
+						local,
+						peer: 990_000n
+					});
+					expect(
+						await outcome(g.price(g.request())),
+						`${local} of the primary's own`
+					).to.equal(
+						quoted
+							? 'priced'
+							: 'ERR_BEIGNET_LN_PRICE_BOUND live quotes would commit this node to take in more of the asset than maxUnitsIn'
+					);
+				}
+			});
+
 			it('are none, and no proof is read, without a setting for them or an ask; a request it refuses reads none either', async () => {
 				for (const [name, assets, ask] of [
 					['no setting', [entry()], MOST],
