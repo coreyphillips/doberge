@@ -755,6 +755,8 @@ interface FakePayment {
 	status: unknown;
 	preimage?: Buffer;
 	failureReason?: string;
+	/** Set on a payment in units, in the write that makes its record. */
+	auxiliary?: true;
 	metadata?: Record<string, string>;
 }
 
@@ -988,6 +990,7 @@ export const fakeNode = (
 					paymentHash,
 					direction: OUTGOING,
 					status: PENDING,
+					auxiliary: true,
 					metadata: {
 						_auxiliaryChannelId: id.toString('hex'),
 						_auxiliaryPeer: channel.info.peerPubkey,
@@ -1820,6 +1823,7 @@ export const fakeNode = (
 				paymentHash,
 				direction: OUTGOING,
 				status: refused ? FAILED : PENDING,
+				auxiliary: true,
 				...(refused ? { failureReason: 'no capacity' } : {}),
 				metadata: {
 					_auxiliaryChannelId: payment.channelId.toString('hex'),

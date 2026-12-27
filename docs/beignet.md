@@ -1192,8 +1192,12 @@ Each call of `payInvoice` is one try, and the record stands for the latest:
   lists the latest 256, and each is said to the host's `onError`.
 - A record becomes `complete` only with the preimage (`preimage`), or on
   the engine's report that the HTLC of the try was fulfilled. It becomes
-  `failed` only on a failure the engine reports of that very try. Nothing
-  else ends it, and time does not.
+  `failed` only on a failure the engine reports of that very try, or once the
+  node has paid the invoice in bitcoin by a route of its own, since no invoice
+  is paid twice. Nothing else ends it, and time does not. A payment in bitcoin
+  is one whose engine record lacks the mark of a payment in units
+  (`auxiliary`): while it is out, or when it has failed, it says nothing of
+  the try.
 - The engine forgets a payment a day after it ended. A pending record the
   engine has no record of, on a channel that holds no HTLC of it, stays
   `pending` and carries `engineHasNoRecord: true`: nothing can say any more
@@ -3473,7 +3477,7 @@ new `phase`, also for what changed while the daemon was off.
 |`sending`|it is on its way, and may stay so for hours|
 |`paid`|it arrived, and the figures are what left|
 |`failed`|nothing left, or it came back. The invoice can be paid with a new quote|
-|`uncertain`|it may have been paid, and nothing can tell: the node has no record of it. It is not paid again by itself, and becomes `paid` or `failed` only if the node can tell after all|
+|`uncertain`|it may have been paid, and nothing can tell: the node has no record of it. It is not paid again by itself, and becomes `paid` or `failed` only if the node can tell after all, as when the daemon's own route has paid the invoice in bitcoin: no units left then, and it is `failed`|
 
 - An app that lost an answer asks `GET /send?paymentHash=` how the payment
   stands. The same `quoteId` sent again pays nothing twice, but with the same

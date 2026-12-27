@@ -573,12 +573,14 @@ export const cancelled = (
 export const paidByDaemon = (
 	wallet: Wallet,
 	paymentHash: string,
-	status: keyof typeof native.node.PaymentStatus
+	status: keyof typeof native.node.PaymentStatus,
+	preimage?: Buffer
 ): void => {
 	wallet.node.payments.set(paymentHash, {
 		paymentHash: Buffer.from(paymentHash, 'hex'),
 		direction: native.node.PaymentDirection.OUTGOING,
-		status: native.node.PaymentStatus[status]
+		status: native.node.PaymentStatus[status],
+		preimage
 	});
 };
 

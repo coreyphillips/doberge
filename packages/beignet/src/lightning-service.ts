@@ -670,7 +670,8 @@ export interface AssetPaymentView {
 	/**
 	 * `complete` only with the preimage, or with the engine's word that the
 	 * HTLC of this try was fulfilled. `failed` only when the engine reported
-	 * the failure of this very try. Otherwise `pending`, however long.
+	 * the failure of this very try, or that the node paid the invoice in
+	 * bitcoin instead. Otherwise `pending`, however long.
 	 */
 	status: 'pending' | 'complete' | 'failed';
 	/** Which try at this payment hash the record stands for: 1 for the first. */
@@ -702,8 +703,9 @@ export interface AssetPaymentView {
 	 * True on a pending payment the engine has no record of, while the
 	 * channel holds no HTLC of it: the engine forgets a payment that ended a
 	 * day after its end, so nothing can say any more how this one ended. It
-	 * may have been paid. The record stays pending, and this wallet never
-	 * hands the invoice to the engine again.
+	 * may have been paid. The record stays pending, unless the node pays the
+	 * invoice in bitcoin, and this wallet never hands the invoice to the
+	 * engine again.
 	 */
 	engineHasNoRecord?: true;
 	/**
@@ -1454,13 +1456,14 @@ export class AssetLightningService {
 
 	/**
 	 * Says the end of a payment, when its record has one. A payment in parts
-	 * is said once, whichever part's end comes after it ended.
+	 * is said once, whichever part's end comes after it ended, and so is one
+	 * whose invoice the node has paid in bitcoin.
 	 */
 	private sayPayment(paymentHash: Buffer): void {
 		const view = this.payment(paymentHash);
 		if (!view || view.status === 'pending') return;
 		const row = this.sent.get(paymentHash);
-		if (row?.parts) {
+		if (row?.parts || row?.said !== undefined) {
 			if (row.said) return;
 			this.sent.put(paymentHash, { ...row, said: true });
 		}
@@ -5397,7 +5400,8 @@ export class AssetLightningService {
 	 *
 	 * A record ends only on what the engine says of its own try. One the
 	 * engine no longer knows, on a channel that holds no HTLC of it, stays
-	 * `pending` with `engineHasNoRecord`: it is never read as failed.
+	 * `pending` with `engineHasNoRecord`: it is never read as failed, unless
+	 * the node has paid the invoice in bitcoin since.
 	 */
 	payment(paymentHash: Buffer): AssetPaymentView | undefined {
 		this.active();
@@ -5585,7 +5589,11 @@ export class AssetLightningService {
 			const paymentHash = unhex(hash);
 			try {
 				const row = this.sent.get(paymentHash);
-				if (!row || (row.status ?? 'pending') !== 'pending') continue;
+				if (
+					!row ||
+					((row.status ?? 'pending') !== 'pending' && row.said !== false)
+				)
+					continue;
 				this.sayPayment(paymentHash);
 			} catch (error) {
 				this.options.onError?.(error);
