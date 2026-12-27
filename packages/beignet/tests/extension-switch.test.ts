@@ -1,0 +1,1622 @@
+import * as native from 'beignet/lightning';
+import { expect } from 'chai';
+import {
+	ASSET_EXTENSION_CODES,
+	type AssetExtensionState,
+	type AssetExtensionSwitch,
+	type AssetExtensionSwitchCheck
+} from '../src/extension';
+import { SWITCH_CODES } from '../src/extension-codes';
+import {
+	ASSET_CONVERSION_REASONS,
+	BeignetLightningErrorCode
+} from '../src/lightning';
+import { DualConversionHost } from '../src/lightning-dual-conversion';
+import { AssetLightningService } from '../src/lightning-service';
+import {
+	allRows,
+	engineFits,
+	plain,
+	PRIMARY,
+	unnamed,
+	viewOf
+} from './extension-harness';
+import {
+	again,
+	ASSET,
+	cutShort,
+	DAY,
+	FEE_SATS,
+	gate,
+	openWallet,
+	OTHER,
+	pass,
+	pathOf,
+	PEER_TEXT,
+	quote,
+	standInHosts,
+	START,
+	start,
+	status,
+	told,
+	TXID,
+	WAITS,
+	type Attempt,
+	type Wallet
+} from './extension-switch-fixture';
+
+const NO_QUOTE = { quoteId: 'f'.repeat(64) };
+const STRANGER = '02' + 'ab'.repeat(32);
+
+describe('the switch of @ts-tap/beignet/extension', function () {
+	this.timeout(60000);
+	before(function () {
+		if (!engineFits()) this.skip();
+	});
+	let running: Wallet[] = [];
+	const undo: (() => void)[] = [];
+	const up = async (
+		given: Parameters<typeof openWallet>[0] = {}
+	): Promise<Wallet> => {
+		const wallet = await openWallet(given);
+		running.push(wallet);
+		return wallet;
+	};
+	const restarted = async (
+		...given: Parameters<typeof again>
+	): Promise<Wallet> => {
+		const next = await again(...given);
+		running.push(next);
+		return next;
+	};
+	beforeEach(() => {
+		undo.push(standInHosts());
+	});
+	afterEach(async () => {
+		for (const wallet of running) await wallet.stop();
+		running = [];
+		for (const back of undo.splice(0).reverse()) back();
+	});
+
+	const check = (
+		wallet: Wallet,
+		to: string
+	): Promise<AssetExtensionSwitchCheck> => wallet.get(`/switch?to=${to}`);
+	const state = (wallet: Wallet): Promise<AssetExtensionState> =>
+		wallet.get('/state');
+	/** A switch whose start the host has taken up. */
+	const begun = async (
+		wallet: Wallet,
+		to = ASSET
+	): Promise<AssetExtensionSwitch & { quoteId: string }> => {
+		const { quoteId } = await quote(wallet, to);
+		return { ...(await start(wallet, { quoteId })), quoteId };
+	};
+	const warned = ({ log }: Wallet): string[] =>
+		log.filter(({ level }) => level === 'warn').map(({ message }) => message);
+	const phases = (wallet: Wallet): unknown[] =>
+		told(wallet).map((data) => (data as { phase: string }).phase);
+	const NO = { needs: null, retryAt: null, warnings: [] };
+
+	describe('GET /switch', () => {
+		it('says that the channel can switch, and asks the primary for nothing', async () => {
+			for (const [holds, to, target] of [
+				['bitcoin', ASSET, ASSET],
+				['asset', 'bitcoin', 'to-bitcoin']
+			] as const) {
+				const wallet = await up({ holds });
+				expect(await check(wallet, to)).to.deep.equal({
+					can: true,
+					reason: null,
+					...NO
+				});
+				expect(wallet.standIn.checks).to.deep.equal([target]);
+				expect(wallet.standIn.asks).to.deep.equal([]);
+			}
+		});
+
+		it('says why not, for every reason of the host, and what is missing on which side', async () => {
+			const wallet = await up();
+			for (const reason of ASSET_CONVERSION_REASONS) {
+				wallet.standIn.no = { reason };
+				const answer = await check(wallet, ASSET);
+				expect(answer).to.deep.equal({
+					can: false,
+					reason: SWITCH_CODES[reason],
+					...NO
+				});
+				expect(ASSET_EXTENSION_CODES).to.have.property(answer.reason!);
+			}
+			for (const [side, whose] of [
+				['local', 'wallet'],
+				['peer', 'primary']
+			] as const) {
+				wallet.standIn.no = {
+					reason: 'below-reserve',
+					needs: { side, satoshis: 1_234n }
+				};
+				expect(await check(wallet, ASSET)).to.deep.equal({
+					can: false,
+					reason: 'SWITCH_BELOW_RESERVE',
+					...NO,
+					needs: { side: whose, sats: 1_234 }
+				});
+			}
+		});
+
+		it('says why there is no one channel to switch', async () => {
+			const why = async (wallet: Wallet): Promise<unknown> => {
+				const { reason } = await check(wallet, ASSET);
+				expect(wallet.standIn.checks).to.deep.equal([]);
+				// A quote needs the same channel.
+				expect(await wallet.refused('/switch/quote', { to: ASSET })).to.include(
+					{ code: reason }
+				);
+				return reason;
+			};
+			const wallet = await up();
+			wallet.channel.state = 'SHUTTING_DOWN';
+			expect(await why(wallet)).to.equal('CHANNEL_CLOSING');
+			wallet.channel.state = 'CLOSED';
+			expect(await why(wallet)).to.equal('NO_CHANNEL');
+			plain(wallet, 3);
+			plain(wallet, 4);
+			expect(await why(wallet)).to.equal('SEVERAL_CHANNELS');
+			const alone = await up({ options: { primaryPeer: undefined } });
+			expect(await why(alone)).to.equal('NO_PRIMARY');
+		});
+
+		it('takes no word for a target that is none, and names it', async () => {
+			const wallet = await up();
+			for (const query of ['', '?to=', '?to=Bitcoin', `?to=${ASSET}00`]) {
+				const refused = await wallet.refused(`/switch${query}`);
+				expect(refused).to.include({ code: 'INVALID_PARAMS', status: 400 });
+				expect(refused.message).to.include('to must be');
+			}
+			for (const to of [undefined, 1, { to: ASSET }])
+				expect(await wallet.refused('/switch/quote', { to })).to.include({
+					code: 'INVALID_PARAMS'
+				});
+			// In whatever case it is written.
+			expect(await check(wallet, ASSET.toUpperCase())).to.include({
+				can: true
+			});
+		});
+
+		it('says that it is busy when the host takes longer than three seconds', async () => {
+			undo.push(cutShort(WAITS.check));
+			const wallet = await up();
+			const { waits, open } = gate();
+			wallet.standIn.waits.check = waits;
+			expect(await check(wallet, ASSET)).to.deep.equal({
+				can: false,
+				reason: 'SWITCH_BUSY',
+				...NO
+			});
+			open();
+		});
+	});
+
+	describe('its warning', () => {
+		it('counts the bitcoin invoices that nobody has paid, before a switch to an asset', async () => {
+			const wallet = await up();
+			const { node, clock } = wallet;
+			const { PENDING, COMPLETED } = native.node.PaymentStatus;
+			const now = clock.ms / 1000;
+			const invoice = (
+				seed: number,
+				payment: object | undefined,
+				more: object = {}
+			): object => {
+				const paymentHash = Buffer.alloc(32, seed);
+				if (payment)
+					node.payments.set(paymentHash.toString('hex'), {
+						paymentHash,
+						direction: native.node.PaymentDirection.INCOMING,
+						status: PENDING,
+						...payment
+					});
+				return {
+					paymentHash: paymentHash.toString('hex'),
+					bolt11: 'lnbcrt1',
+					createdAt: now - 60,
+					expiry: 3_600,
+					...more
+				};
+			};
+			const invoices = [
+				invoice(1, {}),
+				invoice(2, {}),
+				invoice(3, { status: COMPLETED }),
+				// The engine forgets the payment a day after its end.
+				invoice(4, undefined),
+				invoice(5, {}, { expiry: 60 }),
+				invoice(6, {}, { cancelledAt: clock.ms }),
+				invoice(7, {}, { bolt12: true })
+			];
+			node.listInvoices = (): unknown[] => invoices;
+			// One of the host's own, in units.
+			const { invoices: units } = AssetLightningService.prototype;
+			undo.push(() => {
+				AssetLightningService.prototype.invoices = units;
+			});
+			AssetLightningService.prototype.invoices = (): never[] =>
+				[{ paymentHash: Buffer.alloc(32, 2), status: 'open' }] as never[];
+			const warnings = [{ code: 'UNPAID_INVOICES', count: 1 }];
+			expect(await check(wallet, ASSET)).to.deep.equal({
+				can: true,
+				reason: null,
+				...NO,
+				warnings
+			});
+			expect((await quote(wallet, ASSET)).warnings).to.deep.equal(warnings);
+			// It stands in the way of nothing.
+			expect(await begun(wallet)).to.include({ phase: 'agreeing' });
+		});
+
+		it('counts the invoices in units that nobody has paid, before one to bitcoin', async () => {
+			const wallet = await up({ holds: 'asset' });
+			const { invoices } = AssetLightningService.prototype;
+			undo.push(() => {
+				AssetLightningService.prototype.invoices = invoices;
+			});
+			AssetLightningService.prototype.invoices = (): never[] =>
+				['open', 'paid', 'open', 'lost', 'expired'].map((word, index) => ({
+					paymentHash: Buffer.alloc(32, index),
+					status: word
+				})) as never[];
+			const warnings = [{ code: 'UNPAID_INVOICES', count: 2 }];
+			expect((await check(wallet, 'bitcoin')).warnings).to.deep.equal(warnings);
+			expect((await quote(wallet, 'bitcoin')).warnings).to.deep.equal(warnings);
+		});
+	});
+
+	describe('POST /switch/quote', () => {
+		it('says what leaves, about what comes in, and what stays', async () => {
+			const wallet = await up();
+			expect(await quote(wallet, ASSET)).to.deep.equal({
+				quoteId: '1'.padStart(64, 'e'),
+				// What leaves is rounded up to a sat, and has the fee in it.
+				gives: { sats: 589_501 },
+				getsAbout: { assetId: ASSET, units: '5890000' },
+				feeSats: FEE_SATS,
+				keepsSats: 10_499,
+				receiveUnits: '2000000',
+				expiresAt: START + 120_000,
+				warnings: []
+			});
+			const back = await up({ holds: 'asset' });
+			expect(await quote(back, 'bitcoin')).to.deep.equal({
+				quoteId: '1'.padStart(64, 'e'),
+				gives: { assetId: ASSET, units: '5000000' },
+				// What comes in is rounded down, and is without the fee.
+				getsAbout: { sats: 495_500 },
+				feeSats: FEE_SATS,
+				keepsSats: 600_000,
+				receiveUnits: null,
+				expiresAt: START + 120_000,
+				warnings: []
+			});
+			expect(wallet.standIn.asks).to.deep.equal([{ to: ASSET, feeRate: 6 }]);
+			expect(back.standIn.asks).to.deep.equal([{ to: 'bitcoin', feeRate: 6 }]);
+		});
+
+		it('refuses with a code for each reason of the primary, and never with its words', async () => {
+			const wallet = await up();
+			const { standIn } = wallet;
+			const code = async (): Promise<string> => {
+				const refused = await wallet.refused('/switch/quote', { to: ASSET });
+				expect(JSON.stringify(refused)).to.not.include(PEER_TEXT);
+				return refused.code;
+			};
+			for (const reason of ASSET_CONVERSION_REASONS) {
+				standIn.declines = { reason };
+				expect(await code()).to.equal(SWITCH_CODES[reason]);
+			}
+			// That it failed says less than most codes do.
+			for (const [error, expected] of [
+				[BeignetLightningErrorCode.Timeout, 'PEER_UNREACHABLE'],
+				[BeignetLightningErrorCode.NotReady, 'ASSETS_STARTING']
+			] as const) {
+				standIn.declines = { reason: 'failed', code: error };
+				expect(await code()).to.equal(expected);
+			}
+			delete standIn.declines;
+			standIn.no = {
+				reason: 'nothing',
+				needs: { side: 'local', satoshis: 77n }
+			};
+			expect(
+				await wallet.refused('/switch/quote', { to: ASSET })
+			).to.deep.include({
+				code: 'SWITCH_NOTHING',
+				details: { needs: { side: 'wallet', sats: 77 } }
+			});
+		});
+
+		it('leaves in the log what failed, which its code does not say', async () => {
+			const wallet = await up();
+			wallet.standIn.declines = { reason: 'failed' };
+			await wallet.refused('/switch/quote', { to: ASSET });
+			expect(warned(wallet)).to.have.length(1);
+			wallet.standIn.declines = { reason: 'primary-short' };
+			await wallet.refused('/switch/quote', { to: ASSET });
+			expect(warned(wallet)).to.have.length(1);
+		});
+
+		it('gives the same one again while nobody has used it, after a restart too', async () => {
+			let wallet = await up();
+			const { standIn, clock } = wallet;
+			const first = await quote(wallet, ASSET);
+			// The primary would refuse another one.
+			expect(await quote(wallet, ASSET)).to.deep.equal(first);
+			expect(await quote(wallet, ASSET, { satPerVbyte: 6 })).to.deep.equal(
+				first
+			);
+			wallet = await restarted(wallet);
+			clock.ms += 119_999;
+			// Also while something is in the way, which may be gone at its start.
+			standIn.no = { reason: 'busy' };
+			expect(await quote(wallet, ASSET)).to.deep.equal(first);
+			delete standIn.no;
+			expect(standIn.asks).to.have.length(1);
+			clock.ms += 1;
+			const second = await quote(wallet, ASSET);
+			expect(second.quoteId).to.not.equal(first.quoteId);
+			expect(second.expiresAt).to.equal(first.expiresAt + 120_000);
+			expect(standIn.asks).to.have.length(2);
+		});
+
+		it('says until when a live one keeps another from being given', async () => {
+			const wallet = await up();
+			const { expiresAt } = await quote(wallet, ASSET);
+			const busy = { code: 'SWITCH_BUSY', details: { retryAt: expiresAt } };
+			expect(
+				await wallet.refused('/switch/quote', { to: OTHER })
+			).to.deep.include(busy);
+			expect(
+				await wallet.refused('/switch/quote', { to: ASSET, satPerVbyte: 7 })
+			).to.deep.include(busy);
+			expect(await check(wallet, OTHER)).to.deep.equal({
+				can: false,
+				reason: 'SWITCH_BUSY',
+				...NO,
+				retryAt: expiresAt
+			});
+			expect(await check(wallet, ASSET)).to.include({ can: true });
+			// What the host sees comes first: no time ends that.
+			wallet.standIn.no = { reason: 'nothing' };
+			expect(await check(wallet, OTHER)).to.include({
+				reason: 'SWITCH_NOTHING',
+				retryAt: null
+			});
+			delete wallet.standIn.no;
+			wallet.clock.ms = expiresAt;
+			expect(await check(wallet, OTHER)).to.include({ can: true });
+			expect(await quote(wallet, OTHER)).to.include({
+				expiresAt: expiresAt + 120_000
+			});
+		});
+
+		it('is of one channel: the next one is given another', async () => {
+			const wallet = await up();
+			const first = await quote(wallet, ASSET);
+			wallet.channel.state = 'CLOSED';
+			plain(wallet, 3, { localBalanceMsat: 600_000_000n });
+			expect(await check(wallet, OTHER)).to.include({ can: true });
+			expect((await quote(wallet, ASSET)).quoteId).to.not.equal(first.quoteId);
+			expect(await wallet.refused('/switch/start', first)).to.include({
+				code: 'QUOTE_EXPIRED'
+			});
+		});
+
+		it('asks once for two who ask at once', async () => {
+			const wallet = await up();
+			const { waits, open } = gate();
+			wallet.standIn.waits.quote = waits;
+			const asks = [quote(wallet, ASSET), quote(wallet, ASSET)];
+			const other = wallet.refused('/switch/quote', { to: OTHER });
+			await wallet.until(() => wallet.standIn.asks.length === 1);
+			open();
+			const [first, second] = await Promise.all(asks);
+			expect(second).to.deep.equal(first);
+			expect(await other).to.include({ code: 'SWITCH_BUSY' });
+			expect(wallet.standIn.asks).to.have.length(1);
+		});
+
+		it('waits twenty seconds for the primary, and keeps one that comes later', async () => {
+			undo.push(cutShort(WAITS.quote));
+			const wallet = await up();
+			const { waits, open } = gate();
+			wallet.standIn.waits.quote = waits;
+			for (let i = 0; i < 2; i++)
+				expect(await wallet.refused('/switch/quote', { to: ASSET })).to.include(
+					{ code: 'PEER_GAVE_NO_PRICE', status: 502 }
+				);
+			// Nobody asks the primary for one who has given up.
+			expect(wallet.standIn.asks).to.have.length(1);
+			open();
+			expect(await quote(wallet, ASSET)).to.include({
+				quoteId: '1'.padStart(64, 'e')
+			});
+			expect(wallet.standIn.asks).to.have.length(1);
+		});
+
+		it('is not given for one that is kept in a form nobody can read', async () => {
+			const wallet = await up();
+			const { expiresAt } = await quote(wallet, ASSET);
+			viewOf(wallet.rows).set('app/1/switch/quote', '{');
+			// The primary still counts it.
+			expect(await wallet.refused('/switch/quote', { to: ASSET })).to.include({
+				code: 'SWITCH_BUSY'
+			});
+			wallet.clock.ms = expiresAt;
+			expect(await quote(wallet, ASSET)).to.include({
+				expiresAt: expiresAt + 120_000
+			});
+		});
+	});
+
+	describe('the feerate', () => {
+		const rates = (wallet: Wallet): number[] =>
+			wallet.standIn.asks.map(({ feeRate }) => feeRate);
+		it('is one and a half times the fast estimate, read again first, or the one the caller names', async () => {
+			const wallet = await up();
+			const { wallet: bitcoin } = wallet;
+			const estimates = { fast: 11, normal: 5, slow: 2, minimum: 1 };
+			bitcoin.updateFeeEstimates = async (): Promise<never> => {
+				bitcoin.feeEstimates = { ...estimates, timestamp: Date.now() };
+				return undefined as never;
+			};
+			await quote(wallet, ASSET);
+			for (const satPerVbyte of [5, 250]) {
+				wallet.clock.ms += 120_000;
+				await quote(wallet, ASSET, { satPerVbyte });
+			}
+			expect(rates(wallet)).to.deep.equal([16.5, 5, 250]);
+		});
+
+		it('is a number above 0, and 250 at most', async () => {
+			const wallet = await up();
+			for (const satPerVbyte of [0, -1, 250.1, '6', null, NaN]) {
+				const refused = await wallet.refused('/switch/quote', {
+					to: ASSET,
+					satPerVbyte
+				});
+				expect(refused).to.include({ code: 'INVALID_PARAMS', status: 400 });
+				expect(refused.message).to.include('satPerVbyte must be');
+			}
+			expect(rates(wallet)).to.deep.equal([]);
+		});
+
+		it('is not one the host would refuse at the start, nor an old or a wild estimate', async () => {
+			const wallet = await up();
+			const { wallet: bitcoin } = wallet;
+			// A server that fails leaves the wallet the estimates it has.
+			bitcoin.updateFeeEstimates = async (): Promise<never> =>
+				undefined as never;
+			const fresh = bitcoin.feeEstimates;
+			const refused = async (more: object = {}): Promise<void> => {
+				expect(
+					await wallet.refused('/switch/quote', { to: ASSET, ...more })
+				).to.include({ code: 'SWITCH_FEERATE', status: 409 });
+			};
+			await refused({ satPerVbyte: fresh.normal - 0.1 });
+			bitcoin.feeEstimates = { ...fresh, fast: 167 };
+			await refused();
+			bitcoin.feeEstimates = { ...fresh, timestamp: Date.now() - 1_860_000 };
+			await refused();
+			await refused({ satPerVbyte: 6 });
+			expect(rates(wallet)).to.deep.equal([]);
+			bitcoin.feeEstimates = { ...fresh, timestamp: Date.now() - 1_740_000 };
+			await quote(wallet, ASSET, { satPerVbyte: fresh.normal });
+			expect(rates(wallet)).to.deep.equal([fresh.normal]);
+		});
+
+		it('waits five seconds for the estimates, and goes by those it has', async () => {
+			undo.push(cutShort(WAITS.fees));
+			const wallet = await up();
+			wallet.wallet.updateFeeEstimates = (): Promise<never> =>
+				new Promise(() => undefined);
+			await quote(wallet, ASSET);
+			wallet.clock.ms += 120_000;
+			wallet.wallet.updateFeeEstimates = async (): Promise<never> => {
+				throw new Error('no server');
+			};
+			await quote(wallet, ASSET);
+			expect(rates(wallet)).to.deep.equal([6, 6]);
+			expect(warned(wallet)).to.deep.equal(['[assets] no server']);
+		});
+	});
+
+	describe('POST /switch/start', () => {
+		it('starts the switch, and answers with its phase and the exact trade', async () => {
+			for (const [holds, to, trade] of [
+				[
+					'bitcoin',
+					ASSET,
+					{
+						gives: { sats: 589_001 },
+						gets: { assetId: ASSET, units: '5885000' },
+						receiveUnits: '2000000'
+					}
+				],
+				[
+					'asset',
+					'bitcoin',
+					{
+						gives: { assetId: ASSET, units: '5000000' },
+						gets: { sats: 495_400 },
+						receiveUnits: null
+					}
+				]
+			] as const) {
+				const wallet = await up({ holds });
+				const given = await quote(wallet, to);
+				wallet.clock.ms += 1_000;
+				const answer = await start(wallet, given);
+				expect(answer).to.deep.equal({
+					id: given.quoteId,
+					phase: 'agreeing',
+					to,
+					...trade,
+					feeSats: FEE_SATS,
+					txid: null,
+					confirmations: null,
+					needed: 3,
+					held: false,
+					reason: null,
+					at: START + 1_000
+				});
+				expect(wallet.standIn.starts).to.deep.equal([given.quoteId]);
+				// The one form, wherever it is read.
+				expect(await status(wallet, given)).to.deep.equal(answer);
+				expect(await state(wallet)).to.deep.include({
+					conversion: answer,
+					send: { maxUnits: '0', reason: 'SWITCH_IN_PROGRESS' },
+					receive: { maxUnits: '0', reason: 'SWITCH_IN_PROGRESS' }
+				});
+				expect(await check(wallet, to)).to.deep.equal({
+					can: false,
+					reason: 'SWITCH_IN_PROGRESS',
+					...NO
+				});
+				expect(await wallet.refused('/switch/quote', { to })).to.include({
+					code: 'SWITCH_IN_PROGRESS'
+				});
+			}
+		});
+
+		it('answers the row to whoever asks again, at once or a day later, and starts nothing', async () => {
+			let wallet = await up();
+			const { standIn, clock } = wallet;
+			const given = await quote(wallet, ASSET);
+			const { waits, open } = gate();
+			standIn.waits.start = waits;
+			const starts = [start(wallet, given), start(wallet, given)];
+			await wallet.until(() => standIn.starts.length > 0);
+			// A third one, once the row is there.
+			expect(await start(wallet, given)).to.include({ phase: 'starting' });
+			open();
+			const [first, second] = await Promise.all(starts);
+			expect(first).to.include({ phase: 'agreeing' });
+			expect(second).to.deep.equal(first);
+			standIn.moves({ state: 'released', txid: TXID });
+			clock.ms += DAY;
+			expect(await start(wallet, given)).to.include({ phase: 'confirming' });
+			wallet = await restarted(wallet);
+			expect(await start(wallet, given)).to.include({ phase: 'confirming' });
+			expect(standIn.starts).to.deep.equal([given.quoteId]);
+		});
+
+		it('says the same to two who ask at once when nothing begins', async () => {
+			const wallet = await up();
+			const given = await quote(wallet, ASSET);
+			const { waits, open } = gate();
+			wallet.standIn.waits.check = waits;
+			const starts = [
+				wallet.refused('/switch/start', given),
+				wallet.refused('/switch/start', given)
+			];
+			await wallet.until(() => wallet.standIn.checks.length > 1);
+			wallet.standIn.no = { reason: 'busy' };
+			open();
+			const [first, second] = await Promise.all(starts);
+			expect(first).to.deep.include({
+				code: 'SWITCH_BUSY',
+				details: { started: false }
+			});
+			expect(second).to.deep.equal(first);
+			// The host was asked once for both, and once for the quote.
+			expect(wallet.standIn.checks).to.have.length(2);
+		});
+
+		it('answers within ten seconds while the host is still at it, and tells the rest later', async () => {
+			undo.push(cutShort(WAITS.start));
+			for (const goes of ['agreed', 'refused'] as const) {
+				const wallet = await up();
+				const { standIn } = wallet;
+				standIn.goes = goes;
+				const given = await quote(wallet, ASSET);
+				const { waits, open } = gate();
+				standIn.waits.start = waits;
+				const answer = await start(wallet, given);
+				expect(answer).to.deep.include({
+					phase: 'starting',
+					to: ASSET,
+					gives: null,
+					gets: null,
+					feeSats: FEE_SATS,
+					reason: null
+				});
+				// It is under way: no pass takes it for one that never was.
+				await pass(wallet);
+				expect(await status(wallet, given)).to.deep.equal(answer);
+				expect((await state(wallet)).conversion).to.deep.equal(answer);
+				open();
+				await wallet.until(() => phases(wallet).length === 2);
+				expect(phases(wallet)).to.deep.equal([
+					'starting',
+					goes === 'agreed' ? 'agreeing' : 'returned'
+				]);
+				expect(await status(wallet, given)).to.deep.include(
+					goes === 'agreed'
+						? { phase: 'agreeing', gives: { sats: 589_001 } }
+						: { phase: 'returned', reason: 'SWITCH_FAILED' }
+				);
+			}
+			expect(WAITS.check + WAITS.start).to.be.below(10_000);
+		});
+
+		it('starts no quote after its end by the clock of the module, and none it does not know', async () => {
+			const wallet = await up();
+			const { quoteId, expiresAt } = await quote(wallet, ASSET);
+			for (const [id, ms] of [
+				[NO_QUOTE.quoteId, START],
+				[quoteId, expiresAt]
+			] as const) {
+				wallet.clock.ms = ms;
+				expect(
+					await wallet.refused('/switch/start', { quoteId: id })
+				).to.deep.include({
+					code: 'QUOTE_EXPIRED',
+					status: 410,
+					details: { started: false }
+				});
+				expect(await wallet.refused(pathOf({ quoteId: id }))).to.include({
+					code: 'NOT_FOUND',
+					status: 404
+				});
+			}
+			expect(wallet.standIn.starts).to.deep.equal([]);
+			for (const id of [undefined, 1, 'x', quoteId.slice(1)]) {
+				expect(
+					await wallet.refused('/switch/start', { quoteId: id })
+				).to.include({ code: 'INVALID_PARAMS' });
+				expect(await wallet.refused(`/switch/status?id=${id}`)).to.include({
+					code: 'INVALID_PARAMS'
+				});
+			}
+			wallet.clock.ms = expiresAt - 1;
+			expect(await start(wallet, { quoteId })).to.include({
+				phase: 'agreeing'
+			});
+		});
+
+		it('starts no quote that ends while the host looks', async () => {
+			const wallet = await up();
+			const given = await quote(wallet, ASSET);
+			const { waits, open } = gate();
+			wallet.standIn.waits.check = waits;
+			const refused = wallet.refused('/switch/start', given);
+			await wallet.until(() => wallet.standIn.checks.length === 2);
+			wallet.clock.ms = given.expiresAt;
+			open();
+			expect(await refused).to.deep.include({
+				code: 'QUOTE_EXPIRED',
+				details: { started: false }
+			});
+			expect(wallet.standIn.starts).to.deep.equal([]);
+		});
+
+		it('writes nothing while something is in the way, and the same quote starts a moment later', async () => {
+			const wallet = await up();
+			const given = await quote(wallet, ASSET);
+			wallet.standIn.no = {
+				reason: 'below-reserve',
+				needs: { side: 'peer', satoshis: 9n }
+			};
+			expect(await wallet.refused('/switch/start', given)).to.deep.include({
+				code: 'SWITCH_BELOW_RESERVE',
+				details: { needs: { side: 'primary', sats: 9 }, started: false }
+			});
+			expect(await wallet.refused(pathOf(given))).to.include({
+				code: 'NOT_FOUND'
+			});
+			expect(wallet.standIn.starts).to.deep.equal([]);
+			expect(told(wallet)).to.deep.equal([]);
+			delete wallet.standIn.no;
+			expect(await start(wallet, given)).to.include({ phase: 'agreeing' });
+		});
+
+		it('begins nothing when the host has not looked after three seconds, nor when it has after all', async () => {
+			undo.push(cutShort(WAITS.check));
+			const wallet = await up();
+			const { standIn } = wallet;
+			const given = await quote(wallet, ASSET);
+			const { waits, open } = gate();
+			standIn.waits.check = waits;
+			expect(await wallet.refused('/switch/start', given)).to.deep.include({
+				code: 'SWITCH_BUSY',
+				details: { started: false }
+			});
+			const { commits } = wallet.life;
+			open();
+			await pass(wallet);
+			expect(wallet.life.commits).to.equal(commits);
+			expect(standIn.starts).to.deep.equal([]);
+			expect(told(wallet)).to.deep.equal([]);
+			expect(await wallet.refused(pathOf(given))).to.include({
+				code: 'NOT_FOUND'
+			});
+			expect(await start(wallet, given)).to.include({ phase: 'agreeing' });
+		});
+
+		it('says that nothing began when the host refuses, why, and when to ask again', async () => {
+			for (const goes of ['refused', 'reserved'] as const) {
+				const wallet = await up();
+				wallet.standIn.goes = goes;
+				const given = await quote(wallet, ASSET);
+				expect(await wallet.refused('/switch/start', given)).to.deep.equal({
+					code: 'SWITCH_FAILED',
+					status: 502,
+					message: 'The switch did not go through.',
+					details: { retryAt: given.expiresAt, started: false }
+				});
+				expect(await status(wallet, given)).to.deep.include({
+					phase: 'returned',
+					reason: 'SWITCH_FAILED',
+					gives: null
+				});
+				expect((await state(wallet)).conversion).to.equal(null);
+				// Its ID is used up here, and the primary holds to it all the same.
+				expect(await start(wallet, given)).to.include({ phase: 'returned' });
+				expect(
+					await wallet.refused('/switch/quote', { to: ASSET })
+				).to.deep.include({
+					code: 'SWITCH_BUSY',
+					details: { retryAt: given.expiresAt }
+				});
+				expect(await check(wallet, ASSET)).to.include({
+					can: false,
+					retryAt: given.expiresAt
+				});
+				expect(wallet.standIn.starts).to.have.length(1);
+				wallet.clock.ms = given.expiresAt;
+				wallet.standIn.goes = 'agreed';
+				expect(await begun(wallet)).to.include({ phase: 'agreeing' });
+			}
+		});
+
+		it('names no time to ask again once the primary has used the quote', async () => {
+			const wallet = await up();
+			wallet.standIn.goes = 'ended';
+			const given = await quote(wallet, ASSET);
+			expect(await wallet.refused('/switch/start', given)).to.deep.include({
+				code: 'PEER_UNREACHABLE',
+				details: { started: false }
+			});
+			wallet.standIn.goes = 'agreed';
+			expect(await check(wallet, ASSET)).to.include({ can: true });
+			expect(await begun(wallet)).to.include({ phase: 'agreeing' });
+		});
+
+		it('says when to ask again also when only the primary knows that it counts the last one', async () => {
+			const wallet = await up();
+			const given = await quote(wallet, ASSET);
+			const { expiresAt } = given;
+			await start(wallet, given);
+			wallet.standIn.moves({ state: 'withdrawn', traded: 'nothing' }, false);
+			expect(await status(wallet, given)).to.include({ phase: 'returned' });
+			wallet.standIn.declines = { reason: 'busy' };
+			expect(
+				await wallet.refused('/switch/quote', { to: ASSET })
+			).to.deep.include({
+				code: 'SWITCH_BUSY',
+				details: { retryAt: expiresAt }
+			});
+			wallet.clock.ms = expiresAt;
+			const refused = await wallet.refused('/switch/quote', { to: ASSET });
+			expect(refused).to.include({ code: 'SWITCH_BUSY' });
+			expect(refused.details ?? {}).to.not.have.property('retryAt');
+		});
+
+		it('answers instead of refusing when the host has it in spite of what it said', async () => {
+			const wallet = await up();
+			wallet.standIn.goes = 'unsaid';
+			expect(await begun(wallet)).to.include({
+				phase: 'agreeing',
+				reason: null
+			});
+		});
+
+		it('does not say that nothing began when nobody can tell', async () => {
+			for (const unread of ['throws', 'says'] as const)
+				for (const goes of ['refused', 'unsaid'] as const) {
+					const wallet = await up();
+					const { standIn } = wallet;
+					standIn.goes = goes;
+					const given = await quote(wallet, ASSET);
+					const { waits, open } = gate();
+					standIn.waits.start = waits;
+					const refused = wallet.refused('/switch/start', given);
+					await wallet.until(() => standIn.starts.length === 1);
+					standIn.unread = unread;
+					open();
+					const { code, details } = await refused;
+					expect(code).to.equal('SWITCH_FAILED');
+					expect(details ?? {}).to.not.have.property('started');
+					expect(await status(wallet, given)).to.include({
+						phase: 'uncertain',
+						reason: null
+					});
+					expect(await check(wallet, ASSET)).to.include({
+						reason: 'SWITCH_IN_PROGRESS'
+					});
+					delete standIn.unread;
+					expect(await status(wallet, given)).to.include(
+						goes === 'unsaid'
+							? { phase: 'agreeing' }
+							: { phase: 'returned', reason: 'SWITCH_FAILED' }
+					);
+				}
+		});
+
+		it('keeps no new channel from switching once the old one closed in the middle of it', async () => {
+			const wallet = await up();
+			const first = await begun(wallet);
+			wallet.channel.state = 'FORCE_CLOSED';
+			wallet.standIn.moves(
+				{ state: 'released', txid: TXID, close: 'open' },
+				false
+			);
+			expect(await status(wallet, first)).to.include({ phase: 'closed' });
+			const channelId = plain(wallet, 3, { localBalanceMsat: 600_000_000n });
+			const { channel, conversion } = await state(wallet);
+			expect(channel).to.include({ channelId });
+			expect(conversion).to.equal(null);
+			expect(await check(wallet, ASSET)).to.include({ can: true });
+			expect((await quote(wallet, ASSET)).quoteId).to.not.equal(first.quoteId);
+		});
+
+		it('starts no other switch while one of the channel is open', async () => {
+			const wallet = await up();
+			const first = await begun(wallet);
+			wallet.standIn.moves({
+				state: 'adopted',
+				txid: TXID,
+				traded: 'everything'
+			});
+			await wallet.until(
+				async () => (await status(wallet, first)).phase === 'done'
+			);
+			const second = await quote(wallet, ASSET);
+			// A reorganization has taken the first one back, and may give it again.
+			wallet.standIn.moves({ state: 'reverted', traded: undefined });
+			expect(await wallet.refused('/switch/start', second)).to.deep.include({
+				code: 'SWITCH_IN_PROGRESS',
+				details: { started: false }
+			});
+			expect(wallet.standIn.starts).to.have.length(1);
+			expect(await status(wallet, first)).to.include({ phase: 'uncertain' });
+		});
+
+		it('answers what is on record before the host has started, and starts nothing', async () => {
+			const wallet = await up();
+			const given = await begun(wallet);
+			const { attach } = DualConversionHost.prototype;
+			undo.push(() => {
+				DualConversionHost.prototype.attach = attach;
+			});
+			DualConversionHost.prototype.attach = (): never => {
+				throw new Error('down for this test');
+			};
+			const next = await restarted(wallet, { ready: false });
+			for (const answer of [status(next, given), start(next, given)])
+				expect(await answer).to.include({ phase: 'agreeing' });
+			const starting = { code: 'ASSETS_STARTING', status: 503 };
+			expect(await next.refused(`/switch?to=${ASSET}`)).to.include(starting);
+			expect(await next.refused('/switch/quote', { to: ASSET })).to.include(
+				starting
+			);
+			expect(next.standIn.starts).to.have.length(1);
+		});
+
+		it('does not say that there is no such switch when a row does not read', async () => {
+			let wallet = await up();
+			const given = await begun(wallet);
+			wallet.standIn.moves({ state: 'released', txid: TXID }, false);
+			await wallet.stop();
+			viewOf(wallet.rows).set(`app/1/history/${'1'.padStart(16, '0')}`, '{');
+			wallet = await restarted(wallet);
+			for (const refused of [
+				await wallet.refused(pathOf(given)),
+				await wallet.refused(pathOf(NO_QUOTE)),
+				await wallet.refused('/switch/start', given),
+				await wallet.refused(`/switch?to=${ASSET}`)
+			]) {
+				expect(refused).to.include({ code: 'RECORDS_UNREADABLE', status: 500 });
+				expect(refused.details ?? {}).to.not.have.property('started');
+			}
+			// The engine has its own word on it.
+			expect((await state(wallet)).conversion).to.deep.include({
+				id: given.quoteId,
+				phase: 'confirming',
+				to: ASSET,
+				txid: TXID,
+				at: null
+			});
+		});
+	});
+
+	describe('its phases', () => {
+		const of = async (
+			change: Partial<Attempt>,
+			holds: 'bitcoin' | 'asset' = 'bitcoin'
+		): Promise<{ row: AssetExtensionSwitch; shown: unknown }> => {
+			const wallet = await up({ holds });
+			const given = await begun(wallet, holds === 'asset' ? 'bitcoin' : ASSET);
+			wallet.standIn.moves(change, false);
+			const row = await status(wallet, given);
+			const { conversion } = await state(wallet);
+			expect(JSON.stringify({ row, conversion })).to.not.include(PEER_TEXT);
+			return { row, shown: conversion };
+		};
+		for (const [name, change, row, shown] of [
+			['an agreement', {}, { phase: 'agreeing' }, true],
+			[
+				'one that is signed',
+				{ state: 'released', txid: TXID },
+				{ phase: 'confirming', txid: TXID, confirmations: null },
+				true
+			],
+			[
+				'one that is on chain',
+				{ state: 'funded', txid: TXID },
+				{ phase: 'confirming', txid: TXID },
+				true
+			],
+			[
+				'one that the channel was not taken up on',
+				{ state: 'funded', txid: TXID, held: true },
+				{ phase: 'confirming', held: true },
+				true
+			],
+			[
+				'one that is done',
+				{ state: 'adopted', txid: TXID, traded: 'everything' },
+				{ phase: 'done', confirmations: 3, reason: null },
+				false
+			],
+			[
+				'one that is done and held',
+				{ state: 'adopted', txid: TXID, held: true },
+				{ phase: 'done', held: true, confirmations: null },
+				false
+			],
+			[
+				'one that this side cancels',
+				{ state: 'cancelled', txid: TXID },
+				{ phase: 'cancelling', reason: null },
+				true
+			],
+			[
+				'one that was refused',
+				{ state: 'withdrawn', traded: 'nothing', reasonCode: 'declined' },
+				{ phase: 'returned', reason: 'PRIMARY_DECLINED' },
+				false
+			],
+			[
+				'one an earlier version ended',
+				{ state: 'withdrawn', traded: 'nothing' },
+				{ phase: 'returned', reason: 'SWITCH_FAILED' },
+				false
+			],
+			[
+				'one that was taken back',
+				{
+					state: 'reverted',
+					txid: TXID,
+					traded: 'nothing',
+					reasonCode: 'failed'
+				},
+				{ phase: 'returned', reason: 'SWITCH_FAILED' },
+				false
+			],
+			[
+				'one that confirmed after all',
+				{ state: 'reverted', txid: TXID, traded: 'everything' },
+				{ phase: 'done', reason: null },
+				false
+			],
+			[
+				'one that may have confirmed after all',
+				{ state: 'reverted', txid: TXID },
+				{ phase: 'uncertain', reason: null },
+				true
+			],
+			[
+				'one that is stuck',
+				{ state: 'stuck', txid: TXID, traded: 'nothing', reasonCode: 'held' },
+				{ phase: 'stuck', reason: null },
+				true
+			],
+			[
+				'one of a later version',
+				{ state: 'a later word' as 'pending', txid: TXID },
+				{ phase: 'uncertain', reason: null },
+				true
+			]
+		] as const)
+			it(`has a word for ${name}`, async () => {
+				for (const holds of ['bitcoin', 'asset'] as const) {
+					const answer = await of(change as Partial<Attempt>, holds);
+					expect(answer.row).to.deep.include(row);
+					expect(answer.shown).to.deep.equal(shown ? answer.row : null);
+				}
+			});
+
+		it('says that the channel closed first, until what came of it is in the wallet', async () => {
+			for (const word of ['released', 'funded', 'cancelled'] as const)
+				for (const [holds, back] of [
+					['bitcoin', 'asset'],
+					['bitcoin', 'bitcoin'],
+					['asset', 'asset'],
+					['asset', 'bitcoin']
+				] as const) {
+					const wallet = await up({ holds });
+					const given = await begun(
+						wallet,
+						holds === 'asset' ? 'bitcoin' : ASSET
+					);
+					wallet.channel.state = 'FORCE_CLOSED';
+					Object.assign(wallet.node.channels[0]?.info ?? {}, {
+						state: 'FORCE_CLOSED'
+					});
+					wallet.standIn.moves(
+						{ state: word, txid: TXID, close: 'open' },
+						false
+					);
+					const row = await status(wallet, given);
+					expect(row).to.include({ phase: 'closed', reason: null });
+					const unknown = { maxUnits: null, reason: 'CHANNEL_CLOSING' };
+					expect(await wallet.get('/state')).to.deep.include({
+						unit: null,
+						assetBalance: null,
+						send: unknown,
+						receive: unknown,
+						conversion: row
+					});
+					wallet.standIn.moves({ close: back }, false);
+					expect(await status(wallet, given)).to.include({ phase: 'closed' });
+					// The wallet shows it as any other money it has.
+					expect(await wallet.get('/state')).to.deep.include({
+						unit: null,
+						channel: null,
+						conversion: null,
+						othersClosing: 0,
+						send: { maxUnits: '0', reason: 'NO_CHANNEL' }
+					});
+				}
+		});
+
+		it('shows what the channel held when the engine closed it as it was before', async () => {
+			for (const close of ['open', 'asset'] as const) {
+				const wallet = await up({ holds: 'asset' });
+				const given = await begun(wallet, 'bitcoin');
+				wallet.channel.state = 'FORCE_CLOSED';
+				Object.assign(wallet.node.channels[0].info, { state: 'FORCE_CLOSED' });
+				wallet.standIn.moves(
+					{ state: 'parent-closed', close, traded: 'nothing' },
+					false
+				);
+				expect(await status(wallet, given)).to.include({ phase: 'closed' });
+				const answer = await state(wallet);
+				expect(answer).to.deep.include({
+					unit: unnamed(ASSET),
+					conversion: null
+				});
+				expect(answer.assetBalance).to.include({ totalUnits: '5000000' });
+				expect(answer.send.reason).to.equal('CHANNEL_CLOSING');
+			}
+		});
+
+		it('says that nobody can tell while the record does not read, and goes on once it does', async () => {
+			for (const unread of ['throws', 'says'] as const) {
+				const wallet = await up();
+				const given = await begun(wallet);
+				wallet.standIn.moves({ state: 'released', txid: TXID });
+				await wallet.until(
+					async () => (await status(wallet, given)).phase === 'confirming'
+				);
+				wallet.standIn.unread = unread;
+				for (let i = 0; i < 2; i++)
+					expect(await status(wallet, given)).to.include({
+						phase: 'uncertain',
+						txid: TXID,
+						reason: null
+					});
+				expect((await state(wallet)).conversion).to.include({
+					phase: 'uncertain'
+				});
+				delete wallet.standIn.unread;
+				expect(await status(wallet, given)).to.include({
+					phase: 'confirming'
+				});
+			}
+		});
+
+		it('never says that nothing was traded once a transaction could trade', async () => {
+			let wallet = await up();
+			const given = await begun(wallet);
+			wallet.standIn.moves({ state: 'released', txid: TXID });
+			await wallet.until(
+				async () => (await status(wallet, given)).phase === 'confirming'
+			);
+			// The host has lost its record, or has only that of somebody else's.
+			for (const change of [
+				{ agreed: false, attempt: '99'.repeat(32), state: 'withdrawn' },
+				{ quoteId: OTHER, attempt: '98'.repeat(32), agreed: true }
+			] as const) {
+				wallet.standIn.moves(change as Partial<Attempt>, false);
+				for (let i = 0; i < 2; i++)
+					expect(await status(wallet, given)).to.include({
+						phase: 'uncertain',
+						reason: null
+					});
+			}
+			// It is for good then, and keeps no other switch from the channel.
+			wallet.standIn.moves({ state: 'adopted', traded: 'everything' }, false);
+			await status(wallet, given);
+			wallet.clock.ms += 120_000;
+			expect(await check(wallet, ASSET)).to.include({ can: true });
+			wallet = await restarted(wallet);
+			expect(await status(wallet, given)).to.include({ phase: 'uncertain' });
+		});
+
+		it('goes on by the word of the engine where the host has no record of it left', async () => {
+			const wallet = await up();
+			const given = await begun(wallet);
+			wallet.standIn.moves(
+				{ state: 'released', txid: TXID, agreed: false },
+				false
+			);
+			expect(await status(wallet, given)).to.include({
+				phase: 'confirming',
+				txid: TXID
+			});
+			// The engine names no transaction of one that is over.
+			wallet.standIn.moves({ state: 'adopted', txid: undefined }, false);
+			expect(await status(wallet, given)).to.include({
+				phase: 'done',
+				txid: TXID
+			});
+		});
+
+		it('says that nobody can tell where the node has no such channel left, unless it closed', async () => {
+			for (const [close, phase] of [
+				[undefined, 'uncertain'],
+				['open', 'closed']
+			] as const) {
+				const wallet = await up();
+				const given = await begun(wallet);
+				wallet.standIn.moves({ state: 'released', txid: TXID, close }, false);
+				await status(wallet, given);
+				wallet.channels.length = 0;
+				expect(await status(wallet, given)).to.include({ phase, txid: TXID });
+			}
+		});
+
+		it('takes no switch that is not of this module for the one that never began', async () => {
+			const wallet = await up();
+			wallet.standIn.moves(
+				{
+					attempt: '99'.repeat(32),
+					quoteId: OTHER,
+					to: ASSET,
+					state: 'adopted',
+					traded: 'everything',
+					agreed: true
+				},
+				false
+			);
+			wallet.standIn.goes = 'refused';
+			const given = await quote(wallet, ASSET);
+			expect(await wallet.refused('/switch/start', given)).to.deep.include({
+				details: { retryAt: given.expiresAt, started: false }
+			});
+			expect(await status(wallet, given)).to.include({ phase: 'returned' });
+		});
+
+		it('takes no earlier switch of the channel for the one that never began', async () => {
+			const wallet = await up();
+			const first = await begun(wallet);
+			wallet.standIn.moves({
+				state: 'adopted',
+				txid: TXID,
+				traded: 'everything'
+			});
+			await wallet.until(
+				async () => (await status(wallet, first)).phase === 'done'
+			);
+			wallet.clock.ms += 120_000;
+			wallet.standIn.goes = 'refused';
+			const second = await quote(wallet, ASSET);
+			expect(await wallet.refused('/switch/start', second)).to.include({
+				code: 'SWITCH_FAILED'
+			});
+			expect(await status(wallet, second)).to.include({
+				phase: 'returned',
+				txid: null
+			});
+			expect(await status(wallet, first)).to.include({ phase: 'done' });
+		});
+	});
+
+	describe('its confirmations', () => {
+		const confirming = async (wallet: Wallet): Promise<{ quoteId: string }> => {
+			const given = await begun(wallet);
+			wallet.chain.blocks = { [TXID]: 0 };
+			wallet.standIn.moves({ state: 'released', txid: TXID });
+			await wallet.until(
+				async () => (await status(wallet, given)).confirmations === 0
+			);
+			return given;
+		};
+		it('are counted from its block to three, and told one by one', async () => {
+			const wallet = await up();
+			const given = await confirming(wallet);
+			const counts: unknown[] = [];
+			wallet.chain.blocks![TXID] = 121;
+			for (const height of [121, 122, 123, 124]) {
+				wallet.chain.height = height;
+				await pass(wallet);
+				counts.push((await status(wallet, given)).confirmations);
+			}
+			expect(counts).to.deep.equal([1, 2, 3, 3]);
+			wallet.standIn.moves({ state: 'adopted', traded: 'everything' });
+			await wallet.until(
+				async () => (await status(wallet, given)).phase === 'done'
+			);
+			await pass(wallet);
+			const id = given.quoteId;
+			expect(told(wallet)).to.deep.equal([
+				{ id, phase: 'starting', confirmations: null, held: false },
+				{ id, phase: 'agreeing', confirmations: null, held: false },
+				{ id, phase: 'confirming', confirmations: null, held: false },
+				...[0, 1, 2, 3].map((confirmations) => ({
+					id,
+					phase: 'confirming',
+					confirmations,
+					held: false
+				})),
+				{ id, phase: 'done', confirmations: 3, held: false }
+			]);
+			expect(warned(wallet)).to.deep.equal([]);
+		});
+
+		it('go back with a block that is replaced, also after its end', async () => {
+			const wallet = await up();
+			const given = await confirming(wallet);
+			Object.assign(wallet.chain, { height: 122, blocks: { [TXID]: 121 } });
+			await pass(wallet);
+			expect(await status(wallet, given)).to.include({ confirmations: 2 });
+			wallet.chain.blocks![TXID] = 0;
+			await pass(wallet);
+			expect(await status(wallet, given)).to.include({ confirmations: 0 });
+			wallet.chain.blocks![TXID] = 120;
+			await pass(wallet);
+			wallet.standIn.moves({ state: 'adopted', traded: 'everything' });
+			await wallet.until(
+				async () => (await status(wallet, given)).phase === 'done'
+			);
+			wallet.standIn.moves({ held: true, traded: undefined }, false);
+			wallet.chain.blocks![TXID] = 0;
+			await pass(wallet);
+			expect(await status(wallet, given)).to.include({
+				phase: 'done',
+				held: true,
+				confirmations: 0
+			});
+			expect(phases(wallet).slice(-2)).to.deep.equal(['done', 'done']);
+		});
+
+		it('stay as they are while the chain server fails, which is a fault', async () => {
+			const wallet = await up();
+			const given = await confirming(wallet);
+			Object.assign(wallet.chain, { height: 122, blocks: { [TXID]: 121 } });
+			await pass(wallet);
+			const failing = async (): Promise<unknown[]> =>
+				(
+					await wallet.get<{ failing: { step: string }[] }>('/info')
+				).failing.map(({ step }) => step);
+			// It has the tip, and not the transaction it had in a block.
+			wallet.chain.blocks = {};
+			await pass(wallet);
+			expect(await failing()).to.deep.equal(['switch']);
+			wallet.chain.blocks = { [TXID]: 121 };
+			wallet.chain.down = true;
+			wallet.chain.height = 123;
+			await pass(wallet);
+			expect(await failing()).to.include('switch');
+			expect(await status(wallet, given)).to.include({ confirmations: 2 });
+			wallet.chain.down = false;
+			await pass(wallet);
+			expect(await failing()).to.deep.equal([]);
+			expect(await status(wallet, given)).to.include({ confirmations: 3 });
+		});
+
+		it('are not counted into a phase that has begun meanwhile', async () => {
+			const wallet = await up();
+			const given = await confirming(wallet);
+			const { waits, open } = gate();
+			const bitcoin = wallet.wallet as unknown as {
+				fetchTransactionDetails(txid: string): Promise<unknown>;
+			};
+			const { fetchTransactionDetails } = bitcoin;
+			let asked = false;
+			bitcoin.fetchTransactionDetails = async (txid): Promise<unknown> => {
+				asked = true;
+				await waits;
+				return fetchTransactionDetails(txid);
+			};
+			Object.assign(wallet.chain, { height: 121, blocks: { [TXID]: 121 } });
+			wallet.node.emit('block:processed', 121);
+			await wallet.until(() => asked);
+			wallet.standIn.moves({ state: 'adopted', traded: 'everything' });
+			await wallet.until(
+				async () => (await status(wallet, given)).phase === 'done'
+			);
+			open();
+			await pass(wallet);
+			expect(await status(wallet, given)).to.include({ confirmations: 3 });
+		});
+
+		it('are none, and no fault, while the server has no such transaction yet', async () => {
+			const wallet = await up();
+			const given = await begun(wallet);
+			wallet.standIn.moves({ state: 'released', txid: TXID });
+			await wallet.until(
+				async () => (await status(wallet, given)).confirmations === 0
+			);
+			expect(warned(wallet)).to.deep.equal([]);
+		});
+	});
+
+	describe('its row', () => {
+		it('has both sides, the fee, the transaction, and when, in the one history of the wallet', async () => {
+			const wallet = await up();
+			const given = await quote(wallet, ASSET);
+			wallet.clock.ms += 1_000;
+			await start(wallet, given);
+			const rows = (): { row: object; open: boolean }[] =>
+				Object.entries(allRows(wallet.rows))
+					.filter(([key]) => key.startsWith('app/1/history/'))
+					.map(([, value]) => JSON.parse(value));
+			expect(rows().map(({ open }) => open)).to.deep.equal([true]);
+			wallet.clock.ms += DAY;
+			wallet.standIn.moves(
+				{ state: 'adopted', txid: TXID, traded: 'everything' },
+				false
+			);
+			await status(wallet, given);
+			const [{ row, open }, ...more] = rows();
+			expect(more).to.deep.equal([]);
+			expect(open).to.equal(false);
+			expect(row).to.deep.equal({
+				kind: 'switch',
+				id: given.quoteId,
+				phase: 'done',
+				assetId: ASSET,
+				units: '5885000',
+				sats: 589_001,
+				gives: { sats: 589_001 },
+				gets: { assetId: ASSET, units: '5885000' },
+				feeSats: FEE_SATS,
+				txid: TXID,
+				at: START + 1_000,
+				updatedAt: START + 1_000 + DAY,
+				// What the rows of a payment have not.
+				to: ASSET,
+				receiveUnits: '2000000',
+				confirmations: 3,
+				needed: 3,
+				held: false,
+				reason: null
+			});
+		});
+
+		it('is looked at again in a minute while something may move it, and not after that', async () => {
+			const real = globalThis.setTimeout;
+			undo.push(() => {
+				globalThis.setTimeout = real;
+			});
+			let minutes = 0;
+			globalThis.setTimeout = ((run: () => void, ms?: number) => {
+				if (ms === 60_000) minutes++;
+				return real(run, ms);
+			}) as typeof setTimeout;
+			const wallet = await up();
+			const looksAgain = async (): Promise<boolean> => {
+				await pass(wallet);
+				minutes = 0;
+				await pass(wallet);
+				return minutes > 0;
+			};
+			expect(await looksAgain()).to.equal(false);
+			await begun(wallet);
+			for (const [change, waits] of [
+				[{}, true],
+				[{ state: 'released', txid: TXID }, true],
+				[{ state: 'cancelled' }, true],
+				[{ state: 'stuck' }, false],
+				[{ state: 'adopted', traded: 'everything' }, false]
+			] as const) {
+				wallet.standIn.moves(change, false);
+				expect(await looksAgain(), JSON.stringify(change)).to.equal(waits);
+			}
+		});
+	});
+
+	describe('its events', () => {
+		it('come once for each change, also for what changed while the daemon was off', async () => {
+			const wallet = await up();
+			const { quoteId: id } = await begun(wallet);
+			await pass(wallet);
+			expect(phases(wallet)).to.deep.equal(['starting', 'agreeing']);
+			wallet.standIn.moves({ state: 'released', txid: TXID });
+			await wallet.until(() => phases(wallet).includes('confirming'));
+			await wallet.stop();
+			wallet.standIn.moves({ state: 'adopted', traded: 'everything' }, false);
+			const next = await restarted(wallet);
+			await next.until(() => told(next).length > 0);
+			await pass(next);
+			expect(told(next)).to.deep.equal([
+				{ id, phase: 'done', confirmations: 3, held: false }
+			]);
+			const last = await restarted(next);
+			await pass(last);
+			expect(told(last)).to.deep.equal([]);
+		});
+
+		it('cue the state as well, and a hold after its end is told', async () => {
+			const wallet = await up();
+			const { quoteId: id } = await begun(wallet);
+			wallet.standIn.moves({
+				state: 'adopted',
+				txid: TXID,
+				traded: 'everything'
+			});
+			await wallet.until(() => phases(wallet).includes('done'));
+			const cues = wallet.events.filter(({ name }) => name === 'assets:state');
+			expect(cues.length).to.be.greaterThan(1);
+			wallet.standIn.moves({ held: true, traded: undefined });
+			await wallet.until(() => told(wallet).length === 4);
+			expect(told(wallet)[3]).to.deep.include({
+				id,
+				phase: 'done',
+				held: true
+			});
+			expect(await check(wallet, ASSET)).to.include({ reason: 'CHANNEL_HELD' });
+		});
+	});
+
+	describe('the way back to its peer', () => {
+		const dialing = async (
+			reconnect: (peer: string) => unknown
+		): Promise<Wallet> => up({ options: { reconnect } });
+		const leaves = (wallet: Wallet): void => {
+			wallet.node.peers.length = 0;
+			wallet.node.emit('peer:disconnect', PRIMARY);
+		};
+		const comes = (wallet: Wallet): void => {
+			wallet.node.peers.push({ pubkey: PRIMARY, remoteInit: {} } as never);
+			wallet.node.emit('peer:connect', PRIMARY);
+		};
+
+		it('is asked of the app while a switch needs it, and not for anything else', async () => {
+			const asked: string[] = [];
+			const wallet = await dialing((peer) => asked.push(peer));
+			leaves(wallet);
+			await pass(wallet);
+			expect(asked).to.deep.equal([]);
+			comes(wallet);
+			await begun(wallet);
+			await pass(wallet);
+			expect(asked).to.deep.equal([]);
+			// That it went is a reason to look at once.
+			leaves(wallet);
+			await wallet.until(() => asked.length > 0);
+			expect(new Set(asked)).to.deep.equal(new Set([PRIMARY]));
+			comes(wallet);
+			await pass(wallet);
+			const times = asked.length;
+			await pass(wallet);
+			expect(asked).to.have.length(times);
+			// Somebody else who goes is no concern of a switch.
+			wallet.node.emit('peer:disconnect', STRANGER);
+			await pass(wallet);
+			expect(asked).to.have.length(times);
+		});
+
+		it('is asked for up to ten minutes after its end, since each side ends the connection in its own time', async () => {
+			for (const change of [
+				{ state: 'adopted', txid: TXID, traded: 'everything' },
+				{ state: 'withdrawn', traded: 'nothing' }
+			] as const) {
+				let asked = 0;
+				const wallet = await dialing(() => asked++);
+				await begun(wallet);
+				wallet.standIn.moves(change);
+				await wallet.until(() => phases(wallet).length === 3);
+				await pass(wallet);
+				expect(asked).to.equal(0);
+				wallet.clock.ms += 599_000;
+				leaves(wallet);
+				await wallet.until(() => asked > 0);
+				wallet.clock.ms += 1_000;
+				await pass(wallet);
+				const times = asked;
+				await pass(wallet);
+				expect(asked).to.equal(times);
+			}
+		});
+
+		it('is one call at a time, and what it throws is logged once', async () => {
+			let asked = 0;
+			const { waits, open } = gate();
+			const wallet = await dialing(async (): Promise<never> => {
+				asked++;
+				await waits;
+				throw new Error('no way there');
+			});
+			await begun(wallet);
+			leaves(wallet);
+			await wallet.until(() => asked > 0);
+			await pass(wallet);
+			expect(asked).to.equal(1);
+			open();
+			await wallet.until(async () => {
+				await pass(wallet);
+				return asked > 2;
+			});
+			expect(warned(wallet)).to.deep.equal(['[assets] no way there']);
+			expect(await wallet.get('/info')).to.deep.include({ failing: [] });
+		});
+
+		it('is waited for half a minute, and then asked for again', async () => {
+			undo.push(cutShort(WAITS.dial));
+			let asked = 0;
+			const wallet = await dialing(() => {
+				asked++;
+				return new Promise(() => undefined);
+			});
+			await begun(wallet);
+			leaves(wallet);
+			await wallet.until(async () => {
+				await pass(wallet);
+				return asked > 1;
+			});
+			expect(warned(wallet)).to.deep.equal([]);
+		});
+
+		it('is not asked for where the app gave no way: the daemon dials by itself', async () => {
+			const wallet = await up();
+			const given = await begun(wallet);
+			leaves(wallet);
+			await pass(wallet);
+			expect(await status(wallet, given)).to.include({ phase: 'agreeing' });
+			expect(warned(wallet)).to.deep.equal([]);
+		});
+	});
+});

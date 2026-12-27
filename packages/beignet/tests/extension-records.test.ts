@@ -8,11 +8,14 @@ import {
 	isFenced,
 	isNotYet,
 	loggable,
+	SWITCH_CODES,
+	switchCodeFor,
 	type AssetExtensionCode
 } from '../src/extension-codes';
 import { checkOptions } from '../src/extension-options';
 import { assetBackend, refuseOlderRows } from '../src/extension-rows';
 import {
+	ASSET_CONVERSION_REASONS,
 	ASSET_PAYMENT_REFUSALS,
 	BeignetLightningErrorCode
 } from '../src/lightning';
@@ -128,6 +131,42 @@ describe('the codes of @ts-tap/beignet/extension', () => {
 		expect(codeFor(new AssetRefusal('NO_PRIMARY'))).to.equal('NO_PRIMARY');
 		for (const error of [new Error('NO_PRIMARY'), 'NO_PRIMARY', undefined])
 			expect(codeFor(error)).to.equal('WALLET_ERROR');
+		// A daemon that restores its database is back in a moment.
+		expect(
+			codeFor(
+				new Error('x', { cause: new Error('database is being replaced') })
+			)
+		).to.equal('ASSETS_STARTING');
+	});
+
+	it('stand for every reason the host gives for a switch, also for one that is new', () => {
+		// A reason that is missing here needs a code of the module.
+		expect(Object.keys(SWITCH_CODES).sort()).to.deep.equal(
+			[...ASSET_CONVERSION_REASONS].sort()
+		);
+		const refused = (
+			code: BeignetLightningErrorCode,
+			reason?: string
+		): string =>
+			switchCodeFor(
+				new TapError(code, 'x', reason ? { details: { reason } } : {})
+			);
+		const { ConversionRefused, NotReady, Timeout } = BeignetLightningErrorCode;
+		for (const reason of ASSET_CONVERSION_REASONS) {
+			expect(ASSET_EXTENSION_CODES).to.have.property(SWITCH_CODES[reason]);
+			expect(refused(ConversionRefused, reason)).to.equal(SWITCH_CODES[reason]);
+		}
+		// What an app goes by.
+		expect(SWITCH_CODES).to.include({
+			nothing: 'SWITCH_NOTHING',
+			busy: 'SWITCH_BUSY'
+		});
+		// That it failed says less than most codes of the host do.
+		expect(refused(Timeout, 'failed')).to.equal('PEER_UNREACHABLE');
+		expect(refused(Timeout, 'busy')).to.equal('SWITCH_BUSY');
+		expect(refused(NotReady)).to.equal('ASSETS_STARTING');
+		for (const reason of ['a later one', undefined])
+			expect(refused(ConversionRefused, reason)).to.equal('WALLET_ERROR');
 	});
 
 	it('go by the details where one code of the host says several things', () => {

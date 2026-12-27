@@ -5,7 +5,8 @@ import type {
 	AssetExtensionAssets,
 	AssetExtensionInfo,
 	AssetExtensionOptions,
-	AssetExtensionState
+	AssetExtensionState,
+	AssetExtensionSwitch
 } from '../src/extension';
 import { assetBackend } from '../src/extension-rows';
 import type { IAuxiliaryChannelConfig } from '../src/lightning-engine';
@@ -519,6 +520,44 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 		});
 
 		describe('in the middle of a switch', () => {
+			const ATTEMPT = 'a1'.repeat(32);
+			/** One that this module has not begun: only the host's word is known. */
+			const known = (
+				more: Partial<AssetExtensionSwitch>
+			): AssetExtensionSwitch => ({
+				id: null,
+				phase: 'confirming',
+				to: null,
+				gives: null,
+				gets: null,
+				receiveUnits: null,
+				feeSats: null,
+				txid: null,
+				confirmations: null,
+				needed: 3,
+				held: false,
+				reason: null,
+				at: null,
+				...more
+			});
+			/** Has the host say more of a conversion than these rows let it. */
+			const saying = async (
+				more: object,
+				run: () => Promise<void>
+			): Promise<void> => {
+				const real = AssetLightningService.prototype.conversionStatus;
+				AssetLightningService.prototype.conversionStatus = function (
+					this: never,
+					id: Buffer
+				): ReturnType<typeof real> {
+					return { ...real.call(this, id)!, ...more };
+				};
+				try {
+					await run();
+				} finally {
+					AssetLightningService.prototype.conversionStatus = real;
+				}
+			};
 			const open = [
 				['pending', 'agreeing'],
 				['released', 'confirming'],
@@ -535,7 +574,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 						row: {
 							conversion: {
 								state: word,
-								attempt: 'a1'.repeat(32),
+								attempt: ATTEMPT,
 								direction: 'to-plain',
 								candidateTxid: TXID,
 								reason: 'what the peer wrote'
@@ -547,7 +586,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 						unit: UNIT,
 						channel: { channelId, state: 'open', held: false, closing: false },
 						...both(none('SWITCH_IN_PROGRESS')),
-						conversion: { id: null, phase, to: 'bitcoin', txid: TXID }
+						conversion: known({ phase, to: 'bitcoin', txid: TXID })
 					});
 					expect(answer.assetBalance).to.include({
 						totalUnits: '600',
@@ -563,43 +602,58 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				const quoteId = Buffer.alloc(32, 0x4e);
 				const channelId = plain(booted, 1, {
 					state: 'ERRORED',
-					conversion: { state: 'released', direction: 'to-asset' }
+					conversion: {
+						state: 'released',
+						attempt: ATTEMPT,
+						direction: 'to-asset'
+					}
 				});
 				plain(booted, 2);
 				expect(await state(booted)).to.deep.include({
 					unit: 'bitcoin',
 					channel: { channelId, state: 'waiting', held: false, closing: false },
 					...both(none('SWITCH_IN_PROGRESS')),
-					conversion: { id: null, phase: 'confirming', to: null, txid: null }
+					conversion: known({})
 				});
-				const real = AssetLightningService.prototype.conversionStatus;
-				AssetLightningService.prototype.conversionStatus = function (
-					this: never,
-					id: Buffer
-				): ReturnType<typeof real> {
-					return {
-						...real.call(this, id)!,
-						host: {
-							state: 'released',
-							role: 'taker',
-							quoteId,
-							reason: 'what the peer wrote',
-							trade: { assetId: FUNDED_ASSET }
-						} as never
-					};
+				const trade = {
+					assetId: FUNDED_ASSET,
+					units: 5_000n,
+					bitcoinMsat: 70_000_001n,
+					feeSats: 900n,
+					receiveUnits: 200n
 				};
-				try {
-					const answer = await state(booted);
-					expect(answer.conversion).to.deep.equal({
-						id: quoteId.toString('hex'),
-						phase: 'confirming',
-						to: ASSET,
-						txid: null
-					});
-					expect(JSON.stringify(answer)).to.not.include('the peer wrote');
-				} finally {
-					AssetLightningService.prototype.conversionStatus = real;
-				}
+				const told = { id: quoteId.toString('hex'), to: ASSET };
+				for (const [role, sides] of [
+					[
+						'taker',
+						{
+							gives: { sats: 70_001 },
+							gets: { assetId: ASSET, units: '5000' },
+							receiveUnits: '200',
+							feeSats: 900
+						}
+					],
+					// What the wallet behind a primary gives is not what the primary gives.
+					['giver', {}]
+				] as const)
+					await saying(
+						{
+							host: {
+								state: 'released',
+								role,
+								quoteId,
+								reason: 'what the peer wrote',
+								trade
+							}
+						},
+						async () => {
+							const answer = await state(booted);
+							expect(answer.conversion).to.deep.equal(
+								known({ ...told, ...sides })
+							);
+							expect(JSON.stringify(answer)).to.not.include('the peer wrote');
+						}
+					);
 			});
 
 			it('says that it does not know what comes back of a channel that closed first', async () => {
@@ -609,7 +663,12 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 							const booted = await up();
 							const row: Partial<ChannelRow> = {
 								state: closed,
-								conversion: { state: word, direction, candidateTxid: TXID }
+								conversion: {
+									state: word,
+									attempt: ATTEMPT,
+									direction,
+									candidateTxid: TXID
+								}
 							};
 							const channelId =
 								direction === 'to-asset'
@@ -627,13 +686,23 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 								onChain: { assets: [], reason: null },
 								...both({ maxUnits: null, reason: 'CHANNEL_CLOSING' }),
 								othersClosing: 0,
-								conversion: {
-									id: null,
-									phase: 'confirming',
+								conversion: known({
+									phase: 'closed',
 									to: direction === 'to-asset' ? null : 'bitcoin',
 									txid: TXID
-								}
+								})
 							});
+							// Until the host says what came of it, and that it is home.
+							for (const close of ['asset', 'bitcoin'])
+								await saying({ close }, async () => {
+									expect(await state(booted)).to.deep.include({
+										unit: null,
+										channel: null,
+										...both(NOTHING),
+										othersClosing: 0,
+										conversion: null
+									});
+								});
 							if (direction === 'to-plain') continue;
 							// The engine never ends such a switch, so there can be two.
 							plain(booted, 2, row);

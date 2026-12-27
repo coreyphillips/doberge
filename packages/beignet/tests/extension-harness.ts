@@ -12,7 +12,7 @@ import { createRequire } from 'module';
 import net from 'net';
 import path from 'path';
 import tls from 'tls';
-import { tapfreighter, type lightning } from 'ts-tap';
+import { proof, tapfreighter, type lightning } from 'ts-tap';
 import { unwrap } from '../src';
 import {
 	createAssetExtension,
@@ -25,6 +25,7 @@ import { AssetLightningService } from '../src/lightning-service';
 import {
 	fakeNode,
 	fakeProfileChannel,
+	FUNDED,
 	FUNDED_ASSET,
 	KEY,
 	type FakeNode
@@ -136,11 +137,15 @@ export const hostStore = (rows: Rows): lightning.LightningStore =>
 export interface FakeChain {
 	height: number;
 	down: boolean;
+	/** The block of each transaction it has, by its ID as it is shown: 0 for one without. */
+	blocks?: Record<string, number>;
 }
 
 const MNEMONIC =
 	'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-/** A wallet of Beignet's that has no server; the tip is the test's. */
+/** Any transaction: only who asks for it by its ID reads what it is. */
+const SOME_TX = proof.encodeTx(FUNDED.anchorTx).toString('hex');
+/** A wallet of Beignet's that has no server; what is on chain is the test's. */
 const offlineWallet = async (
 	chain: FakeChain,
 	network: string
@@ -155,11 +160,30 @@ const offlineWallet = async (
 			remainOffline: true
 		})
 	);
-	(wallet.electrum as { subscribeToHeader: unknown }).subscribeToHeader =
-		async (): Promise<unknown> =>
-			chain.down
-				? err('the chain server does not answer')
-				: ok({ height: chain.height, hash: '', hex: '' });
+	const answers =
+		(answer: (...args: string[]) => unknown) =>
+		async (...args: string[]): Promise<unknown> =>
+			chain.down ? err('the chain server does not answer') : answer(...args);
+	Object.assign(wallet.electrum, {
+		subscribeToHeader: answers(() =>
+			ok({ height: chain.height, hash: '', hex: '' })
+		),
+		getAddressHistory: answers(() =>
+			ok(
+				Object.entries(chain.blocks ?? {}).map(([tx_hash, height]) => ({
+					tx_hash,
+					height
+				}))
+			)
+		)
+	});
+	Object.assign(wallet, {
+		fetchTransactionDetails: answers((txid) =>
+			chain.blocks?.[txid] === undefined
+				? err('the chain server has no such transaction')
+				: ok({ hex: SOME_TX })
+		)
+	});
 	return wallet;
 };
 
@@ -171,6 +195,7 @@ export interface ChannelRow {
 	state: `${native.channel.ChannelState}` | 'CHANNEL_READY';
 	auxiliary?: true;
 	conversion?: IConversionStatus;
+	localBalanceMsat?: bigint;
 }
 export interface LogLine {
 	level: string;
@@ -182,6 +207,7 @@ export interface Booted {
 	/** What the engine gives the node it builds, read when it does. */
 	supply(): ReturnType<EngineHost['auxiliarySupply']>;
 	node: FakeNode;
+	wallet: Wallet;
 	channels: ChannelRow[];
 	rows: Rows;
 	chain: FakeChain;
@@ -306,6 +332,7 @@ export const boot = async (
 		host,
 		supply: () => supply,
 		node,
+		wallet,
 		channels,
 		rows,
 		chain,
