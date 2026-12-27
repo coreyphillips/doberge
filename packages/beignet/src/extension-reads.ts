@@ -67,7 +67,7 @@ export interface AssetExtensionState {
 	 * hold an asset, and `send.maxUnits` is null too, with the `reason`.
 	 */
 	unit: string | null;
-	/** Null too where several fit and none of them is the wallet's one channel. */
+	/** Null too where it cannot be told which channel is the wallet's one. */
 	channel: {
 		channelId: string;
 		state: ChannelWord;
@@ -75,7 +75,7 @@ export interface AssetExtensionState {
 		held: boolean;
 		closing: boolean;
 	} | null;
-	/** What a channel that holds an asset has. Null for any other. */
+	/** What a channel that holds an asset has. Null for any other, and for one that closed during its switch. */
 	assetBalance: {
 		/** This side's units, without those that payments under way carry. */
 		totalUnits: string | null;
@@ -100,6 +100,8 @@ export interface AssetExtensionState {
 	};
 	send: AssetExtensionLimit;
 	receive: AssetExtensionLimit;
+	/** How many other channels that held an asset close, with something still to come back. */
+	othersClosing: number;
 	/** The switch of the channel, while one is under way. */
 	conversion: {
 		/** The ID of the quote it was agreed under. */
@@ -291,16 +293,23 @@ const channelsOf = (
 			const waits = word === 'failed' && (held || phase);
 			return { row, view, word: waits ? 'waiting' : word, held, phase };
 		})
-		.filter(({ row, view }) =>
-			view ? view.recovery !== 'complete' : !OVER.includes(row.state)
+		.filter(({ row, view, phase }) =>
+			view ? view.recovery !== 'complete' : phase || !OVER.includes(row.state)
 		);
 };
 
 const live = ({ word }: Channel): boolean => word !== 'closing';
 /**
+ * It closed before its switch was done. Which side of the switch the chain
+ * takes decides what comes back, and nothing here says which.
+ */
+const undecided = (each: Channel): boolean => !live(each) && !!each.phase;
+/**
  * The channels `/state` could be about: those that hold an asset, else the
  * bitcoin channel that is being switched, else the bitcoin channels with the
  * primary. One that closes counts only where no other of its kind is left.
+ * One that closed during its switch comes after an open bitcoin channel too,
+ * since the engine may never say that it is over.
  */
 const candidates = (
 	channels: readonly Channel[],
@@ -312,8 +321,9 @@ const candidates = (
 	const kinds = [
 		asset.filter(live),
 		asset,
-		plain.filter(({ phase }) => phase),
+		plain.filter((each) => each.phase && live(each)),
 		home.filter(live),
+		plain.filter(({ phase }) => phase),
 		home
 	];
 	return kinds.find((kind) => kind.length) ?? [];
@@ -484,22 +494,37 @@ const stateOf = async (core: ExtensionCore): Promise<AssetExtensionState> => {
 	const node = core.node();
 	if (!service || !node) throw new AssetRefusal('ASSETS_STARTING');
 	// Nothing waits from here on: all of it is of one moment.
-	const [channel, ...more] = candidates(
-		channelsOf(node.listChannels() as unknown as ChannelRow[], service),
-		primary
+	const channels = channelsOf(
+		node.listChannels() as unknown as ChannelRow[],
+		service
 	);
+	const [channel, ...more] = candidates(channels, primary);
+	const shown = more.length ? undefined : channel;
+	const othersClosing = channels.filter(
+		(each) => each.row.auxiliary && each !== shown && !live(each)
+	).length;
 	if (!channel || more.length) {
+		// Which of a wallet's bitcoin channels is the one, only its primary says.
+		const unnamed =
+			core.settings.role === 'wallet' &&
+			!channel &&
+			!primary &&
+			channels.some(live);
+		const units = !!channel && (channel.row.auxiliary || undecided(channel));
 		// No sum of several: each has its own bitcoin to pay with.
-		const limit = channel?.row.auxiliary
+		const limit = units
 			? unknown('SEVERAL_CHANNELS')
-			: none('NO_CHANNEL');
+			: unnamed
+				? unknown('NO_PRIMARY')
+				: none('NO_CHANNEL');
 		return {
-			unit: channel && !channel.row.auxiliary ? 'bitcoin' : null,
+			unit: channel && !units ? 'bitcoin' : null,
 			channel: null,
 			assetBalance: null,
 			onChain,
 			send: limit,
 			receive: limit,
+			othersClosing,
 			conversion: null
 		};
 	}
@@ -508,20 +533,27 @@ const stateOf = async (core: ExtensionCore): Promise<AssetExtensionState> => {
 		held ? 'CHANNEL_HELD' : phase ? 'SWITCH_IN_PROGRESS' : 'NO_CHANNEL'
 	);
 	return {
-		...(row.auxiliary
-			? assetSideOf(
-					channel,
-					onChain,
-					service,
-					node,
-					!!connection(core, row.peerPubkey)
-				)
-			: {
-					unit: 'bitcoin',
+		...(undecided(channel)
+			? {
+					unit: null,
 					assetBalance: null,
-					send: plain,
-					receive: plain
-				}),
+					send: unknown('CHANNEL_CLOSING'),
+					receive: unknown('CHANNEL_CLOSING')
+				}
+			: row.auxiliary
+				? assetSideOf(
+						channel,
+						onChain,
+						service,
+						node,
+						!!connection(core, row.peerPubkey)
+					)
+				: {
+						unit: 'bitcoin',
+						assetBalance: null,
+						send: plain,
+						receive: plain
+					}),
 		channel: {
 			channelId: hex(row.channelId),
 			state: word,
@@ -529,6 +561,7 @@ const stateOf = async (core: ExtensionCore): Promise<AssetExtensionState> => {
 			closing: word === 'closing'
 		},
 		onChain,
+		othersClosing,
 		conversion: conversionOf(channel, service)
 	};
 };

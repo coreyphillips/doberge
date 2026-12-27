@@ -292,12 +292,12 @@ export const isFenced = (error: unknown): boolean => {
 };
 
 /**
- * What the log may say of an error. A key, a preimage, a proof or an address
- * is one long run of letters and digits, and none is let through: a text can
- * quote one, and a text can be a peer's.
+ * What the log may say of an error: its text without the long runs of letters
+ * and digits, as a key, a preimage, a proof or an address is one. A text can
+ * quote one, and can be a peer's. The shortest address has 26 characters.
  */
 export const loggable = (error: unknown): string =>
 	String(read(error).message ?? error)
-		.replace(/[0-9A-Za-z+/=]{40,}/g, '...')
+		.replace(/[0-9A-Za-z+/=]{26,}/g, '...')
 		.replace(/[\p{Cc}\p{Cf}\u{2028}\u{2029}]+/gu, ' ')
 		.slice(0, 300);

@@ -96,6 +96,13 @@ describe('the faults of @ts-tap/beignet/extension', () => {
 		expect(loggable(new Error(`no proof ${secret} here`))).to.equal(
 			'no proof ... here'
 		);
+		// The kinds of address with the fewest characters too.
+		for (const address of [
+			'1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa',
+			'3P14159f73E4gFr7JterCCQh9QjiTjiZrG',
+			'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'
+		])
+			expect(loggable(new Error(`not ${address}, no`))).to.equal('not ..., no');
 		expect(loggable({ message: 'as a report' })).to.equal('as a report');
 		expect(loggable('a text')).to.equal('a text');
 		expect(loggable(undefined)).to.equal('undefined');

@@ -169,6 +169,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				assetBalance: null,
 				onChain: { assets: [], reason: null },
 				...both(NOTHING),
+				othersClosing: 0,
 				conversion: null
 			});
 			await onChain(booted, ASSET, 70n);
@@ -181,7 +182,11 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 		it('says bitcoin of the bitcoin channel with the primary, and of no other', async () => {
 			const booted = await up();
 			plain(booted, 1, { peerPubkey: STRANGER });
-			expect(await state(booted)).to.include({ unit: null, channel: null });
+			expect(await state(booted)).to.deep.include({
+				unit: null,
+				channel: null,
+				...both(NOTHING)
+			});
 			const channelId = plain(booted, 2);
 			const single = {
 				unit: 'bitcoin',
@@ -189,6 +194,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				assetBalance: null,
 				onChain: { assets: [], reason: null },
 				...both(NOTHING),
+				othersClosing: 0,
 				conversion: null
 			};
 			expect(await state(booted)).to.deep.equal(single);
@@ -217,6 +223,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				onChain: { assets: [{ assetId: ASSET, units: '70' }], reason: null },
 				send: { maxUnits: '600', reason: null },
 				receive: { maxUnits: '400', reason: null },
+				othersClosing: 0,
 				conversion: null
 			});
 		});
@@ -346,6 +353,33 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 			}
 		});
 
+		it('does not say there is no channel when it cannot tell which one is meant', async () => {
+			for (const primaryPeer of [
+				undefined,
+				(): never => {
+					throw new Error('not now');
+				}
+			]) {
+				const booted = await up({ primaryPeer });
+				expect(await state(booted)).to.deep.include(both(NOTHING));
+				plain(booted, 1);
+				expect(await state(booted)).to.deep.include({
+					unit: null,
+					channel: null,
+					...both({ maxUnits: null, reason: 'NO_PRIMARY' })
+				});
+				booted.channels[0].state = 'SHUTTING_DOWN';
+				expect(await state(booted)).to.deep.include(both(NOTHING));
+			}
+			// A primary has many, and none of them is its one channel.
+			const booted = await up({ role: 'primary', primaryPeer: undefined });
+			plain(booted, 1);
+			expect(await state(booted)).to.deep.include({
+				unit: null,
+				...both(NOTHING)
+			});
+		});
+
 		it("has a word for each of the engine's channel states", async () => {
 			const booted = await up();
 			plain(booted, 1);
@@ -403,6 +437,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 					}),
 					onChain: { assets: [], reason: null },
 					...both(none('CHANNEL_HELD')),
+					othersClosing: 0,
 					conversion: null
 				});
 			}
@@ -448,9 +483,14 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 						availableUnits: '0',
 						receivableUnits: '0'
 					}),
-					...both(none('CHANNEL_CLOSING'))
+					...both(none('CHANNEL_CLOSING')),
+					othersClosing: 0
 				});
 			}
+			// A bitcoin channel beside it is not what holds the wallet's units.
+			plain(booted, 1);
+			expect((await state(booted)).channel).to.include({ channelId });
+			booted.channels.pop();
 			// The engine keeps the row of a closed channel for good.
 			Object.assign(info, { closeRecovered: true });
 			await onChain(booted, ASSET, 600n);
@@ -470,6 +510,8 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 			const answer = await state(booted);
 			expect(answer.channel).to.include({ channelId, state: 'open' });
 			expect(answer.assetBalance).to.include({ totalUnits: '10' });
+			// The units of the other one are not in it, so that there is one is said.
+			expect(answer.othersClosing).to.equal(1);
 		});
 
 		it('gives no sum of several asset channels', async () => {
@@ -482,7 +524,15 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				assetBalance: null,
 				onChain: { assets: [], reason: null },
 				...both({ maxUnits: null, reason: 'SEVERAL_CHANNELS' }),
+				othersClosing: 0,
 				conversion: null
+			});
+			for (const { info } of booted.node.channels)
+				Object.assign(info, { state: 'FORCE_CLOSED' });
+			expect(await state(booted)).to.deep.include({
+				channel: null,
+				...both({ maxUnits: null, reason: 'SEVERAL_CHANNELS' }),
+				othersClosing: 2
 			});
 		});
 
@@ -504,6 +554,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 					assetBalance: balance(null, { reason: 'RECORDS_UNREADABLE' }),
 					onChain: { assets: [], reason: null },
 					...both({ maxUnits: null, reason: 'RECORDS_UNREADABLE' }),
+					othersClosing: 0,
 					conversion: null
 				});
 			}
@@ -612,6 +663,57 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				}
 			});
 
+			it('says that it does not know what comes back of a channel that closed first', async () => {
+				for (const direction of ['to-asset', 'to-plain'] as const)
+					for (const word of ['released', 'funded'] as const)
+						for (const closed of ['FORCE_CLOSED', 'CLOSED'] as const) {
+							const booted = await up();
+							const row: Partial<ChannelRow> = {
+								state: closed,
+								conversion: { state: word, direction, candidateTxid: TXID }
+							};
+							const channelId =
+								direction === 'to-asset'
+									? plain(booted, 1, row)
+									: asset(booted, 1, { info: { state: closed }, row });
+							expect(await state(booted)).to.deep.equal({
+								unit: null,
+								channel: {
+									channelId,
+									state: 'closing',
+									held: false,
+									closing: true
+								},
+								assetBalance: null,
+								onChain: { assets: [], reason: null },
+								...both({ maxUnits: null, reason: 'CHANNEL_CLOSING' }),
+								othersClosing: 0,
+								conversion: {
+									id: null,
+									phase: 'confirming',
+									to: direction === 'to-asset' ? null : 'bitcoin',
+									txid: TXID
+								}
+							});
+							if (direction === 'to-plain') continue;
+							// The engine never ends such a switch, so there can be two.
+							plain(booted, 2, row);
+							expect(await state(booted)).to.deep.include({
+								unit: null,
+								channel: null,
+								...both({ maxUnits: null, reason: 'SEVERAL_CHANNELS' })
+							});
+							// And a new channel is the one to show.
+							const next = plain(booted, 3);
+							const answer = await state(booted);
+							expect(answer.channel).to.include({
+								channelId: next,
+								state: 'open'
+							});
+							expect(answer.othersClosing).to.equal(0);
+						}
+			});
+
 			it('says nothing of one that is over', async () => {
 				const booted = await up();
 				asset(booted, 2, { row: { conversion: { state: 'adopted' } } });
@@ -641,7 +743,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				const pass = async (height: number): Promise<void> => {
 					const before = flows.calls.length;
 					booted.node.emit('block:processed', height);
-					await booted.until(() => flows.calls.length === before + 4);
+					await booted.until(() => flows.calls.length === before + 5);
 					await new Promise((resolve) => setTimeout(resolve, 20));
 				};
 				await booted.until(() => cues().length === 1);

@@ -92,21 +92,29 @@ export class Pass {
 		await undefined;
 		clearTimeout(this.timer);
 		let open = false;
-		while (this.again && !this.stopped) {
-			this.again = false;
-			open = false;
-			for (const step of this.steps) {
-				if (this.over.has(step)) continue;
-				if (await this.run(step)) open = true;
-				if (this.stopped) return;
+		try {
+			while (this.again && !this.stopped) {
+				this.again = false;
+				// Until every step had its turn there is something left to look at.
+				open = true;
+				let left = false;
+				for (const step of this.steps) {
+					if (this.over.has(step)) continue;
+					if (await this.run(step)) left = true;
+					if (this.stopped) return;
+				}
+				open = left;
+				this.report.ended();
 			}
-			this.report.ended();
+		} finally {
+			// Whatever a report threw, such as an app's clock: it ends this pass alone.
+			this.running = undefined;
+			if (open && !this.stopped) {
+				this.timer = setTimeout(() => this.ask(), AGAIN_MS);
+				// A process that has nothing else to do may end.
+				(this.timer as { unref?: () => void }).unref?.();
+			}
 		}
-		this.running = undefined;
-		if (!open || this.stopped) return;
-		this.timer = setTimeout(() => this.ask(), AGAIN_MS);
-		// A process that has nothing else to do may end.
-		(this.timer as { unref?: () => void }).unref?.();
 	}
 
 	/** Whether the step has to be run again soon: it failed, or left something open. */

@@ -514,6 +514,14 @@ describe('@ts-tap/beignet/extension', function () {
 		}
 	});
 
+	it('a node it cannot work with ends the start of the daemon, as nobody would look after its channels', async function () {
+		if (!engineFits()) this.skip();
+		const booted = await up(wallet(), { attachOnly: true });
+		expect(() => booted.host.bindNode({}, 'assets'))
+			.to.throw(/The node was not started/)
+			.with.property('code', 'ASSET_PROVIDER_FAILED');
+	});
+
 	describe('what the engine is given', () => {
 		before(needsEngine);
 
@@ -735,25 +743,29 @@ describe('@ts-tap/beignet/extension', function () {
 				expect(booted.host.describe()[0].state).to.equal('ready');
 				expect(await failing(booted)).to.deep.equal([step]);
 				expect(await booted.get<Info>('/info')).to.include({ ready: true });
+				await until(() => flows.calls.length === 8);
 				expect(flows.calls).to.deep.equal([
 					'minter',
 					'freighter',
 					'receives',
-					'reconcile',
 					'lightning',
 					'recovery',
 					'minted-proofs',
-					'proofs'
+					'proofs',
+					'reconcile'
 				]);
 				flows.instead.clear();
 				booted.node.emit('block:processed', 121);
 				await until(async () => !(await failing(booted)).length);
+				await until(() => flows.calls.at(-1) === 'reconcile');
 				expect(flows.calls.slice(8)).to.deep.equal([
-					step,
+					// The units on chain are looked at in every pass.
+					...(step === 'reconcile' ? [] : [step]),
 					'lightning',
 					'recovery',
 					'minted-proofs',
-					'proofs'
+					'proofs',
+					'reconcile'
 				]);
 			});
 
@@ -863,10 +875,16 @@ describe('@ts-tap/beignet/extension', function () {
 			flows = watchFlows();
 		});
 		afterEach(() => flows.undo());
-		const EVERY = ['lightning', 'recovery', 'minted-proofs', 'proofs'];
+		const EVERY = [
+			'lightning',
+			'recovery',
+			'minted-proofs',
+			'proofs',
+			'reconcile'
+		];
 		const started = async (): Promise<Booted> => {
 			const booted = await up(wallet({ primaryPeer: () => PRIMARY }));
-			await until(() => flows.calls.includes('proofs'));
+			await until(() => flows.calls.includes('reconcile'));
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			flows.calls.length = 0;
 			return booted;
@@ -877,12 +895,12 @@ describe('@ts-tap/beignet/extension', function () {
 		it('runs at each processed block, and when the primary connects but no other peer', async () => {
 			const booted = await started();
 			booted.node.emit('block:processed', 121);
-			await until(() => flows.calls.length === 4);
+			await until(() => flows.calls.length === EVERY.length);
 			booted.node.emit('peer:connect', '03' + PRIMARY.slice(2));
 			await quiet();
 			expect(flows.calls).to.deep.equal(EVERY);
 			booted.node.emit('peer:connect', PRIMARY);
-			await until(() => flows.calls.length === 8);
+			await until(() => flows.calls.length === 2 * EVERY.length);
 			expect(flows.calls).to.deep.equal([...EVERY, ...EVERY]);
 		});
 
@@ -904,9 +922,35 @@ describe('@ts-tap/beignet/extension', function () {
 			expect(flows.calls).to.deep.equal(['lightning', 'recovery']);
 			flows.instead.clear();
 			open();
-			await until(() => flows.calls.length >= 8);
+			await until(() => flows.calls.length >= 2 * EVERY.length);
 			await quiet();
 			expect(flows.calls).to.deep.equal([...EVERY, ...EVERY]);
+		});
+
+		it('answers its routes while a step does not end, though no later step runs and /info does not say so', async () => {
+			const booted = await started();
+			let open = (): void => undefined;
+			flows.instead.set(
+				'recovery',
+				() =>
+					new Promise((resolve) => {
+						open = (): void => resolve([]);
+					})
+			);
+			booted.node.emit('block:processed', 121);
+			await until(() => flows.calls.includes('recovery'));
+			for (const height of [122, 123])
+				booted.node.emit('block:processed', height);
+			await quiet();
+			expect(flows.calls).to.deep.equal(['lightning', 'recovery']);
+			expect(await booted.get<Info>('/info')).to.deep.include({
+				ready: true,
+				reason: null,
+				failing: []
+			});
+			expect(await booted.get('/state')).to.include({ unit: null });
+			flows.instead.clear();
+			open();
 		});
 
 		it('is waited for by the stop, which leaves no listener behind', async () => {
@@ -964,7 +1008,7 @@ describe('@ts-tap/beignet/extension', function () {
 				booted.chain.down = false;
 				booted.node.emit('block:processed', 122);
 				await until(() => minutes.size === 0);
-				await until(() => flows.calls.length === 8);
+				await until(() => flows.calls.length === 2 * EVERY.length);
 				// A wait for a confirmation is open, and no fault.
 				flows.instead.set('recovery', async () => [
 					{ channelId: '', pending: ['tx'], errors: [] }
@@ -997,7 +1041,7 @@ describe('@ts-tap/beignet/extension', function () {
 			// Not done yet: the next pass takes it up again.
 			flows.instead.clear();
 			booted.node.emit('block:processed', 121);
-			await until(() => flows.calls.length === 5);
+			await until(() => flows.calls.length === 1 + EVERY.length);
 			expect(flows.calls).to.deep.equal(['freighter', ...EVERY]);
 		});
 
@@ -1013,7 +1057,7 @@ describe('@ts-tap/beignet/extension', function () {
 			for (const height of [121, 122, 123]) {
 				const before = flows.calls.length;
 				booted.node.emit('block:processed', height);
-				await until(() => flows.calls.length === before + 4);
+				await until(() => flows.calls.length === before + EVERY.length);
 			}
 			await quiet();
 			expect(said()).to.deep.equal([

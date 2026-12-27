@@ -212,11 +212,6 @@ const ownSteps = (
 		once: true,
 		run: async () => waits(await adapter.freighter.resumeReceives())
 	},
-	{
-		name: 'reconcile',
-		once: true,
-		run: async () => void (await adapter.freighter.reconcile())
-	},
 	// Without the host there is no channel to look after, and `start` says so.
 	{ name: 'lightning', run: () => service()?.resume() },
 	{
@@ -237,6 +232,13 @@ const ownSteps = (
 	{
 		name: 'proofs',
 		run: async () => waits(await adapter.freighter.repairProofs())
+	},
+	// In every pass: a wrong answer of the chain server takes units out of the
+	// balance until this looks again. After the proofs, since units whose proof
+	// is off the chain stay out.
+	{
+		name: 'reconcile',
+		run: async () => void (await adapter.freighter.reconcile())
 	}
 ];
 
@@ -402,7 +404,8 @@ const attach = (
 
 /**
  * What the app's loader exports as `beignetExtension`. A mistake in the
- * options throws here, so the daemon does not start; nothing after it does.
+ * options throws here, so that the daemon does not start. After this, only a
+ * node that the host cannot work with ends its start.
  */
 export const createAssetExtension = (
 	options: AssetExtensionOptions

@@ -211,6 +211,43 @@ describe('the pass of @ts-tap/beignet/extension', () => {
 			expect(seen.filter((each) => each === 'a')).to.have.length(3);
 		});
 
+		it('asks again after a pass that a report of its own broke off', async () => {
+			const others = process.listeners('unhandledRejection');
+			process.removeAllListeners('unhandledRejection');
+			const thrown: unknown[] = [];
+			process.on('unhandledRejection', (error) => thrown.push(error));
+			try {
+				let down = true;
+				const pass = new Pass(
+					[
+						step('a', () => {
+							if (down) throw new Error('down');
+						}),
+						step('b')
+					],
+					{
+						now: (): number => {
+							throw new Error('no clock');
+						},
+						failed: (): void => undefined,
+						mended: (): void => undefined,
+						ended: (): void => void seen.push('.')
+					}
+				);
+				passes.push(pass);
+				pass.ask();
+				await until(() => thrown.length === 1);
+				down = false;
+				expect(minutes.size).to.equal(1);
+				[...minutes.values()][0]();
+				await ended(1);
+				expect(seen).to.deep.equal(['a', 'a', 'b', '.']);
+			} finally {
+				process.removeAllListeners('unhandledRejection');
+				for (const each of others) process.on('unhandledRejection', each);
+			}
+		});
+
 		it('is gone once it is stopped', async () => {
 			const pass = make(step('a', () => true));
 			pass.ask();
