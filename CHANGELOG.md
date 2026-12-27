@@ -11,15 +11,16 @@ published yet; both packages are at 0.0.1 and marked private.
   start that would give another amount is refused before anything is sent,
   signed or spent, with the new amount in `details.gives`, and the quote stays
   unused. Its reason is `changed`, a new word of `ASSET_CONVERSION_REASONS`: an
-  application with a text for every reason needs one for it, and the extension
-  an app loads has the code `SWITCH_CHANGED` for it. Without `gives` a
-  start converts the whole balance, as before. The estimate of a quote for an
-  asset now counts the channel's own commitment feerate, so it is what a start
-  trades; at a feerate above the least, a wallet that had opened the channel
-  was shown more than that, and in a small channel the other one too. By that
-  feerate `canConvert` and both sides of the quote also find a side below its
-  reserve, and a primary checks that it holds the units of the sale.
-  `docs/beignet.md` says which number to pass (#274).
+  application with a text for every reason needs one for it. The extension an
+  app loads starts each switch for the amount of its quote, and answers
+  `SWITCH_CHANGED`. Without `gives` a start converts the whole balance, as
+  before. The estimate of a quote for an asset now counts the channel's own
+  commitment feerate, so it is what a start trades; at a feerate above the
+  least, a wallet that had opened the channel was shown more than that, and in
+  a small channel the other one too. By that feerate `canConvert` and both
+  sides of the quote also find a side below its reserve, and a primary checks
+  that it holds the units of the sale. `docs/beignet.md` says which number to
+  pass (#274).
 - Asset Lightning: `conversionStatus` says what came of a channel that the node
   held for a conversion and that then closed, as it does for one that closed
   during a conversion. `held` and `hold` end with the close, in `channels()`
@@ -59,8 +60,8 @@ published yet; both packages are at 0.0.1 and marked private.
   now, `POST /x/assets/switch/quote` what a switch gives, gets and costs,
   `POST /x/assets/switch/start` starts it, and `GET /x/assets/switch/status`
   says how it stands. A switch has the ID of its quote, and starts once
-  however often it is asked for, also after a stop. It never trades more
-  than its quote said: a payment in between ends the quote.
+  however often it is asked for, also after a stop. It gives what its quote
+  said, or nothing: a payment in between ends the quote.
   `/x/assets/state` tells the whole of the switch that is under way, and shows
   a channel that closed during its switch until it is certain which side of it
   comes back. The event `assets:switch` tells each phase and confirmation once.

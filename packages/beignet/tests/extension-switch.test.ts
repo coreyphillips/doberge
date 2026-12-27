@@ -613,15 +613,16 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 
 	describe('POST /switch/start', () => {
 		it('starts the switch, and answers with its phase and the exact trade', async () => {
-			for (const [holds, to, trade] of [
+			for (const [holds, to, trade, amount] of [
 				[
 					'bitcoin',
 					ASSET,
 					{
-						gives: { sats: 589_001 },
-						gets: { assetId: ASSET, units: '5885000' },
+						gives: { sats: 589_501 },
+						gets: { assetId: ASSET, units: '5889992' },
 						receiveUnits: '2000000'
-					}
+					},
+					589_501n
 				],
 				[
 					'asset',
@@ -630,7 +631,8 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 						gives: { assetId: ASSET, units: '5000000' },
 						gets: { sats: 495_400 },
 						receiveUnits: null
-					}
+					},
+					5_000_000n
 				]
 			] as const) {
 				const wallet = await up({ holds });
@@ -652,6 +654,9 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 					now: START + 1_000
 				});
 				expect(wallet.standIn.starts).to.deep.equal([given.quoteId]);
+				// The host is held to what the quote said that the wallet gives.
+				expect(given.gives).to.deep.equal(trade.gives);
+				expect(wallet.standIn.amounts).to.deep.equal([amount]);
 				// The one form, wherever it is read.
 				expect(await status(wallet, given)).to.deep.equal(answer);
 				expect(await state(wallet)).to.deep.include({
@@ -745,7 +750,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				]);
 				expect(await status(wallet, given)).to.deep.include(
 					goes === 'agreed'
-						? { phase: 'agreeing', gives: { sats: 589_001 } }
+						? { phase: 'agreeing', gives: { sats: 589_501 } }
 						: { phase: 'returned', reason: 'SWITCH_FAILED' }
 				);
 			}
@@ -991,8 +996,10 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 					const wallet = await up({ holds });
 					const given = await quote(wallet, to);
 					holdsNow(wallet, amount);
-					expect(await wallet.refused('/switch/start', given)).to.deep.include({
-						code: 'QUOTE_EXPIRED',
+					expect(await wallet.refused('/switch/start', given)).to.deep.equal({
+						code: 'SWITCH_CHANGED',
+						status: 409,
+						message: ASSET_EXTENSION_CODES.SWITCH_CHANGED.message,
 						details: { retryAt: given.expiresAt, now: START, started: false }
 					});
 					expect(wallet.standIn.starts).to.deep.equal([]);
@@ -1025,10 +1032,43 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				open();
 				const given = await asked;
 				expect(await wallet.refused('/switch/start', given)).to.deep.include({
-					code: 'QUOTE_EXPIRED',
+					code: 'SWITCH_CHANGED',
 					details: { retryAt: given.expiresAt, now: START, started: false }
 				});
 				expect(wallet.standIn.starts).to.deep.equal([]);
+			}
+		});
+
+		it('trades nothing when the host finds another amount once the module has looked, and says the same', async () => {
+			for (const [holds, to, now] of [
+				['bitcoin', ASSET, 589_500n],
+				['asset', 'bitcoin', 5_000_001n]
+			] as const) {
+				const wallet = await up({ holds });
+				const given = await quote(wallet, to);
+				wallet.standIn.gives = now;
+				const changed = {
+					code: 'SWITCH_CHANGED',
+					details: { retryAt: given.expiresAt, now: START, started: false }
+				};
+				expect(await wallet.refused('/switch/start', given)).to.deep.include(
+					changed
+				);
+				expect(await status(wallet, given)).to.deep.include({
+					phase: 'returned',
+					reason: 'SWITCH_CHANGED',
+					gives: null
+				});
+				expect(wallet.standIn.newest).to.equal(undefined);
+				// The primary gives no other one before that, and it is for what
+				// there is then.
+				expect(await wallet.refused('/switch/quote', { to })).to.deep.include({
+					code: 'SWITCH_BUSY',
+					details: { retryAt: given.expiresAt, now: START }
+				});
+				wallet.clock.ms = given.expiresAt;
+				delete wallet.standIn.gives;
+				expect(await begun(wallet, to)).to.include({ phase: 'agreeing' });
 			}
 		});
 
@@ -1867,10 +1907,10 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				id: given.quoteId,
 				phase: 'done',
 				assetId: ASSET,
-				units: '5885000',
-				sats: 589_001,
-				gives: { sats: 589_001 },
-				gets: { assetId: ASSET, units: '5885000' },
+				units: '5889992',
+				sats: 589_501,
+				gives: { sats: 589_501 },
+				gets: { assetId: ASSET, units: '5889992' },
 				feeSats: FEE_SATS,
 				txid: TXID,
 				at: START + 1_000,

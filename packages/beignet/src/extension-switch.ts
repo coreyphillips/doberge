@@ -56,7 +56,7 @@ export interface AssetExtensionSwitchCheck {
 	warnings: Warning[];
 }
 
-/** `POST /switch/quote`: what a switch would do. The number of the start is the exact one. */
+/** `POST /switch/quote`: what a switch would do. A start gives what `gives` says, or begins nothing. */
 export interface AssetExtensionSwitchQuote {
 	/** The ID of the quote, and of the switch that is started with it. */
 	quoteId: string;
@@ -82,7 +82,7 @@ interface Quote extends Omit<AssetExtensionSwitchQuote, 'now' | 'warnings'> {
 	to: string;
 	assetId: string;
 	satPerVbyte: number;
-	/** All that the wallet had to trade. A start trades all that it has by then. */
+	/** All that the wallet had to trade. A start trades all of it, or nothing. */
 	holds: string;
 }
 const QUOTE = `${ROWS.app}switch/quote`;
@@ -113,6 +113,10 @@ const MOVING: readonly SwitchPhase[] = ['agreeing', 'confirming', 'cancelling'];
 
 const hex = (bytes: Buffer): string => bytes.toString('hex');
 const bytes = (id: string): Buffer => Buffer.from(id, 'hex');
+
+/** What the wallet gives by a quote, as the host's start takes it. */
+const givenBy = ({ gives }: Quote): bigint =>
+	BigInt('sats' in gives ? gives.sats : gives.units);
 
 const missing = (
 	needs: AssetConversionNeeds | undefined
@@ -489,6 +493,7 @@ class Switches {
 	private async begin(id: string): Promise<AssetExtensionSwitch> {
 		let act: Switch;
 		let service: AssetLightningService;
+		let gives: bigint;
 		try {
 			const { channelId, to } = this.startable(id);
 			const refusal = await this.refusedBy(channelId, to);
@@ -496,18 +501,24 @@ class Switches {
 			// meanwhile may have begun it, and then this one reads nothing more.
 			const given = this.startable(id);
 			if (refusal) throw refusal;
-			// The host trades all that there is, and not what a person has seen.
+			// Nothing is on record of it yet. What changes from here on the host
+			// finds, by the amount.
 			if (!this.stands(given))
-				throw new AssetRefusal('QUOTE_EXPIRED', undefined, {
+				throw new AssetRefusal('SWITCH_CHANGED', undefined, {
 					retryAt: given.expiresAt
 				});
+			gives = givenBy(given);
 			// Nothing is waited for from here to the host's call.
 			service = this.service();
 			act = this.write(given);
 		} catch (error) {
 			throw error instanceof AssetRefusal ? unstarted(error) : error;
 		}
-		const refusal = await within(this.run(act, service), START_MS, undefined);
+		const refusal = await within(
+			this.run(act, service, gives),
+			START_MS,
+			undefined
+		);
 		if (refusal) throw refusal;
 		return answerOf(this.core, act.row);
 	}
@@ -535,7 +546,8 @@ class Switches {
 	/** Calls the host for a row, once. Gives what the caller is refused with, if the host refused. */
 	private async run(
 		act: Switch,
-		service: AssetLightningService
+		service: AssetLightningService,
+		gives: bigint
 	): Promise<AssetRefusal | undefined> {
 		const { core } = this;
 		const { id } = act.row;
@@ -544,7 +556,8 @@ class Switches {
 		try {
 			await service.startConversion({
 				channelId: bytes(channelId),
-				quoteId: bytes(id)
+				quoteId: bytes(id),
+				gives
 			});
 		} catch (error) {
 			refusal = this.refusal(error);

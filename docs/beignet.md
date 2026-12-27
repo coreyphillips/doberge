@@ -3513,13 +3513,12 @@ the channel carries no payment until that has 3 confirmations. `to` is
   nothing: whether that one has enough for the switch, and at what price,
   only the quote says.
 - `POST /switch/quote { to, satPerVbyte? }` says what the switch `gives` and
-  `getsAbout`, with `feeSats` counted in. To an asset the switch can trade
-  less than that, never more, where the wallet opened the channel: what is
-  over stays in the channel. `keepsSats` is the wallet's bitcoin
+  `getsAbout`, with `feeSats` counted in. `keepsSats` is the wallet's bitcoin
   that stays in the channel, and `receiveUnits` about what it can be paid
   right after a switch to an asset. `expiresAt` is two minutes away at most. A
-  quote is for what the wallet holds at that moment: once a payment has changed
-  that it starts nothing, and the next one comes after `expiresAt`.
+  switch gives what its quote said, to the sat or the unit, or nothing: once a
+  payment or a new fee rate of the channel has changed that, the quote starts
+  nothing (`SWITCH_CHANGED`), and the next one comes after `expiresAt`.
 - `POST /switch/start { quoteId }` starts it, once for a quote, and answers
   within ten seconds with the switch as it stands then.
 - `GET /switch/status?id=` says how it stands, also long after its end. The
@@ -3587,10 +3586,10 @@ them.
 |`SWITCH_BUSY`|try again at `retryAt`. Where there is none, in a moment, or in some minutes: the primary may have quotes out to other wallets for all that it trades at a time|
 |`PRIMARY_DAILY_LIMIT`|try again at `retryAt`, 00:00 UTC. A primary gives a channel 24 quotes a day, and trades no more in a day than its operator allows|
 |`SWITCH_IN_PROGRESS`|show the switch that is under way|
-|`QUOTE_EXPIRED`|ask for a new quote, at `retryAt` where there is one: a payment has then changed what the wallet holds|
+|`QUOTE_EXPIRED`|ask for a new quote|
 |`PEER_GAVE_NO_PRICE`, `PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
 |`SWITCH_FEERATE`|name a higher `satPerVbyte`, or try later|
-|`SWITCH_CHANGED`|ask for a new quote: the balance to switch has changed since that one. This version says `QUOTE_EXPIRED` for it|
+|`SWITCH_CHANGED`|ask for a new quote at `retryAt`, and show the person its amount: the switch would give another one than the last quote said|
 |`SWITCH_NOT_OFFERED`|use another primary: one whose node makes no switches says so only at the start. A wallet restored from a backup with an asset channel in it makes none with anybody, and only a new wallet helps|
 |`SWITCH_UNFIT`|from one asset to another, switch to bitcoin first. Otherwise use another channel: one that was opened before Beignet 0.47.9 can say so only at the start|
 |`SWITCH_PROOFS_TOO_BIG`|close the channel: the proofs of its units are too long to send|
