@@ -912,6 +912,23 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			expect(await status(wallet, first)).to.include({ phase: 'uncertain' });
 		});
 
+		it('begins nothing whose row the disk did not take, and the same quote starts once it does', async () => {
+			const wallet = await up();
+			const given = await quote(wallet, ASSET);
+			wallet.life.full = true;
+			const refused = await wallet.refused('/switch/start', given);
+			expect(refused).to.include({ code: 'WALLET_ERROR' });
+			// Only what the module has reasoned says that nothing began.
+			expect(refused.details ?? {}).to.not.have.property('started');
+			expect(wallet.standIn.starts).to.deep.equal([]);
+			expect(await wallet.refused(pathOf(given))).to.include({
+				code: 'NOT_FOUND'
+			});
+			expect(told(wallet)).to.deep.equal([]);
+			wallet.life.full = false;
+			expect(await start(wallet, given)).to.include({ phase: 'agreeing' });
+		});
+
 		it('answers what is on record before the host has started, and starts nothing', async () => {
 			const wallet = await up();
 			const given = await begun(wallet);

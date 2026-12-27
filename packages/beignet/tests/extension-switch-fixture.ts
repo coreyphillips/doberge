@@ -75,6 +75,8 @@ export interface Life {
 	/** It ends as soon as this many are done. */
 	endsAfter?: number;
 	over: boolean;
+	/** The disk takes nothing more, and the daemon goes on. */
+	full?: boolean;
 }
 const lifeOf = (inner: Rows): Life => {
 	const life: Life = { rows: inner, commits: 0, over: false };
@@ -99,6 +101,7 @@ const lifeOf = (inner: Rows): Life => {
 		}
 	};
 	calls.saveMetadata = calls.deleteMetadata = (run): unknown => {
+		if (life.full) throw new Error('the disk is full');
 		const answer = run();
 		wrote = true;
 		if (!inTransaction) commit();
