@@ -3447,8 +3447,8 @@ the channel carries no payment until that has 3 confirmations. `to` is
 - `GET /switch?to=` says whether the channel can switch now: `can`, and the
   `reason` when it cannot. `needs` is the bitcoin that is missing at least,
   on the `side` of the `wallet` or the `primary`. It asks the primary
-  nothing: whether that one makes the switch, and at what price, only the
-  quote says.
+  nothing: whether that one has enough for the switch, and at what price,
+  only the quote says.
 - `POST /switch/quote { to, satPerVbyte? }` says what the switch `gives` and
   `getsAbout`, with `feeSats` counted in. `keepsSats` is the wallet's bitcoin
   that stays in the channel, and `receiveUnits` about what it can be paid
@@ -3510,13 +3510,14 @@ them.
 |`INVALID_PARAMS`|mend the field the message names|
 |`SWITCH_NOTHING`|nothing: the wallet holds that already, or has too little to trade|
 |`SWITCH_BELOW_RESERVE`|one side of the channel has too little bitcoin. Pay over the channel first when it is the primary's, and be paid when it is the wallet's|
-|`SWITCH_BUSY`|try again at `retryAt`. Where there is none, in a moment, or on the next day: a primary gives a channel only so many quotes a day|
+|`SWITCH_BUSY`|try again at `retryAt`, or in a moment where there is none|
+|`PRIMARY_DAILY_LIMIT`|try again at `retryAt`, 00:00 UTC. A primary gives a channel 24 quotes a day|
 |`SWITCH_IN_PROGRESS`|show the switch that is under way|
 |`QUOTE_EXPIRED`|ask for a new quote|
 |`PEER_GAVE_NO_PRICE`, `PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
 |`SWITCH_FEERATE`|name a higher `satPerVbyte`, or try later|
-|`SWITCH_NOT_OFFERED`|use another primary. A wallet that was restored from a backup makes no switch at all: only a new wallet does|
-|`SWITCH_UNFIT`|use another channel|
+|`SWITCH_NOT_OFFERED`|use another primary: one whose node makes no switches says so only at the start. A wallet restored from a backup with an asset channel in it makes none with anybody, and only a new wallet helps|
+|`SWITCH_UNFIT`|use another channel. One that was opened before Beignet 0.47.9 can say so only at the start|
 |`SWITCH_PROOFS_TOO_BIG`|close the channel: the proofs of its units are too long to send|
 |`PRIMARY_SHORT`|try later, and ask the primary's operator when it stays|
 |`PRIMARY_DECLINED`|ask for a new quote. The two sides did not agree, and nothing says which of them refused: the price can have ended meanwhile. Ask the primary's operator when it stays|
