@@ -675,6 +675,34 @@ describe('@ts-tap/beignet/extension', function () {
 			expect(cues()).to.deep.equal([{}, {}]);
 		});
 
+		it("the host's faults to the log, but for a confirmation that is not there yet", async () => {
+			const { booted, service } = await withService(wallet());
+			const { options, recoveryService } = service as {
+				options: { onError(error: unknown): void };
+				recoveryService: {
+					options: {
+						chain: { waitForConfirmation(tx: proof.MsgTx): Promise<unknown> };
+					};
+				};
+			};
+			const { chain } = recoveryService.options;
+			const said = async (): Promise<string[]> => {
+				await chain
+					.waitForConfirmation(FUNDED.anchorTx)
+					.then(() => expect.fail('it is there'), options.onError);
+				return booted.log
+					.filter(({ level }) => level === 'warn')
+					.map(({ message }) => message);
+			};
+			// The wallet of these tests has no server: that is a fault.
+			const [line, ...more] = await said();
+			expect(line).to.include('confirmation wait timed out, last error');
+			expect(more).to.deep.equal([]);
+			// One that answers has not seen the transaction.
+			Object.assign(chain, { history: async (): Promise<unknown[]> => [] });
+			expect(await said()).to.deep.equal([line]);
+		});
+
 		it('a wallet that gives nobody a price, which is no fault', async () => {
 			const booted = await up(wallet());
 			await until(async () => (await booted.get<Info>('/info')).ready);

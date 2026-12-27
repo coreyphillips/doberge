@@ -261,6 +261,11 @@ const attach = (
 		told.add(text);
 	};
 
+	/** What the host reports. A confirmation that is not there yet is no fault. */
+	const reported = (error: unknown): void => {
+		if (!isNotYet(error)) fault(error);
+	};
+
 	const build = (): Pick<ExtensionCore, 'network' | 'adapter' | 'host'> => {
 		const network = networkOf(context.network);
 		refuseOlderRows(storage);
@@ -268,7 +273,7 @@ const attach = (
 		return {
 			network,
 			adapter: createAdapter(context, network, settings),
-			host: createHost(context, network, settings, fault)
+			host: createHost(context, network, settings, reported)
 		};
 	};
 	/** What the engine or a route's caller reads of an error: a code and its sentence. */
@@ -331,7 +336,7 @@ const attach = (
 						}
 					}),
 			now: secondsOf(settings),
-			onError: fault,
+			onError: reported,
 			onEvent(event): void {
 				core.emit('state', {});
 				for (const { onEvent } of parts)

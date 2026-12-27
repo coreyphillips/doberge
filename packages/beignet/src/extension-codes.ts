@@ -250,13 +250,17 @@ export const codeFor = (error: unknown): AssetExtensionCode =>
 				CODES.get(String(read(error).code)) ??
 				'WALLET_ERROR');
 
-const NOT_YET: unknown[] = [
-	BeignetErrorCode.Timeout,
-	tapgarden.TapgardenErrorCode.NotBuried
-];
-/** Whether an error says no more than that a confirmation is not there yet. */
-export const isNotYet = (error: unknown): boolean =>
-	NOT_YET.includes(read(error).code);
+/**
+ * Whether an error says no more than that a confirmation is not there yet. A
+ * wait that a failing chain server broke off has the same code, and a cause.
+ */
+export const isNotYet = (error: unknown): boolean => {
+	const { code, cause } = read(error);
+	return (
+		code === tapgarden.TapgardenErrorCode.NotBuried ||
+		(code === BeignetErrorCode.Timeout && !cause)
+	);
+};
 
 /**
  * Whether an error is Beignet's word for a database it has taken away, or is

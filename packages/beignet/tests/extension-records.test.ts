@@ -186,6 +186,14 @@ describe('the faults of @ts-tap/beignet/extension', () => {
 			// As a report of the host's carries it.
 			expect(isNotYet({ code, message: 'x' })).to.equal(true);
 		}
+		// The chain server failed while it was waited for.
+		expect(
+			isNotYet(
+				Object.assign(new TapError(BeignetErrorCode.Timeout, 'x'), {
+					cause: new TapError(BeignetErrorCode.Chain, 'no server')
+				})
+			)
+		).to.equal(false);
 		for (const error of [new Error('x'), { message: 'x' }, undefined, null])
 			expect(isNotYet(error)).to.equal(false);
 
