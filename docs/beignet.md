@@ -585,7 +585,8 @@ as one from another copy of the wallet, is skipped. Its records are marked
 cover it, and with `ERR_TAPFREIGHTER_RESERVATION_CONFLICT` when they could but
 another unfinished send holds some of them. `freighter.reconcile()` runs the same check over every unspent
 owned anchor and returns the records it changed, for hosts to run at
-startup. Anchors held by an unfinished parcel are skipped.
+startup and on each new block. Anchors held by an unfinished parcel are
+skipped.
 
 The mark is not `spent`, because the spending transaction may be evicted
 from the mempool. `reconcile()` clears it when the anchor is unspent again.
@@ -999,9 +1000,10 @@ asset key ring: `recovery.resume()` brings those back once the close and
 its sweeps confirm. A channel's `recovery` is `pending` from the moment a
 close is asked for or seen until everything of the wallet's is back, then
 `complete`; a closed channel that held nothing of the wallet's is `complete`
-at once. A channel of the private splice profile is `complete` once its
-cooperative close is imported, or once the engine reads its force close
-recovered
+at once. Units whose coin the chain server did not list yet when they were
+imported show after the next `reconcile()`. A channel of the private splice
+profile is `complete` once its cooperative close is imported, or once the
+engine reads its force close recovered
 ([A cooperative close on regtest](#a-cooperative-close-on-regtest)).
 `recovery.resume()` does not reject: what went wrong is in each
 report's `errors`, and a job that failed is tried again on the next call.

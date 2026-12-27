@@ -1011,8 +1011,8 @@ export class Freighter {
 	 * (repairProofs() moves it). Anchors held by a parcel short of Complete
 	 * are left alone, and so are anchors with a reserved record: whoever
 	 * reserved it, a parcel or a channel funding, is spending that anchor and
-	 * will record it. Hosts can run this at startup. Returns the records it
-	 * changed.
+	 * will record it. Hosts can run this at startup and on each new block.
+	 * Returns the records it changed.
 	 */
 	reconcile(): Promise<OwnedAssetRecord[]> {
 		return this.locked(async () => {
