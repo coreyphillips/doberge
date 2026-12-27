@@ -5282,6 +5282,11 @@ export class AssetLightningService {
 	 * early as `quoteConversion` is, with a quote this wallet cannot start
 	 * (`ERR_BEIGNET_LN_QUOTE_EXPIRED`) after the peer; any refusal of the
 	 * engine's is `ERR_BEIGNET_LN_CONVERSION_REFUSED` with its text.
+	 * Neither call refuses early a side below its channel reserve: from
+	 * Beignet 0.47.9 the engine refuses that start before anything is
+	 * signed or funded ("Asset conversion requires both sides at their
+	 * channel reserve"), and the quote stays unused, so it starts once a
+	 * payment has put that side at its reserve.
 	 */
 	async startConversion(params: {
 		channelId: Buffer;
