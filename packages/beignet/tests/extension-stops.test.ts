@@ -15,6 +15,7 @@ import {
 	openWallet,
 	out,
 	standIns,
+	START,
 	told,
 	WAITS,
 	type Wallet
@@ -72,14 +73,17 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 		const ids = out(wallet);
 		return wallet.life.sent.filter(({ htlcId }) => ids.includes(htlcId));
 	};
-	/** Whether the host has written that it hands a payment to the engine. */
+	/** Whether the host has written that it hands this try of an invoice to the engine. */
 	const handedOver = (
 		{ rows }: Wallet,
-		{ paymentHash }: { paymentHash: string }
-	): boolean =>
-		hostStore(rows).transaction(
-			(tx) => tx.get(SENT_PREFIX + paymentHash) !== undefined
+		{ paymentHash }: { paymentHash: string },
+		attempt: number
+	): boolean => {
+		const row = hostStore(rows).transaction((tx) =>
+			tx.get(SENT_PREFIX + paymentHash)
 		);
+		return row !== undefined && JSON.parse(row).attempt === attempt;
+	};
 	/** The module is stopped, and nothing it was doing is done. */
 	const stopIn = async (wallet: Wallet, days = 0): Promise<Wallet> => {
 		wallet.life.over = true;
@@ -95,13 +99,24 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 		}
 	};
 
-	for (const [name, pays] of [
-		['is paid', true],
-		['fails', false]
+	for (const [name, pays, attempt] of [
+		['is paid', true, 1],
+		['fails', false, 1],
+		['is paid after a try that failed', true, 2]
 	] as const)
 		it(`is never made twice, nor called failed when it left, at any write of one that ${name}`, async () => {
-			const first = await up();
-			const invoice = invoiceFor(first, 1_499_900n, 0x41);
+			const clock = { ms: START };
+			const invoice = invoiceFor({ clock }, 1_499_900n, 0x41);
+			/** A wallet whose earlier tries of the invoice have failed. */
+			const ready = async (): Promise<Wallet> => {
+				const wallet = await up();
+				for (let n = 1; n < attempt; n++) {
+					await send(wallet, await quote(wallet, invoice));
+					ends(wallet);
+				}
+				return wallet;
+			};
+			const first = await ready();
 			const preimage = pays ? invoice.preimage : undefined;
 			const quoted = await quote(first, invoice);
 			const at = first.life.commits;
@@ -116,7 +131,7 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 			expect(writes).to.be.greaterThan(5);
 			const phases: string[] = [];
 			for (let n = 1; n <= writes; n++) {
-				const wallet = await up();
+				const wallet = await ready();
 				const given = await quote(wallet, invoice);
 				wallet.life.endsAfter = wallet.life.commits + n;
 				const answer = await send(wallet, given).catch((error: Error) => error);
@@ -124,7 +139,7 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 				if (!wallet.life.over) ends(wallet, preimage);
 				await wallet.until(() => wallet.life.over, `write ${n} of ${writes}`);
 				const left = out(wallet).length > 0;
-				const ended = !left && sent(wallet).length > 0;
+				const ended = !left && sent(wallet).length === attempt;
 				if (answer instanceof Error)
 					expect(left || ended, `refused at ${n}`).to.equal(false);
 
@@ -136,14 +151,16 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 						? 'sending'
 						: ended
 							? phase
-							: handedOver(next, given)
+							: handedOver(next, given, attempt)
 								? 'uncertain'
 								: 'failed'
 				);
 				phases.push(row.phase);
 				// Asked again it pays nothing.
 				expect((await send(next, given)).phase).to.equal(row.phase);
-				expect(sent(next)).to.have.length(left || ended ? 1 : 0);
+				expect(sent(next)).to.have.length(
+					left || ended ? attempt : attempt - 1
+				);
 				if (row.phase !== 'failed')
 					expect(
 						await next.refused('/send/quote', { request: invoice.bolt11 })
@@ -321,8 +338,10 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 					if (paid.includes(quoteId)) expect(row?.phase, said).to.equal('paid');
 					else if (row?.phase === 'paid')
 						expect.fail(`${quoteId} is paid by nothing: ${said}`);
+					// On its way only while it is: nothing else ends that.
 					if (still.includes(quoteId))
 						expect(row?.phase, said).to.equal('sending');
+					else expect(row?.phase, said).to.not.equal('sending');
 					if (!row) expect(under, said).to.not.include(quoteId);
 					const same = quotes
 						.filter((each) => each.of === of)
@@ -382,7 +401,12 @@ describe('a payment in units that is cut off, in @ts-tap/beignet/extension', fun
 						wallet.clock.ms += 10_000;
 				}
 				if (life.over) wallet = await restarted(wallet);
-				await check();
+				await check().catch(async (error: unknown) => {
+					// The stop came while it looked.
+					if (!wallet.life.over) throw error;
+					wallet = await restarted(wallet);
+					await check();
+				});
 			}
 		}
 	});

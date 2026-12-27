@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { lightning, store, TapError, tapgarden } from 'ts-tap';
+import { lightning, rfq, store, TapError, tapgarden } from 'ts-tap';
 import { BeignetErrorCode } from '../src';
 import { ASSET_EXTENSION_CODES } from '../src/extension';
 import {
@@ -128,6 +128,37 @@ describe('the codes of @ts-tap/beignet/extension', () => {
 		expect(codeFor(new AssetRefusal('NO_PRIMARY'))).to.equal('NO_PRIMARY');
 		for (const error of [new Error('NO_PRIMARY'), 'NO_PRIMARY', undefined])
 			expect(codeFor(error)).to.equal('WALLET_ERROR');
+	});
+
+	it('go by the details where one code of the host says several things', () => {
+		const noQuote = (details?: Record<string, unknown>): TapError =>
+			new TapError(E.NoQuote, 'x', {
+				cause: new TapError(rfq.RfqErrorCode.Constraint, 'x', { details })
+			});
+		for (const [error, code] of [
+			[
+				new TapError(E.Payment, 'x', { details: { noRoute: true } }),
+				'NO_ROUTE'
+			],
+			[
+				new TapError(E.Payment, 'x', { details: { partsNeeded: 9 } }),
+				'PAYMENT_NOT_SENT'
+			],
+			[noQuote({ tooSmall: true }), 'RATE_TOO_COARSE'],
+			// The peer's answer breaks another rule, or is a refusal of its own.
+			[noQuote(), 'PEER_GAVE_NO_PRICE'],
+			[
+				new TapError(E.NoQuote, 'x', { details: { peerCode: 2 } }),
+				'PEER_GAVE_NO_PRICE'
+			],
+			[
+				new TapError(lightning.LightningErrorCode.InvalidAmount, 'x', {
+					details: { tooSmall: true }
+				}),
+				'RATE_TOO_COARSE'
+			]
+		] as const)
+			expect(codeFor(error)).to.equal(code);
 	});
 
 	it('have a place for every refusal of the host, also for one that is new', () => {

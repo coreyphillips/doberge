@@ -71,6 +71,8 @@ export interface FakePrimary {
 	}[];
 	/** Units for a bitcoin, both ways. Undefined for no price. */
 	rate?: rfq.FixedPoint;
+	/** What it says it takes of each quote, where that is not all of it. */
+	fill?: bigint;
 	/** Connected, and answers nothing. */
 	silent: boolean;
 	/** What it was asked, in order. */
@@ -88,7 +90,12 @@ const primaryOf = (node: FakeNode): FakePrimary => {
 	const pages = node as unknown as {
 		sendRawCustomMessage(peer: string, type: number, payload: Buffer): void;
 	};
-	quotingPeer({ node } as Started, () => primary.rate);
+	quotingPeer(
+		{ node } as Started,
+		() => primary.rate,
+		undefined,
+		() => primary.rate && { rate: primary.rate, fill: primary.fill }
+	);
 	const quote = pages.sendRawCustomMessage;
 	pages.sendRawCustomMessage = (peer, type, payload): void => {
 		if (type === rfq.RFQ_REQUEST_TYPE) primary.asked.push('quote');
@@ -302,6 +309,8 @@ export const invoiceFor = (
 		/** Whose key signs it. The primary's own invoice names no way to it. */
 		payee?: Buffer;
 		network?: native.invoice.Network;
+		/** What the hop past the primary asks, where that is not the usual. */
+		terms?: Partial<typeof HINT_TERMS>;
 	} = {}
 ): { bolt11: string; paymentHash: string; preimage: Buffer } => {
 	const { payee = PAYEE_PRIVATE } = options;
@@ -325,7 +334,14 @@ export const invoiceFor = (
 			? {}
 			: {
 					routingHints: [
-						[{ pubkey: KEY, shortChannelId: HINT_SCID, ...HINT_TERMS }]
+						[
+							{
+								pubkey: KEY,
+								shortChannelId: HINT_SCID,
+								...HINT_TERMS,
+								...options.terms
+							}
+						]
 					]
 				}),
 		privateKey: payee

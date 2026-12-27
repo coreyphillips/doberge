@@ -251,8 +251,7 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 			// The node is the payee.
 			wallet.node.getNodeId = (): string => PAYEE.toString('hex');
 			const refused = await wallet.refused('/send/quote', { request: bolt11 });
-			expect(refused).to.include({ code: 'PAYMENT_NOT_SENT', status: 502 });
-			expect(refused.message).to.include('own');
+			expect(refused).to.include({ code: 'OWN_INVOICE', status: 409 });
 			expect(askedFor(wallet)).to.deep.equal([]);
 		});
 
@@ -281,6 +280,85 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 				).to.include({ code: now.reason });
 				expect(askedFor(wallet)).to.deep.equal([]);
 			}
+		});
+
+		it('leaves a small payment room for what its way costs, which the quote says, and refuses a way that costs more', async () => {
+			const wallet = await up({ channel: { units: [5_000n, 0n] } });
+			// A unit for a sat.
+			wallet.primary.rate = { coefficient: 100_000_000n, scale: 0 };
+			const invoiced = (
+				msat: bigint,
+				feeBaseMsat: number,
+				seed: number
+			): ReturnType<typeof invoiceFor> =>
+				invoiceFor(wallet, msat, seed, {
+					terms: { feeBaseMsat, feeProportionalMillionths: 0 }
+				});
+			for (const [index, [msat, cost]] of (
+				[
+					[5_000n, 2_000],
+					[100_000n, 2_000],
+					// Ten sats are the limit, and one percent and a sat where that is more.
+					[5_000n, 10_000],
+					[900_000n, 10_000],
+					[1_000_000n, 11_000]
+				] as const
+			).entries()) {
+				const request = invoiced(msat, cost + 1_000, 0x21 + index);
+				if (cost >= 10_000) {
+					const refused = { code: 'NO_ROUTE', status: 409 };
+					expect(
+						await wallet.refused('/send/quote', {
+							request: request.bolt11
+						})
+					).to.include(refused);
+				}
+				const { bolt11, preimage } = invoiced(msat, cost, 0x41 + index);
+				const quoted = await quote(wallet, bolt11);
+				expect(quoted).to.include({
+					amountUnits: String(msat / 1_000n),
+					feeUnits: String(cost / 1_000)
+				});
+				endsAtOnce(wallet, preimage);
+				expect(await send(wallet, quoted)).to.include({ phase: 'paid' });
+			}
+			expect((await history(wallet)).rows).to.have.length(5);
+		});
+
+		it('refuses an invoice without a way to it, before the primary is asked', async () => {
+			const wallet = await up();
+			// No hint that anybody knows, and nothing in the wallet's graph.
+			const { bolt11 } = invoiceFor(wallet, FACE, 0x41, {
+				terms: { feeBaseMsat: 100_000 }
+			});
+			const refused = await wallet.refused('/send/quote', { request: bolt11 });
+			expect(refused).to.include({ code: 'NO_ROUTE', status: 409 });
+			expect(askedFor(wallet)).to.deep.equal([]);
+			expect((await history(wallet)).rows).to.deep.equal([]);
+		});
+
+		it('says of an invoice worth less than a unit that it is, and not that there is no price', async () => {
+			const wallet = await up();
+			const refused = (msat: bigint): ReturnType<Wallet['refused']> =>
+				wallet.refused('/send/quote', {
+					request: invoiceFor(wallet, msat, 0x41).bolt11
+				});
+			// A unit for ten sats, and two sats for the way.
+			for (const rate of [TEN_SAT, { coefficient: 1_000_000_000n, scale: 2 }]) {
+				wallet.primary.rate = rate;
+				expect(await refused(7_999n)).to.include({
+					code: 'RATE_TOO_COARSE',
+					status: 409
+				});
+				expect(
+					await quote(wallet, invoiceFor(wallet, 8_000n, 0x41).bolt11)
+				).to.include({ amountUnits: '1', feeUnits: '0' });
+			}
+			// The primary has a price, and takes less than was asked for.
+			wallet.primary.fill = 7_999n;
+			expect(await refused(8_000n)).to.include({
+				code: 'PEER_GAVE_NO_PRICE'
+			});
 		});
 
 		it('says when the channel has too few units, or the primary no price or no answer', async () => {
@@ -751,7 +829,7 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 	});
 
 	describe('a start that is refused', () => {
-		for (const [error, code] of [
+		for (const [error, code, details] of [
 			[E.PeerOffline, 'PEER_UNREACHABLE'],
 			[E.ChannelSettling, 'CHANNEL_SETTLING'],
 			[E.QuoteExpired, 'QUOTE_EXPIRED'],
@@ -765,14 +843,15 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 			[E.ServiceDraining, 'SERVICE_DRAINING'],
 			[E.InvoiceExpired, 'INVOICE_EXPIRED'],
 			[E.PaymentUnsupported, 'PAYMENT_NOT_SENT'],
-			[E.Payment, 'PAYMENT_NOT_SENT']
-		] as const)
+			[E.Payment, 'PAYMENT_NOT_SENT'],
+			[E.Payment, 'NO_ROUTE', { noRoute: true }]
+		] as [E, string, Record<string, unknown>?][])
 			it(`has left nothing, is failed, and says ${code} for ${error}`, async () => {
 				const wallet = await up();
 				const { bolt11 } = invoiceFor(wallet, FACE, 0x41);
 				const quoted = await quote(wallet, bolt11);
 				calls.put('payInvoice', async () => {
-					throw new TapError(error, 'what the peer wrote');
+					throw new TapError(error, 'what the peer wrote', { details });
 				});
 				const refused = await wallet.refused('/send', {
 					quoteId: quoted.quoteId,

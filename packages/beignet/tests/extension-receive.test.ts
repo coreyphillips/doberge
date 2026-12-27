@@ -118,6 +118,9 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 			const ask = { assetId: HELD, amountUnits: '25' };
 			const coarse = { code: 'RATE_TOO_COARSE', status: 409 };
 			expect(await wallet.refused('/receive/quote', ask)).to.include(coarse);
+			// They are worth less than one.
+			wallet.primary.rate = { coefficient: 26n * 10n ** 11n, scale: 0 };
+			expect(await wallet.refused('/receive/quote', ask)).to.include(coarse);
 			wallet.primary.rate = { coefficient: 10_000_000n, scale: 0 };
 			calls.put('quoteInvoice', async (real, params) => ({
 				...((await real(params)) as object),
@@ -561,6 +564,27 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 					comes ? 0 : 1
 				);
 			}
+		});
+
+		it('is not lost while the end of another part is only half on record, which the wallet is told again', async () => {
+			const wallet = await up();
+			const asked = await made(wallet);
+			const [first, second] = offerUnits(wallet, asked, [12n, 13n]);
+			settle(wallet, asked, first, 12n);
+			takeBack(wallet, asked, first, 12n, false);
+			// The daemon stops between the two things the host writes of an end.
+			wallet.life.endsAfter = wallet.life.commits + 1;
+			expect(() => settle(wallet, asked, second, 13n)).to.throw();
+			const next = await restarted(wallet);
+			expect(await found(next, asked)).to.include({
+				phase: 'paid',
+				receivedUnits: '0'
+			});
+			settle(next, asked, second, 13n);
+			expect(await found(next, asked)).to.include({
+				phase: 'paid',
+				receivedUnits: '13'
+			});
 		});
 
 		for (const [name, days] of [

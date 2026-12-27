@@ -835,11 +835,23 @@ describe('a payment of the Lightning entry, and the record the wallet keeps of i
 				status: FAILED,
 				failureReason: 'temporary'
 			});
+			const noRecord = (): unknown =>
+				made.service.payment(made.paymentHash)!.engineHasNoRecord;
+			const htlcs = made.channel.state.htlcs as Map<string, unknown>;
+			htlcs.set('offered-1', { id: 1n, paymentHash: made.paymentHash });
 			await made.service.resume();
-			expect(made.service.payment(made.paymentHash)).to.deep.include({
-				status: 'pending',
-				attempt: 2
-			});
+			expect(noRecord()).to.equal(undefined);
+			htlcs.clear();
+			// Nor does the engine know anything of this one, however often it is
+			// asked.
+			for (let n = 0; n < 2; n++) {
+				await made.service.resume();
+				expect(made.service.payment(made.paymentHash)).to.deep.include({
+					status: 'pending',
+					attempt: 2,
+					engineHasNoRecord: true
+				});
+			}
 			expect(payments(made)).to.deep.equal([]);
 			expect(await rejection(made.pay())).to.equal(
 				'ERR_BEIGNET_LN_ALREADY_PAID'
@@ -854,6 +866,7 @@ describe('a payment of the Lightning entry, and the record the wallet keeps of i
 				failure: 'temporary',
 				attempt: 2
 			});
+			expect(noRecord()).to.equal(undefined);
 		});
 	});
 

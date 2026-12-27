@@ -772,8 +772,22 @@ describe('an asset invoice that a payer may pay in parts', () => {
 					receivedAssetAmount: 0n,
 					held: true
 				});
-				if (comes) hooks.onHtlcResolved(ends[1]);
-				else made.node.loseReceived(made.channel, second.htlcId);
+				if (comes) {
+					// The store fails between the two things that are written of an
+					// end, so the engine tells it again.
+					const { set } = made.backend;
+					made.backend.set = (key, value): void => {
+						if (key.includes('/received/')) throw new Error('disk');
+						set(key, value);
+					};
+					expect(() => tell(ends[1])).to.throw();
+					made.backend.set = set;
+					expect(
+						reservations(made, quote.quoteId).map(({ state }) => state)
+					).to.deep.equal(['failed', 'settled']);
+					expect(stands()).to.include({ status: 'lost', held: true });
+					tell(ends[1]);
+				} else made.node.loseReceived(made.channel, second.htlcId);
 				await settle();
 				expect(stands()).to.deep.equal({
 					paymentHash: invoice.paymentHash,
