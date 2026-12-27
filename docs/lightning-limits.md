@@ -514,7 +514,9 @@ may offer it on regtest
 - **The primary's coins.** A primary funds each conversion from its own
   confirmed native SegWit coins and holds them until the conversion ends.
   It gives no quote for one that its units or its coins do not cover then
-  (`primary-short`).
+  (`primary-short`). A peer that asks for quotes at feerates of its choice
+  can learn from that about how much bitcoin a primary has that is nearly
+  out of it.
   It should keep a confirmed coin apart from its conversions and its claim
   fee coins: without one, a cancel its held coins cannot pay is refused,
   and the channel waits for the conversion to confirm or for a force close.
@@ -785,7 +787,11 @@ For a primary:
   reorganisation deeper than 3 blocks undoes a conversion to an asset and
   the conversion then ends stuck, the units the primary put in stay
   on chain under its keys, with their proofs, but out of its balance. This
-  is said once to `onError`.
+  is said once to `onError`. They stay out too when the channel closed on
+  the conversion's new funding, the primary took its outputs in, and a
+  reorganisation deeper than 6 blocks then confirms the primary's cancel in
+  the conversion's place: `close` reads `open` again and those outputs are
+  set aside, but nothing brings the units it sold back.
 - **A conversion never ended** (beignet#2278).
   If a reorganisation deeper than 3 blocks undoes a conversion and the
   channel's old funding is then spent by a commitment, 6 blocks deep, with

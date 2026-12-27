@@ -2300,7 +2300,11 @@ service (`ERR_BEIGNET_LN_NOT_READY`) and a host without the option
 (`ERR_BEIGNET_LN_UNSUPPORTED`). The quote and the start then refuse early,
 in this order and in the engine's own words where it has them, what the
 engine would refuse later: a channel the node does not list
-(`ERR_BEIGNET_LN_UNKNOWN_CHANNEL`), a peer not connected
+(`ERR_BEIGNET_LN_UNKNOWN_CHANNEL`), with
+`ERR_BEIGNET_LN_CONVERSION_REFUSED` any channel of a wallet restored with
+asset channels ("A restored payout wallet cannot convert a channel") and
+one that is no final channel ("Asset conversion requires a final channel,
+not an ordinary one"), a peer not connected
 (`ERR_BEIGNET_LN_PEER_OFFLINE`), for the start a quote it cannot start
 (`ERR_BEIGNET_LN_QUOTE_EXPIRED`), then with
 `ERR_BEIGNET_LN_CONVERSION_REFUSED` a conversion in progress, an HTLC, a
@@ -2334,56 +2338,69 @@ only, as generation 6 is, and apps may call it there, within
 Every refusal of `quoteConversion` and `startConversion` names its reason in
 `details.reason`, one word of the exported `ASSET_CONVERSION_REASONS`; the
 message is for the log. A refusal by the engine that this library does not
-know reads `failed`.
+know reads `failed`. A later version may add words: treat one your
+application does not know as `failed`.
 
 | Reason | What it means | What the person can do |
 | --- | --- | --- |
-| `below-reserve` | A side holds less bitcoin than the channel's reserve. `details.needs` names the `side`, `local` or `peer`, and the `satoshis` it lacks at least. | Pay over the channel when the peer lacks it, and be paid over it when this wallet does. |
-| `nothing` | This wallet has nothing to convert, or to an asset nothing above what the channel must keep (`needs` says how much it lacks at least). | Be paid over the channel first. |
-| `busy` | A payment, an update, a splice, a funding that is not confirmed yet, a live quote or the day's quotes are in the way. | Wait, and ask again. |
+| `below-reserve` | A side holds less bitcoin than the channel's reserve. `details.needs` names the `side`, `local` or `peer`, and the `satoshis` it lacks at least; it is absent when only the engine or the terms found it. | Pay over the channel when the peer lacks it, and be paid over it when this wallet does. |
+| `nothing` | This wallet has nothing to convert, or to an asset nothing above what the channel must keep (`needs` says how much it lacks at least). From `canConvert` also: the channel is already what was asked for. | Be paid over the channel first, unless it is already what was asked for. |
+| `busy` | A payment, an update, a splice, a funding that is not confirmed yet, a live quote or the day's quotes are in the way. | Wait, and ask again. With `details.wait` at `'day'` the channel had its quotes for the day, so ask after midnight UTC. |
 | `in-progress` | A conversion of the channel is running. | Wait for it. |
 | `offline` | The peer is not connected. | Connect, and ask again. |
 | `expired` | The quote is used or over, or does not fit the channel any more. | Ask for a new quote. |
 | `no-price` | The primary gave no price: none is set, it is too old, or no answer came. | Ask again later. |
 | `feerate` | The feerate is not known, out of range, or below the node's floor. | Ask again, at a higher feerate. |
-| `failed` | A step on this side failed. | Ask again, and report it when it stays. |
+| `failed` | A step on this side failed, or the conversion's transaction was replaced or never confirmed. | Ask again, and report it when it stays. |
 | `declined` | It was refused, or ended before both sides had agreed, and nothing says why. | Ask again, and ask the primary's operator when it stays. |
-| `unfit` | The channel can never convert so: it is closed, too small or of another kind, it holds another asset or several issuances, or it was restored from a backup. | Use another channel. |
-| `not-offered` | This node or its peer converts no channels. | Use a version or a peer that does. |
+| `unfit` | The channel can never convert so: it is closed, too small or no final channel, its parameters do not fit, or it holds another asset or several issuances. | Use another channel. |
+| `not-offered` | This node or its peer converts no channels. Nor does a wallet that was restored from a backup with asset channels in it. | Use a version or a peer that does. After such a restore, use a new wallet. |
 | `proofs-too-big` | The proof files of the units pass the 4 MiB limit. | Close the channel, and open a new one with small proofs. |
 | `primary-short` | The primary holds too few units, or too little bitcoin. | Ask its operator. |
 | `held` | The node holds the channel (`hold` below). | Close it by force. After a `reorganization`, wait a few blocks first. |
-| `records` | This wallet's records of the channel do not read, or do not fit it. | Close it by force. |
+| `records` | This wallet's records of the channel do not read, or do not fit it. | Ask again, and close it by force when it stays. |
 
 `canConvert(channelId, target)` says beforehand whether a start could pass:
 `{ ok: true }`, or `{ ok: false, reason, needs? }`. `target` is
 `'to-asset'`, `'to-bitcoin'`, or the ID of the asset to convert to. It runs
 the checks of the start itself, asks the primary nothing, and writes and
 reserves nothing. `ok: true` means that nothing this wallet can see stands in
-the way; what the primary asks, and whether it can pay, only its quote says.
+the way. What the primary asks, and whether it can pay, only its quote says.
+Two things only a start says, and then each time: `unfit` for a plain channel
+opened before Beignet 0.47.9, whose parameters do not fit the asset type, and
+`not-offered` for a peer whose node converts no channels.
 
 `conversionStatus` says what became of the channel's newest attempt, the
-same after a restart:
+same after a restart but for one hold, below:
 
 - `reasonCode`: why it ended, one of the words above. Absent while it runs,
-  and for an attempt an earlier version of this library ended.
+  beside `traded: 'everything'`, and for an attempt an earlier version of
+  this library ended.
 - `traded`: whether `nothing` was converted, or `everything`. Absent while
-  it runs, and where it is not known: under a `reorganization` or `refused`
-  hold, under a `late` one until the wallet has settled its part, and where
-  the node's record of it does not read.
+  it runs, and where it is not known: under a hold, also one of an earlier
+  conversion, and where the node's record of it does not read. A conversion
+  that is `stuck` itself converted `nothing`, and one that was `late`
+  converted `everything` once the wallet has settled its part.
 - `hold`, exactly while `held` is set: `reorganization` (the block of a
   finished conversion left the chain, and may come back), `stuck` (that
   conversion can never confirm any more), `late` (one that counted as ended
   confirmed after all) or `refused` (the node did not take the channel up on
-  a conversion that is in a block). `channels()` lists an asset channel
-  so held as `held: true` with the same `hold`, and nothing payable on it. A
-  bitcoin channel has no row there.
+  a conversion that is in a block). The node holds the channel, so the hold
+  can be an earlier conversion's than the attempt it stands beside.
+  `channels()` lists an asset channel so held as `held: true` with the same
+  `hold`, and nothing payable on it. A bitcoin channel has no row there.
+  After an attempt that ended while the node was running, the node does not
+  name the hold of an earlier conversion until it starts again: the status
+  shows none and no event tells it, though the channel converts nothing and
+  `channels()` still lists an asset channel as held.
 - `close`, only where the channel closed before its conversion was done:
-  `open` until the close is deep and this wallet's units, if they are what
-  came back, are in the wallet, then what came back, `asset` or `bitcoin`.
-  For `bitcoin` it says that the close is deep, not that the node's sweep has
-  confirmed. A wallet restored from a backup has no record of the conversion,
-  so a close on the new funding stays `open` there.
+  `open` until it is certain which side of the conversion came back and, for
+  `asset`, this wallet's units are in the wallet; then that side, `asset` or
+  `bitcoin`. `bitcoin` does not say that the bitcoin is back: the closing
+  transaction can still be unconfirmed, and after a force close the node
+  sweeps the bitcoin only after the channel's delay. A wallet restored from a
+  backup has no record of the conversion, so a close on the new funding stays
+  `open` there.
 
 `onEvent` gets a `conversion` event at each change of a conversion this
 wallet agreed to, at both sides: its `channelId`, `attempt`, `direction` and
@@ -3068,14 +3085,16 @@ if (selectedId) {
   their proofs, and coins of its own for its part and the fee. The check
   reserves nothing, so a start can still be refused when they went elsewhere
   meanwhile. The quote is counted toward the channel's 24 a day first, also
-  when it is then refused. The reject of a conversion request says why in
-  one word, its whole message: `primary-short` (too few units, too little
-  bitcoin, or more than `maxUnitsOut`), `no-price`, `live-quote`,
-  `daily-limit` or `below-reserve`. The asking wallet reads these five and
-  no other text; without one the reason is `declined`. The refusal itself,
-  which says what is short, goes to the primary's `onError`. A peer learns
-  whether the primary can carry out the conversion of that channel as it
-  stands, and not what it lacks.
+  when it is then refused; a channel that is no final one, and every channel
+  of a primary restored with asset channels, is refused before that. The
+  reject of a conversion request says why in one word, its whole message:
+  `primary-short` (too few units, too little bitcoin, or more than
+  `maxUnitsOut`), `no-price`, `live-quote`, `daily-limit` or
+  `below-reserve`. The asking wallet reads these five and no other text;
+  without one the reason is `declined`. The refusal itself, which says what
+  is short, goes to the primary's `onError`. A peer learns whether the
+  primary can carry out the conversion of that channel as it stands, at the
+  feerate the peer names, and not what it lacks.
 - `conversionRoom: { sharePpm, maxUnits }` in an asset's entry lets a
   wallet be paid right after its conversion to the asset; left out, as by
   default, it can only send at first. The primary then brings units of its

@@ -9,12 +9,15 @@ published yet; both packages are at 0.0.1 and marked private.
   and when it changes. A refused `quoteConversion` or `startConversion`
   names its reason in `details.reason`, one word of the new
   `ASSET_CONVERSION_REASONS`; its code and its message are as before.
+  `details.wait` is `'day'` when the channel had its quotes for the day.
   `canConvert(channelId, target)` answers by the start's own checks without
   asking the primary, and says which side lacks how much bitcoin. A side
-  below its channel reserve is now refused before the primary is asked.
-  `conversionStatus` gains `reasonCode`, `traded`, `hold` and `close`, which
-  read the same after a restart: `close` says when a channel that closed
-  during a conversion has given its money back, and as what. `channels()`
+  below its channel reserve is now refused before the primary is asked, and
+  so are, at both ends, an ordinary channel and any channel of a wallet
+  restored with asset channels, which only the start refused.
+  `conversionStatus` gains `reasonCode`, `traded`, `hold` and `close`:
+  `close` says which side of a conversion came back when its channel closed
+  during it and, for units, that they are in the wallet. `channels()`
   lists an asset channel the node holds for a conversion as `held`, with
   its `hold` (#260). `onEvent` gets a `conversion` event at each change, at
   both sides; an application that narrows `AssetLightningEvent` by every type
@@ -23,7 +26,10 @@ published yet; both packages are at 0.0.1 and marked private.
   words, which an earlier wallet ignores. `BeignetWallet` gains
   `previewFunding`, and `RfqServerOptions` in `ts-tap` gains
   `rejectMessage`. `docs/beignet.md` has the reasons, with what a person can
-  do. No stored byte format changes.
+  do. The record of a conversion that ended keeps its reason, and a channel
+  has two new rows, its last ended conversion and what the last event told;
+  an earlier version passes over all three. No other stored byte format
+  changes.
 - Asset Lightning: a primary gets its own units back when the cancel of a
   conversion lost and the channel then closed on the new funding before the
   lock. The node goes on naming such a conversion `cancelled`, and the pass
