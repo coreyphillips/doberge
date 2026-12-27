@@ -318,6 +318,28 @@ describe('quote book guards', () => {
 		).to.throw('ERR_LIGHTNING_STORAGE');
 	});
 
+	it('says beforehand whether a peer may hold one more quote', () => {
+		let now = 100n;
+		const two = new lightning.QuoteBook(new lightning.MemoryLightningStore(), {
+			now: (): bigint => now,
+			maxIssuedQuotesPerPeer: 2
+		});
+		const put = (n: number, origin: lightning.QuoteOrigin): void =>
+			void two.put(quoted({ id: Buffer.alloc(32, n) }), origin);
+		put(1, 'local');
+		put(2, 'peer');
+		two.requirePlace(peer);
+		put(3, 'local');
+		expect(() => two.requirePlace(peer)).to.throw(
+			'ERR_LIGHTNING_TOO_MANY_REQUESTS'
+		);
+		two.requirePlace(otherPeer);
+		expect(two.list()).to.have.length(3);
+		// The accepted time of both is over.
+		now = 190n;
+		two.requirePlace(peer);
+	});
+
 	it('uses the wall clock when none is given', () => {
 		const live = new lightning.QuoteBook(new lightning.MemoryLightningStore());
 		// The quote expired long before today, so it cannot be stored.

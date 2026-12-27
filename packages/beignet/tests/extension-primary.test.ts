@@ -145,8 +145,6 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			({ assetId }) => assetId
 		);
 	const ALL = KINDS.map(([name]) => name);
-	const OUT = ['to be paid', 'to switch to the asset'];
-	const IN = ['to pay', 'to switch to bitcoin'];
 
 	describe('what it offers', () => {
 		it('is nothing until its operator says so', async () => {
@@ -572,6 +570,64 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			await left(p, 'out', 10_000);
 		});
 
+		it('has a word for a payment that it leaves no room: another day, the end of the quotes that are out, or never', async () => {
+			const p = await up();
+			await p.offer(capped(10_000));
+			const channel = units(p);
+			for (const [name, ask, trade] of [
+				['to be paid', p.toBePaid, p.paid],
+				['to pay', p.toPay, p.pays]
+			] as const) {
+				const word = (amount: number): Promise<string | undefined> =>
+					p.word(ask(amount));
+				expect(await word(10_001), name).to.equal('primary-short');
+				trade((await p.ask(ask(1_000)))!, 1_000, channel).fulfil();
+				expect(await word(10_001), name).to.equal('primary-short');
+				// All of a whole day's, or one more than is left of this one.
+				expect(await word(10_000), name).to.equal('daily-limit');
+				expect(await word(9_001), name).to.equal('daily-limit');
+				expect(await word(8_999), name).to.equal(undefined);
+				expect(await word(9_000), name).to.equal('live-quote');
+				expect(await word(9_001), name).to.equal('daily-limit');
+				p.clock.now += 600_000;
+				await p.price();
+				expect(await word(9_000), name).to.equal(undefined);
+			}
+			p.clock.now = MIDNIGHT + 600_000;
+			await p.price();
+			expect(await p.word(p.toBePaid(10_000))).to.equal(undefined);
+			expect(await p.word(p.toPay(10_000))).to.equal(undefined);
+		});
+
+		it('has the same words for a switch, either way', async () => {
+			const p = await up();
+			// Each is one of a million units.
+			for (const [name, request, ask, trade] of [
+				[
+					'to the asset',
+					(): rfq.QuoteRequest => p.toAsset(bitcoin(p)),
+					p.toBePaid,
+					p.paid
+				],
+				[
+					'to bitcoin',
+					(): rfq.QuoteRequest => p.toBitcoin(units(p)),
+					p.toPay,
+					p.pays
+				]
+			] as const) {
+				await p.offer(capped(999_999));
+				expect(await p.word(request()), name).to.equal('primary-short');
+				await p.offer(capped(1_000_000));
+				const channel = units(p);
+				trade((await p.ask(ask(1_000)))!, 1_000, channel).fulfil();
+				expect(await p.word(request()), name).to.equal('daily-limit');
+				await p.offer(capped(1_001_000));
+				expect(await p.word(request()), name).to.equal(undefined);
+				expect(await p.word(request()), name).to.equal('live-quote');
+			}
+		});
+
 		it('is filled by a switch that is quoted, for all that the channel buys', async () => {
 			const p = await up();
 			await p.offer(capped(1_500_000));
@@ -693,16 +749,20 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			expect(await quoted(p)).to.deep.equal(ALL);
 		});
 
-		it('or a limit at a time of 0 stops one direction, and leaves the other', async () => {
+		it('or a limit at a time of 0 stops one direction, where there is no price then, and leaves the other', async () => {
 			const p = await up();
-			for (const [more, kinds] of [
-				[{ maxUnitsOut: '0' }, IN],
-				[{ maxUnitsIn: '0' }, OUT],
-				[{ dailyUnits: { out: '0', in: '10000000' } }, IN],
-				[{ dailyUnits: { out: '10000000', in: '0' } }, OUT]
-			] as [Partial<AssetExtensionOffer>, string[]][]) {
+			for (const [more, open] of [
+				[{ maxUnitsOut: '0' }, 'in'],
+				[{ maxUnitsIn: '0' }, 'out'],
+				[{ dailyUnits: { out: '0', in: '10000000' } }, 'in'],
+				[{ dailyUnits: { out: '10000000', in: '0' } }, 'out']
+			] as [Partial<AssetExtensionOffer>, 'out' | 'in'][]) {
 				await p.offer(offerOf(more));
-				expect(await quoted(p), JSON.stringify(more)).to.deep.equal(kinds);
+				for (const [name, direction, request] of KINDS)
+					expect(
+						await p.word(request(p)),
+						`${name} ${JSON.stringify(more)}`
+					).to.equal(direction === open ? undefined : 'no-price');
 			}
 		});
 
@@ -710,10 +770,12 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			const p = await up();
 			await p.offer(offerOf());
 			units(p, 0n, 100_000n);
-			let given = 0;
-			for (let n = 0; n < 60; n++) if (await p.ask(p.toPay(100_000))) given++;
 			// So many may a wallet hold that it has not used.
-			expect(given).to.equal(8);
+			for (let n = 0; n < 60; n++)
+				expect(await p.word(p.toPay(100_000)), String(n)).to.equal(
+					n < 8 ? undefined : 'live-quote'
+				);
+			expect(await p.word(p.toAsset(bitcoin(p)))).to.equal('live-quote');
 			const another = OTHER.toString('hex');
 			const channel = asset(p, ++seed, {
 				units: [600_000n, 400_000n],

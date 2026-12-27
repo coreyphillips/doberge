@@ -195,6 +195,8 @@ export interface Primary extends Booted {
 		request: rfq.QuoteRequest,
 		wallet?: string
 	): Promise<rfq.QuoteAccept | undefined>;
+	/** What it reads in the refusal of this. Undefined for a quote. */
+	word(request: rfq.QuoteRequest, wallet?: string): Promise<string | undefined>;
 	/** A wallet's request to be paid so many units. */
 	toBePaid(units: number, assetId?: string): rfq.QuoteRequest;
 	/** A wallet's request to pay so many sats with units. */
@@ -263,6 +265,29 @@ export const primaryUp = async (
 	};
 	const hashOf = (): Buffer =>
 		createHash('sha256').update(`payment ${++paid}`).digest();
+	/** The quote, or what a refusal says. */
+	const answered = async (
+		request: rfq.QuoteRequest,
+		wallet = WALLET
+	): Promise<rfq.QuoteAccept | string> => {
+		let answer: rfq.QuoteAccept | string | undefined;
+		booted.node.sendRawCustomMessage = (
+			_peer: string,
+			type: number,
+			payload: Buffer
+		): void => {
+			if (type === rfq.RFQ_ACCEPT_TYPE) answer = rfq.decodeAccept(payload);
+			else if (type === rfq.RFQ_REJECT_TYPE)
+				answer = rfq.decodeReject(payload).message.toString();
+		};
+		booted.node.emit('raw-custom-message', {
+			peerPubkey: wallet,
+			type: rfq.RFQ_REQUEST_TYPE,
+			payload: rfq.encodeRequest(request)
+		});
+		await booted.until(() => answer !== undefined, 'an answer to the request');
+		return answer!;
+	};
 	const settled = async (): Promise<void> => {
 		// What the module does with a price or a look is done by its next answer.
 		await booted.get('/primary');
@@ -289,26 +314,13 @@ export const primaryUp = async (
 			await settled();
 			return answer;
 		},
-		ask: async (request, wallet = WALLET) => {
-			let answer: rfq.QuoteAccept | null | undefined;
-			booted.node.sendRawCustomMessage = (
-				_peer: string,
-				type: number,
-				payload: Buffer
-			): void => {
-				if (type === rfq.RFQ_ACCEPT_TYPE) answer = rfq.decodeAccept(payload);
-				else if (type === rfq.RFQ_REJECT_TYPE) answer = null;
-			};
-			booted.node.emit('raw-custom-message', {
-				peerPubkey: wallet,
-				type: rfq.RFQ_REQUEST_TYPE,
-				payload: rfq.encodeRequest(request)
-			});
-			await booted.until(
-				() => answer !== undefined,
-				'an answer to the request'
-			);
-			return answer ?? undefined;
+		ask: async (request, wallet) => {
+			const answer = await answered(request, wallet);
+			return typeof answer === 'string' ? undefined : answer;
+		},
+		word: async (request, wallet) => {
+			const answer = await answered(request, wallet);
+			return typeof answer === 'string' ? answer : undefined;
 		},
 		toBePaid: (units, assetId = ASSET) => payment(true, assetId, BigInt(units)),
 		toPay: (sats, assetId = ASSET) =>

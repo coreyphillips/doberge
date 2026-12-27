@@ -11,7 +11,7 @@ import {
 	conversionMarkerOf,
 	conversionMarkerRecord
 } from '../src/lightning-conversion-quote';
-import { rejecting, rejectWordOf } from '../src/lightning-conversion-reasons';
+import { rejectWordOf } from '../src/lightning-conversion-reasons';
 import { conversionTermsOf } from '../src/lightning-conversion-terms';
 import {
 	conversionEraKey,
@@ -98,6 +98,12 @@ const worth = (units: bigint, rate: rfq.FixedPoint): bigint =>
 	rfq.unitsToMilliSatoshi({ coefficient: units, scale: 0 }, rate);
 const REFUSED = 'ERR_BEIGNET_LN_CONVERSION_REFUSED';
 const NONE = 'ERR_BEIGNET_LN_NO_QUOTE this node gives no conversion quote';
+const PAST_OUT =
+	'ERR_BEIGNET_LN_PRICE_BOUND live quotes would commit this node to pay out more of the asset than maxUnitsOut';
+const PAST_IN =
+	'ERR_BEIGNET_LN_PRICE_BOUND live quotes would commit this node to take in more of the asset than maxUnitsIn';
+const PLACES =
+	'ERR_LIGHTNING_TOO_MANY_REQUESTS the peer holds as many quotes of this node as one peer may';
 /** One percent each side of the mid: the bid 99, the ask 101 units a sat. */
 const BID: rfq.FixedPoint = { coefficient: 99_000_000n, scale: 0 };
 const ASK: rfq.FixedPoint = { coefficient: 101_000_000n, scale: 0 };
@@ -824,6 +830,17 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 			const TOO_FEW = `${REFUSED} Asset conversion giver holds too few units to sell`;
 			const NO_PROOF = `${REFUSED} Asset conversion giver units differ from their history or key`;
 			const RESERVE = `${REFUSED} Asset conversion requires both sides at their channel reserve`;
+			/** `count` quotes to be paid 100 units each, which the wallet has. */
+			const quotes = async (g: Giving, count: number): Promise<void> => {
+				g.channels.push({
+					peerPubkey: TAKER_HEX,
+					state: native.channel.ChannelState.NORMAL,
+					localAssetBalance: 1_000n,
+					remoteAssetBalance: 1_000n,
+					dustLimitSatoshis: 354n
+				});
+				for (let n = 0; n < count; n++) await g.serve(paymentRequest(0x61 + n));
+			};
 
 			it('is one word for what a person can act on, and nothing for the rest', async () => {
 				const cases: {
@@ -896,10 +913,51 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 							})
 					},
 					{
-						name: 'more units than the operator lets it sell',
-						says: 'ERR_BEIGNET_LN_PRICE_BOUND live quotes would commit this node to pay out more of the asset than maxUnitsOut',
+						name: 'more units than the operator ever lets it sell',
+						says: PAST_OUT,
 						word: 'primary-short',
 						assets: [entry({ maxUnitsOut: 989_999n })]
+					},
+					{
+						name: 'more units than it sells on a whole day',
+						says: PAST_OUT,
+						word: 'primary-short',
+						assets: [
+							entry({
+								maxUnitsOut: 1n,
+								startOfDay: { out: 989_999n, in: 990_000n }
+							})
+						]
+					},
+					{
+						name: 'more units than the day has left to sell',
+						says: PAST_OUT,
+						word: 'daily-limit',
+						assets: [
+							entry({
+								maxUnitsOut: 989_999n,
+								startOfDay: { out: 990_000n, in: 0n }
+							})
+						]
+					},
+					{
+						name: 'an asset it sells nothing of',
+						says: PAST_OUT,
+						word: 'no-price',
+						assets: [entry({ maxUnitsOut: 0n })]
+					},
+					{
+						name: 'units that another quote holds',
+						says: PAST_OUT,
+						word: 'live-quote',
+						assets: [entry({ maxUnitsOut: 990_099n })],
+						before: (g) => quotes(g, 1)
+					},
+					{
+						name: 'as many quotes as one wallet may have',
+						says: PLACES,
+						word: 'live-quote',
+						before: (g) => quotes(g, 8)
 					},
 					{
 						name: 'too few units',
@@ -919,9 +977,31 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						}
 					},
 					{
-						name: 'more units than the operator lets it buy',
-						says: 'ERR_BEIGNET_LN_PRICE_BOUND live quotes would commit this node to take in more of the asset than maxUnitsIn',
-						assets: [entry({ maxUnitsIn: 1n })],
+						name: 'more units than the operator ever lets it buy',
+						says: PAST_IN,
+						word: 'primary-short',
+						assets: [entry({ maxUnitsIn: 599_998n })],
+						toAsset: false
+					},
+					{
+						name: 'more units than the day has left to buy',
+						says: PAST_IN,
+						word: 'daily-limit',
+						assets: [
+							entry({
+								maxUnitsIn: 599_998n,
+								startOfDay: { out: 0n, in: 599_999n }
+							})
+						],
+						toAsset: false
+					},
+					{
+						name: 'an asset it buys nothing of',
+						says: PAST_IN,
+						word: 'no-price',
+						assets: [
+							entry({ maxUnitsIn: 0n, startOfDay: { out: 990_000n, in: 0n } })
+						],
 						toAsset: false
 					},
 					{
@@ -971,6 +1051,25 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					expect(await told(g), name).to.deep.equal([says, word]);
 					expect(read, name).to.have.length(of.reads ?? 0);
 				}
+			});
+
+			it('spends none of the quotes of the day where a limit is in the way, or the quotes that the wallet has', async () => {
+				const full = await giving();
+				await quotes(full, 8);
+				expect(await told(full)).to.deep.equal([PLACES, 'live-quote']);
+				expect(counted(full)).to.equal(undefined);
+				// Those are over, and it is given at once.
+				full.side.clock.now += 121n;
+				expect(await told(full, full.request({ seed: 0x32 }))).to.deep.equal([
+					'priced',
+					undefined
+				]);
+				expect(counted(full)).to.equal(quota(1));
+				const day = await giving(true, [
+					entry({ maxUnitsOut: 0n, startOfDay: { out: 990_000n, in: 0n } })
+				]);
+				expect(await told(day)).to.deep.equal([PAST_OUT, 'daily-limit']);
+				expect(counted(day)).to.equal(undefined);
 			});
 
 			it('comes before the quote where the primary could not pay: it holds nothing, frees the channel at once, and counts as one of the day', async () => {
@@ -1852,13 +1951,12 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				primary.host.close();
 			});
 
-			it('says no more than before in its reject, and a payment is never refused with a word', async () => {
+			it('says no more than before in its reject, nor does an own price of the application', async () => {
 				const wallet = hosted(false);
 				wallet.host.start(fakeWallet(), {
 					fetchProvenance,
-					// A word is the conversion price's own, whatever this one throws.
 					price: () => {
-						throw rejecting('no-price', Error('no rate'));
+						throw Error('no rate');
 					}
 				});
 				await wallet.ask(
@@ -1868,6 +1966,66 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				expect(said(wallet.errors)).to.deep.equal([NONE, 'Error no rate']);
 				expect(rejected(wallet.sent)).to.deep.equal([USUAL, USUAL]);
 				wallet.host.close();
+			});
+
+			it('says of a payment in a word which limit is in the way, and nothing of what else is', async () => {
+				const asset = { assetId: FUNDED_ASSET };
+				/** The words of what `ask` is refused with, by a primary with `limits`. */
+				const words = async (
+					limits: Partial<PrimaryAssetPrice>,
+					...requests: rfq.QuoteRequest[]
+				): Promise<string[]> => {
+					const primary = hosted(true);
+					primary.host.start(fakeWallet(), {
+						fetchProvenance,
+						forwarding: true,
+						primary: { assets: [entry({ asset, ...limits })] }
+					});
+					for (const request of requests) await primary.ask(request);
+					primary.host.close();
+					return rejected(primary.sent);
+				};
+				const toBePaid = (seed: number): rfq.QuoteRequest => ({
+					...paymentRequest(seed, { units: 10n }),
+					inAsset: asset
+				});
+				const toPay = (seed: number): rfq.QuoteRequest => ({
+					...paymentRequest(seed, { sell: true, msat: 9_000n }),
+					outAsset: asset
+				});
+				for (const [ask, limit, way] of [
+					[toBePaid, 'maxUnitsOut', 'out'],
+					[toPay, 'maxUnitsIn', 'in']
+				] as const) {
+					const startOfDay = { out: 0n, in: 0n, [way]: 10n };
+					for (const [limits, word] of [
+						[{ [limit]: 9n }, 'primary-short'],
+						[{ [limit]: 9n, startOfDay }, 'daily-limit'],
+						[{ [limit]: 0n, startOfDay }, 'daily-limit'],
+						[{ [limit]: 0n }, 'no-price']
+					] as const)
+						expect(
+							await words(limits, ask(0x61)),
+							`${way} ${word}`
+						).to.deep.equal([word]);
+					expect(
+						await words({ [limit]: 19n }, ask(0x61), ask(0x62)),
+						way
+					).to.deep.equal(['live-quote']);
+					// The ninth that the wallet has.
+					const nine = Array.from({ length: 9 }, (_, n) => ask(0x61 + n));
+					expect(await words({}, ...nine), way).to.deep.equal(['live-quote']);
+				}
+				expect(
+					await words(
+						{
+							rate: (): never => {
+								throw Error('no rate');
+							}
+						},
+						toBePaid(0x61)
+					)
+				).to.deep.equal([USUAL]);
 			});
 
 			it('one that converts channels says the word, also while it sets no price', async function () {
