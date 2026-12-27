@@ -14,7 +14,8 @@ itself, and `npm publish` in a folder of this repository refuses. Below,
    [Development](../README.md#development), `npm run check:audit`,
    `npm run regtest` and `npm run regtest:lightning`. The tests fail when
    one of the versions was left behind. Merge.
-3. **Pack the merged commit**, from a clean checkout of it:
+3. **Pack the merged commit**, from a fresh clone of GitHub with that commit
+   checked out:
 
    ```sh
    SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) npm run pack:release -- ../release

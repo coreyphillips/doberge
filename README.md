@@ -359,9 +359,10 @@ to try a commit no release has. Each build is stamped with its commit:
 `buildInfo()`, exported by both packages, returns `{ commit, builtAt }` in a
 packed build and `undefined` in any other. So `pack:release` refuses a
 working tree that differs from `HEAD`, and a commit that is on no remote
-branch, unless `--allow-dirty` is given. Set `SOURCE_DATE_EPOCH` to fix
-`builtAt`, so the same commit packs to the same bytes and a checksum can be
-checked by packing again.
+branch, unless `--allow-dirty` is given: a shallow clone at a tag needs it,
+as it has no remote branch. Set `SOURCE_DATE_EPOCH` to fix `builtAt`, so the
+same commit packs to the same bytes and a checksum can be checked by packing
+again.
 
 A tarball carries the compiled files, the declarations and source maps that
 name each source file and line, and none of the TypeScript itself. A local

@@ -19,7 +19,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	ENGINE_UNSUPPORTED: {
 		status: 503,
-		message: 'This version of Beignet lacks what the assets need.'
+		message: 'The assets do not run on this Beignet.'
 	},
 	NETWORK_UNSUPPORTED: {
 		status: 503,

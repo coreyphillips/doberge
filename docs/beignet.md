@@ -3350,9 +3350,13 @@ named last stands, and the courier has 30.
 Three things no retry mends: a network the module or the host does not run
 on, an engine that lacks something or is not the one beside the module, and
 a database that holds the rows of the older Umbrel asset host, which is left
-as it is. The daemon then runs without its assets, and `GET /extensions` and
-the routes say why. Nothing looks after an asset channel the wallet has
-meanwhile, so put the cause right before long.
+as it is. Without an asset channel the daemon then runs without its assets,
+and `GET /extensions` and the routes say why. With one in its database it
+does not start, and `START_FAILED` gives the same reason: nothing looks after
+any channel of the wallet until the cause is put right. Only a wallet made
+for switching starts all the same on Beignet 0.47.11, and nothing looks after
+its asset channel. Look at `GET /extensions` after each start of such a
+wallet, and put the cause right at once.
 
 |Option|Role|When left out|
 |---|---|---|

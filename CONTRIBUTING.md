@@ -2,6 +2,9 @@
 
 ## Checks
 
+GitHub Actions is switched off for this repository at the moment, so CI runs
+nothing of what follows: run these yourself.
+
 Run the commands under [Development](README.md#development) before opening a
 pull request. CI runs the same ones on every Node major that `engines`
 allows. `npm test` and `npm run test:beignet` need no network.

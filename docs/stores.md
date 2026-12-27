@@ -27,8 +27,8 @@ await store.runStoreConformance({
 
 It rejects with `ERR_STORE_CONFORMANCE` and names every failed rule.
 `store.storeConformanceChecks(harness)` returns the same checks one by one,
-for a test framework to run as separate tests. CI runs them against the
-in-memory stores and the reference store below
+for a test framework to run as separate tests. `npm test` runs them against
+the in-memory stores and the reference store below
 (`tests/unit/store_conformance.test.ts`).
 
 The suite is stricter than the interface comments on one point: each list
