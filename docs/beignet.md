@@ -2382,11 +2382,15 @@ same after a restart but for one hold, below:
   that is `stuck` itself converted `nothing`, and one that was `late`
   converted `everything` once the wallet has settled its part.
 - `hold`, exactly while `held` is set: `reorganization` (the block of a
-  finished conversion left the chain, and may come back), `stuck` (that
-  conversion can never confirm any more), `late` (one that counted as ended
-  confirmed after all) or `refused` (the node did not take the channel up on
-  a conversion that is in a block). The node holds the channel, so the hold
-  can be an earlier conversion's than the attempt it stands beside.
+  finished conversion left the chain), `stuck` (that conversion can never
+  confirm any more), `late` (one that counted as ended confirmed after all)
+  or `refused` (the node did not take the channel up on a conversion that is
+  in a block). A hold stays until the channel is closed by force, after a
+  `reorganization` also when the conversion confirms again; only a `refused`
+  one can end by itself. The node holds the channel, so the hold can be an
+  earlier conversion's than the attempt it stands beside. Beside an attempt
+  that has ended it also reads `reorganization` while this wallet's records
+  do not say which conversion it is: read it again after a few blocks.
   `channels()` lists an asset channel so held as `held: true` with the same
   `hold`, and nothing payable on it. A bitcoin channel has no row there.
   After an attempt that ended while the node was running, the node does not

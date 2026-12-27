@@ -79,7 +79,7 @@ export class ConversionWatch {
 	/**
 	 * One look at a listing just read: each channel a row names, and each
 	 * whose conversion runs or holds it with no row yet, as an earlier
-	 * version left it or a block brought it back.
+	 * version or the reorganisation of a finished one leaves it.
 	 */
 	listed(rows: readonly ConversionChannelInfo[]): void {
 		const told = new Set(this.told());

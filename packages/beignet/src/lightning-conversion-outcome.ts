@@ -26,8 +26,9 @@ import type {
 
 /**
  * Why the node holds a channel for a conversion:
- * - `reorganization`: the block of a finished conversion left the chain. It
- *   may come back, and the channel with it.
+ * - `reorganization`: the block of a finished conversion left the chain. The
+ *   channel stays held, also when the conversion confirms again. Said too
+ *   where this host's rows do not name the conversion.
  * - `stuck`: that conversion can never confirm any more.
  * - `late`: a conversion that counted as ended confirmed after all.
  * - `refused`: the conversion is in a block, and the node refused to take the
@@ -40,7 +41,7 @@ export type AssetConversionHold =
  * The hold of the engine's status, undefined while the channel is not held.
  * The engine's flag is the channel's: under an attempt that holds nothing
  * itself it is an earlier conversion's, which this host's rows name. Where
- * they do not, it is told as the one that only asks to wait.
+ * they do not, it is told as the one that asks to wait before the close.
  */
 export const conversionHold = (
 	store: lightning.LightningStore,
