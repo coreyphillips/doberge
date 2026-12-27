@@ -81,15 +81,6 @@ const readClosed = (raw: string): ConversionClosedRow => {
 	return row;
 };
 
-/** The block a `closed/` row settled its candidate in; undefined with no row, or while the settle is owed. */
-export const conversionClosedBlock = (
-	tx: lightning.LightningStoreTransaction,
-	finalDigest: string
-): ConversionClosedRow['block'] => {
-	const raw = tx.get(conversionClosedKey(finalDigest));
-	return raw === undefined ? undefined : readClosed(raw).block;
-};
-
 /**
  * The cue: each attempt the listing names `funded`, `released` or
  * `cancelled` on a channel it lists `CLOSED` or `FORCE_CLOSED`, which the
@@ -111,6 +102,15 @@ export const closedConversionCue = (
 			? [c.attempt.toLowerCase()]
 			: [];
 	});
+
+/** The block a `closed/` row settled its candidate in; undefined with no row, or while the settle is owed. */
+export const conversionClosedBlock = (
+	tx: lightning.LightningStoreTransaction,
+	finalDigest: string
+): ConversionClosedRow['block'] => {
+	const raw = tx.get(conversionClosedKey(finalDigest));
+	return raw === undefined ? undefined : readClosed(raw).block;
+};
 
 /**
  * The pass over every `closed/` row and the signed records `cued` names,

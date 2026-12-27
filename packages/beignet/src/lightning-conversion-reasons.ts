@@ -19,7 +19,8 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  *
  * Wait, or ask again:
  * - `busy`: a payment, an update, a splice, a funding that is not confirmed,
- *   a live quote or the day's quotes are in the way.
+ *   a live quote or the day's quotes are in the way. `details.wait` is `day`
+ *   for the last, whose next one comes after midnight UTC.
  * - `in-progress`: a conversion of the channel is running.
  * - `offline`: the peer is not connected.
  * - `expired`: the quote is used or over, or fits the channel no more: ask
@@ -28,14 +29,16 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  *   answer came.
  * - `feerate`: the feerate is not known, out of range, or below the node's
  *   floor.
- * - `failed`: a step on this side failed.
+ * - `failed`: a step on this side failed, or the conversion's transaction was
+ *   replaced or never confirmed.
  * - `declined`: it was refused, or ended before both sides had agreed, and
  *   this side cannot say why. When it stays, ask the primary's operator.
  *
  * Never on this channel:
- * - `unfit`: it is closed, of another kind, holds several issuances or
- *   another asset, or the wallet was restored from a backup.
- * - `not-offered`: this node or the peer converts no channels.
+ * - `unfit`: it is closed, too small or of another kind, or holds several
+ *   issuances or another asset.
+ * - `not-offered`: this node or the peer converts no channels. A wallet that
+ *   was restored from a backup converts none.
  * - `proofs-too-big`: the proof files of the units pass the size limit.
  *
  * Ask the primary's operator:
@@ -43,7 +46,10 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  *
  * Close the channel:
  * - `held`: the node holds the channel (`hold` says why).
- * - `records`: this wallet's records of the channel do not read or do not fit.
+ * - `records`: this wallet's records of the channel do not read or do not fit,
+ *   also when asked again.
+ *
+ * A later version may add a word: read one you do not know as `failed`.
  */
 export const ASSET_CONVERSION_REASONS = Object.freeze([
 	'below-reserve',
@@ -186,7 +192,8 @@ const REASON_OF_TEXT: ReadonlyMap<string, AssetConversionReason> = new Map(
 		'Asset conversion terms differ from the quote': 'failed',
 		'Asset conversion attempt was abandoned': 'failed',
 		'Asset conversion attempt is already recorded': 'failed',
-		'A restored payout wallet cannot convert a channel': 'unfit',
+		'A restored payout wallet cannot convert a channel': 'not-offered',
+		'Asset conversion requires a final channel, not an ordinary one': 'unfit',
 		// The proposal: the primary's units, coins and fee.
 		'Asset conversion giver holds too few units to sell': 'primary-short',
 		'Asset conversion giver units were reserved elsewhere': 'primary-short',
@@ -199,7 +206,7 @@ const REASON_OF_TEXT: ReadonlyMap<string, AssetConversionReason> = new Map(
 		'Asset conversion funding does not fit its fee budget': 'primary-short',
 		'Asset conversion giver needs sparse signing, reservations and a taproot change address':
 			'failed',
-		'Asset conversion giver units differ from their history or key': 'records',
+		'Asset conversion giver units differ from their history or key': 'failed',
 		'Asset conversion proofs would exceed the 4 MiB limit': 'proofs-too-big',
 		'Asset conversion context differs from its record': 'failed',
 		'Asset conversion attempt is past its proposal': 'failed',
@@ -277,6 +284,9 @@ export const refuseFor = (
 	});
 };
 
+/** The primary's word for a channel that had its quotes, which no short wait changes. */
+const DAY_OVER: ConversionRejectWord = 'daily-limit';
+
 /**
  * Runs a call of the conversion API and puts the reason in the `details` of
  * what it refuses with. The code, the sentence, the cause and the rest of the
@@ -288,7 +298,11 @@ export const withReason = async <T>(run: () => Promise<T>): Promise<T> => {
 	} catch (error) {
 		if (error instanceof TapError)
 			Object.assign(error, {
-				details: { ...error.details, reason: conversionReason(error) }
+				details: {
+					...error.details,
+					reason: conversionReason(error),
+					...(error.details?.peerMessage === DAY_OVER && { wait: 'day' })
+				}
 			});
 		throw error;
 	}

@@ -1,4 +1,5 @@
 import type { lightning } from 'ts-tap';
+import { recordedHold } from './lightning-asset-era';
 import { conversionClosedBlock } from './lightning-conversion-closed';
 import {
 	isConversionReason,
@@ -35,8 +36,15 @@ import type {
 export type AssetConversionHold =
 	'reorganization' | 'stuck' | 'late' | 'refused';
 
-/** The hold of the engine's status, undefined while the channel is not held. */
+/**
+ * The hold of the engine's status, undefined while the channel is not held.
+ * The engine's flag is the channel's: under an attempt that holds nothing
+ * itself it is an earlier conversion's, which this host's rows name. Where
+ * they do not, it is told as the one that only asks to wait.
+ */
 export const conversionHold = (
+	store: lightning.LightningStore,
+	channelId: string,
 	status: IConversionStatus | undefined
 ): AssetConversionHold | undefined => {
 	if (!status?.held) return undefined;
@@ -48,11 +56,11 @@ export const conversionHold = (
 		case 'released':
 		case 'funded':
 		case 'cancelled':
-			return 'refused';
+			return recordedHold(store, channelId) ?? 'refused';
 		default:
-			// The newest attempt ended with nothing in the chain: what holds the
-			// channel is its own late confirmation, or an earlier attempt's.
-			return 'late';
+			return status.revertedConfirmed
+				? 'late'
+				: (recordedHold(store, channelId) ?? 'reorganization');
 	}
 };
 
@@ -100,15 +108,17 @@ export function conversionOutcome(
 	const toAsset = status.direction === 'to-asset';
 	const digest = record?.finalDigest;
 	switch (status.state) {
-		case 'withdrawn':
 		case 'stuck':
 			return { traded: 'nothing' };
+		case 'withdrawn':
+			// Held, an earlier conversion of the channel is in doubt.
+			return status.held ? {} : { traded: 'nothing' };
 		case 'reverted': {
 			// One that confirmed after all traded once its settle is on record.
 			const revert = digest ? readConversionRevert(tx, digest) : undefined;
 			if (revert && readConversionSettle(revert)?.status === 'settled')
 				return { traded: 'everything' };
-			return status.revertedConfirmed ? {} : { traded: 'nothing' };
+			return status.held ? {} : { traded: 'nothing' };
 		}
 		case 'adopted':
 			return status.held ? {} : { traded: 'everything' };

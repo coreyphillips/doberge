@@ -317,7 +317,10 @@ export const CONVERSION_VERIFY_TEXTS = {
 	expired: 'Asset conversion agreement has expired',
 	takerOnly: 'Asset conversion quote is started only by its taker',
 	differ: 'Asset conversion terms differ from the quote',
-	tooFew: 'Asset conversion giver holds too few units to sell'
+	tooFew: 'Asset conversion giver holds too few units to sell',
+	/** Of a channel that this wallet can never convert (`requireConvertible`). */
+	restored: 'A restored payout wallet cannot convert a channel',
+	ordinary: 'Asset conversion requires a final channel, not an ordinary one'
 } as const;
 
 /**
@@ -352,13 +355,14 @@ interface NamedQuote {
  * no era state to run one, and a conversion there would sign funding from
  * a key store that may be behind. The two terms members are the ones every
  * conversion passes at both sides, so each refuses here first; a start
- * then fails with this text through the engine's decline.
+ * then fails with this text through the engine's decline. This wallet's own
+ * calls refuse before that (`requireConvertible`).
  */
 const restoredConversion = (store: lightning.LightningStore): void => {
 	if (restoredStore(store))
 		refuse(
 			BeignetLightningErrorCode.Recovery,
-			'A restored payout wallet cannot convert a channel'
+			CONVERSION_VERIFY_TEXTS.restored
 		);
 };
 
@@ -1746,6 +1750,19 @@ export class DualConversionHost {
 				'asset channels have not started on this wallet'
 			);
 		return listedChannel(node, Buffer.from(channelId, 'hex'));
+	}
+
+	/**
+	 * Refuses a channel that this wallet can never convert, at either side and
+	 * before a peer is asked or a quote is counted: every one of a restored
+	 * wallet, and an ordinary one, which the node runs as a `Channel` of its own.
+	 */
+	requireConvertible(channelId: Buffer): void {
+		const code = BeignetLightningErrorCode.ConversionRefused;
+		if (restoredStore(this.store))
+			refuse(code, CONVERSION_VERIFY_TEXTS.restored);
+		if (this.linked?.node()?.getRawChannel(channelId))
+			refuse(code, CONVERSION_VERIFY_TEXTS.ordinary);
 	}
 
 	/**

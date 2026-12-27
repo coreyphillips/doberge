@@ -88,6 +88,7 @@ import {
 	type AssetConversionStatusView,
 	type ConversionStartContext
 } from './lightning-conversion-start';
+import { recordedHold } from './lightning-asset-era';
 import { closedConversionCue } from './lightning-conversion-closed';
 import {
 	conversionHold,
@@ -3957,13 +3958,19 @@ export class AssetLightningService {
 		const view = read && !read.view.unreadable ? read.view : undefined;
 		const root = view?.fundings[0];
 		// The engine lists a channel it holds as ERRORED, and one that closed
-		// since as closed. Its word for the hold comes first: the era's own
-		// says only that the funding left the chain.
+		// since as closed. Its word for the hold comes before the era's.
+		const channel = hex(info.channelId);
 		const hold =
 			(this.options.conversions && String(info.state) === ERRORED
-				? conversionHold(listedChannel(this.node, info.channelId)?.conversion)
+				? conversionHold(
+						this.store,
+						channel,
+						listedChannel(this.node, info.channelId)?.conversion
+					)
 				: undefined) ??
-			(read?.view.held ? ('reorganization' as const) : undefined);
+			(read?.view.held
+				? (recordedHold(this.store, channel) ?? 'reorganization')
+				: undefined);
 		const remote = (id: Buffer): bigint =>
 			view?.peer.find((item) => item.assetId.equals(id))?.units ?? 0n;
 		// The funding amount of an issuance, as an overlay row gives it: the

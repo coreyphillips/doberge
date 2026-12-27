@@ -167,23 +167,28 @@ export interface AssetConversionStatusView {
 	reason?: string;
 	/**
 	 * Why it ended, one of `ASSET_CONVERSION_REASONS`. Absent while it runs,
-	 * and for an attempt an earlier version ended.
+	 * for one that converted after all, and for an attempt an earlier version
+	 * ended.
 	 */
 	reasonCode?: AssetConversionReason;
 	/**
 	 * Whether nothing was converted, or the whole balance. Absent while the
-	 * conversion runs, and where it is not known: under a hold other than
-	 * `stuck`, a `late` one only until this side has settled its part, and
-	 * where the node's own record does not read.
+	 * conversion runs, and where it is not known: under a hold, also one of an
+	 * earlier conversion, but for a conversion that is `stuck` itself and for a
+	 * `late` one that this side has settled; and where the node's own record
+	 * does not read.
 	 */
 	traded?: ConversionOutcome['traded'];
 	/**
 	 * Only of a channel that closed before its conversion was done: `open`
-	 * until the close is deep and this side's units, if they are what came
-	 * back, are in the wallet; then what came back, `asset` or `bitcoin`.
+	 * until it is certain which side of the conversion came back and, for
+	 * `asset`, this wallet's units are in the wallet. `bitcoin` does not say
+	 * that the bitcoin is back: the closing transaction can still be
+	 * unconfirmed, and after a force close the node sweeps the bitcoin only
+	 * after the channel's delay.
 	 */
 	close?: ConversionOutcome['close'];
-	/** The conversion holds the channel. */
+	/** The node holds the channel, for this conversion or an earlier one. */
 	held?: true;
 	/** Why, exactly while `held` is set. */
 	hold?: AssetConversionHold;
@@ -286,17 +291,24 @@ const channelIdOf = (value: unknown): Buffer =>
 		? Buffer.from(value)
 		: refuse(Code.Invalid, T.channelId);
 
-/** The channel's row, refused unless the node lists it and its peer is connected. */
+/** The channel's row, refused where the node lists none or no start could ever convert it. */
 const channelOf = (
 	c: ConversionStartContext,
 	channelId: Buffer
 ): { row: ConversionChannelInfo; peer: Buffer; toAsset: boolean } => {
 	const row = listedChannel(c.node, channelId);
 	if (!row) return refuse(Code.UnknownChannel, T.unknownChannel);
-	const peer = Buffer.from(row.peerPubkey, 'hex');
+	c.conversions.requireConvertible(channelId);
+	return {
+		row,
+		peer: Buffer.from(row.peerPubkey, 'hex'),
+		// The engine converts an asset channel to bitcoin and any other to an asset.
+		toAsset: row.auxiliary !== true
+	};
+};
+
+const requirePeer = (c: ConversionStartContext, peer: Buffer): void => {
 	if (!c.connected(peer)) refuse(Code.PeerOffline, E.peer);
-	// The engine converts an asset channel to bitcoin and any other to an asset.
-	return { row, peer, toAsset: row.auxiliary !== true };
 };
 
 /**
@@ -374,6 +386,9 @@ const preconditions = (
 	// then a held one refused, as the builder refuses it.
 	const ledger = c.conversions.conversionLedger(hex(row.channelId));
 	const view = ledger.view;
+	// A splice lists the funding it spends and the new one until that locks.
+	if (view && !view.unreadable && view.fundings.length > 1)
+		refuseFor('busy', R, X.ledger);
 	// An asset channel of the other kind has no such ledger at all.
 	if (!view || view.unreadable || view.fundings.length !== 1)
 		return refuseFor(info && !profile ? 'unfit' : 'records', R, X.ledger);
@@ -723,6 +738,7 @@ export async function quoteConversion(
 	)
 		refuse(Code.Invalid, T.lifetime);
 	const { row, peer, toAsset } = channelOf(c, channelId);
+	requirePeer(c, peer);
 	// The one argument the direction decides, before the engine's
 	// preconditions.
 	if (toAsset && asked === undefined) refuse(Code.Invalid, T.asset);
@@ -838,6 +854,7 @@ export async function startConversion(
 	if (!Buffer.isBuffer(quoteId) || quoteId.length !== 32)
 		refuse(Code.Invalid, T.quoteId);
 	const { row, peer, toAsset } = channelOf(c, channelId);
+	requirePeer(c, peer);
 	const channel = hex(channelId);
 	const assetId = startableQuote(c, peer, quoteId, channel, toAsset);
 	await startChecks(c, row, toAsset, assetId);
@@ -914,14 +931,12 @@ export async function canConvert(
 		ok: false,
 		reason
 	});
-	const row = listedChannel(c.node, channelId);
-	const listed = row && listedReason(row);
-	// Before the peer is looked for: a channel that is over stays so, and so
-	// does an ordinary one, which the node runs as a `Channel` of its own.
-	if (c.node.getRawChannel(channelId)) return no('unfit');
-	if (listed === 'unfit' || listed === 'records') return no(listed);
 	try {
-		const { row: now, toAsset } = channelOf(c, channelId);
+		const { row, peer, toAsset } = channelOf(c, channelId);
+		// Before the peer is looked for: a channel that is over stays so.
+		const listed = listedReason(row);
+		if (listed === 'unfit' || listed === 'records') return no(listed);
+		requirePeer(c, peer);
 		if (toAsset ? target === 'to-bitcoin' : target !== 'to-bitcoin') {
 			if (!asset) return no('nothing');
 			// The asset the channel holds, or another one, for which it has to
@@ -932,7 +947,8 @@ export async function canConvert(
 				view.issuances.some((held) => held.equals(asset)) ? 'nothing' : 'unfit'
 			);
 		}
-		await startChecks(c, now, toAsset);
+		await startChecks(c, row, toAsset);
+		return listed ? no(listed) : { ok: true };
 	} catch (error) {
 		if (!(error instanceof TapError)) throw error;
 		const needs = error.details?.needs as AssetConversionNeeds | undefined;
@@ -942,7 +958,6 @@ export async function canConvert(
 			...(needs && { needs })
 		};
 	}
-	return listed ? no(listed) : { ok: true };
 }
 
 /** What the engine said of an attempt it names no more, from this side's record of it. */
@@ -963,11 +978,22 @@ const agreed = (
 	Required<Pick<ConversionAttemptRecord, 'role' | 'reference'>> =>
 	record?.channelId === channelId && !!record.role && !!record.reference;
 
+/** The states of an attempt after which the channel starts none on the same funding. */
+const TOOK_FUNDING: readonly string[] = ['adopted', 'stuck', 'parent-closed'];
+const sameFunding = (
+	a: ConversionAttemptRecord,
+	b: ConversionAttemptRecord
+): boolean =>
+	a.parent.txid === b.parent.txid &&
+	a.parent.outputIndex === b.parent.outputIndex;
+
 /**
  * This side's last ended attempt, when it is newer than the one the engine
  * names: that one is over, and none was agreed since the last ended. A start
  * this side refused itself is newer still, and shown unless only what this
- * side agreed to is asked for.
+ * side agreed to is asked for. An earlier version leaves the row behind when
+ * it agrees to the next one, which is newer once it took the funding that both
+ * were to spend.
  */
 const lastEnded = (
 	c: ConversionStartContext,
@@ -986,9 +1012,15 @@ const lastEnded = (
 		const last = readLastConversion(tx, channelId);
 		if (!agreed(last, channelId) || last.attempt === listed?.attempt)
 			return undefined;
-		const refused =
-			listed?.state === 'withdrawn' &&
-			!agreed(readConversionAttempt(tx, listed.attempt!), channelId);
+		if (!listed) return last;
+		const named = readConversionAttempt(tx, listed.attempt!);
+		if (
+			named &&
+			TOOK_FUNDING.includes(listed.state) &&
+			sameFunding(named, last)
+		)
+			return undefined;
+		const refused = listed.state === 'withdrawn' && !agreed(named, channelId);
 		return refused && !agreedOnly ? undefined : last;
 	});
 };
@@ -1020,7 +1052,7 @@ export function conversionStatus(
 	}
 	const engine = last ? statusOf(last) : row.conversion;
 	if (!engine) return undefined;
-	const hold = conversionHold(engine);
+	const hold = conversionHold(c.store, channel, engine);
 	const view: AssetConversionStatusView = {
 		channelId: id,
 		state: engine.state,
@@ -1063,7 +1095,8 @@ export function conversionStatus(
 		report(c, error);
 	}
 	const reasonCode = endedReason(engine, ours);
-	if (reasonCode) view.reasonCode = reasonCode;
+	// One that confirmed after it had ended did not fail in the end.
+	if (reasonCode && view.traded !== 'everything') view.reasonCode = reasonCode;
 	if (!ours) return view;
 	let trade: AssetConversionTrade | undefined;
 	try {

@@ -6567,6 +6567,7 @@ export const primaryNodePrice = (
 				BeignetLightningErrorCode.UnknownChannel,
 				'the conversion quote names no open channel with the peer'
 			);
+		host.requireConvertible(row.channelId);
 		if ((row.auxiliary === true) === toAsset)
 			refuse(
 				refused,
