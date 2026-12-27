@@ -3459,7 +3459,9 @@ the channel carries no payment until that has 3 confirmations. `to` is
   nothing: whether that one has enough for the switch, and at what price,
   only the quote says.
 - `POST /switch/quote { to, satPerVbyte? }` says what the switch `gives` and
-  `getsAbout`, with `feeSats` counted in. `keepsSats` is the wallet's bitcoin
+  `getsAbout`, with `feeSats` counted in. To an asset the switch can trade
+  less than that, never more, where the wallet opened the channel: what is
+  over stays in the channel. `keepsSats` is the wallet's bitcoin
   that stays in the channel, and `receiveUnits` about what it can be paid
   right after a switch to an asset. `expiresAt` is two minutes away at most. A
   quote is for what the wallet holds at that moment: once a payment has changed

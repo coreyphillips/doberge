@@ -10,8 +10,8 @@ published yet; both packages are at 0.0.1 and marked private.
   now, `POST /x/assets/switch/quote` what a switch gives, gets and costs,
   `POST /x/assets/switch/start` starts it, and `GET /x/assets/switch/status`
   says how it stands. A switch has the ID of its quote, and starts once
-  however often it is asked for, also after a stop. It trades what the quote
-  was made for, or nothing: a payment in between ends the quote.
+  however often it is asked for, also after a stop. It never trades more
+  than its quote said: a payment in between ends the quote.
   `/x/assets/state` tells the whole of the switch that is under way, and shows
   a channel that closed during its switch until it is certain which side of it
   comes back. The event `assets:switch` tells each phase and confirmation once.

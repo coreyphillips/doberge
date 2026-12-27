@@ -66,7 +66,7 @@ export interface AssetExtensionState {
 	channel: {
 		channelId: string;
 		state: ChannelWord;
-		/** Kept from payments until the wallet has taken over a switch that is on chain. */
+		/** It carries no payment because of a switch. Most such holds last until it is closed by force. */
 		held: boolean;
 		closing: boolean;
 	} | null;
