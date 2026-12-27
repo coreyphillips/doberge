@@ -530,6 +530,39 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 			expect(phases(wallet)).to.deep.equal(['waiting', 'paid', 'paid']);
 		});
 
+		it('is not lost while another part of it is still held, which can come', async () => {
+			for (const comes of [true, false]) {
+				const wallet = await up();
+				const asked = await made(wallet);
+				const [first, second] = offerUnits(wallet, asked, [12n, 13n]);
+				settle(wallet, asked, first, 12n);
+				takeBack(wallet, asked, first, 12n, false);
+				expect(await found(wallet, asked)).to.include({
+					phase: 'paid',
+					receivedUnits: '0'
+				});
+				expect((await history(wallet)).rows[0]).to.include({
+					phase: 'paid',
+					units: '0'
+				});
+				if (comes) settle(wallet, asked, second, 13n);
+				else takeBack(wallet, asked, second, 13n);
+				const phase = comes ? 'paid' : 'lost';
+				expect(await found(wallet, asked)).to.include({
+					phase,
+					receivedUnits: comes ? '13' : '0'
+				});
+				// Of a lost one, what it asked for.
+				expect((await history(wallet)).rows[0]).to.include({
+					phase,
+					units: comes ? '13' : '25'
+				});
+				expect(phases(wallet).filter((each) => each === 'lost')).to.have.length(
+					comes ? 0 : 1
+				);
+			}
+		});
+
 		for (const [name, days] of [
 			['at the next start', 0],
 			[

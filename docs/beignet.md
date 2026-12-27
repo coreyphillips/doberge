@@ -1327,7 +1327,9 @@ wallet holds it to the amount:
   chain after. The `invoice` event carries both, once for each HTLC. A paid
   invoice keeps reading `paid` after the engine has forgotten the payment.
 - `invoice(paymentHash)` says where one of them stands, and also how one
-  ended whose record has been pruned (`dropped: true`).
+  ended whose record has been pruned (`dropped: true`). `held: true` says
+  that an HTLC for it is still held: one part of a payment can be lost while
+  another still comes.
 
 The engine keeps an invoice past its expiry, looks at no expiry when an HTLC
 arrives, and has no call that removes an invoice. The hook's answer is
@@ -3433,7 +3435,7 @@ new `phase`, also for what changed while the daemon was off.
 |`waiting`|nothing has come|
 |`paid`|`receivedUnits` came. Each part of a payment in parts raises it|
 |`expired`|the time is over. It still turns `paid` when the payment had come in before|
-|`lost`|the units were taken back on chain, which is possible when the channel is force closed while they come in. Final. Of a part taken back `receivedUnits` goes down, and it stays `paid`|
+|`lost`|the units were taken back on chain, which is possible when the channel is force closed while they come in. Final. Of a part taken back `receivedUnits` goes down, and it stays `paid` while another part stays or can still come|
 
 ### Sending units
 
@@ -3498,8 +3500,8 @@ null at the end.
 A row has `id`, `kind` (`send` or `receive`), `phase`, `at`, `updatedAt`,
 `assetId`, `unit`, `units`, `sats`, `paymentHash`, `feeUnits`, `description`
 and `txid`, which is null for a payment, and a send has its `quoteId`.
-`units` is without the fee, and of a receive what was asked for until
-something came, then what came. A row is there from the start of the
+`units` is without the fee, and of a receive what came and stayed once it is
+`paid`, else what was asked for. A row is there from the start of the
 payment, and is changed in place, also after it ended. It keeps its place, so
 a page is the rows that began before `before`, as they stand now: new ones
 are on the first page alone, and none is missed or comes twice. The newest

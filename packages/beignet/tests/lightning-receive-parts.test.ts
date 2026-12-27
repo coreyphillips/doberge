@@ -748,6 +748,41 @@ describe('an asset invoice that a payer may pay in parts', () => {
 			expect(made.errors).to.deep.equal([]);
 		});
 
+		it('says that another part is still held, whose end decides whether the invoice is lost', async () => {
+			for (const comes of [true, false]) {
+				const made = ready();
+				const { quote, invoice } = await invoiced(made);
+				const stands = (): unknown => made.service.invoice(invoice.paymentHash);
+				const first = part(made, invoice, quote.quoteId, 150n, 150_000n);
+				expect(stands()).to.include({ status: 'open', held: true });
+				// The engine claims both parts, and tells the end of neither yet.
+				const hooks = made.node.hooks as {
+					onHtlcResolved: (end: unknown) => void;
+				};
+				const tell = hooks.onHtlcResolved;
+				const ends: unknown[] = [];
+				hooks.onHtlcResolved = (end): unknown => ends.push(end);
+				const second = part(made, invoice, quote.quoteId, 100n, 100_000n);
+				hooks.onHtlcResolved = tell;
+				made.node.loseReceived(made.channel, first.htlcId);
+				await settle();
+				expect(stands()).to.deep.equal({
+					paymentHash: invoice.paymentHash,
+					status: 'lost',
+					receivedAssetAmount: 0n,
+					held: true
+				});
+				if (comes) hooks.onHtlcResolved(ends[1]);
+				else made.node.loseReceived(made.channel, second.htlcId);
+				await settle();
+				expect(stands()).to.deep.equal({
+					paymentHash: invoice.paymentHash,
+					status: comes ? 'paid' : 'lost',
+					receivedAssetAmount: comes ? 100n : 0n
+				});
+			}
+		});
+
 		it('takes a single HTLC lost the same way after it settled: the invoice reads lost, its reservation settled, nothing unmatched', async () => {
 			const made = ready();
 			const { quote, invoice } = await invoiced(made);

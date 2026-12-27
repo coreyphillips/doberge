@@ -32,7 +32,7 @@ export interface SendAct extends PaymentAct {
 	phase: 'sending' | 'paid' | 'failed' | 'uncertain';
 	quoteId: string;
 }
-/** An invoice of the wallet's. `units` is what it asks for until something came, then what came. */
+/** An invoice of the wallet's. `units` is what came and stayed of a paid one, and what any other asked for. */
 export interface ReceiveAct extends PaymentAct {
 	kind: 'receive';
 	/** `lost`: it was paid, and the payer took all of it back on chain. */

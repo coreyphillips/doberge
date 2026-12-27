@@ -623,6 +623,11 @@ export interface AssetInvoiceEndView extends Pick<
 	AssetInvoiceStatusView,
 	'paymentHash' | 'receivedAssetAmount' | 'status'
 > {
+	/**
+	 * Set while an HTLC that pays it is held, such as one part of a payment
+	 * when another was lost: what it brings may still come.
+	 */
+	held?: true;
 	/** Set once the record has gone with its time. */
 	dropped?: true;
 }
@@ -4865,7 +4870,8 @@ export class AssetLightningService {
 			return {
 				paymentHash: kept.paymentHash,
 				status: invoiceWord(kept.status),
-				receivedAssetAmount: kept.received
+				receivedAssetAmount: kept.received,
+				...(this.payments.holdsFor(kept) ? { held: true as const } : {})
 			};
 		const gone = this.payments.prunedInvoice(paymentHash);
 		return (

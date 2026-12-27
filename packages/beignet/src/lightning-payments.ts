@@ -4350,6 +4350,18 @@ export class AssetPayments {
 		return invoice && this.statusOf(invoice);
 	}
 
+	/** Whether an HTLC that pays an invoice is held: how it ends has not been told. */
+	holdsFor({ paymentHash, quotes }: lightning.AssetInvoice): boolean {
+		const hash = paymentHash.toString('hex');
+		return quotes.some(({ peer, id }) =>
+			this.quotes
+				.get(peer, id)
+				?.reservations.some(
+					(each) => each.paymentHash === hash && each.state === 'reserved'
+				)
+		);
+	}
+
 	private statusOf(invoice: lightning.AssetInvoice): AssetInvoiceStatus {
 		const node = this.requireNode();
 		const hash = invoice.paymentHash;

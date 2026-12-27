@@ -116,17 +116,24 @@ export class Receives {
 		if (own.over) return;
 		const said = service.invoice(Buffer.from(row.paymentHash, 'hex'));
 		if (!said) return;
-		const phase = said.status === 'open' ? 'waiting' : said.status;
-		const paid = phase === 'paid';
+		const { status, receivedAssetAmount, held, dropped } = said;
+		// One part of a payment can be taken back while another is still held.
+		const phase =
+			status === 'open'
+				? 'waiting'
+				: status === 'lost' && held
+					? 'paid'
+					: status;
 		// The engine says that it is paid before the units are counted. It takes
 		// no fewer than were asked for.
-		const received = paid ? String(said.receivedAssetAmount || own.asked) : '0';
+		const received =
+			status === 'paid' ? String(receivedAssetAmount || own.asked) : '0';
 		const news = phase !== row.phase || received !== own.received;
 		this.core.history.change(act, {
-			row: { phase, ...(paid ? { units: received } : {}) },
+			row: { phase, units: phase === 'paid' ? received : own.asked },
 			own: {
 				received,
-				...(phase === 'lost' || said.dropped ? { over: true } : {})
+				...(phase === 'lost' || dropped ? { over: true } : {})
 			},
 			open: phase === 'waiting'
 		});
