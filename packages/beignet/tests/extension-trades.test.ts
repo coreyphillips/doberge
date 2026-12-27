@@ -63,9 +63,11 @@ describe('the trades of a primary', function () {
 	let clock: { ms: number; steady: number };
 	let trades: Trades;
 	let book: lightning.QuoteBook;
+	/** How long a quote may be good here, in seconds: over a midnight, and another. */
+	const LONGEST = 172_800;
 	/** The module starts, over the rows there are. */
 	const start = (): void => {
-		trades = new Trades(rows, () => clock.ms);
+		trades = new Trades(rows, () => clock.ms, LONGEST);
 		book = new lightning.QuoteBook(trades.counted(), {
 			now: () => BigInt(Math.floor(trades.clock() / 1000))
 		});
@@ -99,14 +101,15 @@ describe('the trades of a primary', function () {
 	const today = (): Record<string, Record<Direction, bigint>> =>
 		Object.fromEntries(trades.today());
 	/**
-	 * A quote for at most 1,000 units, one a satoshi, that lives for two days:
-	 * one to be paid in units, which the primary sells, or one to pay with them.
+	 * A quote for at most 1,000 units, one a satoshi, that lives for as long as
+	 * one may: one to be paid in units, which the primary sells, or one to pay
+	 * with them.
 	 */
 	const quote = (
 		seed: number,
 		direction: Direction,
 		origin: lightning.QuoteOrigin = 'local',
-		{ assetId = ASSET, seconds = 172_800 } = {}
+		{ assetId = ASSET, seconds = LONGEST } = {}
 	): lightning.StoredQuote =>
 		book.put(
 			conversionAccepted(TAKER, {
@@ -312,6 +315,16 @@ describe('the trades of a primary', function () {
 			expect(() => reserve(1, 'x', 100)).to.throw('has ended');
 			clock.ms += 3 * HOUR_MS;
 			expect(() => reserve(1, 'x', 100)).to.throw('not found');
+		});
+
+		it('are not given for longer than one may be good, as where the clock is set back while the host prices it', () => {
+			expect(() => quote(1, 'out', 'local', { seconds: LONGEST + 1 })).to.throw(
+				'was set back'
+			);
+			expect(book.list()).to.deep.equal([]);
+			quote(1, 'out');
+			// Another node says how long its own are good.
+			quote(2, 'out', 'peer', { seconds: LONGEST + 1 });
 		});
 
 		it('are over also when the clock was set back while nobody looked at it', () => {

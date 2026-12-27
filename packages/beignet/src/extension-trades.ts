@@ -71,7 +71,9 @@ export class Trades {
 
 	constructor(
 		private readonly rows: LightningStoreBackend,
-		private readonly now: () => number
+		private readonly now: () => number,
+		/** How long a quote may be good, in seconds. */
+		private readonly longest: number
 	) {
 		this.store = lightningStore(rows, ROWS.lightning);
 		this.book = new lightning.QuoteBook(this.counted());
@@ -198,6 +200,11 @@ export class Trades {
 		);
 		if (!last) {
 			this.refuseStopped();
+			// The host sets the end first, and then looks whether it can fund a
+			// switch: the clock may have been set back in between.
+			const { expiry } = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
+			if (Number(expiry) > this.clock() / 1000 + this.longest)
+				throw new Error('The clock was set back while the quote was priced');
 			quote.run = this.run;
 		} else if (quote.reservations.some(({ circuit }) => !before.has(circuit)))
 			this.requireGood(last);

@@ -643,7 +643,7 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			// where the module does.
 			const clock = { now: Number(NOW) * 1000 };
 			let p = await up({ clock, prices: new Map() });
-			const trades = new Trades(viewOf(p.rows), () => clock.now);
+			const trades = new Trades(viewOf(p.rows), () => clock.now, 600);
 			const x = await retained(
 				{ toAsset: true, giverStore: () => trades.counted() },
 				COINS
@@ -941,6 +941,27 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			await p.price();
 			// The host stands still with the module until the clock is there again.
 			expect((await ask())!.expiry - quote.expiry).to.equal(600n);
+		});
+
+		it('is none where the clock is set back while the host looks whether it can fund the switch', async () => {
+			const p = await up();
+			await p.offer(offerOf());
+			const home = bitcoin(p);
+			// The host reads the proofs of its units once the end of the quote is set.
+			const { rows } = p;
+			const { loadMetadata } = rows;
+			rows.loadMetadata = (key): string | null => {
+				if (key.includes('/proof/')) {
+					rows.loadMetadata = loadMetadata;
+					p.clock.now -= 3 * 3_600_000;
+				}
+				return loadMetadata.call(rows, key);
+			};
+			expect(await p.ask(p.toAsset(home))).to.equal(undefined);
+			expect(p.clock.now).to.equal(NOON - 3 * 3_600_000);
+			await p.price();
+			const { expiry } = (await p.ask(p.toAsset(home)))!;
+			expect(Number(expiry)).to.be.at.most(p.clock.now / 1000 + 600);
 		});
 
 		const ENDS: [what: string, end: (p: Primary) => Promise<Primary>][] = [

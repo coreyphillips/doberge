@@ -44,7 +44,7 @@ const MOST_UNITS = 0xffff_ffff_ffff_ffffn;
 /** Of a switch, what the primary brings beside the units it sells where the offer names no room. */
 const ROOM_PPM = 500_000;
 /** How long a quote lives. A wallet's own request may ask for less. */
-const QUOTE_SECONDS = 600;
+export const QUOTE_SECONDS = 600;
 /** How often the module asks for the prices and looks at what the operator must know. */
 const EVERY_MS = 30_000;
 /** How many addresses that nobody has paid yet one pass asks the chain for. The next pass asks for others. */

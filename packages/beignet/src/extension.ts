@@ -18,7 +18,7 @@ import {
 	type ExtensionSettings
 } from './extension-options';
 import { Pass, within, type PassStep } from './extension-pass';
-import { primary } from './extension-primary';
+import { primary, QUOTE_SECONDS } from './extension-primary';
 import { reads } from './extension-reads';
 import { assetBackend, refuseOlderRows, ROWS } from './extension-rows';
 import { Trades } from './extension-trades';
@@ -264,7 +264,7 @@ const attach = (
 		requireEngine(settings.role, context.engineVersion);
 		const trades =
 			settings.role === 'primary'
-				? new Trades(storage, settings.now)
+				? new Trades(storage, settings.now, QUOTE_SECONDS)
 				: undefined;
 		return {
 			network,
