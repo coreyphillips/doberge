@@ -3413,7 +3413,7 @@ The asset need not be offered yet.
 |`UNITS_SHORT`|the next switch can take fewer units than the largest bitcoin channel buys|
 |`LIMIT_LOW`|a limit or the cap is below what the largest channel needs, in or out|
 |`CAP_NEAR`|four fifths of the cap are used, or less is left than the largest channel needs|
-|`BITCOIN_SHORT`|the free coins do not buy back what the wallets hold, or the eight largest, which is what one switch can take, not what one of them holds|
+|`BITCOIN_SHORT`|the free coins do not buy back what the wallets hold: add bitcoin. Or the eight largest, which is what one switch can take, do not buy back what one wallet holds: put small coins together|
 |`NO_FREE_COIN`|no coin pays for a switch|
 |`SPARE_COINS_LOW`|fewer than four spare coins beyond those that claims need, so payments may be refused|
 |`ROUTING_TERMS_LOW`|`forwardingTerms` are below what the daemon charges: nothing is quoted|
