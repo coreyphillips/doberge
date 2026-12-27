@@ -5,6 +5,16 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: a new entry, `@ts-tap/beignet/extension`, is the one
+  extension every app loads into its Beignet daemon to hold an asset.
+  `createAssetExtension(options)` takes a role, `wallet` or `primary`, and
+  the few things only the app knows. It makes the adapter and the Lightning
+  host over the wallet's own database, starts them without holding the
+  daemon up, and tries again by itself what was down. This first part
+  answers `/x/assets/info`, `/x/assets/state` and `/x/assets/assets`;
+  switching, receiving and sending follow. It needs an engine with asset
+  conversion (Beignet 0.47.0 or later) and says what is missing on an
+  earlier one. No other entry changes, and no stored byte format does.
 - Asset Lightning: a wallet can be paid right after it converts a channel
   to an asset. A primary can now bring units of its own to the conversion,
   beside those it sells: `conversionRoom: { sharePpm, maxUnits }` in the

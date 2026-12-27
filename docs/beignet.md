@@ -3166,6 +3166,124 @@ those of the channel's funding assets, and with
 `ERR_BEIGNET_LN_UPSTREAM_IMPORT_COMMITMENT` when the confirmed transaction
 is not the commitment those records rebuild.
 
+## The extension an app loads
+
+`@ts-tap/beignet/extension` is the part every app has in common: the
+extension a Beignet daemon loads to hold and use an asset over a Lightning
+channel. An app writes a small loader, names it to the daemon
+(`--extension`, see `docs/EXTENSIONS.md` in Beignet), and calls the routes.
+The module makes the adapter and the Lightning host above, carries on
+after a restart with what was under way, and looks after both at each
+block. It is new and incomplete: it says what a wallet holds, and does not
+switch, receive or send yet. Like the rest of the package it is not
+published.
+
+It needs an engine with asset conversion (Beignet 0.47.0 or later), and the
+host runs on regtest only. A daemon can switch a channel only with a wallet
+made for it (see "Converting a channel on regtest"). With any other wallet
+the module runs, and `/info` says `converts: false`.
+
+A wallet holds its units in one channel with its primary, the node that
+converts for it. A channel gets units by a switch alone: an asset opening or
+an asset splice that a peer asks for is refused. This is the smallest loader
+of a wallet:
+
+```js
+const { createAssetExtension } = require('@ts-tap/beignet/extension');
+
+exports.beignetExtension = createAssetExtension({
+	role: 'wallet',
+	primaryPeer: () => process.env.ASSET_PRIMARY
+});
+```
+
+and of a primary:
+
+```js
+const { createAssetExtension } = require('@ts-tap/beignet/extension');
+
+exports.beignetExtension = createAssetExtension({ role: 'primary' });
+```
+
+A mistake in the options stops the daemon's start with a text that names
+the option: a missing role, a name that is no option, an option of the
+other role, or a value that does not fit. Nothing that is down stops it. A
+chain server, a primary or a courier that does not answer is tried again
+at the next block or within a minute, and `/info` lists what fails
+meanwhile. `primaryPeer()` has 5 seconds to answer, and the courier 30.
+
+Three things no retry mends: a network the module or the host does not run
+on, an engine that lacks something, and a database that holds the rows of
+the older Umbrel asset host, which is left as it is. The daemon then runs
+without its assets, and `GET /extensions` and the routes say why. Nothing
+looks after an asset channel the wallet has meanwhile, so put the cause
+right before long.
+
+|Option|Role|When left out|
+|---|---|---|
+|`role`|both|the daemon does not start|
+|`primaryPeer()`|wallet|`/assets` refuses with `NO_PRIMARY`, and `/state` finds no bitcoin channel. A channel that holds an asset runs all the same|
+|`forwardingTerms`|primary|1,000 msat, 1 millionth and 40 blocks, the engine's defaults. A daemon with other routing options has to give them here too: wallets name these terms in their invoices, and the log says when they are too low|
+|`now()`|both|the system clock, in milliseconds|
+|`lock`|both|a lock of this process, enough while no other program has the database open|
+|`courier`|both|no units to or from an address; channels need none. `{ address, endpoint }` is a proof courier and its REST interface|
+|`fetch`|both|the global `fetch`. It reaches the courier, for example through Tor|
+|`backup`|both|`/info` says that a backup is missing. `'app'` says that the app copies the wallet's database|
+|`limits`|both|the network's own, below|
+|`price()`|primary|nothing yet: this version offers no asset|
+|`reconnect()`|wallet|nothing yet: this version does not call it|
+
+`limits` bounds the engine's pool of fee coins, in sats: `claimFeeSats` for
+one claim, `splitFeeSats` for making fee coins, `totalFeeSats` for all of it
+over the wallet's life, and `splitFeeRate`, the least sat/vB for making
+them. The pool pays the claims of overlay channels alone, which this module
+neither opens nor takes. A channel that got its units by a switch pays for
+its claims from the wallet's other confirmed coins, and no limit here
+bounds that. A primary's host needs the pool all the same, and so does a
+peer on Beignet 0.47.7 or earlier.
+
+|Network|`claimFeeSats`|`splitFeeSats`|`totalFeeSats`|`splitFeeRate`|
+|---|---|---|---|---|
+|mainnet, once the host runs there|25,000|10,000|250,000, and 2,500,000 for a primary|10|
+|regtest|10,000|10,000|100,000,000|1|
+
+Every record is in the wallet's own database, in the rows the engine gives
+the extension: `ln/` for the host, `t/` for the assets and their proofs,
+and `app/1/` for the module. One copy of that database holds all of it. It
+repairs the same wallet, and does not move it to another device.
+
+The routes are under `/x/assets`, and a `readonly` token can read them.
+Units are decimal strings and sats are numbers. What is not known is null,
+never 0, and the `reason` beside it is a code.
+
+- `GET /info`: `role`, `ready`, `network`, whether this node and its
+  `primary` can convert a channel (`converts`), whether the primary is
+  connected, `backup`, what is left of `limits` (`feeBudget`), and
+  `failing`: each step that does not work now, with a code and since when.
+- `GET /state`: the wallet's one channel. `unit` is the ID of the asset it
+  holds, or `bitcoin`. It is null without a channel, and also where it
+  cannot be told: `send.maxUnits` is then null too, and the wallet may well
+  hold an asset. `channel.state` is `opening`, `open`, `waiting`, `closing`
+  or `failed`. `assetBalance` has the units in the channel, `onChain` those
+  outside it, `send` and `receive` what one payment can carry now, and
+  `conversion` the switch while one is under way.
+- `GET /assets`: a list of the assets the primary offers, each with its
+  `assetId` and a `shortId`. No name or price yet.
+
+The units of a channel that closes stay in `assetBalance` until all of them
+are back on chain, so the two are not to be added up. While one channel
+that holds an asset is open, another that closes is not shown. A node with
+several open ones, as a primary has, gets `SEVERAL_CHANNELS` and no sum.
+`sendablePayments` is null unless this side's bitcoin is too little for one
+more payment, which the engine does not say more exactly.
+
+A refusal is a code with an HTTP status and one sentence, which the daemon
+answers as `error.extension.code` and `error.message`.
+`ASSET_EXTENSION_CODES` lists them all. What went wrong inside goes to the
+daemon's log, without anything that looks like a key, a proof or an
+address. Three events tell an app to read a route again, and carry no
+amounts: `assets:status`, `assets:state` and `assets:error`.
+
 ## Scope
 
 The implementation covers the on-chain lifecycle, and the asset channels
