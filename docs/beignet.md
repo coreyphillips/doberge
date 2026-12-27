@@ -3291,8 +3291,8 @@ channel. An app writes a small loader, names it to the daemon
 (`--extension`, see `docs/EXTENSIONS.md` in Beignet), and calls the routes.
 The module makes the adapter and the Lightning host above, carries on
 after a restart with what was under way, and looks after both at each
-block. It is new and incomplete: it says what a wallet holds, and does not
-switch, receive or send yet. Like the rest of the package it is not
+block. It is new and incomplete: a wallet receives and sends units with it,
+and does not switch its channel yet. Like the rest of the package it is not
 published.
 
 It needs Beignet 0.47.9 or later, and the host runs on regtest only. An
@@ -3330,7 +3330,8 @@ the option: a missing role, a name that is no option, an option of the
 other role, or a value that does not fit. Nothing that is down stops it. A
 chain server, a primary or a courier that does not answer is tried again
 at the next block or within a minute, and `/info` lists what fails
-meanwhile. `primaryPeer()` has 5 seconds to answer, and the courier 30.
+meanwhile. `primaryPeer()` has 1.5 seconds to answer, after which the peer it
+named last stands, and the courier has 30.
 
 Three things no retry mends: a network the module or the host does not run
 on, an engine that lacks something, and a database that holds the rows of
@@ -3359,23 +3360,39 @@ the extension: `ln/` for the host, `t/` for the assets and their proofs,
 and `app/1/` for the module. One copy of that database holds all of it. It
 repairs the same wallet, and does not move it to another device.
 
-The routes are under `/x/assets`, and a `readonly` token can read them.
-Units are decimal strings and sats are numbers. What is not known is null,
-never 0, and the `reason` beside it is a code.
+The routes are under `/x/assets`. A `readonly` token can read, an `invoice`
+token can receive, and the admin alone can send. Units are decimal strings
+of whole base units, sats are numbers, and times are milliseconds. Where an
+amount has a part of a sat, what leaves is rounded up and what comes in is
+rounded down. What is not known is null, never 0, and the `reason` beside it
+is a code.
 
 - `GET /info`: `role`, `ready`, `network`, whether this node and its
   `primary` can convert a channel (`converts`), whether the primary is
   connected, `backup`, and `failing`: each step that does not work now, with
   a code and since when.
-- `GET /state`: the wallet's one channel. `unit` is the ID of the asset it
-  holds, or `bitcoin`. It is null without a channel, and also where it
+- `GET /state`: the wallet's one channel. `unit` is the asset it holds, as
+  named below, or `bitcoin`. It is null without a channel, and also where it
   cannot be told: `send.maxUnits` is then null too, and the wallet may well
   hold an asset. `channel.state` is `opening`, `open`, `waiting`, `closing`
   or `failed`. `assetBalance` has the units in the channel, `onChain` those
   outside it, `send` and `receive` what one payment can carry now, and
   `conversion` the switch while one is under way.
-- `GET /assets`: a list of the assets the primary offers, each with its
-  `assetId` and a `shortId`. No name or price yet.
+- `GET /assets`: the assets the primary offers, at most 100, each with its
+  name and its price. `bid` is what the primary gives for one bitcoin and
+  `ask` what it takes for one, in base units, as exact decimal numbers, and
+  `priceAt` is when they came. A price is dropped after two minutes, and the
+  asset stays. A primary that does not answer within four seconds gives way
+  to the list it gave last since the daemon started. Of a primary itself the
+  list has no prices yet.
+
+An asset is named in the same way everywhere:
+`{ assetId, shortId, name, ticker, decimals, source }`. The last four are
+null until the asset's own genesis has said them, which the asset ID proves:
+`source` is then `issuer`. `decimals` null is not 0: the amount can only be
+shown in base units. What was learned is kept, also while the primary is away
+and once it no longer offers the asset. Anyone can use the name of another, so
+show the `shortId` beside it.
 
 The units of a channel that closes stay in `assetBalance` until all of them
 are back on chain, so the two are not to be added up. While one channel
@@ -3393,9 +3410,100 @@ primary again.
 A refusal is a code with an HTTP status and one sentence, which the daemon
 answers as `error.extension.code` and `error.message`.
 `ASSET_EXTENSION_CODES` lists them all. What went wrong inside goes to the
-daemon's log, with every long run of letters and digits taken out. Three
-events tell an app to read a route again, and carry no amounts:
-`assets:status`, `assets:state` and `assets:error`.
+daemon's log, with every long run of letters and digits taken out, and no
+text of a peer's is in an answer. Events tell an app to read a route again, and
+carry no amounts: `assets:status`, `assets:state` and `assets:error`, and of a
+wallet `assets:receive` and `assets:payment`, with the `paymentHash` and the
+new `phase`, also for what changed while the daemon was off.
+
+### Receiving units
+
+- `POST /receive/quote { assetId, amountUnits }` says what an invoice for
+  exactly these units asks for: `invoiceSats`, and `netUnits` and
+  `openingFeeUnits`, which add up to `amountUnits`. The channel has to hold
+  the asset already, so for now `openingFeeUnits` is `'0'` and `opensChannel`
+  is false.
+- `POST /receive { quoteId, description? }` makes the invoice, `bolt11`. The
+  same quote answers the same invoice again. After a stop in between it is
+  `QUOTE_EXPIRED`: ask anew, nobody has seen the other invoice.
+- `GET /receive?paymentHash=` says how it stands.
+
+|`phase`|What it says|
+|---|---|
+|`waiting`|nothing has come|
+|`paid`|`receivedUnits` came. Each part of a payment in parts raises it|
+|`expired`|the time is over. It still turns `paid` when the payment had come in before|
+|`lost`|the units were taken back on chain, which is possible when the channel is force closed while they come in. Final. Of a part taken back `receivedUnits` goes down, and it stays `paid`|
+
+### Sending units
+
+- `POST /send/quote { request, amountUnits? }` says what a payment takes.
+  `request` is a Lightning invoice, alone, after `lightning:` or in a
+  `bitcoin:` link. `amountUnits` and `feeUnits` add up to `totalUnits`, all
+  that leaves in units, and `carrierSats` is the bitcoin that leaves this side
+  of the channel with them. `sats` is what the invoice asks for. An invoice
+  without an amount takes `amountUnits`, turned into whole sats at the
+  primary's price: the answer says what they come to.
+- `POST /send { quoteId, maxUnits }` pays, once for a quote, and answers
+  within ten seconds. `maxUnits` is the most that may leave.
+- `GET /send?paymentHash=` says how the newest try of an invoice stands, with
+  the `preimage` once it is paid.
+
+|`phase`|What it says|
+|---|---|
+|`sending`|it is on its way, and may stay so for hours|
+|`paid`|it arrived, and the figures are what left|
+|`failed`|nothing left, or it came back. The invoice can be paid with a new quote|
+|`uncertain`|it may have been paid, and nothing can tell: the node has lost its record of it. It is not paid again by itself, and becomes `paid` or `failed` only if the node can tell after all|
+
+- An app that lost an answer sends the same `quoteId` again: it is told how
+  the payment stands, and nothing is paid twice. A quote starts nothing once
+  its `expiresAt` has come or the daemon has restarted.
+- A refused `POST /send` means that nothing left the wallet. `NOT_FOUND` means
+  that no payment of the invoice was started here.
+- An invoice is paid once. While it is `sending`, `paid` or `uncertain`, a
+  quote and a start are refused with `ALREADY_PAID`, and `details.phase` says
+  which, also when the daemon's own routes paid it.
+
+### What a receive or a send is refused with
+
+Beside these, each `reason` of `/state` for `send` or `receive` refuses a
+quote with its own code.
+
+|Code|What an app can do|
+|---|---|
+|`INVALID_PARAMS`|mend the field the message names|
+|`NOT_FOUND`|nothing was begun under that payment hash|
+|`QUOTE_EXPIRED`|ask for a new quote|
+|`QUOTE_CHANGED`|more than `maxUnits` would leave: show a new quote|
+|`RATE_TOO_COARSE`|choose another amount: this one is worth no whole number of units, or no sat|
+|`PEER_GAVE_NO_PRICE`|try later. A primary also keeps no more than eight unused quotes of a wallet, so ask at the review and not at each key. An invoice worth less than one base unit never gets a price|
+|`PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
+|`PAYMENT_UNSUPPORTED`|ask for a Lightning invoice: an asset wallet pays no address and no offer|
+|`BAD_INVOICE`, `INVOICE_EXPIRED`|ask for another invoice|
+|`AMOUNT_REQUIRED`|send `amountUnits` with it|
+|`ALREADY_PAID`|show the payment `details.phase` speaks of|
+|`SPENDING_LIMIT`|the daemon's own limit refused it|
+|`PAYMENT_NOT_ADMITTED`, `OUTCOMES_UNDELIVERED`|nothing was paid: try again in a moment|
+|`PAYMENT_NOT_SENT`|nothing was paid: the invoice cannot be paid now|
+|`RECORDS_UNREADABLE`, `WALLET_ERROR`|the daemon's log says more|
+
+### The history
+
+`GET /history?before=&limit=` answers `{ rows, next }`: what the wallet sent
+and received, the one that began last first, at most 100 rows, and 100 when
+`limit` is left out. Pass `next` as `before` for the rows after them. It is
+null at the end.
+
+A row has `id`, `kind` (`send` or `receive`), `phase`, `at`, `updatedAt`,
+`assetId`, `unit`, `units`, `sats`, `paymentHash`, `feeUnits`, `description`
+and `txid`, which is null for a payment, and a send has its `quoteId`.
+`units` is without the fee, and of a receive what was asked for until
+something came, then what came. A row is there from the start of the
+payment, and is changed in place, also after it ended. It keeps its place, so
+a page is the rows that began before `before`, as they stand now: new ones
+are on the first page alone, and none is missed or comes twice. The newest
+2,000 are kept, and each one that is still open.
 
 ## Scope
 

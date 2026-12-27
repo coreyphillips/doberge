@@ -3,9 +3,14 @@ import type { BeignetAdapter } from './index';
 import type { IAssetNode } from './lightning-engine';
 import type { AssetLightningHost } from './lightning-host';
 import type { PrimaryPricePolicy } from './lightning-payments';
-import type { AssetLightningService } from './lightning-service';
+import type {
+	AssetLightningEvent,
+	AssetLightningService
+} from './lightning-service';
 import type { LightningStoreBackend } from './lightning-store';
-import type { AssetNetwork } from './extension-networks';
+import type { ActHistory } from './extension-history';
+import type { AssetNames } from './extension-names';
+import type { AssetExtensionRole, AssetNetwork } from './extension-networks';
 import type { ExtensionSettings } from './extension-options';
 import type { FailingStep, PassStep } from './extension-pass';
 
@@ -77,13 +82,20 @@ export interface ExtensionCore {
 	storage: LightningStoreBackend;
 	adapter: BeignetAdapter;
 	host: Host;
+	/** What assets are called. */
+	names: AssetNames;
+	/** The wallet's acts: each part writes its own through it. */
+	history: ActHistory;
 	/** Of a primary: the host reads `assets` again at every quote. */
 	policy?: PrimaryPricePolicy;
 	/** Undefined until the engine has given the node. */
 	node(): IAssetNode | undefined;
 	/** Undefined until the host has started. */
 	service(): AssetLightningService | undefined;
-	/** The primary's node ID as the app answers it now, for a wallet. */
+	/**
+	 * The primary's node ID as the app answers it now, for a wallet. The last
+	 * one it named where it does not answer soon.
+	 */
 	primaryPeer(): Promise<string | undefined>;
 	/** The steps of the pass that failed and have not worked since. */
 	failing(): FailingStep[];
@@ -99,10 +111,14 @@ export interface ExtensionCore {
  * the handlers and what it adds to the pass, after the steps of its own.
  */
 export interface ExtensionPart {
+	/** Whose part it is: the other role has none of it. Left out, it is for both. */
+	role?: AssetExtensionRole;
 	routes: readonly ExtensionRoute[];
 	events: readonly string[];
 	attach(core: ExtensionCore): {
 		handlers: Record<string, ExtensionHandler>;
 		steps: readonly PassStep[];
+		/** What the host tells of its payments, switches and channels, as it tells it. A throw is logged and goes no further. */
+		onEvent?(event: AssetLightningEvent): void;
 	};
 }

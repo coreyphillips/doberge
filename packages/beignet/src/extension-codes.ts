@@ -30,6 +30,15 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'The database holds the records of the older Umbrel host, which this module does not open.'
 	},
+	INVALID_PARAMS: {
+		status: 400,
+		message: 'The request is not one this route takes, so nothing was done.'
+	},
+	NOT_FOUND: { status: 404, message: 'There is nothing here by that name.' },
+	SERVICE_DRAINING: {
+		status: 409,
+		message: 'The wallet is shutting down, so it takes on nothing new.'
+	},
 	// The primary and its prices.
 	NO_PRIMARY: {
 		status: 409,
@@ -43,6 +52,18 @@ export const ASSET_EXTENSION_CODES = {
 	PEER_GAVE_NO_PRICE: {
 		status: 502,
 		message: 'The primary gave no price, so nothing was done.'
+	},
+	QUOTE_EXPIRED: {
+		status: 410,
+		message: 'That quote has expired: ask for a new one.'
+	},
+	QUOTE_CHANGED: {
+		status: 409,
+		message: 'The price moved since the quote, so nothing was done.'
+	},
+	RATE_TOO_COARSE: {
+		status: 409,
+		message: 'At this price a Lightning invoice cannot name that amount.'
 	},
 	// The wallet's channel.
 	NO_CHANNEL: { status: 409, message: 'This wallet has no asset channel.' },
@@ -95,6 +116,44 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'This side of the channel has too little bitcoin left to carry a payment.'
 	},
+	PAYMENT_UNSUPPORTED: {
+		status: 409,
+		message: 'This wallet pays Lightning invoices only.'
+	},
+	BAD_INVOICE: {
+		status: 400,
+		message: 'That is not a Lightning invoice this wallet can read.'
+	},
+	INVOICE_EXPIRED: {
+		status: 400,
+		message: 'That invoice has expired: ask for a new one.'
+	},
+	AMOUNT_REQUIRED: {
+		status: 400,
+		message: 'The invoice names no amount, so one is needed.'
+	},
+	ALREADY_PAID: {
+		status: 409,
+		message: 'This wallet has paid that invoice, or is paying it now.'
+	},
+	SPENDING_LIMIT: {
+		status: 409,
+		message: "The wallet's own spending limit refused it, so nothing was paid."
+	},
+	PAYMENT_NOT_ADMITTED: {
+		status: 409,
+		message:
+			'The channel did not take the payment for now, so nothing was paid.'
+	},
+	OUTCOMES_UNDELIVERED: {
+		status: 409,
+		message:
+			'The wallet has not taken in how earlier payments ended, so nothing was paid.'
+	},
+	PAYMENT_NOT_SENT: {
+		status: 502,
+		message: 'The payment could not be made, so nothing was paid.'
+	},
 	// Switching the channel between bitcoin and an asset.
 	SWITCH_IN_PROGRESS: {
 		status: 409,
@@ -123,10 +182,33 @@ export class AssetRefusal extends Error {
 /** The host's codes that say more to a caller than that something went wrong. */
 const CODES = new Map<string, AssetExtensionCode>([
 	[BeignetLightningErrorCode.NotReady, 'ASSETS_STARTING'],
+	[BeignetLightningErrorCode.Unsupported, 'ENGINE_UNSUPPORTED'],
+	[BeignetLightningErrorCode.ServiceDraining, 'SERVICE_DRAINING'],
 	[BeignetLightningErrorCode.PeerOffline, 'PEER_UNREACHABLE'],
 	[BeignetLightningErrorCode.Timeout, 'PEER_UNREACHABLE'],
 	// So many asks of a peer wait only while it does not answer.
-	[lightning.LightningErrorCode.TooManyRequests, 'PEER_UNREACHABLE']
+	[lightning.LightningErrorCode.TooManyRequests, 'PEER_UNREACHABLE'],
+	[BeignetLightningErrorCode.NoQuote, 'PEER_GAVE_NO_PRICE'],
+	[BeignetLightningErrorCode.QuoteExpired, 'QUOTE_EXPIRED'],
+	[BeignetLightningErrorCode.PriceBound, 'QUOTE_CHANGED'],
+	[BeignetLightningErrorCode.RateTooCoarse, 'RATE_TOO_COARSE'],
+	[BeignetLightningErrorCode.UnknownChannel, 'NO_CHANNEL'],
+	[BeignetLightningErrorCode.ChannelSettling, 'CHANNEL_SETTLING'],
+	[BeignetLightningErrorCode.HtlcLimit, 'CHANNEL_PAYMENTS_FULL'],
+	[BeignetLightningErrorCode.InsufficientInbound, 'INSUFFICIENT_INBOUND'],
+	[BeignetLightningErrorCode.PeerCarrierUnfunded, 'PEER_CHANNEL_BITCOIN_SHORT'],
+	[BeignetLightningErrorCode.InsufficientOutbound, 'INSUFFICIENT_OUTBOUND'],
+	[BeignetLightningErrorCode.CarrierUnfunded, 'CHANNEL_BITCOIN_SHORT'],
+	[BeignetLightningErrorCode.BadInvoice, 'BAD_INVOICE'],
+	[BeignetLightningErrorCode.InvoiceExpired, 'INVOICE_EXPIRED'],
+	[BeignetLightningErrorCode.AmountRequired, 'AMOUNT_REQUIRED'],
+	[BeignetLightningErrorCode.AlreadyPaid, 'ALREADY_PAID'],
+	[BeignetLightningErrorCode.SpendingLimit, 'SPENDING_LIMIT'],
+	[BeignetLightningErrorCode.HtlcNotAdmitted, 'PAYMENT_NOT_ADMITTED'],
+	[BeignetLightningErrorCode.OutcomesUndelivered, 'OUTCOMES_UNDELIVERED'],
+	// Of what the module asks for, that is the wallet's own invoice.
+	[BeignetLightningErrorCode.PaymentUnsupported, 'PAYMENT_NOT_SENT'],
+	[BeignetLightningErrorCode.Payment, 'PAYMENT_NOT_SENT']
 ]);
 
 /** By shape: a report of the host's carries the code and text of an error without being one. */
@@ -137,7 +219,10 @@ const read = (error: unknown): { code?: unknown; message?: unknown } =>
 export const codeFor = (error: unknown): AssetExtensionCode =>
 	error instanceof AssetRefusal
 		? error.extensionCode
-		: (CODES.get(String(read(error).code)) ?? 'WALLET_ERROR');
+		: // The daemon that comes back has the database again.
+			isFenced(error)
+			? 'ASSETS_STARTING'
+			: (CODES.get(String(read(error).code)) ?? 'WALLET_ERROR');
 
 const NOT_YET: unknown[] = [
 	BeignetErrorCode.Timeout,

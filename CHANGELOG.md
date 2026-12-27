@@ -5,6 +5,18 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: the extension an app loads receives and sends units.
+  `/x/assets/receive/quote` and `/receive` make an invoice for exactly the
+  units asked for, `/send/quote` and `/send` pay a Lightning invoice once and
+  never take more than the caller agreed to, and `/history` lists both. After a
+  stop at any point it finds out from the host's own record what became of a
+  payment, and calls one that nobody can tell of `uncertain`. Assets have a
+  name, decimals and a price both ways in `/assets`, and `unit` of `/state` is
+  such an asset now, no longer an ID. `primaryPeer()` has 1.5 seconds to answer
+  instead of 5. Two changes in the host: `service.invoice(paymentHash)` is one
+  invoice, and says how it ended also once its record has been pruned; and the
+  record of a payment is kept for a week from its end, where it was a week from
+  its start. No stored byte format changes.
 - Asset Lightning: a conversion says why it cannot start, what became of it
   and when it changes. A refused `quoteConversion` or `startConversion`
   names its reason in `details.reason`, one word of the new
@@ -51,10 +63,10 @@ published yet; both packages are at 0.0.1 and marked private.
   the few things only the app knows. It makes the adapter and the Lightning
   host over the wallet's own database, starts them without holding the
   daemon up, and tries again by itself what was down. This first part
-  answers `/x/assets/info`, `/x/assets/state` and `/x/assets/assets`;
-  switching, receiving and sending follow. It needs Beignet 0.47.9 or later,
-  and says what is missing on an engine without asset conversion. No other
-  entry changes, and no stored byte format does.
+  answers `/x/assets/info`, `/x/assets/state` and `/x/assets/assets`. It
+  needs Beignet 0.47.9 or later, and says what is missing on an engine
+  without asset conversion. No other entry changes, and no stored byte
+  format does.
 - Asset Lightning: a wallet can be paid right after it converts a channel
   to an asset. A primary can now bring units of its own to the conversion,
   beside those it sells: `conversionRoom: { sharePpm, maxUnits }` in the
