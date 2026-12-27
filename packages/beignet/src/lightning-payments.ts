@@ -6107,9 +6107,8 @@ export const PRIMARY_QUOTE_MAX_LIFETIME_SECONDS = 3600;
 const PPM = 1_000_000n;
 /**
  * The engine's listing state of an open asset channel of the splice
- * profile (TF1). A string, compared with the state widened: the pin
- * 0.45.1's ChannelState has no such member (the engine lists it from
- * 0.46.3), and an enum compared with a literal it lacks does not compile.
+ * profile. A string, compared with the state widened: ChannelState has
+ * this member from Beignet 0.46.3 only.
  */
 const CHANNEL_READY = 'CHANNEL_READY';
 /**

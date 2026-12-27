@@ -33,7 +33,8 @@ itself, and `npm publish` in a folder of this repository refuses. Below,
    ```
 
 5. **Publish**, the library first, because the adapter peers on exactly that
-   version of it:
+   version of it. Log in first with `npm login`: npm plans to end publishing
+   with a token that skips the second factor on 28 February 2027.
 
    ```sh
    npm publish ../release/ts-tap-X.Y.Z.tgz
@@ -56,8 +57,11 @@ itself, and `npm publish` in a folder of this repository refuses. Below,
    `npm view ts-tap@X.Y.Z dist.shasum` gives what
    `shasum ../release/ts-tap-X.Y.Z.tgz` prints.
 
-7. **Tag the commit** that was packed, and make the release, with the
-   version's part of the changelog as its notes:
+7. **Tag the commit** that was packed, and make the release. Its notes are a
+   few lines on what is new and a link to
+   `https://github.com/coreyphillips/ts-tap/blob/vX.Y.Z/CHANGELOG.md`, not
+   the changelog itself, which can be longer than the 125,000 characters
+   GitHub takes:
 
    ```sh
    gh release create vX.Y.Z ../release/SHA256SUMS --target <commit> --title X.Y.Z --notes-file <notes>

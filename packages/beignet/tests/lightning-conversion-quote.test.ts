@@ -157,7 +157,7 @@ const giving = async (
 			peerPubkey: TAKER_HEX,
 			// As the engine lists them open: a plain final channel NORMAL, an
 			// asset channel of the splice profile CHANNEL_READY at most (a
-			// string: the pin's ChannelState has no such member).
+			// string, as the host compares it).
 			state: toAsset
 				? native.channel.ChannelState.NORMAL
 				: ('CHANNEL_READY' as never),

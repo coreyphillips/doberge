@@ -249,7 +249,7 @@ describe('the option of the cooperative close (#202 TC3)', () => {
 			}
 		).AUXILIARY_CHANNELS_API;
 		if (![...(own.declared ?? []), ...own.surfaces].includes(CLOSE)) {
-			// The dev pin names no dual funding either, and says that first.
+			// An engine that names no dual funding either says that first.
 			expect(refusal({ assetClose: true })).to.equal(
 				own.surfaces.includes('dualFunding:v1')
 					? UNSUPPORTED

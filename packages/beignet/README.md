@@ -29,6 +29,10 @@ npm install @ts-tap/beignet ts-tap beignet@0.47
 host's own `Wallet` instance. It takes Beignet 0.47.11 or a later 0.47, and
 exactly its own version of `ts-tap`, so update the two together.
 
+npm 12 does not build Beignet's SQLite module by itself. For a daemon or a
+store on disk, run
+`npm install-scripts approve better-sqlite3 && npm rebuild better-sqlite3`.
+
 ## Use
 
 This runs as it is, offline and in memory:
@@ -52,7 +56,8 @@ const { createBeignetAdapter } = require('@ts-tap/beignet');
 An app opens its own wallet and gives the adapter durable stores,
 `createBeignetAdapter(wallet, { stores, keyIndexes })`: the same ones every
 time the adapter is rebuilt, or it forgets its assets and hands out keys it
-has already used. The
+has already used. The wallet's recovery phrase alone brings no asset back, so
+back these stores up too. The
 [Beignet walkthrough](https://github.com/coreyphillips/ts-tap/blob/main/docs/beignet.md)
 covers persistence, couriers, fees, recovery, asset channels and the
 extension.

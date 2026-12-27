@@ -45,8 +45,9 @@ console.log(
 );
 ```
 
-`decodeFile` finds a damaged file. Only `proof.verifyFile` tells whether what
-it says is true, and there the host checks the block headers.
+`decodeFile` checks each proof against its checksum, but no checksum covers
+the number of proofs. Only `proof.verifyFile` tells whether what a file says
+is true, and there the host checks the block headers.
 
 A [Beignet](https://github.com/coreyphillips/beignet) wallet holds, sends and
 receives assets through the adapter,
@@ -148,7 +149,7 @@ refer to merged code; a proposed change is not marked as merged evidence.
 | tapgarden | Resumable normal/collectible/group minting and reissuance; group anchor seedlings, caller group internal keys, group tapscript roots, caller script keys and a batch tapscript sibling | Mint stage restarts, the "tapgarden mint options" suite and Beignet examples |
 | tapfreighter | Resumable send/receive/burn, import/export, ownership proofs and balances | Stage restarts, reservation races, proof rejection |
 | stores | Async batch, asset, proof, parcel, pending anchor, receive and mailbox contracts | Outpoint identity and spent state. `store.runStoreConformance` defines a correct store; `store.keyValueStores` is a durable reference over any atomic key-value backend ([docs/stores.md](docs/stores.md)) |
-| couriers | Universe REST and authenticated mailbox, V2 encrypted fragments | Wire-format and ECIES tests. CI runs tapd interop nightly and on pull requests that change `src/`, the adapter, the examples or the regtest stack; V2 receipt needs the patched tapd ([#46](https://github.com/coreyphillips/ts-tap/issues/46)) |
+| couriers | Universe REST and authenticated mailbox, V2 encrypted fragments | Wire-format and ECIES tests. [`examples/interop.cjs`](examples/interop.cjs) exchanges proofs and V1, V2 and grouped sends with a real tapd, both ways, as the last part of `npm run regtest`; V2 receipt needs the patched tapd ([#46](https://github.com/coreyphillips/ts-tap/issues/46)) |
 | Beignet | Keys, signers, funding, Electrum | Actual Wallet tests and live regtest workflows |
 
 ### Done
@@ -241,8 +242,8 @@ UTXO list, which is rare.
   them ([docs/stores.md](docs/stores.md)).
 - MS-SMT computation remains synchronous. Trees are reconstructed from stored
   assets and proofs, so there is no hidden database I/O in tree traversal.
-- Asset channels, RFQ, channel-only allocations, operating a universe server,
-  federation synchronization and `hashmail` delivery are outside this scope
+- Channel-only allocations, operating a universe server, federation
+  synchronization and `hashmail` delivery are outside this scope
   ([#57](https://github.com/coreyphillips/ts-tap/issues/57)).
 
 ### Known limitations
@@ -356,11 +357,11 @@ file to `<out-dir>`. A release publishes these two files, by the steps in
 [docs/releasing.md](docs/releasing.md), and a host can install them from disk
 to try a commit no release has. Each build is stamped with its commit:
 `buildInfo()`, exported by both packages, returns `{ commit, builtAt }` in a
-packed build and `undefined` in any other. So it refuses a working tree that
-differs from `HEAD`, and a commit that is on no remote branch, unless
-`--allow-dirty` is given. Set `SOURCE_DATE_EPOCH` to fix `builtAt`, so the
-same commit packs to the same bytes and a checksum can be checked by packing
-again.
+packed build and `undefined` in any other. So `pack:release` refuses a
+working tree that differs from `HEAD`, and a commit that is on no remote
+branch, unless `--allow-dirty` is given. Set `SOURCE_DATE_EPOCH` to fix
+`builtAt`, so the same commit packs to the same bytes and a checksum can be
+checked by packing again.
 
 A tarball carries the compiled files, the declarations and source maps that
 name each source file and line, and none of the TypeScript itself. A local

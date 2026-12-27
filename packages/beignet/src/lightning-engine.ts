@@ -3,11 +3,10 @@
  * `lightning-*` file takes the engine's values and types from here, so a
  * change in the engine's asset channel API is a change to this file alone.
  *
- * Beignet 0.41.0 and 0.42.0 have no asset channels. What they lack is
- * declared here by shape, copied from the engine's
- * `src/lightning/channel/auxiliary.ts` and `auxiliary-funding.ts`, so the
- * adapter builds against either of them and `assetLightningSupport()` says
- * at run time whether the installed engine can run a channel.
+ * What Beignet 0.41.0 and 0.42.0 lacked is declared here by shape, copied
+ * from the engine's `src/lightning/channel/auxiliary.ts` and
+ * `auxiliary-funding.ts`. `assetLightningSupport()` says at run time
+ * whether the installed engine can run a channel.
  */
 import * as native from 'beignet/lightning';
 import type * as bitcoin from 'bitcoinjs-lib';
