@@ -39,6 +39,7 @@ const connected = (): FakePeer[] => [
 describe('@ts-tap/beignet/lightning on an engine without asset channels', () => {
 	it('exports the host, the store, the detection and the error codes', () => {
 		expect(Object.keys(entry).sort()).to.deep.equal([
+			'ASSET_CONVERSION_REASONS',
 			'ASSET_FORWARD_MIN_CLTV_DELTA',
 			'ASSET_HINT_DEFAULT_TERMS',
 			'ASSET_OPEN_ENDED_REASONS',
@@ -770,7 +771,8 @@ describe('the asset Lightning host', () => {
 					direction: 'to-asset',
 					parent: conversionContext().parent,
 					state: 'abandoned',
-					reason: 'before the start'
+					reason: 'before the start',
+					reasonCode: 'failed'
 				});
 				expect(conversionRows(backend)[marker]).to.equal('{"version":1}');
 				// The terms members reach the host, and decline before a start:
@@ -2186,7 +2188,9 @@ describe('the asset Lightning host', () => {
 					? event.phase
 					: event.type === 'forward'
 						? event.outcome
-						: event.status
+						: event.type === 'conversion'
+							? event.state
+							: event.status
 			])
 		).to.deep.equal([
 			['channel', 'closing'],

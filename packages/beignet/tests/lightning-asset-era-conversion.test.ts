@@ -1790,6 +1790,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 					kind: 'profile'
 				});
 				expect(row.held).to.equal(held ? true : undefined);
+				expect(row.hold).to.equal(held ? 'reorganization' : undefined);
 				expect(row.assets).to.deep.equal([
 					{
 						assetId,
@@ -1799,6 +1800,149 @@ describe('a channel conversion era, read by the profile view through one reader 
 					}
 				]);
 				expect(row).not.to.have.property('groupKey');
+			}
+		});
+
+		it('a channel the engine holds for a conversion lists held with why, nothing of it payable, though its own era is whole; the era says why where the engine does not (#260)', () => {
+			const { w1, w2, b1 } = b();
+			// Both sides hold units in it.
+			const whole = [w2.devices[1], w2.confirmed[1]] as const;
+			const moved = [w1.devices[1], w1.reconciling[1]] as const;
+			const over = [b1.devices[0], b1.stuck[0]] as const;
+			for (const [name, [d, rows], state, conversion, hold, plain] of [
+				[
+					'a finished conversion back to bitcoin that the engine refused',
+					whole,
+					'ERRORED',
+					{ state: 'funded', held: true },
+					'refused'
+				],
+				[
+					'one that confirmed after its revert',
+					whole,
+					'ERRORED',
+					{ state: 'reverted', held: true, revertedConfirmed: true },
+					'late'
+				],
+				[
+					'a block that left',
+					moved,
+					'ERRORED',
+					{ state: 'adopted', held: true },
+					'reorganization'
+				],
+				[
+					'one that can never confirm',
+					over,
+					'ERRORED',
+					{ state: 'stuck', held: true },
+					'stuck'
+				],
+				[
+					'the block that left, told by the era alone',
+					moved,
+					'AWAITING_REESTABLISH',
+					undefined,
+					'reorganization'
+				],
+				[
+					'one that can never confirm, told by the era alone',
+					over,
+					'AWAITING_REESTABLISH',
+					undefined,
+					'stuck'
+				],
+				// The engine names the newest attempt, and its hold is the channel's.
+				[
+					'a block that left, after a later start that came to nothing',
+					moved,
+					'ERRORED',
+					{ state: 'withdrawn', held: true },
+					'reorganization'
+				],
+				[
+					'a block that left, while a later one waits for its own',
+					moved,
+					'ERRORED',
+					{ state: 'released', held: true },
+					'reorganization'
+				],
+				[
+					'one that can never confirm, after a later start that came to nothing',
+					over,
+					'ERRORED',
+					{ state: 'withdrawn', held: true },
+					'stuck'
+				],
+				['an error of another kind', whole, 'ERRORED', undefined, undefined],
+				[
+					'one that ended with nothing held',
+					whole,
+					'ERRORED',
+					{ state: 'reverted' },
+					undefined
+				],
+				[
+					'the refused one, closed since',
+					whole,
+					'FORCE_CLOSED',
+					{ state: 'funded', held: true },
+					undefined
+				],
+				[
+					'the refused one, at a host that converts no channel',
+					whole,
+					'ERRORED',
+					{ state: 'funded', held: true },
+					undefined,
+					true
+				]
+			] as [
+				string,
+				readonly [Device, Rows],
+				string,
+				object | undefined,
+				string | undefined,
+				boolean?
+			][]) {
+				const made = startedService();
+				if (!plain)
+					Object.assign(
+						(made.service as unknown as { options: object }).options,
+						{ conversions: {} }
+					);
+				const id = Buffer.from(d.channelId, 'hex');
+				const channel = fakeProfileChannel(0x77, KEY.toString('hex'));
+				made.node.channels.unshift({
+					...channel,
+					info: {
+						...channel.info,
+						channelId: id,
+						temporaryChannelId: id,
+						state
+					}
+				});
+				// The engine's listing row, which alone says the conversion.
+				made.node.getChannel = (one: Buffer): unknown =>
+					one.equals(id)
+						? { channelId: id, state, ...(conversion && { conversion }) }
+						: undefined;
+				made.store.transaction((tx) => {
+					for (const [key, value] of Object.entries(rows)) tx.put(key, value);
+				});
+				const row = made.service.channels()[0];
+				expect([row.held, row.hold], name).to.deep.equal(
+					hold ? [true, hold] : [undefined, undefined]
+				);
+				// The units are listed all the same.
+				expect(
+					row.assets.some((item) => (item.local ?? 0n) > 0n),
+					name
+				).to.equal(true);
+				expect(
+					[row.localAssetBalance > 0n, row.remoteAssetBalance > 0n],
+					`${name}: payable`
+				).to.deep.equal([!hold, !hold]);
 			}
 		});
 
@@ -2379,6 +2523,8 @@ describe('a channel conversion era, read by the profile view through one reader 
 						peerPubkey: TAKER_HEX,
 						state: native.channel.ChannelState.NORMAL,
 						fundingSatoshis: 1_000_000n,
+						localBalanceMsat: 600_000_000n,
+						remoteBalanceMsat: 400_000_000n,
 						auxiliary: true
 					}
 				];

@@ -22,6 +22,7 @@ import {
 	conversionCancelReleaseKey,
 	conversionDigestKey,
 	conversionEraKey,
+	conversionLastKey,
 	conversionLocalKey,
 	conversionNamespace,
 	conversionPartKey,
@@ -30,7 +31,8 @@ import {
 	conversionReleaseKey,
 	conversionRevertedKey,
 	conversionRevertKey,
-	conversionTermsKey
+	conversionTermsKey,
+	conversionToldKey
 } from '../src/lightning-dual-conversion-store';
 import type {
 	ConversionChannelInfo,
@@ -318,6 +320,13 @@ const conv = (h: Pick<Host, 'store'>): Record<string, string> =>
 			tx.keys('dual-conversion/').map((key) => [key, tx.get(key)!])
 		)
 	);
+/** What stays of a channel's last attempt whatever is pruned: its record, and what the events said of it. */
+const lasting = (h: Pick<Host, 'store'>): Record<string, string> => {
+	const rows = conv(h);
+	const keys = [conversionLastKey(CHANNEL), conversionToldKey(CHANNEL)];
+	expect(rows).to.include.keys(keys);
+	return Object.fromEntries(keys.map((key) => [key, rows[key]]));
+};
 const put = (h: Pick<Host, 'store'>, key: string, value: string): void =>
 	h.store.transaction((tx) => tx.put(key, value));
 const remove = (h: Pick<Host, 'store'>, key: string): void =>
@@ -409,14 +418,17 @@ describe('the conversion host prune (#2151 T7c)', () => {
 			const live = await verified(s, 0x12, 0x32);
 			const before = conv(s);
 			const pass = rebind(s);
+			const ended = JSON.stringify({
+				...JSON.parse(before[T(0x12)]),
+				state: 'abandoned',
+				reason: CONVERSION_RESTART_REASON,
+				reasonCode: 'failed'
+			});
 			// Synchronous: the step and the prune ran before attach returned.
 			expect(conv(s)).to.deep.equal({
 				...without(before, T(0x11), conversionTermsKey(ID(0x12))),
-				[T(0x12)]: JSON.stringify({
-					...JSON.parse(before[T(0x12)]),
-					state: 'abandoned',
-					reason: CONVERSION_RESTART_REASON
-				}),
+				[T(0x12)]: ended,
+				[conversionLastKey(CHANNEL)]: ended,
 				[conversionReleaseKey(ID(0x12))]: MARKER
 			});
 			await pass;
@@ -545,7 +557,7 @@ describe('the conversion host prune (#2151 T7c)', () => {
 			expect(conv(s)).not.to.have.property(conversionReleaseKey(ID(0x27)));
 			await rebind(s);
 			expect(Object.keys(conv(s)).sort()).to.deep.equal(
-				[T(0x26), T(0x27)].sort()
+				[T(0x26), T(0x27), ...Object.keys(lasting(s))].sort()
 			);
 			expect(said(s)).to.deep.equal(['the listing is down']);
 		});
@@ -977,14 +989,25 @@ describe('the conversion host prune (#2151 T7c)', () => {
 				without(told, conversionReleaseKey(ID(0x71)))
 			);
 			await s.host.prunePass();
-			expect(conv(s)).to.deep.equal({ [use(s, v)]: told[use(s, v)] });
+			expect(conv(s)).to.deep.equal({
+				[use(s, v)]: told[use(s, v)],
+				...lasting(s)
+			});
+			// The channel's last attempt is the one it agreed to, with the
+			// reason that one ended for: a tell after it is of no other.
+			expect(
+				JSON.parse(lasting(s)[conversionLastKey(CHANNEL)]).reason
+			).to.equal('gone');
 		});
 
 		it('a reused attempt id after a prune, with the same terms and so the same quote, is declined at check 4 for its quote, where it was declined abandoned; its tell writes nothing', async () => {
 			const s = await giver();
 			const v = await tombstone(s, 0x72, 0x92);
 			await s.host.prunePass();
-			expect(conv(s)).to.deep.equal({ [use(s, v)]: conv(s)[use(s, v)] });
+			expect(conv(s)).to.deep.equal({
+				[use(s, v)]: conv(s)[use(s, v)],
+				...lasting(s)
+			});
 			const again = async (text: string): Promise<void> => {
 				const from = s.errors.length;
 				const before = all(s);
@@ -999,7 +1022,7 @@ describe('the conversion host prune (#2151 T7c)', () => {
 			dropQuotes(s);
 			await again(X.noQuote);
 			await s.host.prunePass();
-			expect(conv(s)).to.deep.equal({});
+			expect(conv(s)).to.deep.equal(lasting(s));
 			await again(X.noQuote);
 		});
 
@@ -1025,10 +1048,14 @@ describe('the conversion host prune (#2151 T7c)', () => {
 		it("a reused quote ID after its use row went is priced and its start runs, at the giver and at the taker, and holds the channel's one live quote", async () => {
 			// The giver: its price, its verify and the next ask.
 			const s = await giver();
+			s.history = (): number => 1_000;
 			s.rows = [
 				{
 					...listing(CHANNEL),
-					fundingSatoshis: 1_000_000n
+					fundingSatoshis: 1_000_000n,
+					localBalanceMsat: 400_000_000n,
+					remoteBalanceMsat: 600_000_000n,
+					isOpener: false
 				} as Partial<ConversionChannelInfo>
 			];
 			const price = primaryNodePrice(
@@ -1151,6 +1178,8 @@ describe('the conversion host prune (#2151 T7c)', () => {
 				channelId: id,
 				state: 'withdrawn',
 				attempt: Buffer.from(ID(0x78), 'hex'),
+				reasonCode: 'declined',
+				traded: 'nothing',
 				engine: { state: 'withdrawn', attempt: ID(0x78) },
 				host: {
 					state: 'abandoned',
@@ -1164,6 +1193,7 @@ describe('the conversion host prune (#2151 T7c)', () => {
 				channelId: id,
 				state: 'withdrawn',
 				attempt: Buffer.from(ID(0x77), 'hex'),
+				traded: 'nothing',
 				engine: { state: 'withdrawn', attempt: ID(0x77) }
 			});
 			expect(older.quote).to.be.a('string');
@@ -1266,7 +1296,7 @@ describe('the conversion host prune (#2151 T7c)', () => {
 			]);
 			expect((s.errors[0] as TapError).code).to.equal('ERR_LIGHTNING_STORAGE');
 			await s.host.prunePass();
-			expect(Object.keys(conv(s))).to.deep.equal([]);
+			expect(conv(s)).to.deep.equal(lasting(s));
 		});
 
 		it('prunes nothing on a service without the opt-in', async () => {

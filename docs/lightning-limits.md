@@ -437,14 +437,16 @@ may offer it on regtest
   their channel reserve"). A fresh plain channel the wallet funded alone
   holds nothing at its acceptor, the primary, so pay over the channel first:
   once a payment puts the primary at its reserve, the channel converts.
-  `quoteConversion` does not check this. `startConversion` is refused with
-  `ERR_BEIGNET_LN_CONVERSION_REFUSED` and that text, and its quote stays
-  unused, so the same quote starts the conversion once the payment has
-  settled, while it lives. On a channel under 54,600 sats the primary
-  keeps 546 sats where the wallet's check asks less of it: a start that
-  only the primary refuses resolves, then ends with that text as its
-  `reason`, and its quote is used, so ask for another once that one
-  expires. The same rule holds an asset splice: one whose result would
+  `canConvert` says beforehand which side lacks how much, and
+  `quoteConversion` refuses such a channel (`below-reserve`) before the
+  primary is asked. Both count the opener's commitment fee at the least
+  feerate, since the node does not list the channel's own, so a side
+  barely at its reserve can pass them and still be refused by the engine at
+  the start. Its quote then stays unused, and starts the conversion once a
+  payment has settled, while it lives. On a channel under 54,600 sats it can
+  be the primary's node alone that refuses: the start then resolves and
+  ends, and its quote is used.
+  The same rule holds an asset splice: one whose result would
   leave either side below its reserve at the new capacity, as a splice
   that adds funds can while the peer holds less than a hundredth of it, is
   refused before it is signed ("Asset splice requires both sides at their
@@ -481,6 +483,10 @@ may offer it on regtest
     parameters and cannot convert to an asset ("Asset conversion requires
     channel parameters that fit the asset type").
   - A converted channel converts back, and again.
+- **What it says.** A refusal, a conversion that ended and a held channel each
+  name their reason in one word an app can act on, and `onEvent` tells each
+  change
+  ([the words, and what a person can do](./beignet.md#why-a-conversion-is-refused-and-what-became-of-one)).
 - **The quote.** Its rate and its fee hold until it expires, two minutes
   after it is given unless the wallet asks for another time, from half a
   minute to ten. The units shown with it are an estimate: the conversion
@@ -507,6 +513,10 @@ may offer it on regtest
   cooperative close, which is not for apps yet.
 - **The primary's coins.** A primary funds each conversion from its own
   confirmed native SegWit coins and holds them until the conversion ends.
+  It gives no quote for one that its units or its coins do not cover then
+  (`primary-short`). A peer that asks for quotes at feerates of its choice
+  can learn from that about how much bitcoin a primary has that is nearly
+  out of it.
   It should keep a confirmed coin apart from its conversions and its claim
   fee coins: without one, a cancel its held coins cannot pay is refused,
   and the channel waits for the conversion to confirm or for a force close.
@@ -556,18 +566,19 @@ may offer it on regtest
 - **A held channel pays nothing.** The engine holds a converted channel
   when a reorganisation takes back the block the conversion was taken in,
   when a conversion ends stuck (below), and when a conversion that had
-  ended confirms after all. A held channel lists `held: true`, shows
-  nothing to pay or be paid, and takes no payment, splice, conversion or
-  cooperative close. It stays held, and its units come home by its force
-  close, but for the deep reorganisation after payments below.
+  ended confirms after all. A held channel lists `held: true` and, in
+  `hold`, why. It shows nothing to pay or be paid, and takes no payment,
+  splice, conversion or cooperative close. It stays held, and its units
+  come home by its force close, but for the deep reorganisation after
+  payments below.
 - **A refused adoption holds the channel.** From Beignet 0.47.9, a
   conversion whose adoption the engine refuses once its transaction is in
   a block holds the channel: the node lists it `ERRORED`, with
   `htlcUsable: false` and `conversion.held: true`, and
-  `conversionStatus(channelId)` reads `held: true`. Unlike the holds above,
-  the service's `channels()` row does not mark it: a channel of the profile
-  converting to bitcoin lists `state: 'ERRORED'` with no `held`, its units
-  as before, and a plain channel converting to an asset has no row there.
+  `conversionStatus(channelId)` reads `held: true` with `hold: 'refused'`.
+  So does the service's `channels()` row of a channel of the profile
+  converting to bitcoin, its units as before. A plain channel converting to
+  an asset has no row there, so read `conversionStatus`.
   Its payments, splices and cooperative close are refused ("Asset
   conversion funding confirmed but its adoption was refused"). It stays
   held until it is force closed,
@@ -746,9 +757,9 @@ For a primary:
   - Those units on several outputs, each larger than a sale and what comes
     with it. A conversion holds each output it takes units from, whole,
     until it is 3 blocks deep, so what one wallet is brought can hold the
-    output that another's sale needs. That conversion then ends before
-    anything is signed, with "Asset conversion host declined the terms" as
-    the wallet's `reason`.
+    output that another's sale needs. The primary then gives the other
+    wallet no quote (`primary-short`), or, when the output went after its
+    quote, that conversion ends before anything is signed (`declined`).
   - A `maxUnitsIn` that allows for them. A quote to bitcoin counts every
     unit in the channel, the primary's own among them, so the primary brings
     no more than that limit leaves beyond the sale.
@@ -758,9 +769,9 @@ For a primary:
     paid over the channel can sell units worth more than the channel's
     bitcoin, and the primary then pays the rest: up to about the worth of
     the units it brought, more if the asset's price has risen, and its
-    reserve and the transaction's fee on top. Without it that conversion
-    ends before anything is signed, with "Asset conversion host could not
-    propose" as the wallet's `reason`, and the channel stays as it was.
+    reserve and the transaction's fee on top. Without it the primary gives
+    no quote for that conversion (`primary-short`), and the channel stays as
+    it was.
 - **Reservations after a restore**
   ([#229](https://github.com/coreyphillips/ts-tap/issues/229)). A restored
   primary's coins and units that a conversion held at the loss stay
@@ -776,7 +787,11 @@ For a primary:
   reorganisation deeper than 3 blocks undoes a conversion to an asset and
   the conversion then ends stuck, the units the primary put in stay
   on chain under its keys, with their proofs, but out of its balance. This
-  is said once to `onError`.
+  is said once to `onError`. They stay out too when the channel closed on
+  the conversion's new funding, the primary took its outputs in, and a
+  reorganisation deeper than 6 blocks then confirms the primary's cancel in
+  the conversion's place: `close` reads `open` again and those outputs are
+  set aside, but nothing brings the units it sold back.
 - **A conversion never ended** (beignet#2278).
   If a reorganisation deeper than 3 blocks undoes a conversion and the
   channel's old funding is then spent by a commitment, 6 blocks deep, with

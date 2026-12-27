@@ -77,16 +77,32 @@ import {
 import { confirmAssetFunding } from './lightning-funding-proof';
 import {
 	CONVERSION_START_TEXTS,
+	canConvert,
 	conversionStatus,
 	quoteConversion,
 	startConversion,
+	type AssetConversionCheck,
+	type AssetConversionDirection,
 	type AssetConversionQuoteView,
 	type AssetConversionStart,
 	type AssetConversionStatusView,
 	type ConversionStartContext
 } from './lightning-conversion-start';
+import { recordedHold } from './lightning-asset-era';
 import { closedConversionCue } from './lightning-conversion-closed';
-import type { DualConversionHost } from './lightning-dual-conversion';
+import {
+	conversionHold,
+	type AssetConversionHold
+} from './lightning-conversion-outcome';
+import { withReason } from './lightning-conversion-reasons';
+import {
+	ConversionWatch,
+	type AssetConversionChange
+} from './lightning-conversion-watch';
+import {
+	listedChannel,
+	type DualConversionHost
+} from './lightning-dual-conversion';
 import { openerNeverPays } from './lightning-close-layout';
 import { importedChannels } from './lightning-close-store';
 import {
@@ -137,6 +153,25 @@ export interface AssetLightningWallet {
 		): Promise<Map<number, Buffer[]>>;
 		/** The internal key of a taproot address the Bitcoin wallet itself watches. */
 		taprootInternalKey(): Promise<Buffer>;
+		/**
+		 * The coins `fundTransfer` would add now for `outputs` beside asset
+		 * anchors that hold `anchorSats`, or its refusal, with nothing
+		 * reserved. Without it a primary quotes a conversion with no look at
+		 * whether its bitcoin covers it.
+		 */
+		previewFunding?(
+			outputs: proof.TxOut[],
+			anchorSats: readonly bigint[],
+			feeRate: number,
+			limits?: tapfreighter.FundingLimits
+		): Promise<
+			{
+				prevOut: asset.OutPoint;
+				script: Buffer;
+				value: bigint;
+				internalKey?: Buffer;
+			}[]
+		>;
 		/**
 		 * A signed transaction, not broadcast, that spends the Bitcoin
 		 * reserved under `reservationId` back to the wallet at `feeRate`.
@@ -238,7 +273,16 @@ export type AssetLightningEvent =
 	 * worth at the quote's rate. `loss` marks an incoming leg the payer took
 	 * back on the chain after the node had paid the outgoing one.
 	 */
-	| ({ type: 'forward' } & AssetForwardEnd);
+	| ({ type: 'forward' } & AssetForwardEnd)
+	/**
+	 * A conversion this wallet agreed to moved, at either side of it: one
+	 * event for each new state, for a hold that begins or ends, and for the
+	 * close of a channel that closed before it was done. One that came while
+	 * the wallet was not running is sent at the next start. A state that
+	 * lasts a second or two may be passed over, and the one after it is
+	 * sent. `conversionStatus` has the reason and the rest.
+	 */
+	| ({ type: 'conversion' } & AssetConversionChange);
 
 export interface AssetLightningStartOptions {
 	/** The complete confirmed history of an asset a peer funds a channel with. */
@@ -501,12 +545,15 @@ export interface AssetChannelView {
 	 */
 	converted?: true;
 	/**
-	 * A channel of the profile the engine holds on its current era's funding
-	 * (`AssetProfileChannelView`'s `held`): its payment balances are 0. Not
+	 * A channel of the profile the engine holds, on its current era's funding
+	 * (`AssetProfileChannelView`'s `held`) or for a conversion in a block that
+	 * it refused to take the channel up on: its payment balances are 0. Not
 	 * `engine: 'held'`, which says only that the engine node holds the
 	 * channel at all.
 	 */
 	held?: true;
+	/** Why, exactly while `held` is set. */
+	hold?: AssetConversionHold;
 }
 
 export interface AssetFundingQuote {
@@ -1058,6 +1105,8 @@ export class AssetLightningService {
 	private readonly decimals = new Map<string, number>();
 	private readonly noted = new Set<string>();
 	private recoveryKnown?: Map<string, AssetChannelView['recovery']>;
+	/** Says the changes of conversions, for a host that converts and an app that listens. */
+	private readonly conversionWatch?: ConversionWatch;
 	private readonly now: () => bigint;
 	private readonly depth: number;
 	private stopped = false;
@@ -1227,6 +1276,23 @@ export class AssetLightningService {
 			closes.imported(() => {
 				if (!this.stopped) this.recoveryChanged();
 			});
+		}
+		if (options.conversions && options.onEvent) {
+			this.conversionWatch = new ConversionWatch(
+				store,
+				(channelId) => listedChannel(node, channelId),
+				(row) => conversionStatus(this.converting(), row.channelId, row),
+				(change) => this.emit({ type: 'conversion', ...change }),
+				(error) => {
+					try {
+						this.options.onError?.(error);
+					} catch {
+						// A reporter that fails stops no look.
+					}
+				}
+			);
+			// What a restart ended, or moved, since the last event.
+			this.conversionWatch.moved();
 		}
 	}
 
@@ -2454,6 +2520,7 @@ export class AssetLightningService {
 		)
 			return;
 		const peer = unhex(pubkey.toLowerCase());
+		this.conversionWatch?.moved();
 		this.funding.connected(peer);
 		if (!this.funding.list().some((flow) => flow.terms.peer.equals(peer)))
 			return;
@@ -2881,7 +2948,9 @@ export class AssetLightningService {
 				.then(() => conversions.settlePass(held))
 				.then(() => conversions.importPass())
 				.then(() => conversions.reanchorPass())
-				.then(() => conversions.closedPass(closed));
+				.then(() => conversions.closedPass(closed))
+				// What a close brought back is known after that pass.
+				.then(() => this.conversionWatch?.moved());
 		}
 		this.seedRecovery();
 		try {
@@ -3878,7 +3947,7 @@ export class AssetLightningService {
 	 * display is the issuance's meta's where the current era's proposals
 	 * hold it, else 0. A converted channel's row is its current era's, with
 	 * the view's `converted` and `held`; a held one's payment balances are
-	 * 0.
+	 * 0, as are those of a channel the engine holds for a conversion.
 	 */
 	private profileRow(
 		info: PaymentProfileInfo,
@@ -3888,6 +3957,20 @@ export class AssetLightningService {
 		const read = this.payments.profileReadOf(info);
 		const view = read && !read.view.unreadable ? read.view : undefined;
 		const root = view?.fundings[0];
+		// The engine lists a channel it holds as ERRORED, and one that closed
+		// since as closed. Its word for the hold comes before the era's.
+		const channel = hex(info.channelId);
+		const hold =
+			(this.options.conversions && String(info.state) === ERRORED
+				? conversionHold(
+						this.store,
+						channel,
+						listedChannel(this.node, info.channelId)?.conversion
+					)
+				: undefined) ??
+			(read?.view.held
+				? (recordedHold(this.store, channel) ?? 'reorganization')
+				: undefined);
 		const remote = (id: Buffer): bigint =>
 			view?.peer.find((item) => item.assetId.equals(id))?.units ?? 0n;
 		// The funding amount of an issuance, as an overlay row gives it: the
@@ -3930,9 +4013,9 @@ export class AssetLightningService {
 			// held era's units are listed, and its payment balances are 0
 			// (`payableView`).
 			...(read?.view.converted ? { converted: true as const } : {}),
-			...(read?.view.held ? { held: true as const } : {}),
-			localAssetBalance: info.localAssetBalance,
-			remoteAssetBalance: info.remoteAssetBalance,
+			...(hold ? { held: true as const, hold } : {}),
+			localAssetBalance: hold ? 0n : info.localAssetBalance,
+			remoteAssetBalance: hold ? 0n : info.remoteAssetBalance,
 			reserved: view && info.state === NORMAL ? this.reserved(info) : 0n,
 			...(info.state === NORMAL ? this.bitcoinOf(info) : {}),
 			...(typeof info.undeliveredOutcomes === 'number' &&
@@ -5292,8 +5375,11 @@ export class AssetLightningService {
 	 * peer is asked, in this order: a closed service, a host without the
 	 * option, a channel the node does not list, a peer not connected, a
 	 * conversion in progress, an HTLC, a pending asset payment change, an
-	 * undelivered update, a round in progress, and to bitcoin a ledger the
-	 * host cannot convert.
+	 * undelivered update, a round in progress, to bitcoin a ledger the host
+	 * cannot convert or proofs over their limit, and balances that leave
+	 * nothing to trade or put a side below the channel's reserve. Each refusal
+	 * names its reason, one of `ASSET_CONVERSION_REASONS`, as
+	 * `details.reason`.
 	 */
 	async quoteConversion(params: {
 		channelId: Buffer;
@@ -5301,7 +5387,7 @@ export class AssetLightningService {
 		feeRate: number;
 		lifetimeSeconds?: number;
 	}): Promise<AssetConversionQuoteView> {
-		return quoteConversion(this.converting(), params);
+		return withReason(async () => quoteConversion(this.converting(), params));
 	}
 
 	/**
@@ -5311,30 +5397,58 @@ export class AssetLightningService {
 	 * with the exact trade from the terms this side confirmed. Refused
 	 * early as `quoteConversion` is, with a quote this wallet cannot start
 	 * (`ERR_BEIGNET_LN_QUOTE_EXPIRED`) after the peer; any refusal of the
-	 * engine's is `ERR_BEIGNET_LN_CONVERSION_REFUSED` with its text.
-	 * Neither call refuses early a side below its channel reserve: from
-	 * Beignet 0.47.9 the engine refuses that start before anything is
-	 * signed or funded ("Asset conversion requires both sides at their
-	 * channel reserve"), and the quote stays unused, so it starts once a
-	 * payment has put that side at its reserve. On a channel under 54,600
-	 * sats a start that only the peer's own check refuses resolves instead,
-	 * then ends with that text as its reason, and its quote is used.
+	 * engine's is `ERR_BEIGNET_LN_CONVERSION_REFUSED` with its text. Each
+	 * names its reason as `details.reason`. One refused before the terms were
+	 * agreed leaves the quote unused: it starts once the channel can.
+	 *
+	 * A side below the channel's reserve is refused early at the least
+	 * feerate its commitment can have, since the listing may not name it. The
+	 * engine refuses what that leaves, and on a channel under 54,600 sats
+	 * sometimes only the peer's does, which ends the conversion after this
+	 * resolved, with its quote used.
 	 */
 	async startConversion(params: {
 		channelId: Buffer;
 		quoteId: Buffer;
 	}): Promise<AssetConversionStart> {
-		return startConversion(this.converting(), params);
+		return withReason(async () => startConversion(this.converting(), params));
 	}
 
 	/**
-	 * The conversion of `channelId`: undefined while the engine lists none,
-	 * else its status of the newest attempt with this wallet's record of
+	 * Whether a conversion of `channelId` could start now, by the checks
+	 * `startConversion` makes before it goes to the engine. `target` is
+	 * `'to-asset'`, `'to-bitcoin'`, or the asset ID to convert to, which may
+	 * be the one the channel holds. The peer is not asked, and nothing is
+	 * written or reserved: `ok: true` does not say that the peer gives a
+	 * price or has the units and the bitcoin for it. Otherwise `reason` is one
+	 * of `ASSET_CONVERSION_REASONS`, and `needs` says which side lacks how
+	 * many sats at least, where a payment to that side would do.
+	 */
+	async canConvert(
+		channelId: Buffer,
+		target: AssetConversionDirection | Buffer
+	): Promise<AssetConversionCheck> {
+		this.active();
+		return this.options.conversions
+			? canConvert(this.converting(), channelId, target)
+			: { ok: false, reason: 'not-offered' };
+	}
+
+	/**
+	 * The conversion of `channelId`: undefined while there was none, else
+	 * the engine's status of the newest attempt with this wallet's record of
 	 * it, and the trade only while both its terms and its quote are kept,
-	 * which is one to three minutes after the start.
+	 * which is one to three minutes after the start. Of one that ended,
+	 * `reasonCode` says why and `traded` whether anything was converted, also
+	 * after a restart, when the engine names it no more.
 	 */
 	conversionStatus(channelId: Buffer): AssetConversionStatusView | undefined {
 		return conversionStatus(this.converting(), channelId);
+	}
+
+	/** The engine called the host for a conversion, which may have moved it. */
+	conversionMoved(): void {
+		this.conversionWatch?.moved();
 	}
 
 	/**
@@ -5355,6 +5469,7 @@ export class AssetLightningService {
 	private conversionCues(): { held: string[]; closed: string[] } {
 		try {
 			const rows = this.node.listChannels() as ConversionChannelInfo[];
+			this.conversionWatch?.listed(rows);
 			return {
 				held: rows
 					.filter(
@@ -5431,6 +5546,7 @@ export class AssetLightningService {
 		this.node.off('channel:voided', this.voided);
 		this.node.off('peer:connect', this.peerConnected);
 		this.node.off('node:error', this.channelError);
+		this.conversionWatch?.stop();
 		this.recoveryService.stop();
 		this.funding.stop();
 		this.transport.close();

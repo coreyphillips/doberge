@@ -3,7 +3,10 @@ import { Transaction } from 'bitcoinjs-lib';
 import * as native from 'beignet/lightning';
 import { proof, tapgarden, type TapError } from 'ts-tap';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
-import { closedConversionOutputs } from '../src/lightning-conversion-closed';
+import {
+	closedConversionCue,
+	closedConversionOutputs
+} from '../src/lightning-conversion-closed';
 import type { ConversionLocalPlan } from '../src/lightning-conversion-propose';
 import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
@@ -14,10 +17,12 @@ import {
 } from '../src/lightning-dual-conversion-store';
 import { hex, unbytes, unpack } from '../src/lightning-dual-funding-data';
 import type {
+	ConversionChannelInfo,
 	IAssetConversionCancel,
 	IAssetNode
 } from '../src/lightning-engine';
 import {
+	closeSays,
 	confirm,
 	display,
 	freighterOf,
@@ -28,6 +33,7 @@ import {
 	type Party,
 	type Staged
 } from './lightning-conversion-staging';
+import { fakeFunding } from './lightning-conversion-world';
 import {
 	engineStatesItsOwnContract,
 	fakeBackend,
@@ -531,6 +537,104 @@ describe("a released conversion whose channel closes on its candidate before the
 		});
 	});
 
+	describe("the channel's status over it", () => {
+		it('to bitcoin: open until the settle at the depth, then over with the bitcoin back at both sides; a block that leaves opens it again, and a later process reads the same', async function () {
+			if (!revocable()) return this.skip();
+			const x = await staged({ toAsset: false, attempt: 0x52 });
+			closeOnCandidate(x);
+			const over = { traded: 'everything', close: 'bitcoin' };
+			for (const p of [x.giver, x.taker])
+				expect(closeSays(x, p)).to.deep.equal({ close: 'open' });
+			await bury(x);
+			for (const p of [x.giver, x.taker]) {
+				await close(x, p);
+				expect(closeSays(x, p)).to.deep.equal(over);
+			}
+			x.env.chain.reorgOut(x.tx);
+			for (const p of [x.giver, x.taker]) {
+				await close(x, p);
+				expect(closeSays(x, p)).to.deep.equal({ close: 'open' });
+			}
+			await blockOf(x);
+			await bury(x);
+			for (const p of [x.giver, x.taker]) {
+				const next = await nextProcess(p);
+				await close(x, p, [], next.host);
+				expect(closeSays(x, p)).to.deep.equal(over);
+			}
+		});
+
+		it('to an asset: over with the settle for a giver with no units on the channel; for a side that has some there, open until they are home', async function () {
+			if (!revocable()) return this.skip();
+			for (const [n, room] of [undefined, 10n].entries()) {
+				const x = await staged({
+					toAsset: true,
+					change: true,
+					room,
+					attempt: 0x53 + n
+				});
+				closeOnCandidate(x);
+				await bury(x);
+				for (const p of [x.giver, x.taker]) {
+					expect(closeSays(x, p)).to.deep.equal({ close: 'open' });
+					await close(x, p);
+					expect(closeSays(x, p)).to.deep.equal({
+						traded: 'everything',
+						close: p === x.giver && room === undefined ? 'asset' : 'open'
+					});
+				}
+			}
+		});
+	});
+
+	describe('a giver whose cancel lost', () => {
+		it('settles as one that never cancelled, though its engine names the attempt cancelled to the end, and gives back the coins of the cancel; its status says that it is over', async function () {
+			if (!revocable()) return this.skip();
+			for (const [n, toAsset] of [true, false].entries()) {
+				const x = await staged({
+					toAsset,
+					...(toAsset && { change: true }),
+					attempt: 0x55 + n
+				});
+				const p = x.giver;
+				// The cancel this side signed, and a wallet coin it added to it.
+				const { funding } = p.s;
+				const [spare] = fakeFunding([{ kind: 'p2wpkh', value: 77_000n }]).coins;
+				funding.coins.push(spare);
+				funding.frozen.set(spare.outpoint, cancelTagOf(x));
+				p.s.store.transaction((tx) =>
+					tx.put(
+						conversionAttemptKey(hex(x.w.attempt)) + '/cancel',
+						JSON.stringify({ version: 1, finalDigest: x.digest })
+					)
+				);
+				closeOnCandidate(x);
+				await bury(x);
+				const cued = closedConversionCue([
+					{
+						channelId: Buffer.from(p.s.ctx.channelId, 'hex'),
+						state: 'FORCE_CLOSED',
+						conversion: {
+							state: 'cancelled',
+							attempt: hex(x.w.attempt),
+							cancelTxid: 'ca'.repeat(32)
+						}
+					} as unknown as ConversionChannelInfo
+				]);
+				expect(closeSays(x, p, 'cancelled')).to.deep.equal({ close: 'open' });
+				const at = await blockOf(x);
+				const said = p.s.errors.length;
+				await close(x, p, cued);
+				await endedAt(x, p, at, said);
+				expect([...funding.frozen]).to.deep.equal([]);
+				expect(closeSays(x, p, 'cancelled')).to.deep.equal({
+					traded: 'everything',
+					close: toAsset ? 'asset' : 'bitcoin'
+				});
+			}
+		});
+	});
+
 	describe('CL3: the taker to an asset', () => {
 		it('ends its record with no asset write: its store as it was, nothing at the funding output; the giver beside it leaves the funding to the close too', async function () {
 			if (!revocable()) return this.skip();
@@ -877,7 +981,7 @@ describe("a released conversion whose channel closes on its candidate before the
 
 	describe('CL9: the cue in resume()', () => {
 		const proto = DualConversionHost.prototype;
-		it('each attempt the listing names funded or released on a channel listed CLOSED or FORCE_CLOSED, chained after the re-anchor and not awaited; nothing without the opt-in', async function () {
+		it('each attempt the listing names funded, released or cancelled on a channel listed CLOSED or FORCE_CLOSED, chained after the re-anchor and not awaited; nothing without the opt-in', async function () {
 			if (!revocable()) return this.skip();
 			const x = await staged({ toAsset: true, change: true, attempt: 0x4b });
 			closeOnCandidate(x);
@@ -938,6 +1042,10 @@ describe("a released conversion whose channel closes on its candidate before the
 					row(id(0x1), 'FORCE_CLOSED', { state: 'reverted', attempt: id(0x2) }),
 					row(id(0x3), 'ERRORED', { state: 'funded', attempt: id(0x4) }),
 					row(id(0x5), 'FORCE_CLOSED'),
+					row(id(0x7), 'FORCE_CLOSED', {
+						state: 'cancelled',
+						attempt: id(0x8)
+					}),
 					row(id(0x6), 'CLOSED', { state: 'funded' })
 				];
 				const services: { close(): void }[] = [];
@@ -985,7 +1093,7 @@ describe("a released conversion whose channel closes on its candidate before the
 					for (let i = 0; i < 500 && last === undefined; i++) await sleep(10);
 					await last;
 					expect(order).to.deep.equal(['reanchor', 'closed']);
-					expect(handed).to.deep.equal([[attempt, id(0xb)]]);
+					expect(handed).to.deep.equal([[attempt, id(0xb), id(0x8)]]);
 					expect(closedOf(x, g)?.block?.height).to.equal(
 						(await blockOf(x)).height
 					);

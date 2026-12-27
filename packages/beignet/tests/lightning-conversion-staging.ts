@@ -1,8 +1,15 @@
 import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
 import { proof, tapfreighter, tapgarden, type rfq } from 'ts-tap';
+import {
+	conversionOutcome,
+	type ConversionOutcome
+} from '../src/lightning-conversion-outcome';
 import type { ConversionProposal } from '../src/lightning-conversion-propose';
-import { conversionAttemptKey } from '../src/lightning-dual-conversion-store';
+import {
+	conversionAttemptKey,
+	readConversionAttempt
+} from '../src/lightning-dual-conversion-store';
 import {
 	hex,
 	point,
@@ -11,8 +18,10 @@ import {
 } from '../src/lightning-dual-funding-data';
 import type { WalletSpliceLock } from '../src/lightning-dual-splice-adoption';
 import type {
+	ConversionChannelInfo,
 	IAssetConversionContext,
-	IAssetConversionFundingConfirmation
+	IAssetConversionFundingConfirmation,
+	IConversionStatus
 } from '../src/lightning-engine';
 import type { KeptIn } from './lightning-conversion-fixture';
 import {
@@ -464,6 +473,34 @@ export const staged = async (o: {
 		env
 	};
 };
+
+/**
+ * What `p`'s status says became of `x`'s conversion, from the rows of its
+ * store alone, while the engine lists its channel closed and names it `state`.
+ */
+export const closeSays = (
+	x: Staged,
+	p: Party,
+	state: IConversionStatus['state'] = 'funded'
+): ConversionOutcome =>
+	p.s.store.transaction((tx) => {
+		const attempt = hex(x.w.attempt);
+		return conversionOutcome(
+			tx,
+			{
+				channelId: Buffer.from(p.s.ctx.channelId, 'hex'),
+				peerPubkey: p.s.ctx.peer,
+				state: 'FORCE_CLOSED'
+			} as unknown as ConversionChannelInfo,
+			{
+				state,
+				attempt,
+				direction: x.w.toAsset ? 'to-asset' : 'to-plain'
+			},
+			readConversionAttempt(tx, attempt),
+			false
+		);
+	});
 
 export const proposalsOf = (f: Finalized): ConversionProposal[] =>
 	f.pair.map((raw) => JSON.parse(raw.toString('utf8')) as ConversionProposal);

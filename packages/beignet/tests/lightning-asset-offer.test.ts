@@ -855,6 +855,10 @@ describe('what a primary says of one asset it offers', () => {
 					peerPubkey: TAKER_HEX,
 					state: toAsset ? NORMAL : ('CHANNEL_READY' as never),
 					fundingSatoshis: 1_000_000n,
+					// At its reserve, the taker has nothing to trade yet: the rate
+					// is asked for, and not whether the node could pay for it.
+					localBalanceMsat: 989_000_000n,
+					remoteBalanceMsat: 11_000_000n,
 					...(toAsset ? {} : { auxiliary: true as const })
 				}
 			];

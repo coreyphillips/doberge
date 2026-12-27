@@ -37,6 +37,12 @@ export interface RfqServerOptions {
 	): AssetQuotePrice | Promise<AssetQuotePrice>;
 	now?: () => bigint;
 	maxPending?: number;
+	/**
+	 * The text of the reject for a request `price` refused with `error`, in
+	 * place of "Quote is unavailable": the peer reads it. Undefined, or a
+	 * throw, keeps that text.
+	 */
+	rejectMessage?(error: unknown, request: QuoteRequest): string | undefined;
 	onError?: (error: unknown, peer: Buffer) => void;
 }
 
@@ -169,7 +175,7 @@ export class RfqServer {
 							version: request.version,
 							id: request.id,
 							code: RejectCode.PriceOracleUnavailable,
-							message: Buffer.from('Quote is unavailable')
+							message: Buffer.from(this.rejectText(error, request))
 						})
 					});
 				}
@@ -183,6 +189,14 @@ export class RfqServer {
 			task
 		});
 		return task;
+	}
+	private rejectText(error: unknown, request: QuoteRequest): string {
+		const usual = 'Quote is unavailable';
+		try {
+			return this.options.rejectMessage?.(error, request) ?? usual;
+		} catch {
+			return usual;
+		}
 	}
 	close(): void {
 		if (this.closed) return;

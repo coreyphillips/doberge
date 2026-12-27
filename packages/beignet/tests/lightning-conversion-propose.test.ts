@@ -1,12 +1,20 @@
 import { expect } from 'chai';
+import { Psbt } from 'bitcoinjs-lib';
 import { createHash } from 'crypto';
 import * as native from 'beignet/lightning';
-import { proof, tapgarden, type TapError } from 'ts-tap';
+import {
+	proof,
+	tapgarden,
+	type TapError,
+	type tapfreighter,
+	type tapsend
+} from 'ts-tap';
 import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import {
 	conversionProofsEstimate,
 	conversionProofsFit,
+	giverCovers,
 	MAX_CONVERSION_PROOFS,
 	PROOF_MARGIN,
 	type ConversionLocalPlan,
@@ -36,7 +44,9 @@ import {
 	bip86,
 	coinOf,
 	conversionWorld,
+	type CoinSpec,
 	type World,
+	type WorldOptions,
 	type WorldSide
 } from './lightning-conversion-world';
 import {
@@ -868,6 +878,296 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 			);
 			expect(w.giver.funding.calls).to.deep.equal([]);
 			await nothingHeld(w.giver);
+		});
+	});
+
+	describe('what a giver can say of it before its quote', () => {
+		/** What a funding is asked for: the sats of its outputs and of the anchors beside them. */
+		interface Asked {
+			outputs: bigint[];
+			anchors: bigint[];
+			feeRate: number;
+			limits?: tapfreighter.FundingLimits;
+		}
+		/**
+		 * Lets the giver's wallet say which coins it would spend, as its own
+		 * `fundTransfer` chooses them, and keeps what each of the two is asked.
+		 */
+		const previewing = (w: World): { said: Asked[]; funded: Asked[] } => {
+			const { anchor } = w.giver.wallet;
+			const { frozen } = w.giver.funding;
+			const said: Asked[] = [];
+			const funded: Asked[] = [];
+			const fund = anchor.fundTransfer!;
+			anchor.fundTransfer = async (
+				template,
+				feeRate,
+				tag,
+				limits
+			): Promise<tapfreighter.FundedTransfer> => {
+				funded.push({
+					outputs: template.tx.txOut.map((out) => out.value),
+					anchors: template.inputs.map((input) => input.anchor.value),
+					feeRate,
+					limits
+				});
+				return fund(template, feeRate, tag, limits);
+			};
+			anchor.previewFunding = async (
+				outputs,
+				anchorSats,
+				feeRate,
+				limits
+			): ReturnType<NonNullable<typeof anchor.previewFunding>> => {
+				said.push({
+					outputs: outputs.map((out) => out.value),
+					anchors: [...anchorSats],
+					feeRate,
+					limits
+				});
+				const spent = anchorSats.map((value, n) => ({
+					prevOut: { hash: Buffer.alloc(32, n + 1), index: 0 },
+					anchor: { value, pkScript: bip86(KEY) }
+				}));
+				const template = {
+					tx: {
+						version: 2,
+						lockTime: 0,
+						txIn: spent.map(({ prevOut }) => ({
+							prevOut,
+							sequence: 0,
+							signatureScript: Buffer.alloc(0),
+							witness: []
+						})),
+						txOut: outputs
+					},
+					inputs: spent,
+					outputs: []
+				} as unknown as tapsend.AnchorTemplate;
+				const before = new Map(frozen);
+				const made = await fund(template, feeRate, 'said beforehand', limits);
+				frozen.clear();
+				for (const [coin, tag] of before) frozen.set(coin, tag);
+				const psbt = Psbt.fromBase64(made.psbt);
+				return psbt.txInputs.slice(spent.length).map((input, i) => {
+					const data = psbt.data.inputs[spent.length + i];
+					return {
+						prevOut: { hash: input.hash, index: input.index },
+						script: data.witnessUtxo!.script,
+						value: BigInt(data.witnessUtxo!.value),
+						...(data.tapInternalKey && { internalKey: data.tapInternalKey })
+					};
+				});
+			};
+			return { said, funded };
+		};
+		const says = async (w: World): Promise<string> =>
+			outcome(async () =>
+				giverCovers(
+					w.giver.wallet,
+					await w.giver.wallet.stores.assets.listAssets(),
+					w.terms
+				)
+			);
+
+		it("is what its proposal then does, in the proposal's words, and it holds and writes nothing", async () => {
+			const p2wpkh = (value: bigint): CoinSpec => ({ kind: 'p2wpkh', value });
+			const cheap = await conversionWorld({
+				toAsset: false,
+				feeratePerKw: 253
+			});
+			const own = contributionOf(cheap) + 1_000n;
+			const least = feeOf(253, weightOf(['p2wpkh'], 2));
+			const change = feeOf(253, weightOf(['p2wpkh'], 3));
+			const cases: [
+				string,
+				Partial<WorldOptions>,
+				((w: World) => void | Promise<void>) | undefined,
+				string | RegExp
+			][] = [
+				['enough', {}, undefined, 'answered'],
+				[
+					'a taproot coin',
+					{ coins: [{ kind: 'p2tr', value: 200_000n }] },
+					undefined,
+					'answered'
+				],
+				[
+					'too little bitcoin',
+					{ coins: [p2wpkh(1_000n)] },
+					undefined,
+					new RegExp(`^${R} the wallet holds 1000 sats on coins that can fund`)
+				],
+				[
+					'a coin the engine does not take',
+					{ coins: [{ kind: 'p2sh', value: 200_000n }] },
+					(w): void => {
+						w.giver.funding.anyKind = true;
+					},
+					refused(T.native)
+				],
+				[
+					'a taproot coin without its key',
+					{ coins: [{ kind: 'p2tr', value: 200_000n, noKey: true }] },
+					undefined,
+					refused(T.native)
+				],
+				[
+					'a coin that carries units',
+					{},
+					async (w): Promise<void> =>
+						w.giver.wallet.stores.assets.putAsset({
+							...w.minted.record,
+							assetId: 'cc'.repeat(32),
+							anchorOutPoint: w.giver.funding.coins[0].outpoint
+						}),
+					refused(T.carries)
+				],
+				[
+					'coins whose weight costs more than the terms allow',
+					{ coins: Array.from({ length: 9 }, () => p2wpkh(500n)) },
+					undefined,
+					/^ERR_BEIGNET_LN_CONVERSION_REFUSED /
+				],
+				[
+					'no taproot address',
+					{},
+					(w): void => {
+						w.giver.funding.noTaproot = true;
+					},
+					refused('the Bitcoin wallet does not watch taproot addresses')
+				]
+			];
+			const toAsset: typeof cases = [
+				[
+					'too few units',
+					{},
+					async (w): Promise<void> => {
+						const { assets } = w.giver.wallet.stores;
+						await assets.reserveAssets!(
+							'another',
+							await assets.listAssets(),
+							1
+						);
+					},
+					refused(T.tooFew)
+				],
+				[
+					'units without their proof',
+					{},
+					(w): void => {
+						w.giver.wallet.stores.proofs.getProofFile =
+							async (): Promise<undefined> => undefined;
+					},
+					refused(T.history)
+				],
+				[
+					'proofs past the limit',
+					{},
+					(w): void => {
+						w.giver.wallet.stores.proofs.getProofFile =
+							async (): Promise<Buffer> => Buffer.alloc(MAX_CONVERSION_PROOFS);
+					},
+					refused(T.proofs)
+				],
+				['units of its own to bring', { room: 10n }, undefined, 'answered']
+			];
+			// To bitcoin at the least feerate, the edges of what one coin pays.
+			const edges: typeof cases = [
+				[
+					'the fee without a change',
+					{ coins: [p2wpkh(own + least)] },
+					undefined,
+					'answered'
+				],
+				[
+					'one sat less than that fee',
+					{ coins: [p2wpkh(own + least - 1n)] },
+					undefined,
+					refused(T.fund)
+				],
+				[
+					'the least change',
+					{ coins: [p2wpkh(own + change + 546n)] },
+					undefined,
+					'answered'
+				],
+				[
+					"a fee of the terms' budget",
+					{ coins: [p2wpkh(own + 759n)] },
+					undefined,
+					'answered'
+				],
+				[
+					'one sat more, too small to be a change',
+					{ coins: [p2wpkh(own + 760n)] },
+					undefined,
+					refused(T.budget)
+				]
+			];
+			for (const [name, options, before, answer] of [
+				...[true, false].flatMap((way) =>
+					cases.map(
+						([title, of, ...rest]) =>
+							[
+								`${way ? 'to an asset' : 'to bitcoin'}, ${title}`,
+								{ ...of, toAsset: way },
+								...rest
+							] as const
+					)
+				),
+				...toAsset.map(
+					([title, of, ...rest]) =>
+						[title, { ...of, toAsset: true }, ...rest] as const
+				),
+				...edges.map(
+					([title, of, ...rest]) =>
+						[
+							title,
+							{ ...of, toAsset: false, feeratePerKw: 253 },
+							...rest
+						] as const
+				)
+			]) {
+				const w = await conversionWorld(options);
+				await before?.(w);
+				const asked = previewing(w);
+				const rows = w.giver.conversionRows();
+				const units = JSON.stringify(
+					await w.giver.wallet.stores.assets.listAssets()
+				);
+				const beforehand = await says(w);
+				await nothingHeld(w.giver);
+				expect(w.giver.conversionRows(), name).to.deep.equal(rows);
+				expect(
+					JSON.stringify(await w.giver.wallet.stores.assets.listAssets()),
+					name
+				).to.equal(units);
+				const proposed = await outcome(() => w.giver.propose());
+				if (typeof answer === 'string') expect(proposed, name).to.equal(answer);
+				else expect(proposed, name).to.match(answer);
+				// A fault the proposal wraps in its own code is said as it came.
+				expect(beforehand.replace(/^\S+ /, ''), name).to.equal(
+					proposed.replace(/^\S+ /, '')
+				);
+				// Asked alike: the same sats out and beside, the same limits.
+				expect(asked.said, name).to.deep.equal(asked.funded);
+			}
+		});
+
+		it('is the units alone where the wallet cannot name its coins', async () => {
+			for (const toAsset of [true, false]) {
+				const w = await conversionWorld({
+					toAsset,
+					coins: [{ kind: 'p2wpkh', value: 1n }]
+				});
+				expect(await says(w)).to.equal('answered');
+				expect(w.giver.funding.calls).to.deep.equal([]);
+				if (!toAsset) continue;
+				const { assets } = w.giver.wallet.stores;
+				await assets.reserveAssets!('another', await assets.listAssets(), 1);
+				expect(await says(w)).to.equal(refused(T.tooFew));
+			}
 		});
 	});
 

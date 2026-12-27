@@ -320,15 +320,206 @@ export interface GiverCoin {
 }
 
 /**
+ * To an asset, the units the giver sells and their raw histories, chosen and
+ * estimated (N1) before any history is decoded or any unit reserved.
+ */
+const giverUnits = async (
+	wallet: AssetLightningWallet,
+	records: tapgarden.OwnedAssetRecord[],
+	terms: IAssetConversionTerms,
+	tag: string
+): Promise<{
+	group: string | undefined;
+	selected: tapgarden.OwnedAssetRecord[];
+	histories: Buffer[];
+	/** Whether some of the units stay the giver's. */
+	change: boolean;
+}> => {
+	const issuance = terms.units.issuances[0];
+	const units = BigInt(issuance.amount);
+	const group = records.find(
+		(rec) => rec.assetId === issuance.assetId
+	)?.groupKey;
+	let selected: tapgarden.OwnedAssetRecord[] = [];
+	try {
+		selected = selectAssets(
+			records,
+			[{ assetId: Buffer.from(issuance.assetId, 'hex'), amount: units }],
+			group === undefined ? undefined : Buffer.from(group, 'hex'),
+			tag
+		);
+	} catch {
+		no(P.tooFew);
+	}
+	const histories: Buffer[] = [];
+	for (const rec of selected) {
+		const raw = await wallet.stores.proofs.getProofFile(
+			rec.assetId,
+			rec.scriptKey,
+			rec.anchorOutPoint
+		);
+		histories.push(raw ?? no(P.history));
+	}
+	const change =
+		selected.reduce((n, rec) => n + BigInt(rec.amount), 0n) > units;
+	if (
+		!conversionProofsFit(
+			'to-asset',
+			histories.map((h) => h.length),
+			change
+		)
+	)
+		no(P.proofs);
+	return { group, selected, histories, change };
+};
+
+/** The least a wallet output of the candidate holds. */
+const outputFloor = (terms: IAssetConversionTerms): bigint =>
+	[
+		BigInt(terms.candidate.dustLimitSats.opener),
+		BigInt(terms.candidate.dustLimitSats.acceptor)
+	].reduce((a, b) => (a > b ? a : b), 546n);
+/** What each asset output of the giver holds. */
+const assetOutputSats = (terms: IAssetConversionTerms): bigint => {
+	const floor = outputFloor(terms);
+	return floor > 1000n ? floor : 1000n;
+};
+/**
+ * The stand-in: the wallet funds the fixed outputs and this, so its coins
+ * cover the contribution and the shared input's fee too. Its value and the
+ * wallet's own change come back in the giver's change.
+ */
+const standInSats = (terms: IAssetConversionTerms): bigint => {
+	const sats =
+		BigInt(terms.contributions[terms.giver]) +
+		BigInt(Math.ceil((terms.fees.feeratePerKw * 230) / 1000));
+	return sats > 546n ? sats : 546n;
+};
+/** Refuses a coin that is the anchor of another unspent record: spending it would burn its units. */
+const checkCarriesNothing = (
+	records: readonly tapgarden.OwnedAssetRecord[],
+	coins: readonly string[]
+): void => {
+	const carrying = new Set(
+		records
+			.filter((rec) => !rec.spent && !rec.spentExternally)
+			.map((rec) => rec.anchorOutPoint)
+	);
+	if (coins.some((op) => carrying.has(op))) no(P.carries);
+};
+/**
+ * The BIP 86 key a wallet coin is spent by, or undefined for a P2WPKH one;
+ * a coin of any other kind is refused, since neither the signing here nor
+ * the engine takes one.
+ */
+const coinKey = (script: Buffer, internal?: Buffer): Buffer | undefined => {
+	const key =
+		internal && script.equals(bip86Script(normalized(internal)))
+			? normalized(internal)
+			: undefined;
+	if (!isP2wpkh(script) && !key) no(P.native);
+	return key;
+};
+/**
+ * What the giver pays in fee and gets as change, at the candidate's own
+ * weight: a change below the dust floor is folded into the fee, which must
+ * still pay that weight, and the whole fee must fit the terms' budget.
+ */
+const giverChange = (
+	terms: IAssetConversionTerms,
+	kinds: readonly ('p2tr' | 'p2wpkh')[],
+	inputSats: bigint,
+	/** The asset outputs: each holds `assetOutputSats`. */
+	assetOutputs: number
+): { paid: bigint; changeSats?: bigint } => {
+	const fee = (change: boolean): bigint =>
+		conversionFeeAt(
+			terms.fees.feeratePerKw,
+			conversionWeight(kinds, [
+				...Array<number>(assetOutputs).fill(34),
+				...(change ? [34] : [])
+			])
+		);
+	const left =
+		inputSats -
+		BigInt(terms.contributions[terms.giver]) -
+		BigInt(assetOutputs) * assetOutputSats(terms);
+	const changeSats = left - fee(true);
+	const kept = changeSats >= outputFloor(terms);
+	const paid = kept ? fee(true) : left;
+	if (!kept && paid < fee(false)) no(P.fund);
+	if (paid > BigInt(terms.fees.budgets[terms.giver])) no(P.budget);
+	return kept ? { paid, changeSats } : { paid };
+};
+
+/**
+ * Refuses when the giver could not fund the conversion of `terms` now, by
+ * what `giverCoin` would choose: its units and their histories, then, where
+ * the wallet can say what it would spend, its coins and the fee. Nothing is
+ * reserved, signed or written, so the conversion can still be refused later.
+ */
+export async function giverCovers(
+	wallet: AssetLightningWallet,
+	records: tapgarden.OwnedAssetRecord[],
+	terms: IAssetConversionTerms
+): Promise<void> {
+	const units =
+		terms.direction === 'to-asset'
+			? await giverUnits(wallet, records, terms, '')
+			: undefined;
+	const { anchor } = wallet;
+	if (typeof anchor.previewFunding !== 'function') return;
+	const internalKey = normalized(await anchor.taprootInternalKey());
+	/** The sats of each anchor the units are on. */
+	const anchors = new Map<string, bigint>();
+	for (const [n, rec] of units?.selected.entries() ?? []) {
+		if (anchors.has(rec.anchorOutPoint)) continue;
+		const tip = proof.fileLastProof(proof.decodeFile(units!.histories[n]));
+		const spent = tip.anchorTx.txOut[tip.inclusionProof.outputIndex];
+		anchors.set(rec.anchorOutPoint, (spent ?? no(P.history)).value);
+	}
+	const assetOutputs = units && !units.change ? 0 : 1;
+	const coins = await anchor.previewFunding(
+		// The outputs' own keys are not derived yet: any taproot key weighs the same.
+		[
+			...Array<bigint>(assetOutputs).fill(assetOutputSats(terms)),
+			standInSats(terms)
+		].map((value) => ({ value, pkScript: bip86Script(internalKey) })),
+		[...anchors.values()],
+		terms.fees.feeratePerKw / 250,
+		{
+			nativeWitnessOnly: true,
+			maxFee: BigInt(terms.fees.budgets[terms.giver])
+		}
+	);
+	checkCarriesNothing(
+		records,
+		coins.map((coin) => point(coin.prevOut))
+	);
+	giverChange(
+		terms,
+		[
+			...[...anchors].map(() => 'p2tr' as const),
+			...coins.map((coin) =>
+				coinKey(coin.script, coin.internalKey) ? 'p2tr' : 'p2wpkh'
+			)
+		],
+		[...anchors.values(), ...coins.map((coin) => coin.value)].reduce(
+			(sum, value) => sum + value,
+			0n
+		),
+		assetOutputs
+	);
+}
+
+/**
  * The giver's units, coins and fee, run inside the wallet lock after the
  * record was read there. To an asset its units are selected and their
  * histories estimated (N1) before any is reserved; then the wallet's own
  * `fundTransfer` picks native witness coins for the fixed outputs and a
  * stand-in paying its taproot key that covers the contribution and the
  * shared input, which the wallet does not see. The change is priced again
- * at the candidate's own weight: a change below the dust floor is folded
- * into the fee, which must still pay that weight, and the whole fee must
- * fit the terms' budget.
+ * at the candidate's own weight (`giverChange`).
  */
 export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
 	const { wallet, terms, tag, held } = r;
@@ -350,15 +541,7 @@ export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
 	const o = r.owner === 'initiator' ? 0 : 1;
 	const toAsset = r.direction === 'to-asset';
 	const issuance = terms.units.issuances[0];
-	const units = BigInt(issuance.amount);
-	const feerate = terms.fees.feeratePerKw;
-	const budget = BigInt(terms.fees.budgets[terms.giver]);
-	const contribution = BigInt(terms.contributions[terms.giver]);
-	const floor = [
-		BigInt(terms.candidate.dustLimitSats.opener),
-		BigInt(terms.candidate.dustLimitSats.acceptor)
-	].reduce((a, b) => (a > b ? a : b), 546n);
-	const fixedSats = floor > 1000n ? floor : 1000n;
+	const fixedSats = assetOutputSats(terms);
 	const records = await r.listAssets();
 	const template: tapsend.AnchorTemplate = {
 		tx: { version: 2, lockTime: 0, txIn: [], txOut: [] },
@@ -391,38 +574,9 @@ export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
 		});
 	};
 	if (toAsset) {
-		group = records.find((rec) => rec.assetId === issuance.assetId)?.groupKey;
-		try {
-			selected = selectAssets(
-				records,
-				[{ assetId: Buffer.from(issuance.assetId, 'hex'), amount: units }],
-				group === undefined ? undefined : Buffer.from(group, 'hex'),
-				tag
-			);
-		} catch {
-			no(P.tooFew);
-		}
-		const histories: Buffer[] = [];
-		for (const rec of selected) {
-			const raw = await wallet.stores.proofs.getProofFile(
-				rec.assetId,
-				rec.scriptKey,
-				rec.anchorOutPoint
-			);
-			histories.push(raw ?? no(P.history));
-		}
-		const change =
-			selected.reduce((n, rec) => n + BigInt(rec.amount), 0n) > units;
-		// N1 from the raw bytes, before any history is decoded or any
-		// unit reserved.
-		if (
-			!conversionProofsFit(
-				'to-asset',
-				histories.map((h) => h.length),
-				change
-			)
-		)
-			no(P.proofs);
+		const units = await giverUnits(wallet, records, terms, tag);
+		const { histories } = units;
+		({ group, selected } = units);
 		const anchors = new Map<string, Proposal['inputs'][number]>();
 		for (const [n, rec] of selected.entries()) {
 			const tip = proof.fileLastProof(proof.decodeFile(histories[n]));
@@ -485,14 +639,12 @@ export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
 		if (!(await assets.reserveAssets!(tag, selected, Date.now())))
 			no(P.reserved);
 		held.reserved = true;
-		if (change) fixed('asset-change');
+		if (units.change) fixed('asset-change');
 	} else fixed('withdrawal');
-	// The stand-in: the wallet funds the fixed outputs and this, so its
-	// coins cover the contribution and the shared input's fee too. Its
-	// value and the wallet's own change come back in the change below.
-	const priced = BigInt(Math.ceil((feerate * 230) / 1000));
-	const standIn = contribution + priced > 546n ? contribution + priced : 546n;
-	template.tx.txOut.push({ value: standIn, pkScript: bip86Script(changeKey) });
+	template.tx.txOut.push({
+		value: standInSats(terms),
+		pkScript: bip86Script(changeKey)
+	});
 	template.outputs.push({
 		internalKey: changeKey,
 		bip32Derivation: [],
@@ -500,37 +652,32 @@ export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
 	});
 	// From here the wallet may have frozen coins under the tag.
 	held.reserved = true;
-	const funded = await anchor.fundTransfer(template, feerate / 250, tag, {
-		nativeWitnessOnly: true,
-		maxFee: budget
-	});
+	const funded = await anchor.fundTransfer(
+		template,
+		terms.fees.feeratePerKw / 250,
+		tag,
+		{
+			nativeWitnessOnly: true,
+			maxFee: BigInt(terms.fees.budgets[terms.giver])
+		}
+	);
 	const psbt = Psbt.fromBase64(funded.psbt);
 	const anchored = new Set(template.inputs.map((i) => point(i.prevOut)));
 	const coins = funded.template.tx.txIn
 		.map((txIn, i) => ({ txIn, i, op: point(txIn.prevOut) }))
 		.filter(({ op }) => !anchored.has(op));
-	// The wallet protects only the template's anchors: a coin that is the
-	// anchor of another unspent record would burn its units.
-	const carrying = new Set(
-		records
-			.filter((rec) => !rec.spent && !rec.spentExternally)
-			.map((rec) => rec.anchorOutPoint)
+	// The wallet protects only the template's anchors.
+	checkCarriesNothing(
+		records,
+		coins.map(({ op }) => op)
 	);
-	if (coins.some(({ op }) => carrying.has(op))) no(P.carries);
 	for (const [n, { txIn, i, op }] of coins.entries()) {
 		const tx = await wallet.chain.getTransaction!(op.slice(0, 64));
 		const spent = proof.txid(tx).equals(txIn.prevOut.hash)
 			? tx.txOut[txIn.prevOut.index]
 			: undefined;
 		if (!spent) return no(P.coin);
-		const internal = psbt.data.inputs[i]?.tapInternalKey;
-		const bip86 =
-			internal && spent.pkScript.equals(bip86Script(normalized(internal)))
-				? normalized(internal)
-				: undefined;
-		// T0 spends a P2TR coin by its BIP 86 key, and the engine takes no
-		// other kind of wallet input.
-		if (!isP2wpkh(spent.pkScript) && !bip86) no(P.native);
+		const bip86 = coinKey(spent.pkScript, psbt.data.inputs[i]?.tapInternalKey);
 		inputs.push({
 			prevTx: bytes(proof.encodeTx(tx, false)),
 			vout: txIn.prevOut.index,
@@ -549,20 +696,13 @@ export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
 		sizes.reduce((a, b) => a + b, 0) > MAX_PREV_TXS
 	)
 		no(P.large);
-	const outputSats = outputs.reduce((n, out) => n + BigInt(out.sats), 0n);
-	const fee = (change: boolean): bigint =>
-		conversionFeeAt(
-			feerate,
-			conversionWeight(kinds, [
-				...outputs.map(() => 34),
-				...(change ? [34] : [])
-			])
-		);
-	const left = inputSats - contribution - outputSats;
-	const changeSats = left - fee(true);
-	let paid: bigint;
-	if (changeSats >= floor) {
-		paid = fee(true);
+	const { paid, changeSats } = giverChange(
+		terms,
+		kinds,
+		inputSats,
+		outputs.length
+	);
+	if (changeSats !== undefined)
 		outputs.push({
 			role: 'bitcoin',
 			serial: String(8 + o),
@@ -570,13 +710,6 @@ export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
 			script: hex(bip86Script(changeKey)),
 			key: hex(changeKey)
 		});
-	} else {
-		// Folded: the change would be dust, so the fee takes it, and must
-		// still pay the candidate without it.
-		paid = left;
-		if (paid < fee(false)) no(P.fund);
-	}
-	if (paid > budget) no(P.budget);
 	return {
 		...(group !== undefined && { group }),
 		inputs,
@@ -584,6 +717,6 @@ export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
 		selected,
 		psbt: funded.psbt,
 		fee: paid,
-		...(changeSats >= floor && { changeKey: hex(changeKey) })
+		...(changeSats !== undefined && { changeKey: hex(changeKey) })
 	};
 }

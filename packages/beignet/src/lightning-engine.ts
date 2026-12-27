@@ -1713,6 +1713,8 @@ export interface IAssetNode {
 	/** Settles once a cooperative restore of the node's graph has ended. Absent on a stand-in. */
 	whenGraphRestored?(): Promise<boolean>;
 	listChannels(): native.node.IChannelInfo[];
+	/** One row of `listChannels`. Absent on a stand-in. */
+	getChannel?(channelId: Buffer): native.node.IChannelInfo | undefined;
 	/** The peers the node has a connection to. `remoteInit` is set once init is exchanged. */
 	listPeers(): { pubkey: string; remoteInit?: unknown }[];
 	getRawChannel(channelId: Buffer): IAssetChannel | null | undefined;

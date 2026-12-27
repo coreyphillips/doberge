@@ -1,7 +1,10 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, rfq, type TapError } from 'ts-tap';
-import { createAssetLightningHost } from '../src/lightning';
+import { lightning, type TapError } from 'ts-tap';
+import {
+	createAssetLightningHost,
+	type AssetConversionReason
+} from '../src/lightning';
 import {
 	conversionTermsDigest,
 	type ConversionLedger
@@ -14,40 +17,41 @@ import {
 } from '../src/lightning-dual-conversion-store';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
-	ConversionChannelInfo,
-	IAssetConversionParentFacts,
 	IAssetConversionTerms,
-	IAssetConversionTermsContext,
-	IAssetNode,
-	IConversionStartResult,
-	IConversionStatus,
-	IProfileChannelInfo
+	IConversionStatus
 } from '../src/lightning-engine';
-import type { AssetPayments } from '../src/lightning-payments';
 import {
 	ASSET,
 	CHANNEL,
 	conversionAccepted,
-	facts,
 	ledgerView,
 	NOMINAL,
 	OTHER_ASSET,
-	roomRecord,
-	termsContext,
 	TXID
 } from './lightning-conversion-fixture';
+import {
+	ATTEMPT_HEX,
+	CHANNEL_ID,
+	converting,
+	DECLINED,
+	engineContext,
+	engineStarts,
+	FEE_SATS,
+	keptQuote,
+	ledger,
+	PEER_HEX,
+	type Converting
+} from './lightning-conversion-start-world';
 import {
 	engineStatesItsOwnContract,
 	fakeNode,
 	fakeWallet,
-	innards,
 	KEY,
 	quotingPeer,
 	startedService,
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
-import { profileInfo, profileStore } from './lightning-profile-fixture';
 
 /*
  * The app-facing conversion API of #2151 T1b-app over fakes, on every
@@ -55,13 +59,6 @@ import { profileInfo, profileStore } from './lightning-profile-fixture';
  * up-front refusals in their order, and what each gives. This node is the
  * quote's taker; its peer KEY is the giver.
  */
-
-const PEER_HEX = KEY.toString('hex');
-const CHANNEL_ID = Buffer.from(CHANNEL, 'hex');
-const ATTEMPT_HEX = 'a1'.repeat(32);
-const DECLINED = 'Asset conversion host declined the terms';
-/** The flat fee at 4 sat/vB: 1,000 sat/kw over 3,000 weight units. */
-const FEE_SATS = 3_000n;
 
 /** The code and text of a refusal, or 'answered'. */
 const outcome = async (call: () => unknown): Promise<string> => {
@@ -91,208 +88,6 @@ const ROUND = `${R} Asset conversion requires no asset update round in progress`
 const LEDGER = `${R} Asset conversion host ledger is not at the parent's state`;
 const SEVERAL = `${R} Asset conversion of several issuances needs a later version`;
 const ANOTHER = `${R} Asset conversion quote names another asset`;
-
-/** A service of this node over fakes, given a conversion host as the host's start gives one. */
-interface Converting {
-	made: Started;
-	host: DualConversionHost;
-	payments: AssetPayments;
-	/** The node's listing. */
-	rows: Partial<ConversionChannelInfo>[];
-	/** The info of each channel of the profile, by channel ID in hex. */
-	infos: Map<string, IProfileChannelInfo>;
-	/** The quote requests the peer was sent. */
-	asked: rfq.QuoteRequest[];
-	/** The node's `startConversion` calls. */
-	starts: { channelId: Buffer; reference: Buffer }[];
-	/** What the node's `startConversion` does once called. */
-	engine?: (
-		channelId: Buffer,
-		request: { reference: Buffer }
-	) => Promise<IConversionStartResult>;
-	/** What the conversion host said to its onError. */
-	said: unknown[];
-}
-
-/** The listing row of the channel: plain to an asset, the profile's to bitcoin. */
-const row = (toAsset: boolean): Partial<ConversionChannelInfo> => ({
-	channelId: Buffer.from(CHANNEL_ID),
-	peerPubkey: PEER_HEX,
-	state: native.channel.ChannelState.NORMAL,
-	fundingSatoshis: 1_000_000n,
-	localBalanceMsat: 600_000_000n,
-	remoteBalanceMsat: 400_000_000n,
-	isOpener: true,
-	feeratePerKw: 253,
-	htlcCount: 0,
-	fundingTxid: TXID,
-	fundingOutputIndex: 1,
-	...(toAsset ? {} : { auxiliary: true as const })
-});
-
-/** Writes this side's ledger of `channelId` at state 7: the opener's, holding `units`. */
-const ledger = (
-	c: Converting,
-	units: { assetId: Buffer; local: bigint; peer: bigint }[],
-	channelId: Buffer = CHANNEL_ID
-): void => {
-	profileStore(c.made.store, {
-		channelId,
-		initiator: true,
-		assets: units,
-		head: { stateNumber: 7n, balances: units }
-	});
-};
-
-const converting = async (
-	options: {
-		toAsset?: boolean;
-		ledger?: boolean;
-		/** The units the peer's answers say it brings beside the sale, or the record's raw value. */
-		room?: bigint | Buffer;
-	} = {}
-): Promise<Converting> => {
-	const toAsset = options.toAsset ?? true;
-	const made = startedService();
-	const payments = innards(made.service).payments as unknown as AssetPayments;
-	const said: unknown[] = [];
-	const host = new DualConversionHost(
-		made.store,
-		{ feerateMarginPerKw: 250 },
-		(error) => said.push(error)
-	);
-	const node = made.node as unknown as IAssetNode;
-	host.link({
-		quotes: payments.quotes,
-		node: () => node,
-		now: () => made.clock.now
-	});
-	await host.attach(made.wallet);
-	// The host's start gives a service its conversion host only with the
-	// opt-in, over an engine that names the surface: here it is handed in
-	// as that start hands it.
-	Object.assign(
-		(made.service as unknown as { options: Record<string, unknown> }).options,
-		{ conversions: host }
-	);
-	const c: Converting = {
-		made,
-		host,
-		payments,
-		rows: [row(toAsset)],
-		infos: new Map(),
-		asked: [],
-		starts: [],
-		said
-	};
-	if (!toAsset) c.infos.set(CHANNEL, profileInfo(CHANNEL_ID, PEER_HEX));
-	if (!toAsset && options.ledger !== false)
-		ledger(c, [{ assetId: ASSET, local: 500_000n, peer: 100_000n }]);
-	const fake = made.node as unknown as Record<string, unknown>;
-	fake.listChannels = (): unknown[] => c.rows;
-	fake.getAuxiliaryChannelInfo = (id: Buffer): unknown =>
-		c.infos.get(id.toString('hex'));
-	fake.startConversion = async (
-		channelId: Buffer,
-		request: { reference: Buffer }
-	): Promise<IConversionStartResult> => {
-		c.starts.push({ channelId, reference: request.reference });
-		if (!c.engine) throw Error('not reached in this test');
-		return c.engine(channelId, request);
-	};
-	c.asked = quotingPeer(made, undefined, undefined, (request) => ({
-		rate: NOMINAL,
-		fill:
-			request.transferType === rfq.TransferType.ReceivePayment
-				? 2_000_000n
-				: 2_000_000_000n,
-		...(options.room !== undefined && { odd: [roomRecord(options.room)] })
-	}));
-	return c;
-};
-
-/** The terms context the fake engine gives this side, the opener and initiator. */
-const engineContext = (
-	toAsset: boolean,
-	over: Partial<IAssetConversionParentFacts> = {}
-): IAssetConversionTermsContext =>
-	termsContext({
-		channelId: CHANNEL,
-		peer: PEER_HEX,
-		attempt: Buffer.from(ATTEMPT_HEX, 'hex'),
-		isOpener: true,
-		isInitiator: true,
-		direction: toAsset ? 'to-asset' : 'to-plain',
-		parent: {
-			txid: TXID,
-			outputIndex: 1,
-			stateNumber: '7',
-			type: toAsset ? 'plain' : 'asset',
-			channelType: '00'
-		},
-		facts: facts(over)
-	});
-
-/**
- * The engine's start as the fake gives it: the initiator's terms, then
- * its verify, each declining the start with the engine's text, and, with
- * `abandon`, the attempt's end told before the start resolves.
- */
-const engineStarts =
-	(
-		c: Converting,
-		toAsset: boolean,
-		options: {
-			facts?: Partial<IAssetConversionParentFacts>;
-			abandon?: string;
-		} = {}
-	) =>
-	async (
-		_channelId: Buffer,
-		request: { reference: Buffer }
-	): Promise<IConversionStartResult> => {
-		const ctx = engineContext(toAsset, options.facts);
-		const { attempt: _attempt, ...start } = ctx;
-		let bytes: string;
-		try {
-			bytes = JSON.stringify(
-				await c.host.conversionTerms(start, {
-					reference: Buffer.from(request.reference)
-				})
-			);
-		} catch {
-			throw Error(DECLINED);
-		}
-		const digest = conversionTermsDigest(bytes);
-		if (!(await c.host.verifyConversionTerms(ctx, JSON.parse(bytes), digest)))
-			throw Error(DECLINED);
-		if (options.abandon) await c.host.abandonConversion(ctx, options.abandon);
-		return {
-			started: true,
-			channelId: CHANNEL,
-			attempt: ATTEMPT_HEX,
-			termsDigest: digest.toString('hex'),
-			direction: ctx.direction
-		};
-	};
-
-/** A conversion quote of the peer in this node's book, as its ask keeps one. */
-const keptQuote = (
-	c: Converting,
-	options: Parameters<typeof conversionAccepted>[1] & {
-		origin?: lightning.QuoteOrigin;
-	} = {}
-): Buffer => {
-	const stored = c.payments.quotes.put(
-		conversionAccepted(KEY, {
-			toAsset: !c.rows[0].auxiliary,
-			expiry: c.made.clock.now + 120n,
-			...options
-		}),
-		options.origin ?? 'peer'
-	);
-	return Buffer.from(stored.id, 'hex');
-};
 
 describe('the conversion start API (#2151 T1b-app)', () => {
 	let undo: () => void;
@@ -472,14 +267,22 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 			// that does not read, or one of two fundings.
 			expect(await quote()).to.equal(LEDGER);
 			const read = c.host.conversionLedger.bind(c.host);
-			for (const view of oddLedgers()) {
+			for (const [view, reason] of oddLedgers()) {
 				c.host.conversionLedger = (): ConversionLedger => ({
 					view,
 					seed: 0n
 				});
-				expect(await quote(), JSON.stringify(Object.keys(view))).to.equal(
-					LEDGER
-				);
+				expect(await quote(), reason).to.equal(LEDGER);
+				let refused: unknown;
+				try {
+					await c.made.service.quoteConversion({
+						channelId: CHANNEL_ID,
+						feeRate: 4
+					});
+				} catch (error) {
+					refused = error;
+				}
+				expect((refused as TapError).details, reason).to.deep.equal({ reason });
 			}
 			c.host.conversionLedger = read;
 			ledger(c, [{ assetId: ASSET, local: 500_000n, peer: 100_000n }]);
@@ -1024,8 +827,9 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 		});
 
 		it("the quote says 0 where the channel would be too small for the peer's units at the quote's own feerate and the listing names none, and the start says what the channel's own feerate gives", async () => {
-			// The wallet holds the whole channel. For units on both sides it
-			// takes 9,320 sats at 253 sat/kw and 10,784 at the quote's 1,000.
+			// The wallet holds the channel but for the peer's reserve. For units
+			// on both sides it takes 9,320 sats at 253 sat/kw and 10,784 at the
+			// quote's 1,000.
 			for (const [sats, named, shown] of [
 				[10_783n, false, 0n],
 				[10_784n, false, 5_000n],
@@ -1033,10 +837,11 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 			] as const) {
 				const at = `${sats} ${named}`;
 				const c = track(await converting({ room: 5_000n }));
+				const held = sats - 546n;
 				Object.assign(c.rows[0], {
 					fundingSatoshis: sats,
-					localBalanceMsat: 1_000n * sats,
-					remoteBalanceMsat: 0n
+					localBalanceMsat: 1_000n * held,
+					remoteBalanceMsat: 546_000n
 				});
 				if (!named) delete c.rows[0].feeratePerKw;
 				const quoted = await c.made.service.quoteConversion({
@@ -1046,11 +851,14 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				});
 				expect(quoted.receiveUnits, at).to.equal(shown);
 				// The estimate is at the listing's facts, as before.
-				expect(quoted.estimate.units, at).to.equal(sats - 5_134n - 3_000n);
+				expect(quoted.estimate.units, at).to.equal(held - 5_134n - 3_000n);
 				c.engine = engineStarts(c, true, {
 					facts: {
 						parentValueSats: String(sats),
-						balanceMsat: { opener: String(1_000n * sats), acceptor: '0' }
+						balanceMsat: {
+							opener: String(1_000n * held),
+							acceptor: '546000'
+						}
 					}
 				});
 				const started = await c.made.service.startConversion({
@@ -1062,9 +870,9 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 			// At a feerate where the wallet itself could convert nothing, 0 too.
 			const c = track(await converting({ room: 5_000n }));
 			Object.assign(c.rows[0], {
-				fundingSatoshis: 20_200n,
+				fundingSatoshis: 20_746n,
 				localBalanceMsat: 20_200_000n,
-				remoteBalanceMsat: 0n
+				remoteBalanceMsat: 546_000n
 			});
 			delete c.rows[0].feeratePerKw;
 			const quoted = await c.made.service.quoteConversion({
@@ -1244,6 +1052,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				direction: 'to-bitcoin',
 				reason: "the peer's own words",
 				held: true,
+				hold: 'refused',
 				candidateTxid: 'c7'.repeat(32),
 				engine
 			});
@@ -1349,6 +1158,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				channelId: CHANNEL_ID,
 				state: 'withdrawn',
 				attempt: unknown,
+				traded: 'nothing',
 				engine: c.rows[0].conversion
 			});
 			c.made.store.transaction((tx) =>
@@ -1509,13 +1319,22 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 	});
 });
 
-/** Ledgers the builder cannot read at a parent: one that does not read, one of two fundings. */
-const oddLedgers = (): NonNullable<ConversionLedger['view']>[] => {
+/**
+ * Ledgers the builder cannot read at a parent, with what each means: one that
+ * does not read, and one of two fundings, as a channel in a splice has.
+ */
+const oddLedgers = (): [
+	NonNullable<ConversionLedger['view']>,
+	AssetConversionReason
+][] => {
 	const units = [{ assetId: ASSET, local: 500_000n, peer: 100_000n }];
 	const view = ledgerView(units);
 	return [
-		ledgerView(units, { unreadable: true }),
-		ledgerView(units, { fundings: [...view.fundings, ...view.fundings] })
+		[ledgerView(units, { unreadable: true }), 'records'],
+		[
+			ledgerView(units, { fundings: [...view.fundings, ...view.fundings] }),
+			'busy'
+		]
 	];
 };
 

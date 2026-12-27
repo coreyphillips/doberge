@@ -78,12 +78,20 @@ export type {
 } from './lightning-engine';
 export type { AssetProfileChannelView } from './lightning-profile-view';
 export type {
+	AssetConversionCheck,
 	AssetConversionDirection,
 	AssetConversionQuoteView,
 	AssetConversionStart,
 	AssetConversionStatusView,
 	AssetConversionTrade
 } from './lightning-conversion-start';
+export type { AssetConversionHold } from './lightning-conversion-outcome';
+export { ASSET_CONVERSION_REASONS } from './lightning-conversion-reasons';
+export type {
+	AssetConversionNeeds,
+	AssetConversionReason
+} from './lightning-conversion-reasons';
+export type { AssetConversionChange } from './lightning-conversion-watch';
 export type { AssetRecoveryReport } from './lightning-recovery-service';
 export {
 	assetLightningBackup,

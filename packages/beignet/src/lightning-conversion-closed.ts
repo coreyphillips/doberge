@@ -93,10 +93,11 @@ export const closedConversionOutputs = (
 	});
 
 /**
- * The cue: each attempt the listing names `funded` or `released` on a
- * channel it lists `CLOSED` or `FORCE_CLOSED`, which the engine lists so
- * only once it observed a close or requested an exit. A cue only: the pass
- * proves each attempt on the chain.
+ * The cue: each attempt the listing names `funded`, `released` or
+ * `cancelled` on a channel it lists `CLOSED` or `FORCE_CLOSED`, which the
+ * engine lists so only once it observed a close or requested an exit. One
+ * whose cancel lost stays `cancelled` until the adoption that the close
+ * prevented. A cue only: the pass proves each attempt on the chain.
  */
 export const closedConversionCue = (
 	rows: readonly ConversionChannelInfo[]
@@ -105,11 +106,22 @@ export const closedConversionCue = (
 		const c = row.conversion;
 		return (String(row.state) === 'CLOSED' ||
 			String(row.state) === 'FORCE_CLOSED') &&
-			(c?.state === 'funded' || c?.state === 'released') &&
+			(c?.state === 'funded' ||
+				c?.state === 'released' ||
+				c?.state === 'cancelled') &&
 			typeof c.attempt === 'string'
 			? [c.attempt.toLowerCase()]
 			: [];
 	});
+
+/** The block a `closed/` row settled its candidate in; undefined with no row, or while the settle is owed. */
+export const conversionClosedBlock = (
+	tx: lightning.LightningStoreTransaction,
+	finalDigest: string
+): ConversionClosedRow['block'] => {
+	const raw = tx.get(conversionClosedKey(finalDigest));
+	return raw === undefined ? undefined : readClosed(raw).block;
+};
 
 /**
  * The pass over every `closed/` row and the signed records `cued` names,

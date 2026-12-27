@@ -335,6 +335,48 @@ describe('quote server over a peer transport', () => {
 		running.close();
 	});
 
+	it('tells the peer what the application lets it, and the usual text where that is nothing or fails', async () => {
+		const failed = new Error('oracle offline');
+		const asked: unknown[][] = [];
+		for (const [rejectMessage, text] of [
+			[undefined, 'Quote is unavailable'],
+			[(): string => 'no-price', 'no-price'],
+			[(): undefined => undefined, 'Quote is unavailable'],
+			[
+				(): never => {
+					throw new Error('the text');
+				},
+				'Quote is unavailable'
+			]
+		] as const) {
+			wire.sent = [];
+			const running = server({
+				price: () => {
+					throw failed;
+				},
+				...(rejectMessage && {
+					rejectMessage: (...args): string | undefined => {
+						asked.push(args);
+						return rejectMessage();
+					}
+				})
+			});
+			// The caller still gets the failure itself, whatever the peer reads.
+			await rejects(running.receive(message()), 'oracle offline');
+			const reject = rfq.decodeReject(wire.sent[0].payload);
+			expect(reject.message.toString()).to.equal(text);
+			expect(reject.code).to.equal(rfq.RejectCode.PriceOracleUnavailable);
+			running.close();
+		}
+		expect(asked).to.have.length(3);
+		for (const [error, named] of asked) {
+			expect(error).to.equal(failed);
+			expect((named as rfq.QuoteRequest).id.equals(request().id)).to.equal(
+				true
+			);
+		}
+	});
+
 	it('rejects the request when the price is outside what was asked', async () => {
 		// An accept that outlives the request is not one the peer may hold.
 		const running = server({ price: () => ({ ...price, expiry: 201n }) });

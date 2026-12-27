@@ -115,6 +115,23 @@ const recordKey = (
 };
 
 /**
+ * Whether each payout of the channel's closed funding is confirmed and
+ * imported, undefined while none is staged. A retired payout of an HTLC, one
+ * level below the payout that replaced it, is not counted.
+ */
+export const payoutsHome = (
+	tx: lightning.LightningStoreTransaction,
+	channelId: string
+): boolean | undefined => {
+	const rows = tx
+		.keys(prefix + channelId + '/')
+		.filter((key) => key.slice(prefix.length).split('/').length <= 3);
+	return rows.length
+		? rows.every((key) => decode(tx.get(key)!).confirmed !== undefined)
+		: undefined;
+};
+
+/**
  * Whether `payout` is the recorded payout with other wallet signatures: the
  * same txid and HTLC input witness. The record holds the staged form until
  * its first receipt, and the engine has the wallet sign again if its own
