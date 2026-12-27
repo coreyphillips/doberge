@@ -11,8 +11,8 @@ published yet; both packages are at 0.0.1 and marked private.
   `POST /x/assets/switch/start` starts it, and `GET /x/assets/switch/status`
   says how it stands. A switch has the ID of its quote, and starts once
   however often it is asked for, also after a stop. `/x/assets/state` tells
-  the whole of the switch that is under way, and no longer shows a channel
-  that closed during its switch once its money is home. The event
+  the whole of the switch that is under way, and shows a channel that closed
+  during its switch until it is certain which side of it comes back. The event
   `assets:switch` tells each phase and confirmation once. The new option
   `reconnect` is for an app whose node does not dial its peers by itself. An
   ordinary wait for a confirmation is no warning in the daemon's log any more.
