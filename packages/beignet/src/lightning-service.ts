@@ -35,7 +35,11 @@ import {
 	unsignedFunding
 } from './lightning-funding-form';
 import { BeignetFundingTransport } from './lightning-transport';
-import { PeerAssetDiscovery } from './lightning-discovery';
+import {
+	PeerAssetDiscovery,
+	type PeerAssetOffer,
+	type PeerAssetOfferOptions
+} from './lightning-discovery';
 import {
 	decodeAssetFunding,
 	encodeAssetFunding,
@@ -1203,7 +1207,13 @@ export class AssetLightningService {
 				node,
 				options.primary,
 				(peer) => this.connected(peer),
-				options.profilePayments === true
+				options.profilePayments === true,
+				{
+					lookup: (assetId): Promise<tapfreighter.AssetIssuance> =>
+						wallet.freighter.lookupAsset({ assetId }),
+					now: this.now,
+					onError: (error): void => this.options.onError?.(error)
+				}
 			);
 		} catch (error) {
 			this.stopFundingAndRecovery();
@@ -1687,6 +1697,24 @@ export class AssetLightningService {
 	async listPeerAssetIds(peer: Buffer): Promise<Buffer[]> {
 		this.active();
 		return this.discovery.list(peer);
+	}
+
+	/**
+	 * What a connected primary says of one asset it offers: its name, its
+	 * ticker and how its amounts are shown, and the bid and ask its quotes
+	 * start from now. What the asset ID does not prove of the description is
+	 * left out and said to `onError`, and the price stays. Eight reads may
+	 * wait at once: a ninth is refused with
+	 * `ERR_LIGHTNING_TOO_MANY_REQUESTS`. A primary from before this version
+	 * drops the request, which then times out after five seconds.
+	 */
+	async peerAssetOffer(
+		peer: Buffer,
+		assetId: Buffer,
+		options?: PeerAssetOfferOptions
+	): Promise<PeerAssetOffer> {
+		this.active();
+		return this.discovery.offer(peer, assetId, options);
 	}
 
 	/**

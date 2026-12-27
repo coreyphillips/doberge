@@ -59,6 +59,11 @@ export {
 	primaryNodePrice
 } from './lightning-payments';
 export type {
+	PeerAssetOffer,
+	PeerAssetOfferOptions
+} from './lightning-discovery';
+export type {
+	AssetDescription,
 	AssetForwardEnd,
 	AssetForwardingTerms,
 	PrimaryAssetPrice,

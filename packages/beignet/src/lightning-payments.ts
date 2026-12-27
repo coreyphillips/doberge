@@ -1,4 +1,11 @@
-import { encoding, lightning, rfq, TapError } from 'ts-tap';
+import {
+	asset as taprootAsset,
+	encoding,
+	lightning,
+	proof,
+	rfq,
+	TapError
+} from 'ts-tap';
 import {
 	createAssetInvoice,
 	native,
@@ -5936,14 +5943,32 @@ export const userNodePrice =
 		};
 	};
 
+/**
+ * What an asset is called and how its amounts are shown: the genesis its ID
+ * commits to, and the metadata that genesis commits to. What
+ * `freighter.lookupAsset` answers is one.
+ */
+export interface AssetDescription {
+	genesis: taprootAsset.Genesis;
+	/** Left out for an asset without metadata, or when it is not known. */
+	meta?: proof.MetaReveal;
+}
+
 /** What a primary quotes one asset at, and how much of it its live quotes may commit it to. */
 export interface PrimaryAssetPrice {
 	/** The asset, by its ID or its group key, as a request names it. */
 	asset: rfq.AssetSpecifier;
 	/**
-	 * The mid in asset units per BTC, read at each quote. Both rates are
-	 * given at its scale, so give it at a scale fine enough for the amounts.
-	 * A throw refuses the request.
+	 * What `service.peerAssetOffer` tells a wallet about the asset, which its
+	 * ID must commit to. Left out, the primary reads the proofs its own
+	 * wallet holds, once while the asset is offered.
+	 */
+	description?: AssetDescription;
+	/**
+	 * The mid in asset units per BTC, read at each quote and each time a
+	 * wallet asks for the offer. Both rates are given at its scale, so give
+	 * it at a scale fine enough for the amounts. A throw refuses the request,
+	 * and leaves the price out of the offer.
 	 */
 	rate: () => rfq.FixedPoint;
 	/** What each side is off the mid, in millionths: the bid below it, the ask above. */
@@ -6020,6 +6045,22 @@ const sameAsset = (
 		? other.assetId?.equals(one.assetId) === true
 		: other.groupKey?.equals(one.groupKey) === true;
 
+/** Whether `assetId` commits to `description`: a wallet drops one it does not. */
+const describes = (
+	description: AssetDescription,
+	assetId: Buffer | undefined
+): boolean => {
+	try {
+		const { genesis, meta } = description;
+		return (
+			taprootAsset.genesisId(genesis).equals(assetId!) &&
+			(meta === undefined || proof.metaHash(meta).equals(genesis.metaHash))
+		);
+	} catch {
+		return false;
+	}
+};
+
 const checkPrimaryPolicy = (policy: PrimaryPricePolicy): void => {
 	const bad = (message: string): never =>
 		refuse(BeignetLightningErrorCode.Invalid, message);
@@ -6056,6 +6097,13 @@ const checkPrimaryPolicy = (policy: PrimaryPricePolicy): void => {
 			bad(
 				`asset ${index} is neither an asset ID of 32 bytes nor a group key of 33`
 			);
+		if (
+			entry.description !== undefined &&
+			!describes(entry.description, asset.assetId)
+		)
+			bad(
+				`the description of asset ${index} is not one its asset ID commits to`
+			);
 		if (typeof entry.rate !== 'function') bad(`asset ${index} has no rate`);
 		if (
 			!Number.isSafeInteger(entry.spreadPpm) ||
@@ -6081,6 +6129,24 @@ const checkPrimaryPolicy = (policy: PrimaryPricePolicy): void => {
 		if (seen.has(key)) bad(`asset ${index} is priced twice`);
 		seen.add(key);
 	});
+};
+
+/**
+ * What `entry` prices at now, before a payment's size moves it: the bid,
+ * the mid less the spread, rounded down, and the ask, the mid and the
+ * spread, rounded up. Throws when its mid throws or is not a positive rate.
+ */
+export const primaryRates = (
+	entry: PrimaryAssetPrice
+): { bid: rfq.FixedPoint; ask: rfq.FixedPoint } => {
+	const mid = entry.rate();
+	rfq.requirePositiveRate(mid);
+	const { coefficient, scale } = mid;
+	const spread = BigInt(entry.spreadPpm);
+	return {
+		bid: { coefficient: (coefficient * (PPM - spread)) / PPM, scale },
+		ask: { coefficient: ceilDiv(coefficient * (PPM + spread), PPM), scale }
+	};
 };
 
 /** Keeps discovery, forwards and new quotes on the same validated asset list. */
@@ -6523,11 +6589,10 @@ export const primaryNodePrice = (
 		const book = current(now);
 		const scid = ownAlias(book, request);
 		const buy = request.transferType === rfq.TransferType.ReceivePayment;
-		const mid = entry.rate();
-		rfq.requirePositiveRate(mid);
+		const rates = primaryRates(entry);
+		const { scale } = rates.bid;
 		/** A BTC in millisatoshis, at the mid's scale. */
-		const btc = rfq.MILLI_SATOSHIS_PER_BTC * 10n ** BigInt(mid.scale);
-		const spread = BigInt(entry.spreadPpm);
+		const btc = rfq.MILLI_SATOSHIS_PER_BTC * 10n ** BigInt(scale);
 		// Channels of the private splice profile count by their ledgers'
 		// free and peer units; a caller of the older shape prices the overlay.
 		const channels = (
@@ -6547,25 +6612,22 @@ export const primaryNodePrice = (
 					BeignetLightningErrorCode.InsufficientOutbound,
 					'no asset channel with the peer holds that many units on this side'
 				);
-			const bid = (mid.coefficient * (PPM - spread)) / PPM;
+			const bid = rates.bid.coefficient;
 			const carrier = channels.reduce((most, info) => {
 				const own = carrierMsat(info.dustLimitSatoshis);
 				return own > most ? own : most;
 			}, 0n);
 			const target =
 				(bid
-					? rfq.unitsToMilliSatoshi(
-							{ coefficient: units, scale: 0 },
-							{ coefficient: bid, scale: mid.scale }
-						)
+					? rfq.unitsToMilliSatoshi({ coefficient: units, scale: 0 }, rates.bid)
 					: 0n) + carrier;
 			const coefficient = bid ? (units * btc) / target : 0n;
 			if (!coefficient)
 				refuse(
 					BeignetLightningErrorCode.RateTooCoarse,
-					`the bid comes to no rate at scale ${mid.scale}`
+					`the bid comes to no rate at scale ${scale}`
 				);
-			rate = { coefficient, scale: mid.scale };
+			rate = { coefficient, scale };
 			// The wallet that asked checks this of the rate, and refuses a
 			// quote that fails it: refused here, with the reason.
 			const back = unitsAfterRoundTrip(units, rate);
@@ -6592,12 +6654,8 @@ export const primaryNodePrice = (
 				);
 		} else {
 			const milliSatoshi = request.maxInAsset;
-			const ask = ceilDiv(mid.coefficient * (PPM + spread), PPM);
-			const need = ceilDiv(milliSatoshi * ask, btc);
-			rate = {
-				coefficient: ceilDiv(need * btc, milliSatoshi),
-				scale: mid.scale
-			};
+			const need = ceilDiv(milliSatoshi * rates.ask.coefficient, btc);
+			rate = { coefficient: ceilDiv(need * btc, milliSatoshi), scale };
 			units = rfq.scaleFixedPoint(
 				rfq.milliSatoshiToUnits(milliSatoshi, rate),
 				0
