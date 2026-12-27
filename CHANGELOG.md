@@ -11,7 +11,8 @@ published yet; both packages are at 0.0.1 and marked private.
   start that would give another amount is refused before anything is sent,
   signed or spent, with the new amount in `details.gives`, and the quote stays
   unused. Its reason is `changed`, a new word of `ASSET_CONVERSION_REASONS`: an
-  application with a text for every reason needs one for it. Without `gives` a
+  application with a text for every reason needs one for it, and the extension
+  an app loads has the code `SWITCH_CHANGED` for it. Without `gives` a
   start converts the whole balance, as before. The estimate of a quote for an
   asset now counts the channel's own commitment feerate, so it is what a start
   trades; at a feerate above the least, a wallet that had opened the channel
@@ -24,9 +25,11 @@ published yet; both packages are at 0.0.1 and marked private.
   during a conversion. `held` and `hold` end with the close, in `channels()`
   too, `close` reads `open` and then the side that came back, and `traded`
   follows; until now it said `held` for good. The `conversion` event tells it
-  too, and no longer tells a peer's close again after a restart. Such a channel
-  keeps two rows, how its conversion ended and what the last event told; an
-  earlier version passes over both. No other stored byte format changes (#275).
+  too, and no longer tells a peer's close again after a restart.
+  `/x/assets/state` drops such a channel once it is certain what came back.
+  Such a channel keeps two rows, how its conversion ended and what the last
+  event told; an earlier version passes over both. No other stored byte format
+  changes (#275).
 - Asset Lightning: `@ts-tap/beignet/extension` now runs a primary, the node
   that sells, buys and forwards an asset for its wallets. Its app gives it
   `price(assetId)`, and its operator says with

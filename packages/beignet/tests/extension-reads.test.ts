@@ -731,24 +731,28 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 			});
 
 			it('says a channel is held no more once it has closed, and shows the next one in its place', async () => {
-				for (const [holds, word, direction] of [
-					['bitcoin', 'adopted', 'to-plain'],
-					['bitcoin', 'stuck', 'to-asset'],
-					['bitcoin', 'reverted', 'to-asset'],
-					['asset', 'adopted', 'to-asset'],
-					['asset', 'stuck', 'to-plain']
+				const closed = (
+					word: 'adopted' | 'stuck' | 'reverted',
+					direction: 'to-asset' | 'to-plain'
+				): Partial<ChannelRow> => ({
+					state: 'FORCE_CLOSED',
+					conversion: {
+						state: word,
+						attempt: ATTEMPT,
+						direction,
+						candidateTxid: TXID,
+						held: true
+					}
+				});
+				for (const [holds, word, direction, counted] of [
+					['bitcoin', 'adopted', 'to-plain', 1],
+					// Held for an earlier switch: nobody ever says that it is over.
+					['bitcoin', 'reverted', 'to-asset', 0],
+					['asset', 'adopted', 'to-asset', 1],
+					['asset', 'stuck', 'to-plain', 1]
 				] as const) {
 					const booted = await up();
-					const row: Partial<ChannelRow> = {
-						state: 'FORCE_CLOSED',
-						conversion: {
-							state: word,
-							attempt: ATTEMPT,
-							direction,
-							candidateTxid: TXID,
-							held: true
-						}
-					};
+					const row = closed(word, direction);
 					const channelId =
 						holds === 'bitcoin'
 							? plain(booted, 1, row)
@@ -778,10 +782,19 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 							closing: false
 						},
 						conversion: null,
-						// Nobody says when one that was held is over, unless its units are home.
-						othersClosing: holds === 'asset' ? 1 : 0
+						othersClosing: counted
 					});
 				}
+				// One that can never confirm leaves the bitcoin where it was.
+				const booted = await up();
+				plain(booted, 1, closed('stuck', 'to-asset'));
+				expect(await state(booted)).to.deep.include({
+					unit: null,
+					channel: null,
+					...both(NOTHING),
+					conversion: null,
+					othersClosing: 0
+				});
 			});
 
 			it('says so when it cannot read what a channel that switches back to bitcoin holds', async () => {

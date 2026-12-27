@@ -4,6 +4,7 @@ import type {
 	AssetExtensionSwitch,
 	AssetExtensionSwitchQuote
 } from '../src/extension';
+import { OVER } from '../src/extension-standing';
 import {
 	BeignetLightningErrorCode,
 	type AssetConversionCheck,
@@ -233,12 +234,15 @@ export class StandIn {
 		used: boolean;
 	};
 	private made = 0;
+	private readonly channelId: Buffer;
 
 	constructor(
 		private readonly life: Life,
 		private readonly clock: { ms: number },
-		private readonly channelId: Buffer
-	) {}
+		private readonly channel: ChannelRow
+	) {
+		this.channelId = channel.channelId;
+	}
 
 	runs(service: unknown): this {
 		this.service = service as StandIn['service'];
@@ -414,7 +418,9 @@ export class StandIn {
 				engine: { state: 'unreadable' }
 			};
 		if (!newest || !engine) return undefined;
-		const { state, to, txid, held, traded, close, reasonCode } = newest;
+		const { state, to, txid, traded, close, reasonCode } = newest;
+		// The engine holds a channel for good, the host until it is closed.
+		const held = OVER.includes(this.channel.state) ? undefined : newest.held;
 		return {
 			channelId,
 			state,
@@ -564,7 +570,7 @@ export const openWallet = async (
 		else plain(booted, 2, row);
 	}
 	const channel = booted.channels[0];
-	const standIn = after?.standIn ?? new StandIn(life, clock, channel.channelId);
+	const standIn = after?.standIn ?? new StandIn(life, clock, channel);
 	if (!after) {
 		STAND_INS.set(booted.node, standIn);
 		Object.defineProperty(channel, 'conversion', {

@@ -1365,12 +1365,13 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				['bitcoin', ASSET],
 				['asset', 'bitcoin']
 			] as const)
-				for (const [change, phase] of [
-					[{ state: 'adopted' }, 'closed'],
-					[{ state: 'stuck', traded: 'nothing' }, 'closed'],
-					[{ state: 'reverted' }, 'closed'],
-					[{ state: 'withdrawn' }, 'closed'],
-					[{ state: 'reverted', traded: 'everything' }, 'done']
+				for (const [change, close] of [
+					[{ state: 'adopted' }, 'open'],
+					[{ state: 'stuck', traded: 'nothing' }, 'open'],
+					[{ state: 'reverted', traded: 'everything' }, 'open'],
+					// Held for an earlier one: the host has no word on the close.
+					[{ state: 'reverted' }, undefined],
+					[{ state: 'withdrawn' }, undefined]
 				] as const) {
 					const wallet = await up({ holds });
 					const given = await begun(wallet, to);
@@ -1381,16 +1382,26 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 						reason: 'CHANNEL_HELD'
 					});
 					closes(wallet);
+					wallet.standIn.moves({ close }, false);
+					const over = { phase: 'closed', held: false };
 					const row = await status(wallet, given);
-					expect(row, change.state).to.include({ phase, held: false });
-					expect(told(wallet).at(-1)).to.include({ phase, held: false });
+					expect(row, change.state).to.include(over);
+					expect(told(wallet).at(-1)).to.include(over);
 					const { channel, conversion } = await state(wallet);
-					expect(channel?.held ?? false).to.equal(false);
-					expect(conversion).to.deep.equal(phase === 'closed' ? row : null);
-					expect((await check(wallet, to)).reason).to.be.oneOf([
-						'CHANNEL_CLOSING',
-						'NO_CHANNEL'
-					]);
+					expect(channel).to.include({ state: 'closing', held: false });
+					expect(conversion).to.deep.equal(row);
+					expect((await check(wallet, to)).reason).to.equal('CHANNEL_CLOSING');
+					if (!close) continue;
+					for (const back of ['asset', 'bitcoin'] as const) {
+						wallet.standIn.moves({ close: back }, false);
+						expect(await status(wallet, given)).to.include(over);
+						expect(await state(wallet)).to.deep.include({
+							unit: null,
+							channel: null,
+							conversion: null,
+							othersClosing: 0
+						});
+					}
 				}
 		});
 

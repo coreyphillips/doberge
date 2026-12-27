@@ -159,7 +159,8 @@ describe('the codes of @ts-tap/beignet/extension', () => {
 		// What an app goes by.
 		expect(SWITCH_CODES).to.include({
 			nothing: 'SWITCH_NOTHING',
-			busy: 'SWITCH_BUSY'
+			busy: 'SWITCH_BUSY',
+			changed: 'SWITCH_CHANGED'
 		});
 		// That it failed says less than most codes of the host do.
 		expect(refused(Timeout, 'failed')).to.equal('PEER_UNREACHABLE');

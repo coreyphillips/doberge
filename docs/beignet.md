@@ -3470,20 +3470,21 @@ show the `shortId` beside it: the first and the last six characters of the ID.
 The units of a channel that closes stay in `assetBalance` until all of them
 are back on chain, so the two are not to be added up. While one channel
 that holds an asset is open, another that closes is not shown. Nor is one
-that closed before its switch was done, beside any open channel.
+that closed before its switch was done, or while it was held for one, beside
+any open channel.
 `othersClosing` says how many there are. A node with several open ones, as a
 primary has, gets `SEVERAL_CHANNELS` and no sum. `sendablePayments` is null
 unless this side's bitcoin is too little for one more payment, which the
 engine does not say more exactly.
 
-A channel that closes before its switch is done is `closing` with `unit`
-null, since nobody knows yet which side of the switch comes back. It leaves
-`/state` once that is certain. Units that come back are in the wallet by then.
+A channel that closes before its switch is done, or while it is held for one,
+is `closing` with `unit` null until it is certain which side of the switch came
+back. Then it leaves `/state`, and units that came back are in the wallet.
 Bitcoin may not be: the closing transaction can still be unconfirmed, and after
-a force close the bitcoin stays locked for the channel's delay. Nobody says
-that much of a channel that was held for a switch when it closed: it stays
-until the wallet has another channel, and is not in `othersClosing` then unless
-it held an asset.
+a force close the bitcoin stays locked for the channel's delay. In rare cases
+that is never certain (`close` above), nor for a channel that was held for an
+earlier switch than its newest: such a one stays until the wallet has another
+channel, and `othersClosing` can go on counting it then.
 
 A refusal is a code with an HTTP status and one sentence, which the daemon
 answers as `error.extension.code` and `error.message`.
@@ -3547,8 +3548,7 @@ over what is on chain. Beside any other phase it stays, also when a switch that
 a reorganization took back confirms again: force close the channel, after a
 reorganization once a few blocks have passed. So an app shows such a switch as
 a channel to close, and not as one to wait for. Once the channel has closed it
-is not `held` any more, and the switch is `closed`, or `done` where it confirmed
-after all.
+is not `held` any more, and the switch is `closed`.
 
 - An app that lost an answer sends the same `quoteId` again, or reads the
   status: it is told how the switch stands, and nothing starts twice. With an
@@ -3590,6 +3590,7 @@ them.
 |`QUOTE_EXPIRED`|ask for a new quote, at `retryAt` where there is one: a payment has then changed what the wallet holds|
 |`PEER_GAVE_NO_PRICE`, `PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
 |`SWITCH_FEERATE`|name a higher `satPerVbyte`, or try later|
+|`SWITCH_CHANGED`|ask for a new quote: the balance to switch has changed since that one. This version says `QUOTE_EXPIRED` for it|
 |`SWITCH_NOT_OFFERED`|use another primary: one whose node makes no switches says so only at the start. A wallet restored from a backup with an asset channel in it makes none with anybody, and only a new wallet helps|
 |`SWITCH_UNFIT`|from one asset to another, switch to bitcoin first. Otherwise use another channel: one that was opened before Beignet 0.47.9 can say so only at the start|
 |`SWITCH_PROOFS_TOO_BIG`|close the channel: the proofs of its units are too long to send|

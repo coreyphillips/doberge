@@ -187,21 +187,18 @@ interface Listed {
 	conversion?: IConversionStatus;
 }
 /**
- * The host's word on the switch of a channel. The engine goes on calling a
- * channel held that has closed. Nobody says then which side of the switch
- * comes back, unless all of it was traded.
+ * The host's word on the switch of a channel. It has none on the close of a
+ * channel that was held for an earlier switch than its newest: nobody says
+ * then which side comes back.
  */
 const statusOf = (
 	service: AssetLightningService,
 	{ channelId, state }: Listed
 ): AssetConversionStatusView | undefined => {
 	const status = service.conversionStatus(channelId);
-	if (!status?.held || !OVER.includes(String(state))) return status;
-	return {
-		...(status.traded === 'everything' ? {} : { close: 'open' }),
-		...status,
-		held: undefined
-	};
+	return status?.engine.held && OVER.includes(String(state))
+		? { close: 'open', ...status }
+		: status;
 };
 
 /** The host's word on a channel: undefined while it had no attempt, null where nothing reads. */

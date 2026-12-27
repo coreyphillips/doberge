@@ -204,6 +204,11 @@ export const ASSET_EXTENSION_CODES = {
 		status: 409,
 		message: 'There is no usable fee rate for the switch.'
 	},
+	SWITCH_CHANGED: {
+		status: 409,
+		message:
+			'The balance to switch has changed since the quote, so nothing was done.'
+	},
 	SWITCH_FAILED: {
 		status: 502,
 		message: 'Something went wrong with the switch.'
@@ -382,6 +387,7 @@ export const SWITCH_CODES: Readonly<
 	expired: 'QUOTE_EXPIRED',
 	'no-price': 'PEER_GAVE_NO_PRICE',
 	feerate: 'SWITCH_FEERATE',
+	changed: 'SWITCH_CHANGED',
 	failed: 'SWITCH_FAILED',
 	declined: 'PRIMARY_DECLINED',
 	unfit: 'SWITCH_UNFIT',
