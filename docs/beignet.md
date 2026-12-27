@@ -2382,7 +2382,8 @@ same after a restart:
   `open` until the close is deep and this wallet's units, if they are what
   came back, are in the wallet, then what came back, `asset` or `bitcoin`.
   For `bitcoin` it says that the close is deep, not that the node's sweep has
-  confirmed.
+  confirmed. A wallet restored from a backup has no record of the conversion,
+  so a close on the new funding stays `open` there.
 
 `onEvent` gets a `conversion` event at each change of a conversion this
 wallet agreed to, at both sides: its `channelId`, `attempt`, `direction` and
