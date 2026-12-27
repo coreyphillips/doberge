@@ -310,14 +310,16 @@ describe('the watch over conversions', () => {
 			w.watch.listed([...w.rows.values()]);
 			return taken(w.told);
 		};
-		// The block of a finished conversion leaves the chain, and comes back.
+		// A refused adoption, which a restart then takes up.
+		expect(look({ state: 'funded', held: true }, 'ERRORED')).to.deep.equal([
+			'c1 a1 funded held'
+		]);
+		expect(look({ state: 'adopted' })).to.deep.equal(['c1 a1 adopted']);
 		expect(look({ state: 'adopted' })).to.deep.equal([]);
+		// The block of the finished conversion leaves the chain: held for good.
 		expect(look({ state: 'adopted', held: true }, 'ERRORED')).to.deep.equal([
 			'c1 a1 adopted held'
 		]);
-		expect(look({ state: 'adopted' })).to.deep.equal(['c1 a1 adopted']);
-		// It leaves for good.
-		look({ state: 'adopted', held: true }, 'ERRORED');
 		expect(look({ state: 'stuck', held: true }, 'ERRORED')).to.deep.equal([
 			'c1 a1 stuck held'
 		]);

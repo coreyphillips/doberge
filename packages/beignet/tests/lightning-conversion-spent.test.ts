@@ -127,6 +127,7 @@ const giver = async (
 	const book = payments.quotes;
 	const node = {
 		listChannels: (): unknown[] => side.rows,
+		getRawChannel: (): null => null,
 		getAuxiliaryChannelInfo: (): undefined => undefined
 	} as unknown as IAssetNode;
 	side.host.link({ quotes: book, node: () => node, now: () => side.clock.now });
