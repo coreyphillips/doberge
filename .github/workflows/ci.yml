@@ -53,10 +53,10 @@ jobs:
       - run: npm run tsc:check:examples
       - run: npm run test:beignet
       # Exercise the newer engine surfaces after checking the peer floor.
-      - name: Test the release tarballs and adapter with Beignet 0.47.1
+      - name: Test the release tarballs and adapter with Beignet 0.47.9
         if: matrix.node == '24.22.1'
         env:
-          BEIGNET_VERSION: '0.47.1'
+          BEIGNET_VERSION: '0.47.9'
         run: |
           npm run pack:release -- "$RUNNER_TEMP/ts-tap-pack" --beignet "$BEIGNET_VERSION"
           cd packages/beignet

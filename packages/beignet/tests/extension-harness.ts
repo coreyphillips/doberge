@@ -1,0 +1,329 @@
+import * as native from 'beignet/lightning';
+import {
+	createMemoryStorage,
+	EAddressType,
+	err,
+	Network,
+	ok,
+	Wallet
+} from 'beignet';
+import type { IBeignetExtension } from 'beignet/node';
+import { createRequire } from 'module';
+import net from 'net';
+import path from 'path';
+import tls from 'tls';
+import { tapfreighter, type lightning } from 'ts-tap';
+import { unwrap } from '../src';
+import {
+	createAssetExtension,
+	type AssetExtensionOptions
+} from '../src/extension';
+import { lightningStore, type LightningStoreBackend } from '../src/lightning';
+import { engineApi, type IConversionStatus } from '../src/lightning-engine';
+import { AssetRecoveryService } from '../src/lightning-recovery-service';
+import { AssetLightningService } from '../src/lightning-service';
+import { fakeNode, KEY, type FakeNode } from './lightning-fakes';
+
+/** The engine's own loader and host of extensions, by file: no entry of Beignet exports the host. */
+const engineFile = (name: string): Record<string, unknown> => {
+	const load = createRequire(__filename);
+	const root = path.dirname(load.resolve('beignet/package.json'));
+	return load(path.join(root, 'dist', 'cli', name)) as Record<string, unknown>;
+};
+
+export interface Refusal extends Error {
+	code?: string;
+	extensionCode?: string;
+	status?: number;
+}
+type Handler = (request: { body: object; query: URLSearchParams }) => unknown;
+/** What a test uses of the engine's `ExtensionHost`. */
+export interface EngineHost {
+	started: Promise<void>;
+	attach(build: object): Promise<void>;
+	auxiliarySupply():
+		| {
+				id: string;
+				auxiliaryChannels: Record<string, unknown> & {
+					dualFunding: Record<string, (...args: unknown[]) => unknown>;
+				};
+				fixedOutputFees?: object;
+		  }
+		| undefined;
+	bindNode(node: unknown, provider?: string): void;
+	startInBackground(): void;
+	shutdown(limitMs?: number): Promise<void>;
+	fenceForRebuild(): void;
+	handler(id: string, route: string): Handler;
+	describe(): {
+		id: string;
+		state: string;
+		generation: number;
+		error?: string;
+		status?: unknown;
+	}[];
+	onEvent(listener: (name: string, data: unknown) => void): () => void;
+}
+const { ExtensionHost, extensionStorageView, extensionRefusal } = engineFile(
+	'extension.js'
+) as {
+	ExtensionHost: new (
+		extensions: readonly unknown[],
+		options: object
+	) => EngineHost;
+	extensionStorageView: (
+		id: string,
+		current: () => unknown
+	) => { storage: LightningStoreBackend };
+	extensionRefusal: (
+		error: unknown
+	) => { code: string; status: number; message: string } | null;
+};
+export { extensionRefusal };
+export const { loadExtensions } = engineFile('extension-loader.js') as {
+	loadExtensions: (
+		files: readonly string[],
+		context: { network: string; env: Record<string, string | undefined> }
+	) => Promise<IBeignetExtension[]>;
+};
+
+/** Whether the engine under test has all the module needs. The pin does not. */
+export const engineFits = (): boolean =>
+	engineApi()?.surfaces.includes('assetConversion:v1') === true;
+
+export type Rows = native.storage.IStorageBackend;
+export const newRows = (): Rows => {
+	const rows = new native.storage.MemoryStorage();
+	rows.open();
+	return rows;
+};
+/** The same in SQLite, as a daemon has them. */
+export const newSqliteRows = (): Rows => {
+	const rows = new native.storage.SqliteStorage(':memory:');
+	rows.open();
+	return rows;
+};
+/** The rows of the module in a database, as the engine gives them to it. */
+export const viewOf = (rows: Rows): LightningStoreBackend =>
+	extensionStorageView('assets', () => rows).storage;
+/** Every row of the module, by key. */
+export const allRows = (rows: Rows): Record<string, string> =>
+	Object.fromEntries(
+		viewOf(rows)
+			.list('')
+			.map(({ key, value }) => [key, value])
+	);
+export const hostStore = (rows: Rows): lightning.LightningStore =>
+	lightningStore(viewOf(rows), 'ln/');
+
+/** The chain server of a test: its tip, and whether it answers. */
+export interface FakeChain {
+	height: number;
+	down: boolean;
+}
+
+const MNEMONIC =
+	'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+/** A wallet of Beignet's that has no server; the tip is the test's. */
+const offlineWallet = async (
+	chain: FakeChain,
+	network: string
+): Promise<Wallet> => {
+	const wallet = unwrap(
+		await Wallet.create({
+			mnemonic: MNEMONIC,
+			network: network === 'mainnet' ? Network.bitcoin : Network.regtest,
+			addressType: EAddressType.p2wpkh,
+			storage: createMemoryStorage(),
+			electrumOptions: { net, tls },
+			remainOffline: true
+		})
+	);
+	(wallet.electrum as { subscribeToHeader: unknown }).subscribeToHeader =
+		async (): Promise<unknown> =>
+			chain.down
+				? err('the chain server does not answer')
+				: ok({ height: chain.height, hash: '', hex: '' });
+	return wallet;
+};
+
+/** A row of the node's channel list, as far as the module reads it, in the engine's own words. */
+export interface ChannelRow {
+	channelId: Buffer;
+	peerPubkey: string;
+	/** The pin has no CHANNEL_READY. */
+	state: `${native.channel.ChannelState}` | 'CHANNEL_READY';
+	auxiliary?: true;
+	conversion?: IConversionStatus;
+}
+export interface LogLine {
+	level: string;
+	message: string;
+	data?: unknown;
+}
+export interface Booted {
+	host: EngineHost;
+	/** What the engine gives the node it builds, read when it does. */
+	supply(): ReturnType<EngineHost['auxiliarySupply']>;
+	node: FakeNode;
+	channels: ChannelRow[];
+	rows: Rows;
+	chain: FakeChain;
+	log: LogLine[];
+	events: { name: string; data: unknown }[];
+	/** What a route answers, through JSON as the daemon sends it. */
+	get<T = Record<string, unknown>>(route: string): Promise<T>;
+	/** What a route refuses with, as the daemon reads it. */
+	refused(
+		route: string
+	): Promise<{ code: string; status: number; message: string }>;
+	/** Waits for something to become true. */
+	until(what: () => boolean | Promise<boolean>, name?: string): Promise<void>;
+	/** The node is built again over the same rows, as after an in-process restore. */
+	rebuild(): Promise<void>;
+	stop(): Promise<void>;
+}
+
+/** Waits up to five seconds for something to become true. */
+export const until = async (
+	what: () => boolean | Promise<boolean>,
+	name = 'it'
+): Promise<void> => {
+	for (let i = 0; i < 1000; i++) {
+		if (await what()) return;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+	throw new Error(`${name} did not come true in five seconds`);
+};
+
+export const PRIMARY = KEY.toString('hex');
+
+/**
+ * The module in the engine's own extension host, over a wallet with no
+ * server and a fake node, and started. `attachOnly` leaves out the bind and
+ * the start.
+ */
+export const boot = async (
+	options: AssetExtensionOptions,
+	given: {
+		rows?: Rows;
+		chain?: FakeChain;
+		channels?: ChannelRow[];
+		network?: string;
+		online?: boolean;
+		attachOnly?: boolean;
+	} = {}
+): Promise<Booted> => {
+	const rows = given.rows ?? newRows();
+	const chain = given.chain ?? { height: 120, down: false };
+	const channels = given.channels ?? [];
+	const network = given.network ?? 'regtest';
+	const wallet = await offlineWallet(chain, network);
+	const node = fakeNode(
+		given.online === false ? [] : [{ pubkey: PRIMARY, remoteInit: {} }]
+	);
+	(node as unknown as { listChannels: unknown }).listChannels =
+		(): ChannelRow[] => channels;
+	const log: LogLine[] = [];
+	const events: Booted['events'] = [];
+	const host = new ExtensionHost([createAssetExtension(options)], {
+		engineVersion: '1.2.3',
+		log: (level: string, message: string, data?: unknown): void => {
+			log.push({ level, message, data });
+		}
+	});
+	host.onEvent((name, data) => events.push({ name, data }));
+	const build = {
+		network,
+		dataDir: undefined,
+		wallet,
+		storage: (): Rows => rows
+	};
+	let supply: ReturnType<EngineHost['auxiliarySupply']>;
+	const start = async (): Promise<void> => {
+		await host.attach(build);
+		supply = host.auxiliarySupply();
+		if (given.attachOnly || host.describe()[0].state !== 'attached') return;
+		host.bindNode(node, 'assets');
+		host.startInBackground();
+		await host.started;
+	};
+	await start();
+	const call = async (route: string): Promise<unknown> =>
+		host.handler(
+			'assets',
+			`GET ${route}`
+		)({
+			body: {},
+			query: new URLSearchParams()
+		});
+	return {
+		host,
+		supply: () => supply,
+		node,
+		channels,
+		rows,
+		chain,
+		log,
+		events,
+		get: async <T>(route: string): Promise<T> =>
+			JSON.parse(JSON.stringify(await call(route))) as T,
+		refused: async (route): ReturnType<Booted['refused']> => {
+			let answer: unknown;
+			try {
+				answer = await call(route);
+			} catch (error) {
+				const refusal = extensionRefusal(error);
+				if (refusal) return refusal;
+				throw error;
+			}
+			throw new Error(`${route} answered ${JSON.stringify(answer)}`);
+		},
+		until,
+		rebuild: async (): Promise<void> => {
+			host.fenceForRebuild();
+			await start();
+		},
+		stop: async (): Promise<void> => {
+			await host.shutdown();
+			await wallet.stop();
+		}
+	};
+};
+
+/** The flows a pass runs through, by the step that calls them. */
+const FLOWS: readonly [string, object, string][] = [
+	['freighter', tapfreighter.Freighter.prototype, 'resume'],
+	['receives', tapfreighter.Freighter.prototype, 'resumeReceives'],
+	['reconcile', tapfreighter.Freighter.prototype, 'reconcile'],
+	['lightning', AssetLightningService.prototype, 'resume'],
+	['recovery', AssetRecoveryService.prototype, 'resume'],
+	['proofs', tapfreighter.Freighter.prototype, 'repairProofs']
+];
+
+/**
+ * Notes each call of a flow, in order, and lets a test answer in its place.
+ * `undo` puts the flows back.
+ */
+export const watchFlows = (): {
+	calls: string[];
+	/** What a step's flow does instead, while set. */
+	instead: Map<string, () => Promise<unknown>>;
+	undo: () => void;
+} => {
+	const calls: string[] = [];
+	const instead = new Map<string, () => Promise<unknown>>();
+	const undo = FLOWS.map(([step, on, name]) => {
+		const target = on as Record<string, (...args: unknown[]) => unknown>;
+		const real = target[name];
+		target[name] = function (this: unknown, ...args: unknown[]): unknown {
+			calls.push(step);
+			const other = instead.get(step);
+			return other ? other() : real.apply(this, args);
+		};
+		return (): void => {
+			target[name] = real;
+		};
+	});
+	return { calls, instead, undo: () => undo.forEach((back) => back()) };
+};

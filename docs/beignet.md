@@ -3,7 +3,7 @@
 The private workspace package `@ts-tap/beignet` accepts Beignet
 `>=0.45.1 <0.48.0` and uses the public APIs of `ts-tap`. CI builds and
 tests the adapter on 0.45.1, the minimum supported version. On Node 24 it
-also runs the adapter tests on 0.47.1 to exercise the newer Lightning
+also runs the adapter tests on 0.47.9 to exercise the newer Lightning
 features. The tests have also passed on 0.46.0 and 0.47.0.
 
 Private keys remain in Beignet's process, behind the adapter's signer.
@@ -3165,6 +3165,120 @@ the channel as the engine holds it does not have the commitment, with
 those of the channel's funding assets, and with
 `ERR_BEIGNET_LN_UPSTREAM_IMPORT_COMMITMENT` when the confirmed transaction
 is not the commitment those records rebuild.
+
+## The extension an app loads
+
+`@ts-tap/beignet/extension` is the part every app has in common: the
+extension a Beignet daemon loads to hold and use an asset over a Lightning
+channel. An app writes a small loader, names it to the daemon
+(`--extension`, see `docs/EXTENSIONS.md` in Beignet), and calls the routes.
+The module makes the adapter and the Lightning host above, carries on
+after a restart with what was under way, and looks after both at each
+block. It is new and incomplete: it says what a wallet holds, and does not
+switch, receive or send yet. Like the rest of the package it is not
+published.
+
+It needs Beignet 0.47.9 or later, and the host runs on regtest only. An
+engine without asset conversion is refused. 0.47.0 to 0.47.8 are not, but
+there the units of a force closed channel stay in its balance after they are
+back on chain. A daemon can switch a channel only with a wallet made for it
+(see "Converting a channel on regtest"). With any other wallet the module
+runs, and `/info` says `converts: false`.
+
+A wallet holds its units in one channel with its primary, the node that
+converts for it. A channel gets units by a switch alone: an asset opening or
+an asset splice that a peer asks for is refused. A channel that holds an
+asset is not closed cooperatively from here: it is switched back to bitcoin
+first, or force closed. This is the smallest loader of a wallet:
+
+```js
+const { createAssetExtension } = require('@ts-tap/beignet/extension');
+
+exports.beignetExtension = createAssetExtension({
+	role: 'wallet',
+	primaryPeer: () => process.env.ASSET_PRIMARY
+});
+```
+
+and of a primary:
+
+```js
+const { createAssetExtension } = require('@ts-tap/beignet/extension');
+
+exports.beignetExtension = createAssetExtension({ role: 'primary' });
+```
+
+A mistake in the options stops the daemon's start with a text that names
+the option: a missing role, a name that is no option, an option of the
+other role, or a value that does not fit. Nothing that is down stops it. A
+chain server, a primary or a courier that does not answer is tried again
+at the next block or within a minute, and `/info` lists what fails
+meanwhile. `primaryPeer()` has 5 seconds to answer, and the courier 30.
+
+Three things no retry mends: a network the module or the host does not run
+on, an engine that lacks something, and a database that holds the rows of
+the older Umbrel asset host, which is left as it is. The daemon then runs
+without its assets, and `GET /extensions` and the routes say why. Nothing
+looks after an asset channel the wallet has meanwhile, so put the cause
+right before long.
+
+|Option|Role|When left out|
+|---|---|---|
+|`role`|both|the daemon does not start|
+|`primaryPeer()`|wallet|`/assets` refuses with `NO_PRIMARY`, and `/state` cannot say which bitcoin channel it is about: `unit` is null, with the same reason. A channel that holds an asset runs all the same|
+|`forwardingTerms`|primary|1,000 msat, 1 millionth and 40 blocks, the engine's defaults. A daemon with other routing options has to give them here too: wallets name these terms in their invoices, and the log says when they are too low|
+|`now()`|both|the system clock, in milliseconds|
+|`lock`|both|a lock of this process, enough while no other program has the database open. One the app gives must come free: until it does, nothing is looked after, and `/info` does not say so|
+|`courier`|both|no units to or from an address; channels need none. `{ address, endpoint }` is a proof courier and its REST interface|
+|`fetch`|both|the global `fetch`. It reaches the courier, for example through Tor|
+|`backup`|both|`/info` says that a backup is missing. `'app'` says that the app copies the wallet's database|
+
+After a force close, a channel that got its units by a switch pays for its
+claims from the wallet's other confirmed coins. No option here bounds what
+that costs.
+
+Every record is in the wallet's own database, in the rows the engine gives
+the extension: `ln/` for the host, `t/` for the assets and their proofs,
+and `app/1/` for the module. One copy of that database holds all of it. It
+repairs the same wallet, and does not move it to another device.
+
+The routes are under `/x/assets`, and a `readonly` token can read them.
+Units are decimal strings and sats are numbers. What is not known is null,
+never 0, and the `reason` beside it is a code.
+
+- `GET /info`: `role`, `ready`, `network`, whether this node and its
+  `primary` can convert a channel (`converts`), whether the primary is
+  connected, `backup`, and `failing`: each step that does not work now, with
+  a code and since when.
+- `GET /state`: the wallet's one channel. `unit` is the ID of the asset it
+  holds, or `bitcoin`. It is null without a channel, and also where it
+  cannot be told: `send.maxUnits` is then null too, and the wallet may well
+  hold an asset. `channel.state` is `opening`, `open`, `waiting`, `closing`
+  or `failed`. `assetBalance` has the units in the channel, `onChain` those
+  outside it, `send` and `receive` what one payment can carry now, and
+  `conversion` the switch while one is under way.
+- `GET /assets`: a list of the assets the primary offers, each with its
+  `assetId` and a `shortId`. No name or price yet.
+
+The units of a channel that closes stay in `assetBalance` until all of them
+are back on chain, so the two are not to be added up. While one channel
+that holds an asset is open, another that closes is not shown:
+`othersClosing` says how many there are. A node with several open ones, as a
+primary has, gets `SEVERAL_CHANNELS` and no sum. `sendablePayments` is null
+unless this side's bitcoin is too little for one more payment, which the
+engine does not say more exactly.
+
+A channel that closes before its switch is done is `closing` with `unit`
+null: which side of the switch comes back is not known here. After a switch
+to an asset it stays so until the wallet has an open channel with its
+primary again.
+
+A refusal is a code with an HTTP status and one sentence, which the daemon
+answers as `error.extension.code` and `error.message`.
+`ASSET_EXTENSION_CODES` lists them all. What went wrong inside goes to the
+daemon's log, with every long run of letters and digits taken out. Three
+events tell an app to read a route again, and carry no amounts:
+`assets:status`, `assets:state` and `assets:error`.
 
 ## Scope
 
