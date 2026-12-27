@@ -945,6 +945,37 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				);
 			});
 
+			it('are looked up with the quote counted, which is until the book has it or has refused it', async () => {
+				const g = await holding(2_000_000n, {}, { maxUnitsOut: 990_000n });
+				const { host } = g.side;
+				const look = host.conversionStock.bind(host);
+				let found = (): void => undefined;
+				const looking = new Promise<void>((resolve) => (found = resolve));
+				host.conversionStock = async (...args): Promise<bigint> => {
+					await looking;
+					return look(...args);
+				};
+				const turns = (): Promise<void> =>
+					new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+				const another = (): Promise<string> =>
+					outcome(
+						g.price(g.request({ seed: 0x41, channelId: ELSEWHERE }), RECEIVER)
+					);
+				// One that was refused under the same ID ends no other.
+				const none = outcome(
+					g.price(g.request({ channelId: 'ab'.repeat(32) }))
+				);
+				const first = g.price(g.request({ ask: MOST }));
+				expect(await none).to.contain('no open channel');
+				await turns();
+				expect(await another()).to.contain('maxUnitsOut');
+				found();
+				expect(await first).to.deep.equal(answer(495_000n));
+				expect(await another()).to.contain('maxUnitsOut');
+				await turns();
+				expect(await another()).to.equal('priced');
+			});
+
 			it("are none on a channel too small for units on both sides, at the feerate its listing names, else the quote's own, and the sale is priced", async () => {
 				// The smallest of the terms' own table at each feerate.
 				for (const [listed, feeratePerKw, smallest] of [

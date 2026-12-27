@@ -333,16 +333,103 @@ describe('the prices of @ts-tap/beignet/extension', () => {
 			expect(told).to.deep.equal(['PRICE_STALE', 'PRICE_MISSING', undefined]);
 		});
 
-		it('gets no younger for an asset that is taken away and offered again', async () => {
-			const prices = make(() => ({ rate: 250, time: START }));
+		it('gets no younger by what comes in between, when the clock is then set back', async () => {
+			const old: AssetPrice = { rate: 250, time: START };
+			let price: AssetPrice | null;
+			for (const [what, between] of [
+				['nothing', (): void => undefined],
+				[
+					'no price',
+					(prices): Promise<void> => {
+						price = null;
+						return prices.ask();
+					}
+				],
+				[
+					'another price',
+					(prices): Promise<void> => {
+						price = { rate: 1, time: START + 30_000 };
+						return prices.ask();
+					}
+				],
+				['a time off the list', (prices): void => prices.forget([B])]
+			] as [string, (prices: Prices) => void | Promise<void>][]) {
+				clock = { now: START, steady: 5_000 };
+				price = old;
+				const prices = make(() => price);
+				await prices.ask();
+				pass(30_000);
+				await between(prices);
+				pass(30_000);
+				clock.now -= 50_000;
+				price = old;
+				await prices.ask();
+				expect(quote(prices), what).to.equal(250);
+				pass(60_000);
+				await prices.ask();
+				expect(quote(prices), what).to.equal(250);
+				pass(1);
+				await prices.ask();
+				expect(quote(prices), what).to.equal('PRICE_STALE');
+			}
+		});
+
+		it('gets no younger by an answer of none, or by another price, when it lay ahead', async () => {
+			const ahead: AssetPrice = { rate: 250, time: START + 100_000 };
+			for (const between of [null, { rate: 1, time: START + 90_000 }]) {
+				clock = { now: START, steady: 5_000 };
+				let price: AssetPrice | null = ahead;
+				const prices = make(() => price);
+				await prices.ask();
+				pass(90_000);
+				price = between;
+				await prices.ask();
+				expect(quote(prices)).to.equal(between ? 1 : 'PRICE_MISSING');
+				price = ahead;
+				await prices.ask();
+				pass(30_000);
+				expect(quote(prices)).to.equal(250);
+				pass(1);
+				expect(quote(prices)).to.equal('PRICE_STALE');
+			}
+		});
+
+		it('is asked for anew once the ones before are forgotten, but for those that stay', async () => {
+			assets = [A, B];
+			let rate = 250;
+			const prices = make(() => ({ rate, time: START }));
 			await prices.ask();
-			assets = [B];
-			pass(60_000);
-			clock.now -= 50_000;
-			assets = [A];
+			prices.forget([B]);
+			expect(quote(prices)).to.equal('PRICE_MISSING');
+			expect(quote(prices, B)).to.equal(250);
+			rate = 260;
 			await prices.ask();
-			expect(quote(prices)).to.equal(250);
-			pass(60_001);
+			expect(quote(prices)).to.equal(260);
+			prices.forget();
+			for (const each of assets)
+				expect(quote(prices, each)).to.equal('PRICE_MISSING');
+		});
+
+		it('is not what the app was asked for before that', async () => {
+			assets = [A, B];
+			const app = byHand();
+			const prices = make(app.source);
+			void prices.ask();
+			prices.forget([B]);
+			void prices.ask();
+			// The one that stays is still being asked for.
+			expect(app.asked).to.deep.equal([A, B, A]);
+			app.answer[0]({ rate: 999, time: START });
+			app.answer[1]({ rate: 7, time: START });
+			await until(() => quote(prices, B) === 7);
+			expect(quote(prices)).to.equal('PRICE_MISSING');
+			void prices.ask();
+			expect(app.asked).to.deep.equal([A, B, A, B]);
+			// It came all the same, and is as old as that.
+			clock.steady += 119_999;
+			app.answer[2]({ rate: 250, time: START });
+			await until(() => quote(prices) === 250);
+			clock.steady += 2;
 			expect(quote(prices)).to.equal('PRICE_STALE');
 		});
 

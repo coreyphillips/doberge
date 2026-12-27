@@ -33,6 +33,7 @@ import { staged, type Staged } from './lightning-conversion-staging';
 const A = ASSET.toString('hex');
 const B = 'b2'.repeat(32);
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 /** Of the fixtures' clock, which counts seconds. */
 const START = Number(NOW) * 1000;
 const FIRST = '1970-01-01';
@@ -58,14 +59,15 @@ describe('the trades of a primary', function () {
 	/** The rows of the module. A write under a prefix in `broken` fails, as on a full disk. */
 	let rows: LightningStoreBackend;
 	let broken: string[];
-	let clock: { ms: number };
+	/** The clock of the machine, and the steady one that nobody can set. */
+	let clock: { ms: number; steady: number };
 	let trades: Trades;
 	let book: lightning.QuoteBook;
 	/** The module starts, over the rows there are. */
 	const start = (): void => {
 		trades = new Trades(rows, () => clock.ms);
 		book = new lightning.QuoteBook(trades.counted(), {
-			now: () => BigInt(Math.floor(clock.ms / 1000))
+			now: () => BigInt(Math.floor(trades.clock() / 1000))
 		});
 	};
 	beforeEach(() => {
@@ -86,8 +88,12 @@ describe('the trades of a primary', function () {
 			}
 		};
 		broken = [];
-		clock = { ms: START };
+		clock = { ms: START, steady: 0 };
+		performance.now = (): number => clock.steady;
 		start();
+	});
+	afterEach(() => {
+		delete (performance as { now?: unknown }).now;
 	});
 
 	const today = (): Record<string, Record<Direction, bigint>> =>
@@ -100,7 +106,7 @@ describe('the trades of a primary', function () {
 		seed: number,
 		direction: Direction,
 		origin: lightning.QuoteOrigin = 'local',
-		assetId = ASSET
+		{ assetId = ASSET, seconds = 172_800 } = {}
 	): lightning.StoredQuote =>
 		book.put(
 			conversionAccepted(TAKER, {
@@ -109,7 +115,7 @@ describe('the trades of a primary', function () {
 				seed,
 				asset: { assetId },
 				fill: direction === 'out' ? 1_000n : 1_000_000n,
-				expiry: NOW + 172_800n
+				expiry: BigInt(Math.floor(clock.ms / 1000) + seconds)
 			}),
 			origin
 		);
@@ -132,7 +138,7 @@ describe('the trades of a primary', function () {
 		it('are the units of each one that settled, by asset and direction, and once', () => {
 			quote(1, 'out');
 			quote(2, 'in');
-			quote(3, 'out', 'local', Buffer.from(B, 'hex'));
+			quote(3, 'out', 'local', { assetId: Buffer.from(B, 'hex') });
 			reserve(1, 'x', 600);
 			reserve(2, 'x', 250);
 			reserve(3, 'x', 7);
@@ -174,7 +180,44 @@ describe('the trades of a primary', function () {
 			expect([trades.date(), today()]).to.deep.equal([SECOND, {}]);
 			settle(1, 'two');
 			expect(today()[A]).to.deep.equal({ out: 500n, in: 0n });
-			clock.ms = DAY_MS - 1;
+		});
+
+		it('are on the day that the clock shows, where it jumps over midnight, and none is lost', () => {
+			let seed = 0;
+			/** The clock shows this time, and so many units are sold then. */
+			const sell = (ms: number, units: number): void => {
+				clock.ms = ms;
+				quote(++seed, 'out');
+				reserve(seed, 'x', units);
+				settle(seed, 'x');
+			};
+			sell(DAY_MS - HOUR_MS, 600);
+			// Hours ahead, then back to the time it is, as on a machine that
+			// starts with a wrong clock and is told the right one.
+			sell(DAY_MS + HOUR_MS, 900);
+			sell(DAY_MS - HOUR_MS, 100);
+			expect([trades.date(), today()[A].out]).to.deep.equal([FIRST, 700n]);
+			// The same the other way round, over a restart.
+			start();
+			sell(DAY_MS + 2 * HOUR_MS, 50);
+			expect([trades.date(), today()[A].out]).to.deep.equal([SECOND, 950n]);
+			start();
+			sell(DAY_MS - HOUR_MS, 1);
+			expect(today()[A].out).to.equal(701n);
+			sell(DAY_MS + 3 * HOUR_MS, 1);
+			expect(today()[A].out).to.equal(951n);
+		});
+
+		it('are on the day in which they settle, where the clock jumps while they are under way', () => {
+			quote(1, 'out');
+			reserve(1, 'one', 300);
+			reserve(1, 'two', 500);
+			clock.ms = DAY_MS + HOUR_MS;
+			settle(1, 'one');
+			clock.ms = START;
+			settle(1, 'two');
+			expect(today()[A].out).to.equal(500n);
+			clock.ms = DAY_MS;
 			expect(today()[A].out).to.equal(300n);
 		});
 
@@ -235,6 +278,161 @@ describe('the trades of a primary', function () {
 		});
 	});
 
+	describe('the quotes they are made under', () => {
+		const MINUTES = 600_000;
+		/** One that is good for ten minutes. */
+		const short = (seed: number): unknown =>
+			quote(seed, 'out', 'local', { seconds: MINUTES / 1000 });
+
+		it('end for good: none lives again when the clock is set back', () => {
+			for (const [n, back] of [
+				...[1, 999, 1_000, 1_001, MINUTES - 1, MINUTES],
+				...[MINUTES + 1, 5 * HOUR_MS]
+			].entries()) {
+				clock.ms = START + 10 * HOUR_MS;
+				short(n + 1);
+				clock.ms += MINUTES - 1;
+				reserve(n + 1, 'x', 1);
+				clock.ms += 1;
+				expect(() => reserve(n + 1, 'y', 1), String(back)).to.throw(
+					'quote expired'
+				);
+				clock.ms -= back;
+				for (let i = 0; i < 2; i++) {
+					expect(() => reserve(n + 1, 'y', 1), String(back)).to.throw();
+					clock.ms += 1;
+				}
+			}
+		});
+
+		it('are good for no longer than they were given for, when the clock was ahead', () => {
+			clock.ms += 3 * HOUR_MS;
+			short(1);
+			clock.ms -= 3 * HOUR_MS;
+			expect(() => reserve(1, 'x', 100)).to.throw('has ended');
+			clock.ms += 3 * HOUR_MS;
+			expect(() => reserve(1, 'x', 100)).to.throw('not found');
+		});
+
+		it('are over also when the clock was set back while nobody looked at it', () => {
+			for (const [n, [back, ends]] of (
+				[
+					[1_000, false],
+					[1_001, true],
+					[MINUTES / 2, true]
+				] as const
+			).entries()) {
+				short(n + 1);
+				clock.steady += MINUTES / 2;
+				clock.ms += MINUTES / 2 - back;
+				const taken = (): unknown => reserve(n + 1, 'x', 1);
+				if (ends) expect(taken, String(back)).to.throw('has ended');
+				else taken();
+			}
+		});
+
+		it('live on through a step back of up to a second, which the clock waits out', () => {
+			quote(1, 'out');
+			clock.ms += 5_000;
+			reserve(1, 'one', 100);
+			clock.ms -= 1_000;
+			expect(trades.clock()).to.equal(START + 5_000);
+			reserve(1, 'two', 100);
+			clock.ms += 1_500;
+			expect(trades.clock()).to.equal(START + 5_500);
+			clock.ms -= 1_001;
+			expect(trades.clock()).to.equal(START + 4_499);
+			expect(() => reserve(1, 'three', 100)).to.throw();
+		});
+
+		it('are over with the run that gave them, and what was taken under them goes on', () => {
+			quote(1, 'out');
+			reserve(1, 'one', 100);
+			quote(2, 'in');
+			quote(3, 'out', 'peer');
+			start();
+			expect(() => reserve(1, 'two', 100)).to.throw('quote is spent');
+			expect(() => reserve(2, 'x', 100)).to.throw('not found');
+			// The host says it again, as it does after a start.
+			reserve(1, 'one', 100);
+			settle(1, 'one');
+			expect(today()[A].out).to.equal(100n);
+			// Those that this node was given are no matter of its limits.
+			reserve(3, 'x', 100);
+		});
+
+		it('hold no room once they are over, and are asked for anew', () => {
+			quote(1, 'out');
+			quote(2, 'in');
+			quote(3, 'out');
+			reserve(3, 'x', 100);
+			fail(3, 'x');
+			start();
+			// The one that a payment went by keeps its place until its time is over.
+			expect(book.list().map(({ id, spent }) => [id, spent])).to.deep.equal([
+				[idOf(3).toString('hex'), true]
+			]);
+			quote(1, 'in');
+			reserve(1, 'x', 100);
+		});
+
+		it('are over also where they cannot be taken out of the book, which holds nothing else up', () => {
+			quote(1, 'out');
+			quote(2, 'out');
+			quote(3, 'out', 'peer');
+			start();
+			const [first, second] = [1, 2].map(
+				(n) => `ln/tap/quotes/${TAKER_HEX}/${`0${n}`.repeat(32)}`
+			);
+			broken = [first];
+			rows.set(second, '{');
+			reserve(3, 'x', 100);
+			expect(rows.get(first)).not.to.equal(null);
+			expect(rows.get(second)).to.equal('{');
+			expect(() => reserve(1, 'x', 100)).to.throw('has ended');
+		});
+
+		it('are what holds room now: those that are good, by all that they may take, and what goes on under one that is over', () => {
+			const all = (): unknown[] =>
+				trades
+					.quoted()
+					.filter(({ units }) => units)
+					.map(({ assetId, direction, units }) => [assetId, direction, units]);
+			quote(1, 'out');
+			quote(2, 'in', 'local', { seconds: 600 });
+			quote(3, 'out', 'peer');
+			reserve(1, 'one', 100);
+			expect(all()).to.deep.equal([
+				[A, 'out', 1_000n],
+				[A, 'in', 1_000n]
+			]);
+			clock.ms += 600_000;
+			expect(all()).to.deep.equal([[A, 'out', 1_000n]]);
+			settle(1, 'one');
+			expect(all()).to.deep.equal([]);
+			quote(4, 'out');
+			quote(5, 'in');
+			reserve(5, 'five', 70);
+			trades.stop();
+			expect(all()).to.deep.equal([[A, 'in', 1_000n]]);
+			fail(5, 'five');
+			expect(all()).to.deep.equal([]);
+		});
+
+		it('are ended in a write that is kept, or once more in the next', () => {
+			quote(1, 'out');
+			start();
+			expect(() =>
+				trades.counted().transaction(() => {
+					throw new Error('the host gave up');
+				})
+			).to.throw('the host gave up');
+			expect(rows.list('ln/tap/quotes/').length).to.equal(1);
+			expect(book.list()).to.deep.equal([]);
+			expect(rows.list('ln/tap/quotes/')).to.deep.equal([]);
+		});
+	});
+
 	describe('a stop', () => {
 		it('refuses what would begin, and nothing that has begun', () => {
 			quote(1, 'out');
@@ -248,11 +446,10 @@ describe('the trades of a primary', function () {
 				expect(trades.stoppedAt()).to.equal(START);
 				expect(() => quote(4 + i, 'out')).to.throw('The primary is stopped');
 				expect(() => quote(4 + i, 'in')).to.throw('The primary is stopped');
-				expect(() => reserve(2, 'x', 100)).to.throw('The primary is stopped');
-				expect(() => reserve(1, 'two', 100)).to.throw('The primary is stopped');
+				expect(() => reserve(2, 'x', 100)).to.throw('not found');
+				expect(() => reserve(1, 'two', 100)).to.throw('quote is spent');
 				start();
 			}
-			expect(book.list().length).to.equal(3);
 			expect(stateOf(1)).to.deep.equal(['reserved']);
 			// The host may say again what it said before.
 			reserve(1, 'one', 100);
@@ -275,7 +472,7 @@ describe('the trades of a primary', function () {
 			}
 		});
 
-		it('ends with the quotes from before it, which take no payment any more', () => {
+		it('ends the quotes from before it for good, and none that comes after it', () => {
 			quote(1, 'out');
 			reserve(1, 'one', 100);
 			quote(2, 'in');
@@ -284,7 +481,7 @@ describe('the trades of a primary', function () {
 			trades.resume();
 			expect(trades.stoppedAt()).to.equal(null);
 			expect(() => reserve(1, 'two', 100)).to.throw('quote is spent');
-			expect(() => reserve(2, 'x', 100)).to.throw('quote is spent');
+			expect(() => reserve(2, 'x', 100)).to.throw('not found');
 			reserve(3, 'x', 100);
 			settle(1, 'one');
 			expect(today()[A].out).to.equal(100n);
@@ -292,25 +489,15 @@ describe('the trades of a primary', function () {
 			reserve(4, 'x', 100);
 		});
 
-		it('goes on while the quotes cannot all be ended', () => {
-			quote(1, 'out');
-			quote(2, 'in');
-			trades.stop();
-			const second = `ln/tap/quotes/${TAKER_HEX}/${'02'.repeat(32)}`;
-			for (const place of [second, 'app/1/ended', STOPPED]) {
-				broken = [place];
-				expect(() => trades.resume(), place).to.throw();
-				expect(trades.stoppedAt(), place).to.equal(START);
-				expect(book.list().some(({ spent }) => spent)).to.equal(false);
-			}
-			broken = [];
-			const kept = rows.get(second)!;
-			rows.set(second, '{}');
-			expect(() => trades.resume()).to.throw();
-			expect(trades.stoppedAt()).to.equal(START);
-			rows.set(second, kept);
-			trades.resume();
+		it('is none, or goes on, where that cannot be written', () => {
+			broken = [STOPPED];
+			expect(() => trades.stop()).to.throw('the disk is full');
 			expect(trades.stoppedAt()).to.equal(null);
+			broken = [];
+			trades.stop();
+			broken = [STOPPED];
+			expect(() => trades.resume()).to.throw('the disk is full');
+			expect(trades.stoppedAt()).to.equal(START);
 		});
 
 		it('that is lifted where there was none ends nothing', () => {
@@ -324,12 +511,17 @@ describe('the trades of a primary', function () {
 		before(function () {
 			if (!engineFits()) this.skip();
 		});
-		/** The giver of a switch keeps its records as the host of a primary does. */
+		/** The giver of a switch keeps its records as the host of a primary does, also after a restart. */
 		const keptIn: KeptIn = (given) => {
-			given.transaction((tx) => {
-				for (const key of tx.keys('')) rows.set(`ln/${key}`, tx.get(key)!);
-			});
-			return trades.counted();
+			const kept: lightning.LightningStore = {
+				transaction: (operation) => trades.counted().transaction(operation)
+			};
+			given.transaction((from) =>
+				kept.transaction((tx) => {
+					for (const key of from.keys('')) tx.put(key, from.get(key)!);
+				})
+			);
+			return kept;
 		};
 		const agreed = async (
 			options: Parameters<typeof retained>[0] = { toAsset: true }
@@ -407,11 +599,20 @@ describe('the trades of a primary', function () {
 		it('are not signed once the quote has run out, which holds no room any more', async () => {
 			const x = await agreed();
 			const { expiry } = decodedAccept(x.w.giver.book.list()[0]);
-			clock.ms = Number(expiry) * 1000;
-			expect(await rejected(sign(x.giver))).to.contain('ran out');
+			for (const back of [0, 1, HOUR_MS]) {
+				clock.ms = Number(expiry) * 1000 - back;
+				expect(await rejected(sign(x.giver)), String(back)).to.match(
+					back > 1 ? /has ended/ : /ran out/
+				);
+			}
 			expect(stateOfSwitch(x)).to.equal('retained');
 			expect(today()).to.deep.equal({});
-			clock.ms -= 1;
+		});
+
+		it('are signed until the last moment of the quote', async () => {
+			const x = await agreed();
+			const { expiry } = decodedAccept(x.w.giver.book.list()[0]);
+			clock.ms = Number(expiry) * 1000 - 1;
 			await sign(x.giver);
 			expect(count()).to.deep.equal({ out: 582n, in: 0n });
 		});
@@ -420,16 +621,27 @@ describe('the trades of a primary', function () {
 			const x = await agreed();
 			trades.stop();
 			expect(await rejected(sign(x.giver))).to.contain('is stopped');
-			// Lifted twice, with a restart between.
-			for (let i = 0; i < 2; i++) {
-				trades.resume();
-				expect(await rejected(sign(x.giver))).to.contain('before the stop');
-				start();
-				trades.stop();
-			}
+			trades.resume();
+			expect(await rejected(sign(x.giver))).to.contain('has ended');
 			expect(stateOfSwitch(x)).to.equal('retained');
 			expect(today()).to.deep.equal({});
 		});
+
+		for (const [what, end] of [
+			['a restart', start],
+			[
+				'a step back of the clock',
+				(): void => {
+					clock.ms -= 1_001;
+				}
+			]
+		] as [string, () => void][])
+			it(`are not signed after ${what} either`, async () => {
+				const x = await agreed();
+				end();
+				expect(await rejected(sign(x.giver))).to.contain('has ended');
+				expect(today()).to.deep.equal({});
+			});
 
 		it('go on through a stop once they are signed', async () => {
 			const x = await agreed();
@@ -513,47 +725,66 @@ describe('the trades of a primary', function () {
 		});
 
 		describe('at their start', () => {
-			/** The host of the primary, and what it answers a wallet that starts on a quote. */
+			/** The host of the primary, and a wallet that starts on a quote of it: the call answers whether it may. */
 			const giver = async (): Promise<{
 				side: ConversionSide;
-				begin(seed: number): Promise<boolean>;
+				begins(seed: number): () => Promise<boolean>;
 			}> => {
 				const side = await conversionSide({ keptIn });
 				side.records = ownedRecords(1_000_000n);
 				return {
 					side,
-					begin: (seed): Promise<boolean> => {
+					begins: (seed): (() => Promise<boolean>) => {
+						const given = side.book.put(
+							conversionAccepted(TAKER, { seed }),
+							'local'
+						);
 						const ctx = termsContext({
 							peer: TAKER_HEX,
 							isOpener: false,
 							isInitiator: false,
 							attempt: idOf(seed)
 						});
-						const terms = conversionTermsOf(
-							ctx,
-							ctx.facts,
-							side.book.get(TAKER, idOf(seed))!
-						);
-						return side.host.verifyConversionTerms(
-							ctx,
-							terms,
-							conversionTermsDigest(JSON.stringify(terms))
-						);
+						const terms = conversionTermsOf(ctx, ctx.facts, given);
+						return () =>
+							side.host.verifyConversionTerms(
+								ctx,
+								terms,
+								conversionTermsDigest(JSON.stringify(terms))
+							);
 					}
 				};
 			};
 
-			it('are refused while the primary is stopped, and on a quote from before that', async () => {
-				const { side, begin } = await giver();
-				side.book.put(conversionAccepted(TAKER, { seed: 1 }), 'local');
-				trades.stop();
-				expect(await rejected(begin(1))).to.contain('is stopped');
-				trades.resume();
-				expect(await rejected(begin(1))).to.contain('has ended');
-				side.book.put(conversionAccepted(TAKER, { seed: 2 }), 'local');
-				expect(await begin(2)).to.equal(true);
-				expect(today()).to.deep.equal({});
-			});
+			const ENDS: [what: string, end: () => void][] = [
+				['a stop', (): void => trades.stop()],
+				[
+					'a stop that is lifted',
+					(): void => {
+						trades.stop();
+						trades.resume();
+					}
+				],
+				['a restart', start],
+				['a clock that is set back', (): void => void (clock.ms -= 1_001)]
+			];
+			for (const [what, end] of ENDS)
+				it(`are refused on a quote from before ${what}, also while it is looked at`, async () => {
+					const { side, begins } = await giver();
+					const [before, after, during] = [begins(1), begins(2), begins(3)];
+					expect(await before()).to.equal(true);
+					let goOn = (): void => undefined;
+					side.gate = new Promise((resolve) => {
+						goOn = resolve;
+					});
+					const looked = rejected(during());
+					await new Promise((resolve) => setImmediate(resolve));
+					end();
+					goOn();
+					expect(await looked).to.match(/has ended|is stopped/);
+					expect(await after().catch(() => false)).to.equal(false);
+					expect(today()).to.deep.equal({});
+				});
 		});
 
 		it('are none that this node asked another for', () => {

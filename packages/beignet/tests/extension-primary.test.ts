@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { lightning, type rfq } from 'ts-tap';
+import { lightning, rfq } from 'ts-tap';
 import type { AssetExtensionOffer, AssetPrice } from '../src/extension';
 import { Trades } from '../src/extension-trades';
 import {
@@ -424,6 +424,87 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			expect(asked.sort()).to.deep.equal([ASSET, B].sort());
 		});
 
+		it('is asked for anew for an asset that comes back on the list, and for all after a stop, and none counts until the app has answered', async () => {
+			let hold: Promise<void> | undefined;
+			let go = (): void => undefined;
+			const holding = (): void => {
+				hold = new Promise((resolve) => (go = resolve));
+			};
+			const p = await up({
+				options: {
+					price: async (): Promise<AssetPrice> => {
+						await hold;
+						return { rate: RATE, time: NOON };
+					}
+				}
+			});
+			await p.offer(offerOf(), offerOf({ assetId: B }));
+			units(p);
+			const reasons = async (): Promise<(string | null | undefined)[]> =>
+				(await p.view()).assets.map(({ price }) => price?.reason);
+			expect(await reasons()).to.deep.equal([null, null]);
+			await p.offer(offerOf({ assetId: B }));
+			holding();
+			// The one that was on the list goes on.
+			await p.offer(offerOf(), offerOf({ assetId: B }));
+			expect(await reasons()).to.deep.equal(['PRICE_MISSING', null]);
+			expect(await p.ask(p.toBePaid(1_000))).to.equal(undefined);
+			go();
+			await p.view();
+			expect(await reasons()).to.deep.equal([null, null]);
+			expect(await p.ask(p.toBePaid(1_000))).not.to.equal(undefined);
+			await p.post('/primary/stop', {});
+			const resume = (): Promise<Awaited<ReturnType<Primary['view']>>> =>
+				p.post('/primary/resume', {});
+			holding();
+			const resumed = resume();
+			expect(await quoted(p)).to.deep.equal([]);
+			go();
+			// Its answer says that wallets can trade again.
+			const { stopped, assets } = await resumed;
+			expect(stopped).to.equal(null);
+			expect(assets.map(({ price }) => price?.reason)).to.deep.equal([
+				null,
+				null
+			]);
+			expect(await quoted(p)).to.deep.equal(ALL);
+			// The brake holds that is pulled while a resume waits for a price.
+			holding();
+			const late = resume();
+			await p.post('/primary/stop', {});
+			go();
+			expect((await late).stopped).to.equal(NOON);
+			expect(await quoted(p)).to.deep.equal([]);
+		});
+
+		it('is no more what the stop was for once it is lifted, though the app answers late what it was asked before', async () => {
+			const answers: ((price: AssetPrice) => void)[] = [];
+			const p = await up({
+				options: {
+					price: (): Promise<AssetPrice> =>
+						new Promise((resolve) => void answers.push(resolve))
+				}
+			});
+			const wrong: AssetPrice = { rate: RATE, time: NOON };
+			await p.offer(offerOf());
+			answers[0](wrong);
+			await p.view();
+			await p.look();
+			expect(await quoted(p)).to.deep.equal(ALL);
+			await p.post('/primary/stop', {});
+			const resumed = p.post('/primary/resume', {});
+			await p.until(() => answers.length === 3, 'a new question');
+			answers[1](wrong);
+			await p.view();
+			expect(await quoted(p)).to.deep.equal([]);
+			answers[2]({ rate: 2 * RATE, time: NOON });
+			await resumed;
+			const { outAssetRate } = (await p.ask(p.toBitcoin(units(p))))!;
+			expect(
+				Number(outAssetRate.coefficient) / 10 ** outAssetRate.scale
+			).to.equal(2 * RATE);
+		});
+
 		it('is every price without the option, which the operator is told', async () => {
 			const p = await up({ options: { price: undefined } });
 			const { warnings } = await p.offer(offerOf());
@@ -625,6 +706,89 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			}
 		});
 
+		it('is not held by what one wallet was refused, and another one still trades', async () => {
+			const p = await up();
+			await p.offer(offerOf());
+			units(p, 0n, 100_000n);
+			let given = 0;
+			for (let n = 0; n < 60; n++) if (await p.ask(p.toPay(100_000))) given++;
+			// So many may a wallet hold that it has not used.
+			expect(given).to.equal(8);
+			const another = OTHER.toString('hex');
+			const channel = asset(p, ++seed, {
+				units: [600_000n, 400_000n],
+				info: { peerPubkey: another },
+				row: { ...MILLION, peerPubkey: another }
+			});
+			const held = async (): Promise<unknown> =>
+				(await p.view()).assets[0].quoted;
+			expect(await held()).to.deep.equal({ out: '0', in: '800000' });
+			for (const request of [p.toPay(1_000), p.toBitcoin(channel)])
+				expect(await p.ask(request, another)).not.to.equal(undefined);
+			expect(await held()).to.deep.equal({ out: '0', in: '1801000' });
+		});
+
+		it('is not passed by a quote that was over and the one that got its room, when the clock is set back', async () => {
+			for (const [back, restarts] of [
+				...[1_000, 1_001, 300_000, 10_800_000].map(
+					(ms) => [ms, false] as const
+				),
+				...[1_000, 300_000].map((ms) => [ms, true] as const)
+			]) {
+				let p = await up();
+				await p.offer(capped(10_000));
+				const channel = units(p);
+				// The wallet picks how long its request is good for.
+				const request = p.toBePaid(10_000);
+				const over = await p.ask({
+					...request,
+					expiry: request.expiry + 3_600n
+				});
+				p.clock.now += 600_000;
+				await p.price();
+				const next = await p.ask(p.toBePaid(10_000));
+				p.clock.now -= back;
+				if (restarts) p = await again(p);
+				const took = [over!, next!].map((quote) => {
+					try {
+						p.paid(quote, 10_000, channel).fulfil();
+						return true;
+					} catch {
+						return false;
+					}
+				});
+				// The module waits out a step of a second.
+				expect(took, `${back} ${restarts}`).to.deep.equal([
+					false,
+					back === 1_000 && !restarts
+				]);
+			}
+		});
+
+		it('is not passed by requests that come at the same time', async () => {
+			const p = await up();
+			await p.offer(capped(1_500_000));
+			units(p);
+			const given: boolean[] = [];
+			p.node.sendRawCustomMessage = (_peer: string, type: number): void =>
+				void given.push(type === rfq.RFQ_ACCEPT_TYPE);
+			const requests = [
+				p.toAsset(bitcoin(p)),
+				p.toAsset(bitcoin(p)),
+				p.toBePaid(500_000),
+				p.toBePaid(500_000)
+			];
+			for (const request of requests)
+				p.node.emit('raw-custom-message', {
+					peerPubkey: WALLET,
+					type: rfq.RFQ_REQUEST_TYPE,
+					payload: rfq.encodeRequest(request)
+				});
+			await p.until(() => given.length === requests.length, 'every answer');
+			const { out } = (await p.view()).assets[0].quoted!;
+			expect(Number(out)).to.be.within(500_000, 1_500_000);
+		});
+
 		it('leaves the limit at a time where that is the smaller', async () => {
 			const p = await up();
 			await p.offer(capped(10_000, { maxUnitsOut: '500', maxUnitsIn: '700' }));
@@ -634,44 +798,128 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 		});
 	});
 
-	describe('a stop', () => {
-		/** The host of the primary is asked for a switch on a quote it gave. */
-		const begin = async (
-			p: Primary,
-			channelId: string,
-			quote: rfq.QuoteAccept
-		): Promise<unknown> => {
+	describe('a quote', () => {
+		/** What is begun on a quote of each kind but the one to switch back. Each answers whether it was taken. */
+		interface Begun {
+			(p: Primary): Promise<boolean>;
+		}
+		const quotes = async (p: Primary): Promise<Begun[]> => {
+			const channel = units(p);
+			const home = bitcoin(p);
+			const invoice = (await p.ask(p.toBePaid(2_000)))!;
+			const toPay = (await p.ask(p.toPay(3_000)))!;
+			const toSwitch = (await p.ask(p.toAsset(home)))!;
 			const context = termsContext({
-				channelId,
+				channelId: home,
 				peer: WALLET,
 				isOpener: false,
 				isInitiator: false,
-				attempt: quote.id
+				attempt: toSwitch.id
 			});
-			const { dualFunding } = p.supply()!.auxiliaryChannels;
 			const stored = new lightning.QuoteBook(hostStore(p.rows)).get(
 				Buffer.from(WALLET, 'hex'),
-				quote.id
+				toSwitch.id
 			);
 			const terms = conversionTermsOf(context, context.facts, stored!);
-			return dualFunding.verifyConversionTerms(
-				context,
-				terms,
-				conversionTermsDigest(JSON.stringify(terms))
-			);
+			const digest = conversionTermsDigest(JSON.stringify(terms));
+			const taken =
+				(work: (p: Primary) => unknown): Begun =>
+				async (at) => {
+					try {
+						return (await work(at)) !== false;
+					} catch {
+						return false;
+					}
+				};
+			return [
+				taken((at) => at.paid(invoice, 2_000, channel)),
+				taken((at) => at.pays(toPay, 3_000, channel)),
+				taken((at) =>
+					at
+						.supply()!
+						.auxiliaryChannels.dualFunding.verifyConversionTerms(
+							context,
+							terms,
+							digest
+						)
+				)
+			];
 		};
+		const taken = async (p: Primary, all: Begun[]): Promise<boolean[]> => {
+			const was: boolean[] = [];
+			for (const begin of all) was.push(await begin(p));
+			return was;
+		};
+		const NONE = [false, false, false];
 
-		it('ends all but what is under way, for good, and over a restart', async () => {
+		it('is good while the primary runs', async () => {
+			const p = await up();
+			await p.offer(offerOf());
+			expect(await taken(p, await quotes(p))).to.deep.equal([true, true, true]);
+		});
+
+		it('is over after ten minutes, also when the clock goes back by a second then, and however long was asked for', async () => {
+			const p = await up();
+			await p.offer(offerOf());
+			const channel = units(p);
+			const ask = (): Promise<rfq.QuoteAccept | undefined> => {
+				const request = p.toBePaid(1_000);
+				return p.ask({ ...request, expiry: request.expiry + 3_600n });
+			};
+			const quote = (await ask())!;
+			p.clock.now += 600_000;
+			await p.price();
+			for (const back of [0, 1_000]) {
+				p.clock.now -= back;
+				expect(
+					await rejected(() => p.paid(quote, 1_000, channel)),
+					String(back)
+				).to.match(/expired/);
+			}
+			await p.price();
+			// The host stands still with the module until the clock is there again.
+			expect((await ask())!.expiry - quote.expiry).to.equal(600n);
+		});
+
+		const ENDS: [what: string, end: (p: Primary) => Promise<Primary>][] = [
+			['when the daemon starts again', (p) => again(p)],
+			[
+				'when the clock of the machine is set back',
+				async (p): Promise<Primary> => {
+					p.clock.now -= 1_001;
+					return p;
+				}
+			]
+		];
+		for (const [what, end] of ENDS)
+			it(`is over ${what}, and holds no room, while a payment under way goes on`, async () => {
+				let p = await up();
+				await p.offer(offerOf({ maxUnitsOut: '1500000' }));
+				const channel = units(p);
+				const under = (await p.ask(p.toBePaid(1_000)))!;
+				const paying = p.paid(under, 1_000, channel);
+				const before = await quotes(p);
+				p = await end(p);
+				await p.price();
+				expect(await taken(p, before)).to.deep.equal(NONE);
+				const [{ quoted: held, underWay }] = (await p.view()).assets;
+				expect(held).to.deep.equal({ out: '1000', in: '0' });
+				expect(underWay!.out.units).to.equal('1000');
+				paying.fulfil(p);
+				expect((await p.view()).assets[0].today.out.used).to.equal('1000');
+				expect(await taken(p, await quotes(p))).to.deep.equal([
+					true,
+					true,
+					true
+				]);
+			});
+
+		it('is over with a stop, all but what is under way, for good, and over a restart', async () => {
 			let p = await up();
 			await p.offer(offerOf());
 			const channel = units(p);
-			const home = bitcoin(p);
-			const [under, invoice, toPay, toSwitch] = [
-				(await p.ask(p.toBePaid(1_000)))!,
-				(await p.ask(p.toBePaid(2_000)))!,
-				(await p.ask(p.toPay(3_000)))!,
-				(await p.ask(p.toAsset(home)))!
-			];
+			const under = (await p.ask(p.toBePaid(1_000)))!;
+			const before = await quotes(p);
 			const paying = p.paid(under, 1_000, channel);
 			const { stopped, assets } = await p.post<
 				Awaited<ReturnType<Primary['view']>>
@@ -682,15 +930,7 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 				out: { units: '1000', sats: 1_355 },
 				in: { units: '0', sats: 0 }
 			});
-			const ended = async (text: RegExp): Promise<void> => {
-				for (const attempt of [
-					(): unknown => p.paid(invoice, 2_000, channel),
-					(): unknown => p.pays(toPay, 3_000, channel),
-					(): unknown => begin(p, home, toSwitch)
-				])
-					expect(await rejected(attempt)).to.match(text);
-			};
-			await ended(/is stopped/);
+			expect(await taken(p, before)).to.deep.equal(NONE);
 			expect(await quoted(p)).to.deep.equal([]);
 			paying.fulfil();
 			p.clock.now += 1_000;
@@ -699,21 +939,17 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			await p.post('/primary/stop', {});
 			expect((await p.view()).stopped).to.equal(NOON);
 			expect((await p.view()).assets[0].today.out.used).to.equal('1000');
-			await ended(/is stopped/);
+			expect(await taken(p, before)).to.deep.equal(NONE);
 			expect(await quoted(p)).to.deep.equal([]);
 			expect(await onList(p)).to.deep.equal([ASSET]);
 			const answer = await p.post<typeof p>('/primary/resume', {});
 			expect(answer).to.include({ stopped: null });
-			// The quotes from before it are over, and a new one is given at once.
-			await ended(/was used|has ended/);
+			expect(await taken(p, before)).to.deep.equal(NONE);
 			expect(await quoted(p)).to.deep.equal(ALL);
-			const fresh = bitcoin(p);
-			expect(await begin(p, fresh, (await p.ask(p.toAsset(fresh)))!)).to.equal(
-				true
-			);
+			expect(await taken(p, await quotes(p))).to.deep.equal([true, true, true]);
 		});
 
-		it('lets the operator change the offers, which are none until it is lifted', async () => {
+		it('is none while a stop lasts, also after a change of the offers', async () => {
 			const p = await up();
 			await p.post('/primary/stop', {});
 			await p.offer(offerOf());

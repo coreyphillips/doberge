@@ -137,10 +137,18 @@ export const coins = async (
 };
 /** The callbacks that the module wants called every 30 seconds. */
 const looks = new Set<() => void>();
-/** Keeps the module's own timer for a test to call. Answers what puts the real one back. */
+/**
+ * Keeps the module's own timer for a test to call, and the steady clock where it
+ * is: a test sets the module's clock to where it wants it. Answers what puts the
+ * real ones back.
+ */
 export const catchLooks = (): (() => void) => {
 	const { setInterval, clearInterval } = globalThis;
 	const caught = new Map<unknown, () => void>();
+	// A test that has a steady clock of its own keeps that one.
+	const isOwn = Object.getOwnPropertyNames(performance).includes('now');
+	const steady = performance.now();
+	if (!isOwn) performance.now = (): number => steady;
 	globalThis.setInterval = ((run: () => void, ms?: number) => {
 		if (ms !== 30_000) return setInterval(run, ms);
 		const timer = { unref: (): void => undefined };
@@ -155,6 +163,7 @@ export const catchLooks = (): (() => void) => {
 	}) as typeof clearInterval;
 	return (): void => {
 		Object.assign(globalThis, { setInterval, clearInterval });
+		if (!isOwn) delete (performance as { now?: unknown }).now;
 		looks.clear();
 	};
 };
@@ -164,10 +173,10 @@ export const looking = (): number => looks.size;
 let seed = 0;
 let paid = 0;
 
-/** A payment under way, as the engine hands it to the host. */
+/** A payment under way, as the engine hands it to the host. It ends at the primary that runs then. */
 export interface Paying {
-	fulfil(): void;
-	fail(): void;
+	fulfil(at?: Primary): void;
+	fail(at?: Primary): void;
 }
 
 export interface Primary extends Booted {
@@ -182,7 +191,10 @@ export interface Primary extends Booted {
 	view(): Promise<AssetExtensionPrimary>;
 	offer(...offers: AssetExtensionOffer[]): Promise<AssetExtensionPrimary>;
 	/** What a wallet is answered that asks for this. Undefined for a refusal. */
-	ask(request: rfq.QuoteRequest): Promise<rfq.QuoteAccept | undefined>;
+	ask(
+		request: rfq.QuoteRequest,
+		wallet?: string
+	): Promise<rfq.QuoteAccept | undefined>;
 	/** A wallet's request to be paid so many units. */
 	toBePaid(units: number, assetId?: string): rfq.QuoteRequest;
 	/** A wallet's request to pay so many sats with units. */
@@ -239,12 +251,13 @@ export const primaryUp = async (
 		maxInAsset,
 		executionPolicy: rfq.ExecutionPolicy.FillOrKill
 	});
-	const hooks = (): Required<IAuxiliaryChannelConfig> =>
-		booted.supply()!
-			.auxiliaryChannels as unknown as Required<IAuxiliaryChannelConfig>;
+	const hooks = ({
+		supply
+	}: Pick<Booted, 'supply'>): Required<IAuxiliaryChannelConfig> =>
+		supply()!.auxiliaryChannels as unknown as Required<IAuxiliaryChannelConfig>;
 	/** What the host has the engine do with an HTLC. */
 	const taken = (htlc: IAuxiliaryForwardRequest): IAuxiliaryForwardTerms => {
-		const terms = hooks().prepareForward(htlc);
+		const terms = hooks(booted).prepareForward(htlc);
 		if (!terms) throw new Error('the host knows no quote of this payment');
 		return terms;
 	};
@@ -276,7 +289,7 @@ export const primaryUp = async (
 			await settled();
 			return answer;
 		},
-		ask: async (request) => {
+		ask: async (request, wallet = WALLET) => {
 			let answer: rfq.QuoteAccept | null | undefined;
 			booted.node.sendRawCustomMessage = (
 				_peer: string,
@@ -287,7 +300,7 @@ export const primaryUp = async (
 				else if (type === rfq.RFQ_REJECT_TYPE) answer = null;
 			};
 			booted.node.emit('raw-custom-message', {
-				peerPubkey: WALLET,
+				peerPubkey: wallet,
 				type: rfq.RFQ_REQUEST_TYPE,
 				payload: rfq.encodeRequest(request)
 			});
@@ -335,8 +348,11 @@ export const primaryUp = async (
 				outgoingCltvExpiry: 500
 			});
 			const allocations = outgoingHtlc!.allocations!;
-			const end = (outcome: IAuxiliaryForwardLegResolution['outcome']): void =>
-				hooks().onForwardLegResolved({
+			const end = (
+				outcome: IAuxiliaryForwardLegResolution['outcome'],
+				at: Primary = primary
+			): void =>
+				hooks(at).onForwardLegResolved({
 					paymentHash,
 					incomingChannelId: street,
 					incomingHtlcId: htlcId,
@@ -352,7 +368,10 @@ export const primaryUp = async (
 					),
 					allocations
 				});
-			return { fulfil: () => end('fulfilled'), fail: () => end('failed') };
+			return {
+				fulfil: (at) => end('fulfilled', at),
+				fail: (at) => end('failed', at)
+			};
 		},
 		pays: ({ id }, units, channelId) => {
 			const paymentHash = hashOf();
@@ -384,14 +403,20 @@ export const primaryUp = async (
 					auxiliaryChannel: false
 				}
 			});
-			const end = (outcome: 'fulfilled' | 'failed'): void =>
-				hooks().onHtlcResolved({
+			const end = (
+				outcome: 'fulfilled' | 'failed',
+				at: Primary = primary
+			): void =>
+				hooks(at).onHtlcResolved({
 					...incoming,
 					direction: 'RECEIVED',
 					paymentHash,
 					outcome
 				} as never);
-			return { fulfil: () => end('fulfilled'), fail: () => end('failed') };
+			return {
+				fulfil: (at) => end('fulfilled', at),
+				fail: (at) => end('failed', at)
+			};
 		}
 	};
 	await booted.until(() => looks.size > 0, 'the start of the primary');

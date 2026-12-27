@@ -335,6 +335,23 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 				]
 			],
 			[
+				'fewer units than that and those of its own that it brings beside them',
+				async (p): Promise<void> => {
+					await put(p, p.stock, { amount: '1299999' });
+					await p.offer(
+						offerOf({ room: { sharePpm: 500_000, maxUnits: '300000' } })
+					);
+				},
+				(p) => put(p, p.stock, { amount: '1300000' }),
+				[
+					warning('UNITS_SHORT', {
+						direction: 'out',
+						has: '1299999',
+						needs: '1300000'
+					})
+				]
+			],
+			[
 				'a limit for sales below what the largest channel buys',
 				offering({ maxUnitsOut: '999999' }),
 				offering({ maxUnitsOut: '1000000' }),
@@ -355,6 +372,24 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 						direction: 'in',
 						has: '999999',
 						needs: '1000000'
+					})
+				]
+			],
+			[
+				'a limit for purchases below what a channel can come to hold',
+				offering({
+					maxUnitsIn: '1299999',
+					room: { sharePpm: 300_000, maxUnits: '500000' }
+				}),
+				offering({
+					maxUnitsIn: '1300000',
+					room: { sharePpm: 300_000, maxUnits: '500000' }
+				}),
+				[
+					warning('LIMIT_LOW', {
+						direction: 'in',
+						has: '1299999',
+						needs: '1300000'
 					})
 				]
 			],
@@ -431,6 +466,29 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 					code: warnings[0].code
 				});
 			});
+
+		it('is a limit or a stock that leaves less than the half channel which is brought where no room is named', async () => {
+			const p = await healthy();
+			const { room: _half, ...offer } = offerOf();
+			const told = async (
+				maxUnitsIn: string,
+				amount: string
+			): Promise<unknown[]> => {
+				await put(p, p.stock, { amount });
+				await p.offer({ ...offer, maxUnitsIn } as AssetExtensionOffer);
+				return (await p.view()).warnings;
+			};
+			for (const has of ['1000000', '1200000', '1499999']) {
+				const needs = '1500000';
+				expect(await told(has, '2000000')).to.deep.equal([
+					warning('LIMIT_LOW', { direction: 'in', has, needs })
+				]);
+				expect(await told('5000000', has)).to.deep.equal([
+					warning('UNITS_SHORT', { direction: 'out', has, needs })
+				]);
+			}
+			expect(await told('1500000', '1500000')).to.deep.equal([]);
+		});
 
 		it('is no zero that the operator chose, and still what the way back needs', async () => {
 			const p = await healthy();
@@ -521,6 +579,7 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 						reason: 'ASSETS_STARTING'
 					},
 					today: { out: zero, in: zero, reason: null },
+					quoted: { out: '0', in: '0' },
 					underWay: null
 				}
 			]);

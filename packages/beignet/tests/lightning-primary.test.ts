@@ -408,6 +408,15 @@ describe('the price of a primary', () => {
 		).to.equal(2_200n);
 	});
 
+	it('counts a quote no longer once the book has refused it', async () => {
+		const node = primary({ maxUnitsOut: 200n }, 300n);
+		const most = asking(1, { units: 200n });
+		node.price(most);
+		// The server puts it in the book before the loop turns, or never.
+		await new Promise((resolve) => setImmediate(resolve));
+		node.price(most);
+	});
+
 	it('counts a quote past its expiry while it holds a reservation still reserved', () => {
 		const node = primary({ maxUnitsOut: 200n }, 300n);
 		const first = asking(1, { units: 120n });
