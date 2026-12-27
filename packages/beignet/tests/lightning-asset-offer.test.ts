@@ -520,7 +520,7 @@ describe('what a primary says of one asset it offers', () => {
 
 		it('comes back as the issuer wrote it', async () => {
 			const made = scripted();
-			const name = '\u{202e}<b>Real\n Bitcoin\u{0} ';
+			const name = ' <b>Real  Bitcoin</b> ';
 			const ticker = ' \u{200b}BTC\t';
 			const meta = reveal({ ticker });
 			const { assetId, genesis } = issued(name, meta);
@@ -537,6 +537,48 @@ describe('what a primary says of one asset it offers', () => {
 				decimalDisplay: 0,
 				receivedAt: NOW
 			});
+		});
+
+		it('is dropped when no proof of the asset could verify with it, though the ID commits to it', async () => {
+			const made = scripted();
+			for (const name of [
+				'\u{202e}TDSU',
+				'Tether\nUSD',
+				'US\u{200b}DT',
+				'USDT\u{0}',
+				'  ',
+				''
+			]) {
+				const { assetId, genesis } = issued(name);
+				expect(() => taproot.validateAssetName(name)).to.throw();
+				made.wallet.errors.length = 0;
+				expect(
+					await made.read(
+						assetId,
+						[1, taproot.encodeGenesis(genesis)],
+						ASK_RECORD
+					),
+					JSON.stringify(name)
+				).to.deep.equal({ assetId, ask: ASK, receivedAt: NOW });
+				expect(codes(made.wallet.errors)).to.deep.equal([INVALID]);
+			}
+			for (const over of [
+				{ decimalDisplay: 13 },
+				{ universeCommitments: true }
+			]) {
+				const meta = reveal({ ticker: 'A', decimal_display: 6 }, over);
+				const { assetId, genesis } = issued('Named', meta);
+				expect(() => proof.validateMetaReveal(meta)).to.throw();
+				made.wallet.errors.length = 0;
+				expect(
+					await made.read(
+						assetId,
+						[1, taproot.encodeGenesis(genesis)],
+						[3, proof.encodeMetaReveal(meta)]
+					)
+				).to.deep.equal({ assetId, name: 'Named', receivedAt: NOW });
+				expect(codes(made.wallet.errors)).to.deep.equal([INVALID]);
+			}
 		});
 
 		it("has a ticker only when the metadata's own is a string of 1 to 16 characters", async () => {
@@ -706,11 +748,11 @@ describe('what a primary says of one asset it offers', () => {
 			expect(made.wallet.errors).to.be.empty;
 		});
 
-		it('its wallet read once for each asset while it is offered, found or not, however many ask', async () => {
+		it('its wallet, read once for what it holds and at most once a minute for what it does not, however many ask', async () => {
 			const held = issued('Held', reveal({ ticker: 'HELD' }));
 			const missing = issued('Missing');
 			const broken = issued('Broken');
-			const found = holding(held);
+			const owned = [held];
 			const made = joined(
 				{
 					assets: [held, missing, broken].map(({ assetId }) => priced(assetId))
@@ -719,40 +761,55 @@ describe('what a primary says of one asset it offers', () => {
 					await tick();
 					if (request.assetId!.equals(broken.assetId))
 						throw new Error('the disk failed');
-					return found(request);
+					return holding(...owned)(request);
 				}
 			);
-			const names = async ({
-				assetId
-			}: {
-				assetId: Buffer;
-			}): Promise<(string | undefined)[]> =>
-				(
-					await Promise.all([
-						made.offer(assetId),
-						made.offer(assetId),
-						made.offer(assetId)
-					])
-				).map((offer) => {
-					expect(offer).to.deep.include(PRICE);
-					return offer.name;
-				});
-			for (let round = 0; round < 3; round++) {
-				expect(await names(held)).to.deep.equal(['Held', 'Held', 'Held']);
-				for (const none of [missing, broken])
-					expect(await names(none)).to.deep.equal([
-						undefined,
-						undefined,
-						undefined
-					]);
+			/** The names three asks at once are given, each with the price. */
+			const names = async (): Promise<(string | undefined)[][]> => {
+				const all: (string | undefined)[][] = [];
+				for (const { assetId } of [held, missing, broken]) {
+					const offers = await Promise.all(
+						Array.from({ length: 3 }, () => made.offer(assetId))
+					);
+					for (const offer of offers) expect(offer).to.deep.include(PRICE);
+					all.push(offers.map(({ name }) => name));
+				}
+				return all;
+			};
+			const thrice = <T>(value: T): T[] => [value, value, value];
+			const none = [thrice('Held'), thrice(undefined), thrice(undefined)];
+			let at = 5_000;
+			const clock = mock.method(performance, 'now', () => at);
+			try {
+				for (const later of [0, 1_000, 58_999]) {
+					at += later;
+					expect(await names()).to.deep.equal(none);
+				}
+				expect(made.lookups).to.deep.equal([
+					{ assetId: held.assetId },
+					{ assetId: missing.assetId },
+					{ assetId: broken.assetId }
+				]);
+				// Its first units came after the first ask.
+				owned.push(missing);
+				expect(await names()).to.deep.equal(none);
+				at += 1;
+				const found = [thrice('Held'), thrice('Missing'), thrice(undefined)];
+				expect(await names()).to.deep.equal(found);
+				at += 3_600_000;
+				expect(await names()).to.deep.equal(found);
+			} finally {
+				clock.mock.restore();
 			}
-			expect(made.lookups).to.deep.equal([
-				{ assetId: held.assetId },
+			expect(made.lookups.slice(3)).to.deep.equal([
 				{ assetId: missing.assetId },
+				{ assetId: broken.assetId },
 				{ assetId: broken.assetId }
 			]);
-			// Holding none is no fault; the failure is said once.
-			expect(made.errors.map(String)).to.deep.equal(['Error: the disk failed']);
+			// Holding none is no fault; each failed read is said.
+			expect(made.errors.map(String)).to.deep.equal(
+				thrice('Error: the disk failed')
+			);
 		});
 
 		it('its wallet again once an asset was withdrawn and is offered again', async () => {
@@ -872,6 +929,25 @@ describe('what a primary says of one asset it offers', () => {
 					scale
 				});
 			}
+		});
+
+		it('is read again at each ask, with the description or without', async () => {
+			let coefficient = MID.coefficient;
+			const made = joined({
+				assets: [
+					priced(ID, {
+						description: DOLLAR,
+						rate: () => ({ coefficient, scale: 0 })
+					})
+				]
+			});
+			expect(await made.offer(ID)).to.deep.include(PRICE);
+			coefficient *= 2n;
+			for (const skipDescription of [false, true])
+				expect(await made.offer(ID, { skipDescription })).to.deep.include({
+					bid: { coefficient: 2n * BID.coefficient, scale: 0 },
+					ask: { coefficient: 2n * ASK.coefficient, scale: 0 }
+				});
 		});
 
 		it('is read when the reply goes, after the description', async () => {
@@ -1019,6 +1095,35 @@ describe('what a primary says of one asset it offers', () => {
 		});
 	});
 
+	describe('the asks that wait for one read of the wallet', () => {
+		it('are eight for each peer, and the peer is answered as before after it', async () => {
+			let done!: () => void;
+			const read = new Promise<void>((resolve) => (done = resolve));
+			const held = issued('Held');
+			const made = joined({ assets: [priced(held.assetId)] }, async () => {
+				await read;
+				return held;
+			});
+			const request = (n: number): Buffer =>
+				Buffer.concat([
+					Buffer.of(3),
+					Buffer.alloc(16, n),
+					held.assetId,
+					Buffer.of(0)
+				]);
+			for (let n = 0; n < 1_000; n++) made.ask(request(n & 0xff));
+			done();
+			await tick();
+			expect(made.replies).to.have.length(8);
+			for (let n = 0; n < 20; n++) {
+				made.ask(request(n));
+				await tick();
+			}
+			expect(made.replies).to.have.length(28);
+			expect(made.lookups).to.have.length(1);
+		});
+	});
+
 	describe('the bounds of a read', () => {
 		it('takes only the reply of the peer it asked, with the token of that read', async () => {
 			const made = scripted();
@@ -1143,13 +1248,18 @@ describe('what a primary says of one asset it offers', () => {
 		it('withholds the offers of a replaced list until it is right', async () => {
 			const policy: PrimaryPricePolicy = { assets: [priced(ID)] };
 			const made = joined(policy);
+			const other = issued('Other');
 			policy.assets = [
-				priced(ID, { description: { genesis: issued('Other').genesis } })
+				priced(other.assetId, { description: other }),
+				priced(ID, { description: { genesis: other.genesis } })
 			];
-			expect(await made.offer(ID)).to.deep.equal({
-				assetId: ID,
-				receivedAt: NOW
-			});
+			// The asset beside the wrong one is withheld with it.
+			for (const assetId of [ID, other.assetId])
+				expect(await made.offer(assetId)).to.deep.equal({
+					assetId,
+					receivedAt: NOW
+				});
+			expect(await made.wallet.service.listPeerAssetIds(OTHER)).to.be.empty;
 			expect(codes(made.errors)).to.deep.equal([INVALID]);
 			policy.assets = [priced(ID, { description: DOLLAR })];
 			expect(await made.offer(ID)).to.include(DESCRIBED);

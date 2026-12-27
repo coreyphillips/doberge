@@ -5961,7 +5961,9 @@ export interface PrimaryAssetPrice {
 	/**
 	 * What `service.peerAssetOffer` tells a wallet about the asset, which its
 	 * ID must commit to. Left out, the primary reads the proofs its own
-	 * wallet holds, once while the asset is offered.
+	 * wallet holds and keeps what it finds while the asset is offered. After
+	 * a read that found nothing, or failed, the next ask reads them again, at
+	 * most once a minute for each asset.
 	 */
 	description?: AssetDescription;
 	/**

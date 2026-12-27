@@ -2747,24 +2747,29 @@ clock), and leaves out what it does not know: all but the time for an asset
 the primary does not offer by its ID.
 
 - The primary sends the asset's genesis and metadata, and the wallet takes
-  only what the asset ID proves. The rest is left out and said to `onError`,
-  and the price stays.
-- The ID proves what the issuer wrote, not that it is true: anyone can issue
-  an asset with the name of another. Tell assets apart by ID. `name` and
-  `ticker` come as they were written, so clean them before drawing them.
+  only what the asset ID proves and a proof of the asset can carry: a name is
+  1 to 64 bytes of printable characters. The rest is left out and said to
+  `onError`, and the price stays.
+- The ID proves which name and metadata it was made from, not that they are
+  true, nor that the asset was ever issued: anyone can use the name of
+  another. Tell assets apart by ID. `name` and `ticker` come as they were
+  written, so clean them before drawing them.
 - `decimalDisplay` is 0 for an asset without decimals, and absent when its
   metadata did not come.
-- `bid` is how many units the primary gives for a bitcoin, and `ask` how many
-  it takes for one: the rates its quotes start from, before a payment's size
-  moves them. Only a quote holds a price.
+- `bid` is how many base units (not shifted by `decimalDisplay`) the primary
+  gives for a bitcoin, and `ask` how many it takes for one: the rates its
+  quotes start from, before a payment's size moves them. Only a quote holds a
+  price.
 - A description never changes: keep it, and ask with
   `{ skipDescription: true }` for a new price.
 
-A primary reads the description from its own wallet's proofs, once while the
-asset is offered. For an asset its wallet does not hold yet, give the policy's
-entry a `description`: the `genesis`, and the `meta` when it has any, as
-`freighter.lookupAsset` answers them. A policy with a `description` that the
-asset ID does not commit to is refused.
+A primary reads the description from its own wallet's proofs and keeps what it
+finds while the asset is offered. After a read that found nothing, or failed,
+the next ask reads them again, at most once a minute for each asset. For an
+asset its wallet does not hold yet, give the policy's entry a `description`:
+the `genesis`, and the `meta` when it has any, as `freighter.lookupAsset`
+answers them. A policy with a `description` that the asset ID does not commit
+to is refused.
 
 To change the offers on a running primary, assign a new array to
 `primary.assets`. Discovery and new quotes use that list. If the
@@ -2810,9 +2815,16 @@ list. A primary from before this page ignores the request, and the read times
 out.
 
 ```ts
-const offers = [];
-for (const id of await service.listPeerAssetIds(primaryPubkey))
-	offers.push(await service.peerAssetOffer(primaryPubkey, id));
+const ids = await service.listPeerAssetIds(primaryPubkey);
+// Eight may wait at once: ask for more in turns.
+const offers = await Promise.all(
+	ids.slice(0, 8).map((assetId) =>
+		service
+			.peerAssetOffer(primaryPubkey, assetId)
+			// A primary from before this page never answers: show the ID alone.
+			.catch(() => ({ assetId }))
+	)
+);
 const selectedId = await chooseAsset(offers);
 if (selectedId) {
 	const quote = await service.quoteInvoice({

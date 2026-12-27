@@ -59,6 +59,8 @@ const OFFER_RECORDS: ReadonlySet<bigint> = new Set(Object.values(OfferRecord));
 /** The most encoded metadata a reply carries, which leaves room for the rest of its frame. */
 const META_MOST = 65_000;
 const TICKER_MOST = 16;
+/** How long after a wallet read that found nothing, or failed, an ask may start another. */
+const READ_AGAIN_MS = 60_000;
 // A Lightning frame has room for 65,533 payload bytes after its type.
 const PAGE_IDS = Math.floor((65_533 - HEADER) / ID_BYTES);
 const MAX_READS = 8;
@@ -70,6 +72,13 @@ interface PendingPage {
 	reject: (error: unknown) => void;
 }
 
+/** One read of the wallet's own proofs, which every ask shares. */
+interface OwnRead {
+	records: Promise<encoding.TlvRecord[]>;
+	/** Set once it found nothing or failed: when an ask may start another, by `performance.now()`. */
+	again?: number;
+}
+
 /**
  * What a connected peer says of one asset. Of its description only what the
  * asset ID proves is here. An asset the peer does not offer by its ID comes
@@ -78,22 +87,27 @@ interface PendingPage {
 export interface PeerAssetOffer {
 	assetId: Buffer;
 	/**
-	 * The asset's name, its genesis tag. The ID proves that the issuer wrote
-	 * it, not that it is true: anyone may issue an asset of any name. It comes
-	 * as it was written, so clean it before you draw it (line breaks,
-	 * invisible characters, text that runs the other way).
+	 * The asset's name, its genesis tag: 1 to 64 bytes of printable
+	 * characters, as every asset's is. The ID proves that the issuer wrote
+	 * it, not that it is true: anyone may issue an asset of any name. It
+	 * comes as it was written, so clean it before you draw it.
 	 */
 	name?: string;
-	/** The `ticker` of its JSON metadata, 1 to 16 characters. As it was written too: clean it as well. */
+	/**
+	 * The `ticker` of its JSON metadata, 1 to 16 characters of any kind:
+	 * clean it of line breaks, invisible characters and text that runs the
+	 * other way.
+	 */
 	ticker?: string;
 	/** Decimal places to show amounts with, 0 when the issuer set none. Absent when they are not known. */
 	decimalDisplay?: number;
 	/**
-	 * Asset units the peer gives for a bitcoin: what its quotes start from
-	 * now, before a payment's size moves it. Only a quote holds a price.
+	 * Base units, not shifted by `decimalDisplay`, that the peer gives for a
+	 * bitcoin: what its quotes start from now, before a payment's size moves
+	 * it. Only a quote holds a price.
 	 */
 	bid?: rfq.FixedPoint;
-	/** Asset units the peer takes for a bitcoin, as `bid`. */
+	/** Base units the peer takes for a bitcoin, as `bid`. */
 	ask?: rfq.FixedPoint;
 	/** When the answer came, in Unix seconds by this wallet's clock. */
 	receivedAt: bigint;
@@ -186,6 +200,24 @@ const readOffer = (
 	}
 };
 
+/** A genesis of a name a proof can verify with. */
+const readGenesis = (bytes: Buffer): taprootAsset.Genesis => {
+	const genesis = taprootAsset.decodeGenesis(bytes);
+	taprootAsset.validateAssetName(genesis.tag);
+	return genesis;
+};
+
+/** Metadata a proof can verify with: JSON that does not parse is some. */
+const readMeta = (bytes: Buffer): proof.MetaReveal => {
+	const meta = proof.decodeMetaReveal(bytes);
+	try {
+		proof.validateMetaReveal(meta);
+	} catch (error) {
+		if (!isTapError(error, proof.ProofErrorCode.InvalidJson)) throw error;
+	}
+	return meta;
+};
+
 /** What `bytes` decode to, when that hashes to `hash`. */
 const committed = <T>(
 	bytes: Buffer | undefined,
@@ -214,12 +246,11 @@ export class PeerAssetDiscovery {
 		Promise<AssetForwardingTerms | undefined>
 	>();
 	private offerReads = 0;
-	/** What the wallet's own proofs say of the assets of `describedList`, found or not. */
-	private readonly descriptions = new Map<
-		string,
-		Promise<encoding.TlvRecord[]>
-	>();
+	/** The last read of the wallet's own proofs for each asset of `describedList`. */
+	private readonly descriptions = new Map<string, OwnRead>();
 	private describedList?: readonly PrimaryAssetPrice[];
+	/** How many asks of each peer wait for a description. */
+	private readonly waiting = new Map<string, number>();
 
 	constructor(
 		node: IAssetNode,
@@ -305,7 +336,18 @@ export class PeerAssetDiscovery {
 		let entry = offered();
 		let records: encoding.TlvRecord[] = [];
 		if (entry && request[OFFER_BYTES - 1] === 0) {
-			records = await this.describe(entry, id);
+			const key = peer.toString('hex');
+			const waiting = this.waiting.get(key) ?? 0;
+			// A wallet waits for no more answers than this itself.
+			if (waiting >= MAX_READS) return;
+			this.waiting.set(key, waiting + 1);
+			try {
+				records = await this.describe(entry, id);
+			} finally {
+				const left = this.waiting.get(key)! - 1;
+				if (left) this.waiting.set(key, left);
+				else this.waiting.delete(key);
+			}
 			// Withdrawn or priced anew, or the peer gone, while the wallet was read.
 			entry = offered();
 			if (!this.connected(peer)) return;
@@ -336,19 +378,27 @@ export class PeerAssetDiscovery {
 		return list;
 	}
 
-	/** The policy's description, or else the wallet's own, read once while the asset is offered. */
+	/**
+	 * The policy's description, or else the wallet's own: kept once found
+	 * while the asset is offered, and otherwise read at most once a minute,
+	 * however many ask. A primary can take its first units after the first ask.
+	 */
 	private describe(
 		{ description }: PrimaryAssetPrice,
 		assetId: Buffer
 	): encoding.TlvRecord[] | Promise<encoding.TlvRecord[]> {
 		if (description) return descriptionRecords(description);
 		const key = assetId.toString('hex');
-		let read = this.descriptions.get(key);
-		if (!read) {
-			read = this.ownDescription(assetId);
-			this.descriptions.set(key, read);
-		}
-		return read;
+		const last = this.descriptions.get(key);
+		if (last && (last.again === undefined || performance.now() < last.again))
+			return last.records;
+		const read: OwnRead = { records: this.ownDescription(assetId) };
+		this.descriptions.set(key, read);
+		// It never rejects.
+		void read.records.then((records) => {
+			if (!records.length) read.again = performance.now() + READ_AGAIN_MS;
+		});
+		return read.records;
 	}
 
 	private async ownDescription(assetId: Buffer): Promise<encoding.TlvRecord[]> {
@@ -543,12 +593,12 @@ export class PeerAssetDiscovery {
 			this.report(
 				new TapError(
 					E.Invalid,
-					`asset ${assetId.toString('hex')} does not commit to the ${part} the peer ${peer.toString('hex')} gave of it`
+					`the ${part} the peer ${peer.toString('hex')} gave of asset ${assetId.toString('hex')} is not one a proof of it can verify with`
 				)
 			);
 		const genesis = committed(
 			genesisBytes,
-			taprootAsset.decodeGenesis,
+			readGenesis,
 			taprootAsset.genesisId,
 			assetId
 		);
@@ -558,12 +608,7 @@ export class PeerAssetDiscovery {
 		}
 		// Empty: the peer has metadata, too large to send.
 		const sent = metaBytes?.length ? metaBytes : undefined;
-		const meta = committed(
-			sent,
-			proof.decodeMetaReveal,
-			proof.metaHash,
-			genesis.metaHash
-		);
+		const meta = committed(sent, readMeta, proof.metaHash, genesis.metaHash);
 		if (sent && !meta) drop('metadata');
 		const ticker = proof.metaJson(meta)?.ticker;
 		return {
