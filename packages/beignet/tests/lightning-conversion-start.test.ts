@@ -20,6 +20,7 @@ import {
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
 	IAssetConversionTerms,
+	IConversionStartResult,
 	IConversionStatus
 } from '../src/lightning-engine';
 import {
@@ -1074,7 +1075,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 		});
 		/** The engine's start over the channel as the node lists it by then, at a commitment feerate. */
 		const engineReads = (c: Converting, commitmentFeeratePerKw = 253): void => {
-			c.engine = (channelId, request) =>
+			c.engine = (channelId, request): Promise<IConversionStartResult> =>
 				engineStarts(c, !c.rows[0].auxiliary, {
 					facts: { ...parentOf(c), commitmentFeeratePerKw },
 					opener: c.rows[0].isOpener
@@ -1103,7 +1104,10 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 					engineReads(c);
 					const reads = c.engine!;
 					if (late)
-						c.engine = (channelId, request) => {
+						c.engine = (
+							channelId,
+							request
+						): Promise<IConversionStartResult> => {
 							settles(c);
 							return reads(channelId, request);
 						};
@@ -1195,70 +1199,71 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				);
 		});
 
-		it('holds for the start that names it alone: not for another quote, and a second call for the same one does not end it', async () => {
-			const c = track(await converting());
-			const quoteId = keptQuote(c);
-			let runs = 0;
-			let go = (): void => undefined;
-			const waits = new Promise<void>((resolve) => (go = resolve));
-			let asked = (): void => undefined;
-			const reached = new Promise<void>((resolve) => (asked = resolve));
-			c.engine = async (channelId, request) => {
-				// It takes one start of a channel at a time.
-				if (runs++) throw Error('A conversion of this channel is in progress');
-				asked();
-				await waits;
-				return engineStarts(c, true)(channelId, request);
-			};
-			const first = start(c, quoteId, 600_000n);
-			await reached;
-			expect(await start(c, quoteId, 600_000n)).to.deep.equal({
-				refused: HELD,
-				details: { reason: 'in-progress' }
-			});
-			const { attempt: _attempt, ...ask } = engineContext(true);
-			expect(
-				await outcome(() =>
-					c.host.conversionTerms(ask, {
-						reference: keptQuote(c, { seed: 0x42 })
-					})
-				)
-			).to.equal('answered');
-			go();
-			expect(await first).to.deep.equal(changed(585_502n));
-			// And it goes with that start.
-			runs = 0;
-			expect(await start(c, quoteId)).to.deep.include({ units: 582_502n });
+		it('holds for the start that names it alone: a second call for the same quote is refused, and changes nothing for the first, also where only one of them names an amount', async () => {
+			for (const [gives, second, said] of [
+				[585_502n, 600_000n, { units: 582_502n }],
+				[600_000n, 585_502n, changed(585_502n)],
+				[600_000n, undefined, changed(585_502n)],
+				[undefined, 600_000n, { units: 582_502n }]
+			] as const) {
+				const c = track(await converting());
+				const quoteId = keptQuote(c);
+				let runs = 0;
+				let go = (): void => undefined;
+				const waits = new Promise<void>((resolve) => (go = resolve));
+				let asked = (): void => undefined;
+				const reached = new Promise<void>((resolve) => (asked = resolve));
+				c.engine = async (
+					channelId,
+					request
+				): Promise<IConversionStartResult> => {
+					if (runs++) {
+						// It takes one start of a channel at a time, and the first may
+						// go on before this answer has arrived.
+						go();
+						throw Error('A conversion of this channel is in progress');
+					}
+					asked();
+					await waits;
+					return engineStarts(c, true)(channelId, request);
+				};
+				const first = start(c, quoteId, gives);
+				await reached;
+				const at = `${gives} ${second}`;
+				expect(await start(c, quoteId, second), at).to.deep.equal({
+					refused: HELD,
+					details: { reason: 'in-progress' }
+				});
+				go();
+				expect(await first, at).to.deep.include(said);
+				// And it goes with that start.
+				if (gives === 600_000n) {
+					runs = 0;
+					expect(await start(c, quoteId), at).to.deep.include({
+						units: 582_502n
+					});
+				}
+			}
 		});
 
-		it('a second call that names another amount for the same quote does not end a start that gives what was confirmed', async () => {
+		it('is no amount of another quote', async () => {
 			const c = track(await converting());
-			const quoteId = keptQuote(c);
-			let calls = 0;
-			let second = (): void => undefined;
-			const both = new Promise<void>((resolve) => (second = resolve));
-			let built = (): void => undefined;
-			const over = new Promise<void>((resolve) => (built = resolve));
-			c.engine = async (channelId, request) => {
-				if (calls++) {
-					second();
-					await over;
-					throw Error('A conversion of this channel is in progress');
-				}
-				await both;
-				try {
-					return await engineStarts(c, true)(channelId, request);
-				} finally {
-					built();
-				}
+			const { attempt: _attempt, ...ask } = engineContext(true);
+			const other = keptQuote(c, { seed: 0x42 });
+			let another: string | undefined;
+			c.engine = async (
+				channelId,
+				request
+			): Promise<IConversionStartResult> => {
+				another = await outcome(() =>
+					c.host.conversionTerms(ask, { reference: other })
+				);
+				return engineStarts(c, true)(channelId, request);
 			};
-			const right = start(c, quoteId, 585_502n);
-			const wrong = start(c, quoteId, 600_000n);
-			expect(await right).to.deep.include({ units: 582_502n });
-			expect(await wrong).to.deep.equal({
-				refused: HELD,
-				details: { reason: 'in-progress' }
-			});
+			expect(await start(c, keptQuote(c), 600_000n)).to.deep.equal(
+				changed(585_502n)
+			);
+			expect(another).to.equal('answered');
 		});
 
 		it("what a quote showed is at the channel's own commitment feerate, which the node tells where its listing does not", async () => {

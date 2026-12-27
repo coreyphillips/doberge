@@ -91,6 +91,7 @@ import {
 	type AssetConversionReason
 } from './lightning-conversion-reasons';
 import {
+	CONVERSION_TERMS_TEXTS,
 	conversionLedgerAt,
 	conversionTermsDigest,
 	conversionTermsOf,
@@ -343,6 +344,12 @@ export interface ConversionLink {
 	moved?: () => void;
 }
 
+/** A start under way: the amount that was confirmed for it, if one was, and then the one its terms give. */
+export interface ConversionStarting {
+	readonly gives?: bigint;
+	exact?: bigint;
+}
+
 /** The conversion quote a call names, read once. */
 interface NamedQuote {
 	stored: lightning.StoredQuote;
@@ -397,6 +404,8 @@ export class DualConversionHost {
 	private readonly declined = new Set<string>();
 	/** By channel, the last decline text of a terms member: a start's own reason. */
 	private readonly kept = new Map<string, string>();
+	/** By quote, its start under way, as the service's `startConversion` keeps it. */
+	readonly starts = new Map<string, ConversionStarting>();
 	/** By channel, the last attempt a member of this host refused, and why. */
 	private readonly refusals = new Map<
 		string,
@@ -635,8 +644,10 @@ export class DualConversionHost {
 	 * The initiator's terms of a conversion under the quote
 	 * `request.reference` names: a conversion quote of `ctx.peer` for this
 	 * channel and direction, unused and unexpired, built by
-	 * `conversionTermsOf`. Writes nothing. A throw declines the start, and
-	 * its text is kept for the channel (`takeKept`).
+	 * `conversionTermsOf`, and refused when they give another amount than was
+	 * confirmed for this start. The engine sends these terms or none: what
+	 * changes after this read fails its later checks. Writes nothing. A throw
+	 * declines the start, and its text is kept for the channel (`takeKept`).
 	 */
 	async conversionTerms(
 		ctx: Omit<IAssetConversionTermsContext, 'attempt'>,
@@ -653,12 +664,18 @@ export class DualConversionHost {
 					? request.reference.toString('hex')
 					: '';
 			const named = this.namedQuote(quotes, ctx, reference);
-			return conversionTermsOf(
-				ctx,
-				ctx.facts,
-				named.stored,
-				this.ledgerFor(ctx)
-			);
+			const ledger = this.ledgerFor(ctx);
+			const terms = conversionTermsOf(ctx, ctx.facts, named.stored, ledger);
+			const start = this.starts.get(reference);
+			if (start?.gives !== undefined) {
+				start.exact = givenBy(ctx, terms, ledger);
+				if (start.exact !== start.gives)
+					refuse(
+						BeignetLightningErrorCode.ConversionRefused,
+						CONVERSION_TERMS_TEXTS.confirmed
+					);
+			}
+			return terms;
 		} catch (error) {
 			this.kept.set(String(ctx?.channelId), refusalText(error));
 			throw error;
@@ -2494,6 +2511,21 @@ const takenUnits = (
 		(b) => b.assetId.toString('hex') === assetId
 	);
 	return (giverHere ? held?.peer : held?.local) ?? 0n;
+};
+
+/** What `terms` take from this side, their taker: to an asset sats, a part of one counted whole, to bitcoin units. */
+const givenBy = (
+	ctx: Pick<IAssetConversionTermsContext, 'isOpener' | 'facts'>,
+	terms: IAssetConversionTerms,
+	ledger: ConversionLedger | undefined
+): bigint => {
+	if (ledger)
+		return takenUnits(ledger, terms.units.issuances[0].assetId, false);
+	const mine = ctx.isOpener ? 'opener' : 'acceptor';
+	const msat =
+		BigInt(ctx.facts.balanceMsat[mine]) -
+		BigInt(terms.firstCommitment.balanceMsat[mine]);
+	return (msat + 999n) / 1000n;
 };
 
 const sameParent = (

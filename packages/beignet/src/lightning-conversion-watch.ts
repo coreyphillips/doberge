@@ -1,4 +1,5 @@
 import type { lightning } from 'ts-tap';
+import { listedClosed } from './lightning-conversion-closed';
 import type { AssetConversionStatusView } from './lightning-conversion-start';
 import { conversionInProgress } from './lightning-dual-conversion';
 import {
@@ -26,7 +27,6 @@ const TOLD = conversionToldKey('');
 const LOOKS = [0, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000];
 /** The states a message of the peer ends. */
 const MOVING: readonly string[] = ['pending', 'released', 'funded'];
-const CLOSED: readonly string[] = ['CLOSED', 'FORCE_CLOSED'];
 
 /** What an event says of a conversion. */
 export type AssetConversionChange = Pick<
@@ -42,8 +42,7 @@ const over = (
 ): boolean => {
 	if (view.close) return view.close !== 'open';
 	return (
-		CLOSED.includes(String(row.state)) ||
-		view.state === 'stuck' ||
+		listedClosed(row) ||
 		(!view.held && !MOVING.includes(view.state) && view.state !== 'cancelled')
 	);
 };

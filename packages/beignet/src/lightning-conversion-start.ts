@@ -1,5 +1,7 @@
 import { lightning, rfq, TapError } from 'ts-tap';
 import { HELD } from './lightning-asset-era';
+import { importedChannels } from './lightning-close-store';
+import { listedClosed } from './lightning-conversion-closed';
 import {
 	CONVERSION_FEERATE_MAX_PER_KW,
 	CONVERSION_FEERATE_MIN_PER_KW,
@@ -38,6 +40,7 @@ import {
 import {
 	conversionInProgress,
 	listedChannel,
+	type ConversionStarting,
 	type DualConversionHost
 } from './lightning-dual-conversion';
 import {
@@ -115,17 +118,18 @@ export interface AssetConversionQuoteView {
 	/**
 	 * The trade a start would make at the listing's balances now. Only an
 	 * estimate: a start converts the whole balance at the facts the engine
-	 * reads then.
+	 * reads then. `startConversion` takes what this wallet gives of it as
+	 * `gives`: to an asset `(bitcoinMsat + 999n) / 1000n`, to bitcoin `units`.
 	 */
 	estimate: { units: bigint; bitcoinMsat: bigint };
 	/**
 	 * The units this wallet can be paid over the channel right after the
 	 * conversion, before it spends any: those the peer brings beside the
 	 * ones it sells. 0 when it brings none, and to bitcoin. A channel too
-	 * small for units on both sides gets none, and the listing may not name
-	 * its commitment feerate, so this is 0 already where the channel is too
-	 * small at the quote's own feerate. Past that the start's trade can still
-	 * say 0 for it.
+	 * small for units on both sides gets none. Where the node does not tell the
+	 * channel's commitment feerate, this is 0 already where the channel is too
+	 * small at the quote's own feerate, and past that the start's trade can
+	 * still say 0 for it.
 	 */
 	receiveUnits: bigint;
 }
@@ -175,20 +179,24 @@ export interface AssetConversionStatusView {
 	 * Whether nothing was converted, or the whole balance. Absent while the
 	 * conversion runs, and where it is not known: under a hold, also one of an
 	 * earlier conversion, but for a conversion that is `stuck` itself and for a
-	 * `late` one that this side has settled; and where the node's own record
-	 * does not read.
+	 * `late` one that this side has settled; after the close of such a held
+	 * channel, until the conversion is deep in the chain; and where the node's
+	 * own record does not read.
 	 */
 	traded?: ConversionOutcome['traded'];
 	/**
-	 * Only of a channel that closed before its conversion was done: `open`
-	 * until it is certain which side of the conversion came back and, for
-	 * `asset`, this wallet's units are in the wallet. `bitcoin` does not say
-	 * that the bitcoin is back: the closing transaction can still be
-	 * unconfirmed, and after a force close the node sweeps the bitcoin only
-	 * after the channel's delay.
+	 * Only of a channel that closed before its conversion was done, or while
+	 * the node held it for the conversion: `open` until it is certain which
+	 * side of the conversion came back and, for `asset`, this wallet's units
+	 * are in the wallet. `bitcoin` does not say that the bitcoin is back: the
+	 * closing transaction can still be unconfirmed, and after a force close
+	 * the node sweeps the bitcoin only after the channel's delay.
 	 */
 	close?: ConversionOutcome['close'];
-	/** The node holds the channel, for this conversion or an earlier one. */
+	/**
+	 * The node holds the channel, for this conversion or an earlier one, until
+	 * it is closed. `engine` keeps the node's own word after that too.
+	 */
 	held?: true;
 	/** Why, exactly while `held` is set. */
 	hold?: AssetConversionHold;
@@ -223,6 +231,8 @@ export const CONVERSION_START_TEXTS = {
 	unsupported: 'Asset conversion requires dualFunding.assetConversion',
 	channelId: 'a conversion names its channel by a 32-byte ID',
 	quoteId: 'a conversion names its quote by a 32-byte ID',
+	gives:
+		'a conversion gives a whole amount above 0: sats to an asset, units to bitcoin',
 	feeRate: 'feeRate must give a conversion feerate from 253 to 100000 sat/kw',
 	assetId: 'a conversion quote names an asset ID of 32 bytes',
 	asset: 'a conversion to an asset names the asset ID it buys',
@@ -272,9 +282,8 @@ const other = (role: OpeningRole): OpeningRole =>
 const spelled = (direction: string): AssetConversionDirection =>
 	direction === 'to-asset' ? 'to-asset' : 'to-bitcoin';
 /**
- * The dust limit the estimate takes for both sides: the engine's default.
- * On a channel with a larger one each of the keep's ten carriers is larger
- * at the start (TF2), so the estimate shows a few more units than it takes.
+ * The dust limit the estimate takes for both sides: the engine converts no
+ * channel with another one to an asset, and to bitcoin it moves nothing.
  */
 const ESTIMATE_DUST = '354';
 
@@ -291,7 +300,31 @@ const channelIdOf = (value: unknown): Buffer =>
 		? Buffer.from(value)
 		: refuse(Code.Invalid, T.channelId);
 
-/** The channel's row, refused where the node lists none or no start could ever convert it. */
+/**
+ * The commitment feerate of a final channel that holds no asset, which its
+ * listing row does not name. Undefined where the node does not tell it.
+ */
+const commitmentFeerate = (
+	node: IAssetNode,
+	channelId: Buffer
+): number | undefined => {
+	try {
+		const manager = node.getChannelManager?.() as
+			| {
+					finalUpdateStatus?(id: string): { feeratePerKw?: number } | null;
+			  }
+			| undefined;
+		return manager?.finalUpdateStatus?.(hex(channelId))?.feeratePerKw;
+	} catch {
+		// A channel whose state was lost: the engine refuses its start.
+		return undefined;
+	}
+};
+
+/**
+ * The channel's row with its commitment feerate, refused where the node
+ * lists none or no start could ever convert it.
+ */
 const channelOf = (
 	c: ConversionStartContext,
 	channelId: Buffer
@@ -300,7 +333,10 @@ const channelOf = (
 	if (!row) return refuse(Code.UnknownChannel, T.unknownChannel);
 	c.conversions.requireConvertible(channelId);
 	return {
-		row,
+		row: {
+			...row,
+			feeratePerKw: row.feeratePerKw ?? commitmentFeerate(c.node, channelId)
+		},
 		peer: Buffer.from(row.peerPubkey, 'hex'),
 		// The engine converts an asset channel to bitcoin and any other to an asset.
 		toAsset: row.auxiliary !== true
@@ -427,8 +463,8 @@ const addsUp = (row: ConversionChannelInfo): boolean =>
 
 /**
  * What each side holds of its reserve, in msat, less than 0 when it lacks
- * some. The listing may not name the commitment feerate: the opener's fee is
- * then counted at the least one, and more may be missing.
+ * some. Where the row names no commitment feerate the opener's fee is counted
+ * at the least one, and more may be missing.
  */
 const aboveReserve = (
 	row: ConversionChannelInfo
@@ -843,16 +879,18 @@ const quoteView = (
  * Starts a conversion under a quote this side took, after the early
  * refusals: the node's start, with any text a terms member kept during
  * it in place of the engine's decline, then the trade the terms on record
- * give.
+ * give. With `gives`, the terms are refused when they give another amount.
  */
 export async function startConversion(
 	c: ConversionStartContext,
-	params: { channelId: Buffer; quoteId: Buffer }
+	params: { channelId: Buffer; quoteId: Buffer; gives?: bigint }
 ): Promise<AssetConversionStart> {
 	const channelId = channelIdOf(params?.channelId);
-	const quoteId = params.quoteId;
+	const { quoteId, gives } = params;
 	if (!Buffer.isBuffer(quoteId) || quoteId.length !== 32)
 		refuse(Code.Invalid, T.quoteId);
+	if (gives !== undefined && !(typeof gives === 'bigint' && gives > 0n))
+		refuse(Code.Invalid, T.gives);
 	const { row, peer, toAsset } = channelOf(c, channelId);
 	requirePeer(c, peer);
 	const channel = hex(channelId);
@@ -860,22 +898,35 @@ export async function startConversion(
 	await startChecks(c, row, toAsset, assetId);
 	if (typeof c.node.startConversion !== 'function')
 		refuse(Code.Unsupported, T.engine);
+	const { starts } = c.conversions;
+	const quote = hex(quoteId);
+	const start: ConversionStarting = { gives };
+	// An amount holds for its own start alone, and the engine, which takes one
+	// of a channel at a time, does not say which one it asks the terms for: a
+	// second start of the quote takes no amount, and leaves the first one its own.
+	const first = !starts.has(quote);
+	if (!first && gives !== undefined) refuse(Code.ConversionRefused, E.held);
 	// Only a text a member keeps during this start replaces the engine's
 	// decline: an earlier one, at either side, is not this start's reason.
 	c.conversions.clearKept(channel);
 	let started: IConversionStartResult | undefined;
 	let failure: { error: unknown } | undefined;
+	if (first) starts.set(quote, start);
 	try {
 		started = await c.node.startConversion!(Buffer.from(channelId), {
 			reference: Buffer.from(quoteId)
 		});
 	} catch (error) {
 		failure = { error };
+	} finally {
+		if (first) starts.delete(quote);
 	}
-	const kept = c.conversions.takeKept(channel);
 	if (failure) {
 		const said = refusalText(failure.error);
-		const text = said === E.declined && kept !== undefined ? kept : said;
+		// Taken for a decline alone: a second start, which the engine refuses in
+		// its own words, leaves the first one its text.
+		const text =
+			said === E.declined ? (c.conversions.takeKept(channel) ?? said) : said;
 		// Until a start resolves its refusal is this side's or its engine's
 		// own, never the peer's text, so its sentence names the reason; the
 		// listing tells a channel that is not open yet from one of another kind.
@@ -883,7 +934,8 @@ export async function startConversion(
 		throw new TapError(Code.ConversionRefused, text, {
 			cause: failure.error,
 			details: {
-				reason: reason === 'unfit' ? (listedReason(row) ?? reason) : reason
+				reason: reason === 'unfit' ? (listedReason(row) ?? reason) : reason,
+				...(reason === 'changed' && { gives: start.exact })
 			}
 		});
 	}
@@ -1025,6 +1077,15 @@ const lastEnded = (
 	});
 };
 
+/** Whether the units of a closed asset channel are in the wallet, as `channels()` reads it: after a cooperative close or a force close. */
+const unitsBack = (c: ConversionStartContext, channelId: Buffer): boolean => {
+	const info = c.node.getAuxiliaryChannelInfo(channelId);
+	return (
+		(info?.kind === 'profile' && info.closeRecovered === true) ||
+		importedChannels(c.store).has(hex(channelId))
+	);
+};
+
 /**
  * The channel's conversion: undefined while there was none; else the
  * engine's status of the newest attempt, with this wallet's record of it when
@@ -1052,7 +1113,8 @@ export function conversionStatus(
 	}
 	const engine = last ? statusOf(last) : row.conversion;
 	if (!engine) return undefined;
-	const hold = conversionHold(c.store, channel, engine);
+	const closed = listedClosed(row);
+	const hold = closed ? undefined : conversionHold(c.store, channel, engine);
 	const view: AssetConversionStatusView = {
 		channelId: id,
 		state: engine.state,
@@ -1080,11 +1142,10 @@ export function conversionStatus(
 	}
 	const ours = agreed(record, channel) ? record : undefined;
 	try {
-		const info =
-			engine.state === 'parent-closed'
-				? c.node.getAuxiliaryChannelInfo(id)
-				: undefined;
-		const recovered = info?.kind === 'profile' && info.closeRecovered === true;
+		const recovered =
+			(engine.state === 'parent-closed' ||
+				(engine.state === 'adopted' && !!engine.held && closed)) &&
+			unitsBack(c, id);
 		Object.assign(
 			view,
 			c.store.transaction((tx) =>
@@ -1094,7 +1155,7 @@ export function conversionStatus(
 	} catch (error) {
 		report(c, error);
 	}
-	const reasonCode = endedReason(engine, ours);
+	const reasonCode = endedReason(engine, ours, closed);
 	// One that confirmed after it had ended did not fail in the end.
 	if (reasonCode && view.traded !== 'everything') view.reasonCode = reasonCode;
 	if (!ours) return view;

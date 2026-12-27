@@ -1718,6 +1718,8 @@ export interface IAssetNode {
 	/** The peers the node has a connection to. `remoteInit` is set once init is exchanged. */
 	listPeers(): { pubkey: string; remoteInit?: unknown }[];
 	getRawChannel(channelId: Buffer): IAssetChannel | null | undefined;
+	/** The node's channel manager, which alone tells a final channel's commitment feerate. Absent on a stand-in. */
+	getChannelManager?(): unknown;
 	getPeerCustomRecords(peerPubkey: string): Map<bigint, Buffer>;
 	/**
 	 * An overlay channel's info, or a profile channel's from an engine whose

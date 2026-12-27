@@ -1726,10 +1726,11 @@ describe('the reasons of a conversion', () => {
 				channelId: CHANNEL_ID,
 				quoteId: keptQuote(c)
 			});
-			const closes = (close: string): void =>
+			const closes = (close: string): void => {
 				expect(
 					became(c, { state: 'stuck', held: true }, 'FORCE_CLOSED')
 				).to.deep.equal({ traded: 'nothing', close, reasonCode: 'failed' });
+			};
 			closes('open');
 			payoutRow(c);
 			closes('open');
