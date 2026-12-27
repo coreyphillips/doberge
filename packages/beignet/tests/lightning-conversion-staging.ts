@@ -476,12 +476,15 @@ export const staged = async (o: {
 
 /**
  * What `p`'s status says became of `x`'s conversion, from the rows of its
- * store alone, while the engine lists its channel closed and names it `state`.
+ * store alone, while the engine names it `state`, held when `o` says, and
+ * lists its channel closed or as `o` says; `recovered` is the engine's word
+ * that a close on the asset side is over.
  */
 export const closeSays = (
 	x: Staged,
 	p: Party,
-	state: IConversionStatus['state'] = 'funded'
+	state: IConversionStatus['state'] = 'funded',
+	o: { held?: true; listed?: string; recovered?: true } = {}
 ): ConversionOutcome =>
 	p.s.store.transaction((tx) => {
 		const attempt = hex(x.w.attempt);
@@ -490,15 +493,16 @@ export const closeSays = (
 			{
 				channelId: Buffer.from(p.s.ctx.channelId, 'hex'),
 				peerPubkey: p.s.ctx.peer,
-				state: 'FORCE_CLOSED'
+				state: o.listed ?? 'FORCE_CLOSED'
 			} as unknown as ConversionChannelInfo,
 			{
 				state,
 				attempt,
-				direction: x.w.toAsset ? 'to-asset' : 'to-plain'
+				direction: x.w.toAsset ? 'to-asset' : 'to-plain',
+				...(o.held && { held: true as const })
 			},
 			readConversionAttempt(tx, attempt),
-			false
+			!!o.recovered
 		);
 	});
 

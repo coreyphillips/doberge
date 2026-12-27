@@ -303,7 +303,7 @@ describe('the watch over conversions', () => {
 	it('says a hold when it begins and when it ends', () => {
 		const w = world();
 		const look = (
-			conversion: Partial<IConversionStatus>,
+			conversion: Partial<IConversionStatus> & { close?: string },
 			state?: string
 		): string[] => {
 			w.set(id(0xc1), conversion, state);
@@ -323,6 +323,49 @@ describe('the watch over conversions', () => {
 		expect(look({ state: 'stuck', held: true }, 'ERRORED')).to.deep.equal([
 			'c1 a1 stuck held'
 		]);
+		// Its channel is still to be closed.
+		expect(look({ state: 'stuck', held: true }, 'ERRORED')).to.deep.equal([]);
+		expect(
+			look({ state: 'stuck', close: 'bitcoin' }, 'FORCE_CLOSED')
+		).to.deep.equal(['c1 a1 stuck bitcoin']);
+		expect(w.store.transaction((tx) => tx.keys(''))).to.deep.equal([]);
+	});
+
+	it('says how a channel closed that was held', () => {
+		const w = world();
+		const look = (
+			conversion: Partial<IConversionStatus> & { close?: string },
+			state = 'FORCE_CLOSED'
+		): string[] => {
+			w.set(id(0xc1), conversion, state);
+			w.watch.listed([...w.rows.values()]);
+			return taken(w.told);
+		};
+		for (const state of ['adopted', 'reverted'] as const) {
+			expect(look({ state, held: true }, 'ERRORED')).to.deep.equal([
+				`c1 a1 ${state} held`
+			]);
+			expect(look({ state, close: 'open' })).to.deep.equal([
+				`c1 a1 ${state} open`
+			]);
+			// The close is undone, and comes again.
+			expect(look({ state, held: true }, 'ERRORED')).to.deep.equal([
+				`c1 a1 ${state} held`
+			]);
+			expect(look({ state, close: 'open' })).to.deep.equal([
+				`c1 a1 ${state} open`
+			]);
+			expect(look({ state, close: 'asset' })).to.deep.equal([
+				`c1 a1 ${state} asset`
+			]);
+			expect(w.store.transaction((tx) => tx.keys(''))).to.deep.equal([]);
+			expect(look({ state, close: 'asset' })).to.deep.equal([]);
+		}
+		// Held for an earlier one, of which its status says no more.
+		expect(look({ state: 'withdrawn', held: true }, 'ERRORED')).to.deep.equal([
+			'c1 a1 withdrawn held'
+		]);
+		expect(look({ state: 'withdrawn' })).to.deep.equal(['c1 a1 withdrawn']);
 		expect(w.store.transaction((tx) => tx.keys(''))).to.deep.equal([]);
 	});
 

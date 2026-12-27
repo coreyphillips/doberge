@@ -12,6 +12,7 @@ import {
 	type AssetConversionStatusView
 } from '../src/lightning';
 import { HELD } from '../src/lightning-asset-era';
+import { closeImportKey } from '../src/lightning-close-store';
 import { CONVERSION_PROPOSE_TEXTS } from '../src/lightning-conversion-propose';
 import { CONVERSION_ROOM_TEXTS } from '../src/lightning-conversion-quote';
 import {
@@ -32,15 +33,13 @@ import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
 import { CONVERSION_VERIFY_TEXTS } from '../src/lightning-dual-conversion';
 import {
 	conversionAttemptKey,
+	conversionClosedKey,
 	conversionEraKey,
 	conversionJson,
 	conversionLastKey,
 	conversionRevertKey
 } from '../src/lightning-dual-conversion-store';
-import type {
-	ConversionChannelInfo,
-	IConversionStatus
-} from '../src/lightning-engine';
+import type { IConversionStatus } from '../src/lightning-engine';
 import {
 	ASSET,
 	CHANNEL,
@@ -56,6 +55,7 @@ import {
 	engineStarts,
 	keptQuote,
 	ledger,
+	parentOf,
 	PEER_HEX,
 	type Converting
 } from './lightning-conversion-start-world';
@@ -73,6 +73,7 @@ interface Refusal {
 	text: string;
 	reason?: unknown;
 	needs?: unknown;
+	gives?: unknown;
 }
 const refusal = async (
 	call: () => Promise<unknown>
@@ -85,7 +86,8 @@ const refusal = async (
 			code,
 			text: message.replace(/^ERR_[A-Z_]+: /, ''),
 			reason: details?.reason,
-			...(details?.needs !== undefined && { needs: details.needs })
+			...(details?.needs !== undefined && { needs: details.needs }),
+			...(details?.gives !== undefined && { gives: details.gives })
 		};
 	}
 	return 'answered';
@@ -235,6 +237,38 @@ const eraRow = (
 		)
 	);
 
+/** A payout of the channel's closed funding, once `confirmed` in the wallet. */
+const payoutRow = (c: Converting, confirmed?: true): void =>
+	c.made.store.transaction((tx) =>
+		tx.put(
+			`dual-opening/payout/${CHANNEL}/${'cc'.repeat(32)}/0`,
+			JSON.stringify({
+				transaction: '',
+				files: [],
+				...(confirmed && {
+					confirmed: { height: 140, header: '00'.repeat(80) }
+				})
+			})
+		)
+	);
+/** What the status says became of the conversion, while the node lists the channel in `state`. */
+const became = (
+	c: Converting,
+	conversion: IConversionStatus,
+	state = 'NORMAL'
+): Partial<AssetConversionStatusView> => {
+	c.rows[0].conversion = {
+		attempt: ATTEMPT_HEX,
+		direction: c.rows[0].auxiliary ? 'to-plain' : 'to-asset',
+		...conversion
+	};
+	c.rows[0].state = state as never;
+	const { traded, close, held, hold, reasonCode } = statusOf(c)!;
+	return JSON.parse(
+		JSON.stringify({ traded, close, held, hold, reasonCode })
+	) as Partial<AssetConversionStatusView>;
+};
+
 describe('the reasons of a conversion', () => {
 	let undo: () => void;
 	const services: Started[] = [];
@@ -260,6 +294,7 @@ describe('the reasons of a conversion', () => {
 			'expired',
 			'no-price',
 			'feerate',
+			'changed',
 			'failed',
 			'declined',
 			'unfit',
@@ -282,6 +317,8 @@ describe('the reasons of a conversion', () => {
 			quote: Refusal | 'answered';
 			/** Of a quote this wallet took before. */
 			start: Refusal | 'answered';
+			/** The amount the start names. */
+			gives?: bigint;
 		}
 		const refused = (
 			reason: AssetConversionReason,
@@ -381,6 +418,20 @@ describe('the reasons of a conversion', () => {
 					'feerate',
 					'Asset conversion requires a feerate estimate'
 				)
+			},
+			// It gave 585,501 sats by what the person was shown.
+			changed: {
+				when: () => undefined,
+				check: { ok: true },
+				quote: 'answered',
+				gives: 585_501n,
+				start: {
+					...refused(
+						'changed',
+						'Asset conversion would give another amount than was confirmed'
+					),
+					gives: 585_502n
+				}
 			},
 			failed: {
 				when: (c) => engineRefuses(c, 'database is locked'),
@@ -482,7 +533,11 @@ describe('the reasons of a conversion', () => {
 				).to.deep.equal(met.quote);
 				expect(
 					await refusal(() =>
-						c.made.service.startConversion({ channelId: CHANNEL_ID, quoteId })
+						c.made.service.startConversion({
+							channelId: CHANNEL_ID,
+							quoteId,
+							gives: met.gives
+						})
 					)
 				).to.deep.equal(met.start);
 			});
@@ -1526,25 +1581,46 @@ describe('the reasons of a conversion', () => {
 			expect(says()).to.deep.equal([undefined, 'late', 'failed']);
 			revertRow(c, { finalDigest, settle: 'settled' });
 			expect(says()).to.deep.equal(['everything', 'late', undefined]);
+			// Its channel is closed, and the units on it come home.
+			const closed = (): object =>
+				became(
+					c,
+					{ state: 'reverted', held: true, revertedConfirmed: true },
+					'FORCE_CLOSED'
+				);
+			expect(closed()).to.deep.equal({ traded: 'everything', close: 'open' });
+			payoutRow(c);
+			expect(closed()).to.deep.equal({ traded: 'everything', close: 'open' });
+			payoutRow(c, true);
+			expect(closed()).to.deep.equal({ traded: 'everything', close: 'asset' });
+		});
+
+		it('to bitcoin, one that confirmed after all gives back bitcoin once its channel is closed', async () => {
+			const c = track(await converting({ toAsset: false }));
+			c.engine = engineStarts(c, false);
+			await c.made.service.startConversion({
+				channelId: CHANNEL_ID,
+				quoteId: keptQuote(c)
+			});
+			const finalDigest = 'fd'.repeat(32);
+			recorded(c, ATTEMPT_HEX, { finalDigest });
+			const closed = (): object =>
+				became(
+					c,
+					{ state: 'reverted', held: true, revertedConfirmed: true },
+					'FORCE_CLOSED'
+				);
+			revertRow(c, { finalDigest, settle: 'staged' });
+			expect(closed()).to.deep.equal({ close: 'open', reasonCode: 'failed' });
+			revertRow(c, { finalDigest, settle: 'settled' });
+			expect(closed()).to.deep.equal({
+				traded: 'everything',
+				close: 'bitcoin'
+			});
 		});
 
 		it('says nothing or everything where that is known, and else nothing at all', async () => {
 			const c = track(await converting());
-			const status = (
-				conversion: IConversionStatus,
-				state = 'NORMAL'
-			): Partial<AssetConversionStatusView> => {
-				c.rows[0].conversion = {
-					attempt: ATTEMPT_HEX,
-					direction: 'to-asset',
-					...conversion
-				};
-				c.rows[0].state = state as never;
-				const { traded, close, hold, reasonCode } = statusOf(c)!;
-				return JSON.parse(
-					JSON.stringify({ traded, close, hold, reasonCode })
-				) as Partial<AssetConversionStatusView>;
-			};
 			for (const [conversion, state, said] of [
 				[{ state: 'pending' }, 'NORMAL', {}],
 				[{ state: 'released' }, 'NORMAL', {}],
@@ -1562,20 +1638,28 @@ describe('the reasons of a conversion', () => {
 				[
 					{ state: 'reverted', revertedConfirmed: true, held: true },
 					'ERRORED',
-					{ hold: 'late', reasonCode: 'failed' }
+					{ held: true, hold: 'late', reasonCode: 'failed' }
 				],
 				[
 					{ state: 'stuck', held: true },
 					'ERRORED',
-					{ traded: 'nothing', hold: 'stuck', reasonCode: 'held' }
+					{ traded: 'nothing', held: true, hold: 'stuck', reasonCode: 'held' }
 				],
 				[
 					{ state: 'adopted', held: true },
 					'ERRORED',
-					{ hold: 'reorganization' }
+					{ held: true, hold: 'reorganization' }
 				],
-				[{ state: 'funded', held: true }, 'ERRORED', { hold: 'refused' }],
-				[{ state: 'released', held: true }, 'ERRORED', { hold: 'refused' }],
+				[
+					{ state: 'funded', held: true },
+					'ERRORED',
+					{ held: true, hold: 'refused' }
+				],
+				[
+					{ state: 'released', held: true },
+					'ERRORED',
+					{ held: true, hold: 'refused' }
+				],
 				// The channel closed as it was before.
 				[
 					{ state: 'parent-closed' },
@@ -1586,10 +1670,35 @@ describe('the reasons of a conversion', () => {
 				[{ state: 'released' }, 'FORCE_CLOSED', { close: 'open' }],
 				[{ state: 'funded' }, 'CLOSED', { close: 'open' }],
 				[{ state: 'cancelled' }, 'FORCE_CLOSED', { close: 'open' }],
-				[{ state: 'unreadable' }, 'NORMAL', {}]
+				// Closed, no channel is held: the engine's word for it stays.
+				[{ state: 'released', held: true }, 'FORCE_CLOSED', { close: 'open' }],
+				[{ state: 'funded', held: true }, 'CLOSED', { close: 'open' }],
+				[{ state: 'cancelled', held: true }, 'CLOSED', { close: 'open' }],
+				[{ state: 'adopted', held: true }, 'FORCE_CLOSED', { close: 'open' }],
+				[{ state: 'adopted', held: true }, 'CLOSED', { close: 'open' }],
+				[
+					{ state: 'reverted', revertedConfirmed: true, held: true },
+					'FORCE_CLOSED',
+					{ close: 'open', reasonCode: 'failed' }
+				],
+				// It can never confirm, so the channel closed as it was before.
+				[
+					{ state: 'stuck', held: true },
+					'FORCE_CLOSED',
+					{ traded: 'nothing', close: 'bitcoin', reasonCode: 'failed' }
+				],
+				// Held for an earlier conversion, of which this status says nothing.
+				[{ state: 'withdrawn', held: true }, 'FORCE_CLOSED', {}],
+				[
+					{ state: 'reverted', held: true },
+					'FORCE_CLOSED',
+					{ reasonCode: 'failed' }
+				],
+				[{ state: 'unreadable' }, 'NORMAL', {}],
+				[{ state: 'unreadable', held: true }, 'FORCE_CLOSED', {}]
 			] as [IConversionStatus, string, object][])
 				expect(
-					status(conversion, state),
+					became(c, conversion, state),
 					`${JSON.stringify(conversion)} ${state}`
 				).to.deep.equal(said);
 		});
@@ -1609,18 +1718,86 @@ describe('the reasons of a conversion', () => {
 				close: 'asset'
 			});
 		});
+
+		it('to bitcoin, one that can never confirm gives back the units that the channel had before it', async () => {
+			const c = track(await converting({ toAsset: false }));
+			c.engine = engineStarts(c, false);
+			await c.made.service.startConversion({
+				channelId: CHANNEL_ID,
+				quoteId: keptQuote(c)
+			});
+			const closes = (close: string): void =>
+				expect(
+					became(c, { state: 'stuck', held: true }, 'FORCE_CLOSED')
+				).to.deep.equal({ traded: 'nothing', close, reasonCode: 'failed' });
+			closes('open');
+			payoutRow(c);
+			closes('open');
+			payoutRow(c, true);
+			closes('asset');
+		});
+
+		it('to bitcoin, the other side of one that can never confirm waits for its own units, and for none where it had none', async () => {
+			for (const [takerUnits, close] of [
+				['500000', 'open'],
+				// Every unit of the channel was the taker's.
+				['600000', 'asset']
+			]) {
+				const c = track(await converting({ toAsset: false }));
+				c.engine = engineStarts(c, false);
+				await c.made.service.startConversion({
+					channelId: CHANNEL_ID,
+					quoteId: keptQuote(c)
+				});
+				recorded(c, ATTEMPT_HEX, { role: 'giver', takerUnits });
+				expect(
+					became(c, { state: 'stuck', held: true }, 'FORCE_CLOSED'),
+					takerUnits
+				).to.deep.equal({ traded: 'nothing', close, reasonCode: 'failed' });
+			}
+		});
+
+		it('to an asset, a channel closed on a conversion that was finished asks the engine for its units, and only once the chain has that conversion', async () => {
+			const c = track(await converting());
+			c.engine = engineStarts(c, true);
+			await c.made.service.startConversion({
+				channelId: CHANNEL_ID,
+				quoteId: keptQuote(c)
+			});
+			const finalDigest = 'fd'.repeat(32);
+			recorded(c, ATTEMPT_HEX, { finalDigest });
+			const closed = (): object =>
+				became(c, { state: 'adopted', held: true }, 'FORCE_CLOSED');
+			const engine = (closeRecovered?: true): void => {
+				c.infos.set(CHANNEL, {
+					kind: 'profile',
+					...(closeRecovered && { closeRecovered })
+				} as never);
+			};
+			// A close as the channel was before it reads recovered too.
+			engine(true);
+			expect(closed()).to.deep.equal({ close: 'open' });
+			c.made.store.transaction((tx) =>
+				tx.put(
+					conversionClosedKey(finalDigest),
+					JSON.stringify({
+						version: 1,
+						imports: [],
+						spends: [],
+						block: { height: 130, header: '00'.repeat(80) }
+					})
+				)
+			);
+			expect(closed()).to.deep.equal({ traded: 'everything', close: 'asset' });
+			engine();
+			expect(closed()).to.deep.equal({ traded: 'everything', close: 'open' });
+			// The payout of a payment on its way can still be to come.
+			payoutRow(c, true);
+			expect(closed()).to.deep.equal({ traded: 'everything', close: 'open' });
+			// Closed together, its units are back once the close is imported.
+			c.made.store.transaction((tx) => tx.put(closeImportKey(CHANNEL), '{}'));
+			expect(closed()).to.deep.equal({ traded: 'everything', close: 'asset' });
+			expect(c.made.errors).to.deep.equal([]);
+		});
 	});
 });
-
-/** The parent's facts as the engine reads them from the channel the listing shows. */
-const parentOf = (
-	c: Converting
-): NonNullable<Parameters<typeof engineStarts>[2]>['facts'] => {
-	const row = c.rows[0] as ConversionChannelInfo;
-	const local = String(row.localBalanceMsat);
-	const remote = String(row.remoteBalanceMsat);
-	return {
-		parentValueSats: String(row.fundingSatoshis),
-		balanceMsat: { opener: local, acceptor: remote }
-	};
-};

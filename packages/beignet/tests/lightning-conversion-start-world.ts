@@ -161,16 +161,32 @@ export const converting = async (
 	return c;
 };
 
-/** The terms context the fake engine gives this side, the opener and initiator. */
+/** The parent's facts as the engine reads them from the channel the listing shows. */
+export const parentOf = (
+	c: Converting
+): Pick<IAssetConversionParentFacts, 'parentValueSats' | 'balanceMsat'> => {
+	const listed = c.rows[0] as ConversionChannelInfo;
+	const local = String(listed.localBalanceMsat);
+	const remote = String(listed.remoteBalanceMsat);
+	return {
+		parentValueSats: String(listed.fundingSatoshis),
+		balanceMsat: listed.isOpener
+			? { opener: local, acceptor: remote }
+			: { opener: remote, acceptor: local }
+	};
+};
+
+/** The terms context the fake engine gives this side, the initiator and, unless `opener` says otherwise, the opener. */
 export const engineContext = (
 	toAsset: boolean,
-	over: Partial<IAssetConversionParentFacts> = {}
+	over: Partial<IAssetConversionParentFacts> = {},
+	opener = true
 ): IAssetConversionTermsContext =>
 	termsContext({
 		channelId: CHANNEL,
 		peer: PEER_HEX,
 		attempt: Buffer.from(ATTEMPT_HEX, 'hex'),
-		isOpener: true,
+		isOpener: opener,
 		isInitiator: true,
 		direction: toAsset ? 'to-asset' : 'to-plain',
 		parent: {
@@ -195,13 +211,14 @@ export const engineStarts =
 		options: {
 			facts?: Partial<IAssetConversionParentFacts>;
 			abandon?: string;
+			opener?: boolean;
 		} = {}
 	) =>
 	async (
 		_channelId: Buffer,
 		request: { reference: Buffer }
 	): Promise<IConversionStartResult> => {
-		const ctx = engineContext(toAsset, options.facts);
+		const ctx = engineContext(toAsset, options.facts, options.opener);
 		const { attempt: _attempt, ...start } = ctx;
 		let bytes: string;
 		try {
