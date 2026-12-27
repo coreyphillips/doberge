@@ -770,7 +770,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				expect(await wallet.refused('/switch/start', given)).to.deep.equal({
 					code: 'SWITCH_FAILED',
 					status: 502,
-					message: 'The switch did not go through.',
+					message: 'Something went wrong with the switch.',
 					details: { retryAt: given.expiresAt, started: false }
 				});
 				expect(await status(wallet, given)).to.deep.include({
@@ -999,10 +999,10 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				false
 			],
 			[
-				'one that is done and held',
+				'one whose block has left the chain',
 				{ state: 'adopted', txid: TXID, held: true },
-				{ phase: 'done', held: true, confirmations: null },
-				false
+				{ phase: 'uncertain', held: true, confirmations: null },
+				true
 			],
 			[
 				'one that this side cancels',
@@ -1015,6 +1015,18 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				{ state: 'withdrawn', traded: 'nothing', reasonCode: 'declined' },
 				{ phase: 'returned', reason: 'PRIMARY_DECLINED' },
 				false
+			],
+			[
+				'one that ended beside the hold of an earlier one',
+				{ state: 'withdrawn', held: true, reasonCode: 'declined' },
+				{ phase: 'uncertain', held: true, reason: null },
+				true
+			],
+			[
+				'one that is over with nothing that says what it traded',
+				{ state: 'adopted', txid: TXID },
+				{ phase: 'uncertain', confirmations: null },
+				true
 			],
 			[
 				'one an earlier version ended',
@@ -1035,8 +1047,8 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			],
 			[
 				'one that confirmed after all',
-				{ state: 'reverted', txid: TXID, traded: 'everything' },
-				{ phase: 'done', reason: null },
+				{ state: 'reverted', txid: TXID, traded: 'everything', held: true },
+				{ phase: 'done', held: true, confirmations: null, reason: null },
 				false
 			],
 			[
@@ -1066,7 +1078,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				}
 			});
 
-		it('says that the channel closed first, until what came of it is in the wallet', async () => {
+		it('says that the channel closed first, until it is certain which side of the switch came back', async () => {
 			for (const word of ['released', 'funded', 'cancelled'] as const)
 				for (const [holds, back] of [
 					['bitcoin', 'asset'],
@@ -1099,7 +1111,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 					});
 					wallet.standIn.moves({ close: back }, false);
 					expect(await status(wallet, given)).to.include({ phase: 'closed' });
-					// The wallet shows it as any other money it has.
+					// Bitcoin can still be locked then, as after any other close.
 					expect(await wallet.get('/state')).to.deep.include({
 						unit: null,
 						channel: null,
@@ -1156,14 +1168,22 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			}
 		});
 
-		it('never says that nothing was traded once a transaction could trade', async () => {
+		it('never says that nothing was traded of one that this side agreed to and that is not over', async () => {
 			let wallet = await up();
-			const given = await begun(wallet);
+			let given = await begun(wallet);
+			wallet.standIn.moves(
+				{ quoteId: OTHER, attempt: '97'.repeat(32), agreed: true },
+				false
+			);
+			expect(await status(wallet, given)).to.include({ phase: 'uncertain' });
+
+			wallet = await up();
+			given = await begun(wallet);
 			wallet.standIn.moves({ state: 'released', txid: TXID });
 			await wallet.until(
 				async () => (await status(wallet, given)).phase === 'confirming'
 			);
-			// The host has lost its record, or has only that of somebody else's.
+			// The host names a later one, which it refused itself or agreed to.
 			for (const change of [
 				{ agreed: false, attempt: '99'.repeat(32), state: 'withdrawn' },
 				{ quoteId: OTHER, attempt: '98'.repeat(32), agreed: true }
@@ -1196,7 +1216,10 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				txid: TXID
 			});
 			// The engine names no transaction of one that is over.
-			wallet.standIn.moves({ state: 'adopted', txid: undefined }, false);
+			wallet.standIn.moves(
+				{ state: 'adopted', txid: undefined, traded: 'everything' },
+				false
+			);
 			expect(await status(wallet, given)).to.include({
 				phase: 'done',
 				txid: TXID
@@ -1324,11 +1347,21 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			wallet.chain.blocks![TXID] = 0;
 			await pass(wallet);
 			expect(await status(wallet, given)).to.include({
-				phase: 'done',
+				phase: 'uncertain',
 				held: true,
 				confirmations: 0
 			});
-			expect(phases(wallet).slice(-2)).to.deep.equal(['done', 'done']);
+			Object.assign(wallet.chain, { height: 123, blocks: { [TXID]: 122 } });
+			await pass(wallet);
+			expect(await status(wallet, given)).to.include({ confirmations: 2 });
+			// It is as before once the wallet has taken the block over again.
+			wallet.standIn.moves({ held: undefined, traded: 'everything' });
+			await wallet.until(() => phases(wallet).at(-1) === 'done');
+			expect(await status(wallet, given)).to.include({
+				phase: 'done',
+				held: false,
+				confirmations: 3
+			});
 		});
 
 		it('stay as they are while the chain server fails, which is a fault', async () => {
@@ -1515,13 +1548,18 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			const cues = wallet.events.filter(({ name }) => name === 'assets:state');
 			expect(cues.length).to.be.greaterThan(1);
 			wallet.standIn.moves({ held: true, traded: undefined });
-			await wallet.until(() => told(wallet).length === 4);
-			expect(told(wallet)[3]).to.deep.include({
+			await wallet.until(() => phases(wallet).includes('uncertain'));
+			expect(told(wallet)[3]).to.deep.equal({
 				id,
-				phase: 'done',
+				phase: 'uncertain',
+				confirmations: null,
 				held: true
 			});
 			expect(await check(wallet, ASSET)).to.include({ reason: 'CHANNEL_HELD' });
+			wallet.clock.ms += 120_000;
+			expect(
+				(await wallet.refused('/switch/quote', { to: OTHER })).code
+			).to.equal('CHANNEL_HELD');
 		});
 	});
 

@@ -83,8 +83,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	CHANNEL_HELD: {
 		status: 409,
-		message:
-			'The channel is held: its switch is on chain and could not be taken over yet.'
+		message: 'The channel is held because of a switch, and carries no payment.'
 	},
 	CHANNEL_SETTLING: {
 		status: 409,
@@ -194,7 +193,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	SWITCH_NOT_OFFERED: {
 		status: 409,
-		message: 'The primary does not offer this switch.'
+		message: 'This wallet or its primary does not offer the switch.'
 	},
 	SWITCH_FEERATE: {
 		status: 409,
@@ -202,7 +201,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	SWITCH_FAILED: {
 		status: 502,
-		message: 'The switch did not go through.'
+		message: 'Something went wrong with the switch.'
 	},
 	PRIMARY_SHORT: {
 		status: 409,
@@ -210,7 +209,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	PRIMARY_DECLINED: {
 		status: 409,
-		message: 'The primary declined the switch.'
+		message: 'The wallet and its primary did not agree on the switch.'
 	},
 	UNPAID_INVOICES: {
 		status: 409,

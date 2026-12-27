@@ -5,6 +5,7 @@ import {
 	type AssetExtensionCode
 } from './extension-codes';
 import type { KeptAct, SwitchAct } from './extension-history';
+import { ROWS } from './extension-rows';
 import type { ExtensionCore } from './extension-types';
 import type {
 	AssetConversionStatusView,
@@ -12,8 +13,13 @@ import type {
 } from './lightning-conversion-start';
 import { CONVERSION_LOCK_DEPTH } from './lightning-conversion-terms';
 import { listedChannel } from './lightning-dual-conversion';
+import {
+	readConversionOfQuote,
+	type ConversionAttemptRecord
+} from './lightning-dual-conversion-store';
 import type { IConversionStatus } from './lightning-engine';
 import type { AssetLightningService } from './lightning-service';
+import { lightningStore } from './lightning-store';
 
 /*
  * How a switch of the channel stands, by the host's word on it. `/state` and
@@ -68,9 +74,7 @@ export interface AssetExtensionSwitch {
 export interface SwitchOwn {
 	channelId: string;
 	peer: string;
-	/** The channel's newest attempt when this one began. */
-	before?: string;
-	/** Its own, once the host has named it. */
+	/** The host's attempt, once it has named it. */
 	attempt?: string;
 }
 export type Switch = KeptAct<SwitchAct, SwitchOwn>;
@@ -103,28 +107,30 @@ const hex = (bytes: Buffer): string => bytes.toString('hex');
 export const switchesOf = ({ history }: ExtensionCore): Switch[] =>
 	history.of<'switch', SwitchOwn>('switch');
 
-const PHASES: Readonly<Record<IConversionStatus['state'], SwitchPhase>> = {
-	pending: 'agreeing',
-	released: 'confirming',
-	funded: 'confirming',
-	adopted: 'done',
-	cancelled: 'cancelling',
-	withdrawn: 'returned',
-	reverted: 'returned',
-	'parent-closed': 'closed',
-	stuck: 'stuck',
-	unreadable: 'uncertain'
-};
+/** Null where it is over: what it traded the host says apart, as far as it is known. */
+const PHASES: Readonly<Record<IConversionStatus['state'], SwitchPhase | null>> =
+	{
+		pending: 'agreeing',
+		released: 'confirming',
+		funded: 'confirming',
+		cancelled: 'cancelling',
+		adopted: null,
+		withdrawn: null,
+		reverted: null,
+		'parent-closed': 'closed',
+		stuck: 'stuck',
+		unreadable: 'uncertain'
+	};
 const phaseOf = ({
 	state,
 	traded,
 	close
 }: AssetConversionStatusView): SwitchPhase => {
 	if (close) return 'closed';
-	if (state === 'reverted' && traded !== 'nothing')
-		return traded ? 'done' : 'uncertain';
-	const phase = PHASES[state] as SwitchPhase | undefined;
-	// One that this version does not know may well be of a switch that is open.
+	const phase = PHASES[state] as SwitchPhase | null | undefined;
+	if (phase === null && traded)
+		return traded === 'everything' ? 'done' : 'returned';
+	// A word of a later engine may well be of a switch that is open.
 	return phase ?? 'uncertain';
 };
 /** Whether something may still come of a switch that stands so. */
@@ -191,7 +197,7 @@ const wordOn = (
 export const changeOf = (
 	core: ExtensionCore,
 	service: AssetLightningService,
-	{ number, row, own, open }: Switch,
+	{ row, own, open }: Switch,
 	refused?: AssetExtensionCode
 ): SwitchChange => {
 	const status = wordOn(core, service, Buffer.from(own.channelId, 'hex'));
@@ -207,10 +213,8 @@ export const changeOf = (
 				txid: status.candidateTxid ?? row.txid,
 				...(status.host?.trade ? tradeOf(row.to, status.host.trade) : {}),
 				confirmations:
-					phase === 'done'
-						? held
-							? row.confirmations
-							: row.needed
+					phase === 'done' && !held
+						? row.needed
 						: phase === row.phase
 							? row.confirmations
 							: null,
@@ -239,22 +243,21 @@ export const changeOf = (
 	// A channel that has closed is not listed for ever.
 	if (status === null)
 		return row.phase === 'closed' ? {} : ends('uncertain', true);
-	const none =
-		!newest ||
-		newest === own.before ||
-		switchesOf(core).some(
-			(other) => other.number < number && other.row.id === quote
+	// The engine names none, or another, which can be older than ours or newer.
+	let record: ConversionAttemptRecord | undefined;
+	try {
+		record = lightningStore(core.storage, ROWS.lightning).transaction((tx) =>
+			readConversionOfQuote(tx, row.id)
 		);
-	const another = !none && !!(quote || own.attempt);
-	// The engine names a transaction from the moment on in which one side could
-	// trade, and forgets no attempt after it. The host names no quote for one
-	// that it refused itself.
-	if (
-		!row.txid &&
-		(none || refused || (!another && status?.state === 'withdrawn'))
-	)
+	} catch (error) {
+		if (isFenced(error)) throw error;
+		core.fault(error);
+		return ends('uncertain', true);
+	}
+	if (!row.txid && (!record || record.state === 'abandoned'))
 		return ends('returned', false, refused ?? 'SWITCH_FAILED');
-	return ends('uncertain', !another);
+	// The engine begins another only once ours is over for it.
+	return ends('uncertain', !newest);
 };
 
 export const answerOf = ({
@@ -309,8 +312,8 @@ const newestOf = (
 export interface ChannelSwitch {
 	/** The one that is under way. */
 	shown?: AssetExtensionSwitch;
-	/** The channel closed during its switch, and what came of it is in the wallet. */
-	home?: true;
+	/** The channel closed during its switch, and it is certain which side of it came back. */
+	decided?: true;
 }
 export const switchOf = (
 	core: ExtensionCore,
@@ -326,11 +329,13 @@ export const switchOf = (
 	if (own?.open)
 		return own.row.phase === 'done' ? {} : { shown: answerOf(own.row) };
 	// The module has none that is open. The engine may.
-	const phase = conversion && PHASES[conversion.state];
-	if (!conversion || phase === 'done' || phase === 'returned') return {};
+	if (!conversion || (PHASES[conversion.state] === null && !conversion.held))
+		return {};
 	const status = service.conversionStatus(channelId);
 	if (!status) return {};
-	if (status.close && status.close !== 'open') return { home: true };
+	if (status.close && status.close !== 'open') return { decided: true };
+	const phase = phaseOf(status);
+	if (phase === 'done' || phase === 'returned') return {};
 	const to =
 		status.direction === 'to-bitcoin'
 			? 'bitcoin'
@@ -341,7 +346,7 @@ export const switchOf = (
 		shown: answerOf({
 			...NEW_SWITCH,
 			id: status.host ? hex(status.host.quoteId) : null,
-			phase: phaseOf(status),
+			phase,
 			to,
 			feeSats: null,
 			// A trade is told as the side that asked for it makes it.

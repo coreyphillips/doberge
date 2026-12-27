@@ -275,16 +275,19 @@ class Switches {
 	private startable(id: string): Quote {
 		const quote = this.last();
 		if (quote?.quoteId !== id) throw new AssetRefusal('QUOTE_EXPIRED');
-		if (this.busy(quote.channelId))
-			throw new AssetRefusal('SWITCH_IN_PROGRESS');
+		const refusal = this.inTheWay(quote.channelId);
+		if (refusal) throw refusal;
 		return quote;
 	}
 
-	/** Whether a switch of the channel is under way. One that is done and held is the host's to refuse. */
-	private busy(channelId: string): boolean {
-		return switchesOf(this.core).some(
-			({ row, own, open }) =>
-				open && own.channelId === channelId && row.phase !== 'done'
+	/** What refuses every other switch of the channel while one is open. */
+	private inTheWay(channelId: string): AssetRefusal | undefined {
+		const act = switchesOf(this.core).find(
+			({ own, open }) => open && own.channelId === channelId
+		);
+		return (
+			act &&
+			new AssetRefusal(act.row.held ? 'CHANNEL_HELD' : 'SWITCH_IN_PROGRESS')
 		);
 	}
 
@@ -315,9 +318,7 @@ class Switches {
 			// Without a channel, `send` always says why.
 			return new AssetRefusal(unit ? 'SEVERAL_CHANNELS' : send.reason!);
 		if (channel.closing) return new AssetRefusal('CHANNEL_CLOSING');
-		return this.busy(channel.channelId)
-			? new AssetRefusal('SWITCH_IN_PROGRESS')
-			: channel.channelId;
+		return this.inTheWay(channel.channelId) ?? channel.channelId;
 	}
 
 	/** Why the host would refuse a start now. Its primary is not asked. */
@@ -423,6 +424,7 @@ class Switches {
 	/** Starts the switch of a quote that has no row, and gives its phase after a while. */
 	private async begin(id: string): Promise<AssetExtensionSwitch> {
 		let act: Switch;
+		let service: AssetLightningService;
 		try {
 			const { channelId, to } = this.startable(id);
 			const refusal = await this.refusedBy(channelId, to);
@@ -431,11 +433,12 @@ class Switches {
 			const given = this.startable(id);
 			if (refusal) throw refusal;
 			// Nothing is waited for from here to the host's call.
+			service = this.service();
 			act = this.write(given);
 		} catch (error) {
 			throw error instanceof AssetRefusal ? unstarted(error) : error;
 		}
-		const refusal = await within(this.run(act), START_MS, undefined);
+		const refusal = await within(this.run(act, service), START_MS, undefined);
 		if (refusal) throw refusal;
 		return answerOf(act.row);
 	}
@@ -449,10 +452,9 @@ class Switches {
 		channelId,
 		peer
 	}: Quote): Switch {
-		const before = this.service().conversionStatus(bytes(channelId))?.attempt;
 		const act = this.core.history.add<SwitchAct, SwitchOwn>(
 			{ ...NEW_SWITCH, id, to, assetId, feeSats },
-			{ channelId, peer, ...(before && { before: hex(before) }) },
+			{ channelId, peer },
 			true
 		);
 		// Before anybody is told: who hears of it may ask at once how it stands.
@@ -462,11 +464,13 @@ class Switches {
 	}
 
 	/** Calls the host for a row, once. Gives what the caller is refused with, if the host refused. */
-	private async run(act: Switch): Promise<AssetRefusal | undefined> {
+	private async run(
+		act: Switch,
+		service: AssetLightningService
+	): Promise<AssetRefusal | undefined> {
 		const { core } = this;
 		const { id } = act.row;
 		const { channelId } = act.own;
-		const service = this.service();
 		let refusal: AssetRefusal | undefined;
 		try {
 			await service.startConversion({
@@ -493,8 +497,11 @@ class Switches {
 	/** Counts the blocks of a switch that waits for them. */
 	private async count(act: Switch): Promise<void> {
 		const { txid, phase, held, needed } = act.row;
-		if (!txid || !(phase === 'confirming' || (phase === 'done' && held)))
-			return;
+		// One that is held may have lost its block, or got one late.
+		const waits =
+			phase === 'confirming' ||
+			(held && (phase === 'uncertain' || phase === 'done'));
+		if (!txid || !waits) return;
 		const { chain } = this.core.adapter;
 		const tip = await chain.currentHeight();
 		let height = Infinity;

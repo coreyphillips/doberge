@@ -13,6 +13,10 @@ import {
 	type AssetConversionStart,
 	type AssetConversionStatusView
 } from '../src/lightning';
+import {
+	conversionAttemptKey,
+	type ConversionAttemptRecord
+} from '../src/lightning-dual-conversion-store';
 import type { IConversionStatus } from '../src/lightning-engine';
 import {
 	AssetLightningService,
@@ -113,7 +117,7 @@ const lifeOf = (inner: Rows): Life => {
 	return life;
 };
 
-/** The newest switch of the channel as the host and the engine have it. */
+/** A switch of the channel as the host and the engine have it. */
 export interface Attempt {
 	attempt: string;
 	quoteId: string;
@@ -129,6 +133,28 @@ export interface Attempt {
 }
 const RECORD = 'stand-in';
 const RUNNING: readonly string[] = ['pending', 'released', 'funded'];
+/** What the real host keeps of an attempt that this side agreed to. */
+const recordOf = (
+	{ attempt, quoteId, to, state }: Attempt,
+	channelId: Buffer
+): ConversionAttemptRecord => ({
+	version: 1,
+	attempt,
+	channelId: hex(channelId),
+	peer: PRIMARY,
+	isInitiator: true,
+	isOpener: true,
+	direction: to === 'bitcoin' ? 'to-bitcoin' : 'to-asset',
+	parent: {} as ConversionAttemptRecord['parent'],
+	state:
+		state === 'pending'
+			? 'verified'
+			: state === 'withdrawn'
+				? 'abandoned'
+				: 'signed',
+	reference: quoteId,
+	role: 'taker'
+});
 
 const refusal = (
 	code: BeignetLightningErrorCode,
@@ -191,16 +217,26 @@ export class StandIn {
 		return this;
 	}
 
-	get newest(): Attempt | undefined {
-		return (
-			JSON.parse(viewOf(this.life.rows).get(RECORD) ?? 'null') ?? undefined
-		);
+	/** The oldest first. */
+	private get all(): Attempt[] {
+		return JSON.parse(viewOf(this.life.rows).get(RECORD) ?? '[]') as Attempt[];
 	}
-	private write(attempt: Attempt | undefined): void {
+	get newest(): Attempt | undefined {
+		return this.all.at(-1);
+	}
+	/** Writes down one that begins, or how the one of that ID stands now. */
+	private write(attempt: Attempt): void {
 		this.alive();
 		const rows = viewOf(this.life.rows);
-		if (attempt) rows.set(RECORD, JSON.stringify(attempt));
-		else rows.delete(RECORD);
+		const others = this.all.filter((each) => each.attempt !== attempt.attempt);
+		rows.transaction(() => {
+			rows.set(RECORD, JSON.stringify([...others, attempt]));
+			if (attempt.agreed)
+				rows.set(
+					`ln/${conversionAttemptKey(attempt.attempt)}`,
+					JSON.stringify(recordOf(attempt, this.channelId))
+				);
+		});
 	}
 	private alive(): void {
 		if (this.life.over)
@@ -394,10 +430,14 @@ export class StandIn {
 
 	/** What the engine and the host make at their start of what they find. */
 	restarts(): void {
+		// The engine names one that ended early only while it runs, and after that
+		// the one before it.
+		viewOf(this.life.rows).set(
+			RECORD,
+			JSON.stringify(this.all.filter(({ agreed }) => agreed))
+		);
 		const { newest } = this;
-		// The engine names one that ended early only while it runs.
-		if (newest && !newest.agreed) this.write(undefined);
-		else if (newest?.state === 'pending')
+		if (newest?.state === 'pending')
 			this.write({
 				...newest,
 				state: 'withdrawn',

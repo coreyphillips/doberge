@@ -67,6 +67,25 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 
 	const state = (booted: Booted): Promise<AssetExtensionState> =>
 		booted.get<AssetExtensionState>('/state');
+	/** One that this module has not begun: only the host's word is known. */
+	const known = (
+		more: Partial<AssetExtensionSwitch>
+	): AssetExtensionSwitch => ({
+		id: null,
+		phase: 'confirming',
+		to: null,
+		gives: null,
+		gets: null,
+		receiveUnits: null,
+		feeSats: null,
+		txid: null,
+		confirmations: null,
+		needed: 3,
+		held: false,
+		reason: null,
+		at: null,
+		...more
+	});
 	const balance = (total: string | null, more: object = {}): object => ({
 		totalUnits: total,
 		availableUnits: total,
@@ -375,7 +394,8 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 					onChain: { assets: [], reason: null },
 					...both(none('CHANNEL_HELD')),
 					othersClosing: 0,
-					conversion: null
+					// Its block has left the chain, and may come back.
+					conversion: known({ phase: 'uncertain', held: true })
 				});
 			}
 			// A bitcoin channel can be held as well: its row alone says so.
@@ -521,25 +541,6 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 
 		describe('in the middle of a switch', () => {
 			const ATTEMPT = 'a1'.repeat(32);
-			/** One that this module has not begun: only the host's word is known. */
-			const known = (
-				more: Partial<AssetExtensionSwitch>
-			): AssetExtensionSwitch => ({
-				id: null,
-				phase: 'confirming',
-				to: null,
-				gives: null,
-				gets: null,
-				receiveUnits: null,
-				feeSats: null,
-				txid: null,
-				confirmations: null,
-				needed: 3,
-				held: false,
-				reason: null,
-				at: null,
-				...more
-			});
 			/** Has the host say more of a conversion than these rows let it. */
 			const saying = async (
 				more: object,
@@ -692,7 +693,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 									txid: TXID
 								})
 							});
-							// Until the host says what came of it, and that it is home.
+							// Until the host says which side of the switch came back.
 							for (const close of ['asset', 'bitcoin'])
 								await saying({ close }, async () => {
 									expect(await state(booted)).to.deep.include({
@@ -737,6 +738,14 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 						conversion: null
 					});
 				}
+				// It confirmed after all, and the wallet has settled its part.
+				booted.channels[0].conversion = { state: 'reverted', held: true };
+				await saying({ traded: 'everything' }, async () => {
+					expect(await state(booted)).to.deep.include({
+						...both(none('CHANNEL_HELD')),
+						conversion: null
+					});
+				});
 			});
 		});
 

@@ -9,6 +9,7 @@ import type {
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
 import type { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
+	IAssetConversionContext,
 	IConversionStartResult,
 	IConversionStatus
 } from '../src/lightning-engine';
@@ -64,8 +65,12 @@ interface World {
 	asked: rfq.QuoteRequest[];
 	/** The quotes the engine was asked to start. */
 	starts: string[];
-	/** Why the engine starts nothing. */
-	engine: { refuses?: Error };
+	engine: {
+		/** Why it starts nothing. */
+		refuses?: Error;
+		/** Tells the host that the one it started is over. */
+		ends?(): Promise<void>;
+	};
 	quote(to: string): Promise<AssetExtensionSwitchQuote>;
 	start(quoteId: string): Promise<AssetExtensionSwitch>;
 	status(quoteId: string): Promise<AssetExtensionSwitch>;
@@ -126,7 +131,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 			): Promise<IConversionStartResult> => {
 				starts.push(reference.toString('hex'));
 				if (engine.refuses) throw engine.refuses;
-				const { attempt, ...start } = termsContext({
+				const context = termsContext({
 					channelId: channelId.toString('hex'),
 					peer: PRIMARY,
 					attempt: Buffer.from(ATTEMPT, 'hex'),
@@ -140,6 +145,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 					},
 					facts: facts()
 				});
+				const { attempt, ...start } = context;
 				const host = booted.supply()!.auxiliaryChannels
 					.dualFunding as unknown as DualConversionHost;
 				const terms = JSON.stringify(
@@ -153,6 +159,11 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 						digest
 					)
 				).to.equal(true);
+				engine.ends = (): Promise<void> =>
+					host.abandonConversion(
+						context as IAssetConversionContext,
+						'what the peer wrote'
+					);
 				const { direction } = start;
 				channels[0].conversion = {
 					state: 'pending',
@@ -389,6 +400,23 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 		const next = await wallet.quote(ASSET_HEX);
 		expect(await wallet.start(next.quoteId)).to.include({ phase: 'agreeing' });
 		expect(wallet.starts).to.deep.equal([quoteId, next.quoteId]);
+	});
+
+	it('stands as the record of the host has it where the engine names it no more', async () => {
+		const wallet = await world('bitcoin');
+		const { booted, engine } = wallet;
+		const { quoteId } = await wallet.quote(ASSET_HEX);
+		expect(await wallet.start(quoteId)).to.include({ phase: 'agreeing' });
+		delete booted.channels[0].conversion;
+		expect(await wallet.status(quoteId)).to.include({
+			phase: 'uncertain',
+			reason: null
+		});
+		await engine.ends!();
+		expect(await wallet.status(quoteId)).to.include({
+			phase: 'returned',
+			reason: 'PRIMARY_DECLINED'
+		});
 	});
 
 	it('is refused by a code when its peer gives no quote, and never in its words', async () => {

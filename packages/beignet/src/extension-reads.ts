@@ -205,10 +205,10 @@ const channelsOf = (
 			.map((view) => [view.channelId && hex(view.channelId), view])
 	);
 	return rows.flatMap((row): Channel[] => {
-		const { shown: conversion = null, home } = switchOf(core, service, row);
+		const { shown: conversion = null, decided } = switchOf(core, service, row);
 		const view = row.auxiliary ? views.get(hex(row.channelId)) : undefined;
 		if (
-			home ||
+			decided ||
 			(view
 				? view.recovery === 'complete'
 				: !conversion && OVER.includes(row.state))

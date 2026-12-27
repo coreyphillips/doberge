@@ -3,7 +3,8 @@ import type {
 	AssetExtensionSwitch,
 	AssetExtensionSwitchQuote
 } from '../src/extension';
-import { allRows, engineFits } from './extension-harness';
+import { conversionAttemptKey } from '../src/lightning-dual-conversion-store';
+import { allRows, engineFits, viewOf } from './extension-harness';
 import {
 	again,
 	ASSET,
@@ -220,6 +221,59 @@ describe('a switch that is cut off, in @ts-tap/beignet/extension', function () {
 				});
 			expect(standIn.starts).to.have.length(calls);
 		}
+	});
+
+	it('has not begun where the engine names an older one again after the stop', async () => {
+		const wallet = await up();
+		const { standIn, life } = wallet;
+		// Two of somebody else's: one is done, and the next was refused at once.
+		const theirs = '97'.repeat(32);
+		standIn.moves(
+			{ attempt: theirs, quoteId: OTHER, to: ASSET, agreed: true, ...DONE },
+			false
+		);
+		standIn.moves(
+			{
+				attempt: '98'.repeat(32),
+				quoteId: '4e'.repeat(32),
+				agreed: false,
+				state: 'withdrawn',
+				traded: 'nothing'
+			},
+			false
+		);
+		const given = await quote(wallet, ASSET);
+		life.endsAfter = life.commits + 1;
+		await start(wallet, given).catch(stopped);
+		const next = await restarted(wallet);
+		expect(standIn.newest).to.include({ attempt: theirs });
+		expect(await status(next, given)).to.include({
+			phase: 'returned',
+			reason: 'SWITCH_FAILED'
+		});
+		// Nor does it keep the next one from starting.
+		next.clock.ms = given.expiresAt;
+		expect(await start(next, await quote(next, ASSET))).to.include({
+			phase: 'agreeing'
+		});
+	});
+
+	it('is not said to be over while the record of the host does not read', async () => {
+		const wallet = await up();
+		const { life } = wallet;
+		const given = await quote(wallet, ASSET);
+		life.endsAfter = life.commits + 1;
+		await start(wallet, given).catch(stopped);
+		const next = await restarted(wallet);
+		const rows = viewOf(next.rows);
+		const key = `ln/${conversionAttemptKey('99'.repeat(32))}`;
+		rows.set(key, '{');
+		expect(await status(next, given)).to.include({
+			phase: 'uncertain',
+			reason: null
+		});
+		rows.delete(key);
+		expect(await status(next, given)).to.include({ phase: 'returned' });
 	});
 
 	it('is right after the next pass when the event of the host was lost', async () => {
