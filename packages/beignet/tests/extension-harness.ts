@@ -22,7 +22,14 @@ import { lightningStore, type LightningStoreBackend } from '../src/lightning';
 import { engineApi, type IConversionStatus } from '../src/lightning-engine';
 import { AssetRecoveryService } from '../src/lightning-recovery-service';
 import { AssetLightningService } from '../src/lightning-service';
-import { fakeNode, KEY, type FakeNode } from './lightning-fakes';
+import {
+	fakeNode,
+	fakeProfileChannel,
+	FUNDED_ASSET,
+	KEY,
+	type FakeNode
+} from './lightning-fakes';
+import { profileStore, type ProfileUnits } from './lightning-profile-fixture';
 
 /** The engine's own loader and host of extensions, by file: no entry of Beignet exports the host. */
 const engineFile = (name: string): Record<string, unknown> => {
@@ -36,7 +43,18 @@ export interface Refusal extends Error {
 	extensionCode?: string;
 	status?: number;
 }
-type Handler = (request: { body: object; query: URLSearchParams }) => unknown;
+type Handler = (request: {
+	body: object;
+	query: URLSearchParams;
+	idempotencyKey?: string;
+}) => unknown;
+/** What the daemon answers a refused route with. */
+export interface Refused {
+	code: string;
+	status: number;
+	message: string;
+	details?: Record<string, unknown>;
+}
 /** What a test uses of the engine's `ExtensionHost`. */
 export interface EngineHost {
 	started: Promise<void>;
@@ -75,9 +93,7 @@ const { ExtensionHost, extensionStorageView, extensionRefusal } = engineFile(
 		id: string,
 		current: () => unknown
 	) => { storage: LightningStoreBackend };
-	extensionRefusal: (
-		error: unknown
-	) => { code: string; status: number; message: string } | null;
+	extensionRefusal: (error: unknown) => Refused | null;
 };
 export { extensionRefusal };
 export const { loadExtensions } = engineFile('extension-loader.js') as {
@@ -171,12 +187,15 @@ export interface Booted {
 	chain: FakeChain;
 	log: LogLine[];
 	events: { name: string; data: unknown }[];
-	/** What a route answers, through JSON as the daemon sends it. */
+	/** What a route answers, through JSON as the daemon sends it. Its query comes after it. */
 	get<T = Record<string, unknown>>(route: string): Promise<T>;
-	/** What a route refuses with, as the daemon reads it. */
-	refused(
-		route: string
-	): Promise<{ code: string; status: number; message: string }>;
+	post<T = Record<string, unknown>>(
+		route: string,
+		body: object,
+		idempotencyKey?: string
+	): Promise<T>;
+	/** What a route refuses with, as the daemon reads it: a GET, or a POST where there is a body. */
+	refused(route: string, body?: object): Promise<Refused>;
 	/** Waits for something to become true. */
 	until(what: () => boolean | Promise<boolean>, name?: string): Promise<void>;
 	/** The node is built again over the same rows, as after an in-process restore. */
@@ -211,6 +230,10 @@ export const boot = async (
 		channels?: ChannelRow[];
 		network?: string;
 		online?: boolean;
+		/** The engine's side, kept from an earlier boot. */
+		node?: FakeNode;
+		/** Whether the database is gone, as for a daemon that has stopped. */
+		closed?: () => boolean;
 		attachOnly?: boolean;
 	} = {}
 ): Promise<Booted> => {
@@ -219,9 +242,12 @@ export const boot = async (
 	const channels = given.channels ?? [];
 	const network = given.network ?? 'regtest';
 	const wallet = await offlineWallet(chain, network);
-	const node = fakeNode(
-		given.online === false ? [] : [{ pubkey: PRIMARY, remoteInit: {} }]
-	);
+	const node =
+		given.node ??
+		fakeNode(
+			given.online === false ? [] : [{ pubkey: PRIMARY, remoteInit: {} }],
+			(): bigint => BigInt(Math.floor((options.now ?? Date.now)() / 1000))
+		);
 	(node as unknown as { listChannels: unknown }).listChannels =
 		(): ChannelRow[] => channels;
 	const log: LogLine[] = [];
@@ -237,7 +263,11 @@ export const boot = async (
 		network,
 		dataDir: undefined,
 		wallet,
-		storage: (): Rows => rows
+		storage: (): Rows => {
+			if (given.closed?.())
+				throw new TypeError('The database connection is not open');
+			return rows;
+		}
 	};
 	let supply: ReturnType<EngineHost['auxiliarySupply']>;
 	const start = async (): Promise<void> => {
@@ -249,14 +279,23 @@ export const boot = async (
 		await host.started;
 	};
 	await start();
-	const call = async (route: string): Promise<unknown> =>
-		host.handler(
+	const call = async (
+		route: string,
+		body?: object,
+		idempotencyKey?: string
+	): Promise<unknown> => {
+		const [at, query] = route.split('?');
+		return host.handler(
 			'assets',
-			`GET ${route}`
+			`${body ? 'POST' : 'GET'} ${at}`
 		)({
-			body: {},
-			query: new URLSearchParams()
+			body: body ?? {},
+			query: new URLSearchParams(query),
+			...(idempotencyKey === undefined ? {} : { idempotencyKey })
 		});
+	};
+	const json = <T>(answer: unknown): T =>
+		JSON.parse(JSON.stringify(answer)) as T;
 	return {
 		host,
 		supply: () => supply,
@@ -266,12 +305,16 @@ export const boot = async (
 		chain,
 		log,
 		events,
-		get: async <T>(route: string): Promise<T> =>
-			JSON.parse(JSON.stringify(await call(route))) as T,
-		refused: async (route): ReturnType<Booted['refused']> => {
+		get: async <T>(route: string): Promise<T> => json<T>(await call(route)),
+		post: async <T>(
+			route: string,
+			body: object,
+			idempotencyKey?: string
+		): Promise<T> => json<T>(await call(route, body, idempotencyKey)),
+		refused: async (route, body): Promise<Refused> => {
 			let answer: unknown;
 			try {
-				answer = await call(route);
+				answer = await call(route, body);
 			} catch (error) {
 				const refusal = extensionRefusal(error);
 				if (refusal) return refusal;
@@ -289,6 +332,79 @@ export const boot = async (
 			await wallet.stop();
 		}
 	};
+};
+
+/** What an app is told of an asset nobody has named. */
+export const unnamed = (assetId: string): object => ({
+	assetId,
+	shortId: assetId.slice(0, 8),
+	name: null,
+	ticker: null,
+	decimals: null,
+	source: null
+});
+
+/** A bitcoin channel of the wallet's, as the engine lists it. */
+export const plain = (
+	booted: Pick<Booted, 'channels'>,
+	seed: number,
+	row: Partial<ChannelRow> = {}
+): string => {
+	const channelId = Buffer.alloc(32, seed);
+	booted.channels.push({
+		channelId,
+		peerPubkey: PRIMARY,
+		state: 'NORMAL',
+		...row
+	});
+	return channelId.toString('hex');
+};
+/** A channel that holds units: the engine's row and info, and the host's ledger. */
+export const asset = (
+	booted: Pick<Booted, 'channels' | 'node' | 'rows'>,
+	seed: number,
+	given: {
+		assetId?: Buffer;
+		/** This side's units and the other's. Null leaves the ledger out. */
+		units?: [bigint, bigint] | null;
+		more?: ProfileUnits[];
+		group?: Buffer;
+		/** Of the channel's info, `NORMAL` while the channel takes payments. */
+		info?: object;
+		row?: Partial<ChannelRow>;
+		/** The bitcoin of each side. */
+		msat?: [bigint, bigint];
+	} = {}
+): string => {
+	const {
+		assetId = FUNDED_ASSET,
+		units = [600n, 400n],
+		more = [],
+		group
+	} = given;
+	const channel = fakeProfileChannel(seed, PRIMARY, ...(given.msat ?? []));
+	Object.assign(channel.info, given.info);
+	booted.node.channels.push(channel);
+	if (units)
+		profileStore(hostStore(booted.rows), {
+			channelId: channel.info.channelId,
+			initiator: true,
+			assets: [
+				// The opening gave both sides units: a round has moved them since.
+				{ assetId, local: 1n, peer: units[0] + units[1] - 1n },
+				...more
+			],
+			...(group ? { group } : {}),
+			head: {
+				stateNumber: 1n,
+				balances: [{ assetId, local: units[0], peer: units[1] }, ...more]
+			}
+		});
+	return plain(booted, seed, {
+		state: 'CHANNEL_READY',
+		auxiliary: true,
+		...given.row
+	});
 };
 
 /** The flows a pass runs through, by the step that calls them. */

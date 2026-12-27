@@ -7,35 +7,27 @@ import type {
 	AssetExtensionOptions,
 	AssetExtensionState
 } from '../src/extension';
-import { reads } from '../src/extension-reads';
 import { assetBackend } from '../src/extension-rows';
-import type { ExtensionCore } from '../src/extension-types';
 import type { IAuxiliaryChannelConfig } from '../src/lightning-engine';
 import { AssetLightningService } from '../src/lightning-service';
 import {
+	asset,
 	boot,
 	engineFits,
-	hostStore,
+	plain,
 	PRIMARY,
+	unnamed,
 	viewOf,
 	watchFlows,
 	type Booted,
 	type ChannelRow
 } from './extension-harness';
-import {
-	fakeNode,
-	fakeProfileChannel,
-	FUNDED,
-	FUNDED_ASSET,
-	GROUP
-} from './lightning-fakes';
-import {
-	profileStore,
-	relayDiscovery,
-	type ProfileUnits
-} from './lightning-profile-fixture';
+import { fakeNode, FUNDED, FUNDED_ASSET, GROUP } from './lightning-fakes';
+import { relayDiscovery } from './lightning-profile-fixture';
 
 const ASSET = FUNDED_ASSET.toString('hex');
+/** Nobody has named it. */
+const UNIT = unnamed(ASSET);
 const OTHER = Buffer.alloc(32, 0xc3);
 const STRANGER = '02' + 'ab'.repeat(32);
 const TXID = '7d'.repeat(32);
@@ -72,65 +64,6 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 		running = [];
 	});
 
-	/** A bitcoin channel of the wallet's, as the engine lists it. */
-	const plain = (
-		booted: Booted,
-		seed: number,
-		row: Partial<ChannelRow> = {}
-	): string => {
-		const channelId = Buffer.alloc(32, seed);
-		booted.channels.push({
-			channelId,
-			peerPubkey: PRIMARY,
-			state: 'NORMAL',
-			...row
-		});
-		return channelId.toString('hex');
-	};
-	/** A channel that holds units: the engine's row and info, and the host's ledger. */
-	const asset = (
-		booted: Booted,
-		seed: number,
-		given: {
-			/** This side's units and the other's. Null leaves the ledger out. */
-			units?: [bigint, bigint] | null;
-			more?: ProfileUnits[];
-			group?: Buffer;
-			/** Of the channel's info, `NORMAL` while the channel takes payments. */
-			info?: object;
-			row?: Partial<ChannelRow>;
-			/** The bitcoin of each side. */
-			msat?: [bigint, bigint];
-		} = {}
-	): string => {
-		const { units = [600n, 400n], more = [], group } = given;
-		const channel = fakeProfileChannel(seed, PRIMARY, ...(given.msat ?? []));
-		Object.assign(channel.info, given.info);
-		booted.node.channels.push(channel);
-		if (units)
-			profileStore(hostStore(booted.rows), {
-				channelId: channel.info.channelId,
-				initiator: true,
-				assets: [
-					// The opening gave both sides units: a round has moved them since.
-					{ assetId: FUNDED_ASSET, local: 1n, peer: units[0] + units[1] - 1n },
-					...more
-				],
-				...(group ? { group } : {}),
-				head: {
-					stateNumber: 1n,
-					balances: [
-						{ assetId: FUNDED_ASSET, local: units[0], peer: units[1] },
-						...more
-					]
-				}
-			});
-		return plain(booted, seed, {
-			state: 'CHANNEL_READY',
-			auxiliary: true,
-			...given.row
-		});
-	};
 	const state = (booted: Booted): Promise<AssetExtensionState> =>
 		booted.get<AssetExtensionState>('/state');
 	const balance = (total: string | null, more: object = {}): object => ({
@@ -174,7 +107,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 			});
 			await onChain(booted, ASSET, 70n);
 			expect((await state(booted)).onChain).to.deep.equal({
-				assets: [{ assetId: ASSET, units: '70' }],
+				assets: [{ assetId: ASSET, unit: UNIT, units: '70' }],
 				reason: null
 			});
 		});
@@ -216,11 +149,14 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 			const channelId = asset(booted, 2);
 			await onChain(booted, ASSET, 70n);
 			expect(await state(booted)).to.deep.equal({
-				unit: ASSET,
+				unit: UNIT,
 				channel: { channelId, state: 'open', held: false, closing: false },
 				// How many payments its bitcoin carries, the engine does not say.
 				assetBalance: balance('600', { onChainUnits: '70' }),
-				onChain: { assets: [{ assetId: ASSET, units: '70' }], reason: null },
+				onChain: {
+					assets: [{ assetId: ASSET, unit: UNIT, units: '70' }],
+					reason: null
+				},
 				send: { maxUnits: '600', reason: null },
 				receive: { maxUnits: '400', reason: null },
 				othersClosing: 0,
@@ -232,7 +168,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 			const booted = await up();
 			asset(booted, 2, { group: GROUP });
 			expect(await state(booted)).to.deep.include({
-				unit: ASSET,
+				unit: UNIT,
 				send: { maxUnits: '600', reason: null },
 				receive: { maxUnits: '400', reason: null }
 			});
@@ -287,7 +223,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				const booted = await up();
 				asset(booted, 2, given as never);
 				const answer = await state(booted);
-				expect(answer).to.include({ unit: ASSET });
+				expect(answer).to.deep.include({ unit: UNIT });
 				expect(answer.send.reason).to.equal(send);
 				expect(answer.receive.reason).to.equal(receive);
 				expect(answer.assetBalance?.sendablePayments).to.equal(
@@ -319,7 +255,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 			const booted = await up({}, { online: false });
 			const channelId = asset(booted, 2);
 			expect(await state(booted)).to.deep.include({
-				unit: ASSET,
+				unit: UNIT,
 				...both(none('PEER_UNREACHABLE'))
 			});
 			expect((await state(booted)).assetBalance).to.include({
@@ -429,7 +365,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 					row: { state: word, conversion: { state: 'adopted', held: true } }
 				});
 				expect(await state(booted)).to.deep.equal({
-					unit: ASSET,
+					unit: UNIT,
 					channel: { channelId, state: 'waiting', held: true, closing: false },
 					assetBalance: balance('600', {
 						availableUnits: '0',
@@ -477,7 +413,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				Object.assign(info, { state: word });
 				booted.channels[0].state = word;
 				expect(await state(booted)).to.deep.include({
-					unit: ASSET,
+					unit: UNIT,
 					channel: { channelId, state: 'closing', held: false, closing: true },
 					assetBalance: balance('600', {
 						availableUnits: '0',
@@ -498,7 +434,10 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				unit: null,
 				channel: null,
 				assetBalance: null,
-				onChain: { assets: [{ assetId: ASSET, units: '600' }], reason: null },
+				onChain: {
+					assets: [{ assetId: ASSET, unit: UNIT, units: '600' }],
+					reason: null
+				},
 				...both(NOTHING)
 			});
 		});
@@ -605,7 +544,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 					});
 					const answer = await state(booted);
 					expect(answer).to.deep.include({
-						unit: ASSET,
+						unit: UNIT,
 						channel: { channelId, state: 'open', held: false, closing: false },
 						...both(none('SWITCH_IN_PROGRESS')),
 						conversion: { id: null, phase, to: 'bitcoin', txid: TXID }
@@ -847,8 +786,10 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 	describe('GET /assets', () => {
 		const IDS = [Buffer.alloc(32, 0x1a), Buffer.alloc(32, 0x2b)];
 		const rows = IDS.map((id) => ({
-			assetId: id.toString('hex'),
-			shortId: id.toString('hex', 0, 4)
+			...unnamed(id.toString('hex')),
+			bid: null,
+			ask: null,
+			priceAt: null
 		}));
 		const list = (booted: Booted): Promise<AssetExtensionAssets> =>
 			booted.get<never>('/assets');
@@ -911,20 +852,31 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 		});
 
 		it('is what a primary offers, by its price policy', async () => {
-			const booted = await up({ role: 'primary', primaryPeer: undefined });
-			expect(await list(booted)).to.deep.equal([]);
-			// No part gives the policy an asset yet.
-			const { handlers } = reads.attach({
-				service: () => ({}),
-				policy: {
-					assets: [
-						{ asset: { assetId: IDS[0] } },
-						{ asset: { groupKey: GROUP } },
-						{ asset: { assetId: IDS[1] } }
-					]
-				}
-			} as unknown as ExtensionCore);
-			expect(await handlers['GET /assets']({} as never)).to.deep.equal(rows);
+			const { resume } = AssetLightningService.prototype;
+			const policies: { assets: object[] }[] = [];
+			AssetLightningService.prototype.resume = function (
+				this: AssetLightningService
+			): Promise<void> {
+				const { options } = this as unknown as {
+					options: { primary: { assets: object[] } };
+				};
+				policies.push(options.primary);
+				return resume.call(this);
+			};
+			try {
+				const booted = await up({ role: 'primary', primaryPeer: undefined });
+				await booted.until(() => policies.length > 0);
+				expect(await list(booted)).to.deep.equal([]);
+				// No part gives the policy an asset yet.
+				policies[0].assets.push(
+					{ asset: { assetId: IDS[0] } },
+					{ asset: { groupKey: GROUP } },
+					{ asset: { assetId: IDS[1] } }
+				);
+				expect(await list(booted)).to.deep.equal(rows);
+			} finally {
+				AssetLightningService.prototype.resume = resume;
+			}
 		});
 	});
 });
