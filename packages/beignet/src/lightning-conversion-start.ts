@@ -65,6 +65,12 @@ export interface AssetConversionTrade {
 	feeSats: bigint;
 	/** The quote's rate, in units per BTC. */
 	rate: rfq.FixedPoint;
+	/**
+	 * The units the taker can be paid over the channel right after the
+	 * conversion: the giver's own on it. 0 when it brings none, and to
+	 * bitcoin.
+	 */
+	receiveUnits: bigint;
 }
 
 /** A conversion quote this wallet took (`quoteConversion`). */
@@ -93,6 +99,16 @@ export interface AssetConversionQuoteView {
 	 * reads then.
 	 */
 	estimate: { units: bigint; bitcoinMsat: bigint };
+	/**
+	 * The units this wallet can be paid over the channel right after the
+	 * conversion, before it spends any: those the peer brings beside the
+	 * ones it sells. 0 when it brings none, and to bitcoin. A channel too
+	 * small for units on both sides gets none, and the listing may not name
+	 * its commitment feerate, so this is 0 already where the channel is too
+	 * small at the quote's own feerate. Past that the start's trade can still
+	 * say 0 for it.
+	 */
+	receiveUnits: bigint;
 }
 
 /** A conversion the engine started (`startConversion`). */
@@ -354,10 +370,12 @@ const tradeOf = (
 	const assetId = Buffer.from(terms.units.issuances[0].assetId, 'hex');
 	let units: bigint;
 	let bitcoinMsat: bigint;
+	let receiveUnits = 0n;
 	if (terms.direction === 'to-asset') {
 		const split = terms.firstCommitment.units?.[0];
 		if (!split) throw Error('Asset conversion terms give no units');
 		units = BigInt(split[taker]);
+		receiveUnits = BigInt(split[terms.giver]);
 		bitcoinMsat = unitsWorthMsat(units, rate) + 1000n * feeSats;
 	} else if (taken !== undefined) {
 		units = taken;
@@ -387,7 +405,8 @@ const tradeOf = (
 		units,
 		bitcoinMsat,
 		feeSats,
-		rate: { coefficient: rate.coefficient, scale: rate.scale }
+		rate: { coefficient: rate.coefficient, scale: rate.scale },
+		receiveUnits
 	};
 };
 
@@ -451,9 +470,13 @@ const recordedTrade = (
 			);
 };
 
-/** The facts the estimate takes from the listing row, by opening role. */
-const listingFacts = (
-	row: ConversionChannelInfo
+/**
+ * The facts an estimate takes from the listing row, by opening role, at
+ * `feeratePerKw` where the row names no commitment feerate.
+ */
+export const listingFacts = (
+	row: ConversionChannelInfo,
+	feeratePerKw = CONVERSION_FEERATE_MIN_PER_KW
 ): IAssetConversionParentFacts => {
 	const local = String(row.localBalanceMsat);
 	const remote = String(row.remoteBalanceMsat);
@@ -461,7 +484,7 @@ const listingFacts = (
 		targetType: '',
 		dustLimitSats: { opener: ESTIMATE_DUST, acceptor: ESTIMATE_DUST },
 		maxAcceptedHtlcs: { opener: 483, acceptor: 483 },
-		commitmentFeeratePerKw: row.feeratePerKw ?? CONVERSION_FEERATE_MIN_PER_KW,
+		commitmentFeeratePerKw: row.feeratePerKw ?? feeratePerKw,
 		parentValueSats: String(row.fundingSatoshis),
 		balanceMsat:
 			row.isOpener === true
@@ -585,33 +608,43 @@ const quoteView = (
 	// The builder over the listing: the parent's state is the ledger's own,
 	// so the estimate reads the ledger the start would.
 	const isOpener = row.isOpener === true;
-	const terms = conversionTermsOf(
-		{
-			channelId: hex(channelId),
-			parent: {
-				txid: row.fundingTxid ?? '00'.repeat(32),
-				outputIndex: row.fundingOutputIndex ?? 0,
-				// To bitcoin the state the build compares with: the round
-				// head's, else the era's seed (#2151 T5b4c); to an asset 0.
-				stateNumber: bitcoin
-					? String(
-							bitcoin.ledger.view?.head?.stateNumber ?? bitcoin.ledger.seed
-						)
-					: '0',
-				type: toAsset ? 'plain' : 'asset',
-				channelType: ''
-			},
-			direction: toAsset ? 'to-asset' : 'to-plain',
-			isOpener
+	const ctx: Parameters<typeof conversionTermsOf>[0] = {
+		channelId: hex(channelId),
+		parent: {
+			txid: row.fundingTxid ?? '00'.repeat(32),
+			outputIndex: row.fundingOutputIndex ?? 0,
+			// To bitcoin the state the build compares with: the round
+			// head's, else the era's seed (#2151 T5b4c); to an asset 0.
+			stateNumber: bitcoin
+				? String(bitcoin.ledger.view?.head?.stateNumber ?? bitcoin.ledger.seed)
+				: '0',
+			type: toAsset ? 'plain' : 'asset',
+			channelType: ''
 		},
-		listingFacts(row),
-		stored,
-		bitcoin?.ledger
-	);
+		direction: toAsset ? 'to-asset' : 'to-plain',
+		isOpener
+	};
+	const tradeAt = (
+		facts: IAssetConversionParentFacts
+	): AssetConversionTrade | undefined =>
+		tradeOf(
+			conversionTermsOf(ctx, facts, stored, bitcoin?.ledger),
+			rate,
+			isOpener,
+			bitcoin?.ledger
+		);
 	// The ledger read above is at its own head, so a trade always reads.
 	const trade =
-		tradeOf(terms, rate, isOpener, bitcoin?.ledger) ??
-		refuse(Code.ConversionRefused, X.ledger);
+		tradeAt(listingFacts(row)) ?? refuse(Code.ConversionRefused, X.ledger);
+	let { receiveUnits } = trade;
+	if (receiveUnits)
+		try {
+			receiveUnits =
+				tradeAt(listingFacts(row, feeratePerKw))?.receiveUnits ?? 0n;
+		} catch {
+			// At that feerate the channel converts nothing.
+			receiveUnits = 0n;
+		}
 	return {
 		quoteId: Buffer.from(stored.id, 'hex'),
 		peer,
@@ -622,7 +655,8 @@ const quoteView = (
 		feeratePerKw,
 		feeSats: conversionFeeSats(feeratePerKw),
 		expiresAt: rfq.decodeAccept(Buffer.from(stored.accept, 'hex')).expiry,
-		estimate: { units: trade.units, bitcoinMsat: trade.bitcoinMsat }
+		estimate: { units: trade.units, bitcoinMsat: trade.bitcoinMsat },
+		receiveUnits
 	};
 };
 

@@ -100,6 +100,58 @@ export const conversionProofsFit = (
 	conversionProofsEstimate(direction, historyBytes, change) <=
 	MAX_CONVERSION_PROOFS;
 
+/**
+ * The most anchors a giver counts on for the units it offers beside a sale:
+ * with six the flat fee still pays for three wallet coins and both changes.
+ */
+export const CONVERSION_STOCK_ANCHORS = 6;
+
+/**
+ * The units of `assetId` one conversion could bring from `records`: what
+ * `selectAssets` takes anchor by anchor, up to the first it refuses, to six,
+ * and while their histories, whose raw lengths `historyBytes` gives, read and
+ * with an asset change fit the engine's 4 MiB. A giver offers units beside a
+ * sale only out of these, so that they fail no sale it could make without them.
+ */
+export const conversionStock = async (
+	records: tapgarden.OwnedAssetRecord[],
+	assetId: Buffer,
+	historyBytes: (
+		record: tapgarden.OwnedAssetRecord
+	) => Promise<number | undefined>
+): Promise<bigint> => {
+	const group = records.find((r) => r.assetId === hex(assetId))?.groupKey;
+	const anchors = new Set<string>();
+	const histories: number[] = [];
+	let stock = 0n;
+	for (;;) {
+		let picked: tapgarden.OwnedAssetRecord[];
+		try {
+			picked = selectAssets(
+				records,
+				[{ assetId, amount: stock + 1n }],
+				group === undefined ? undefined : Buffer.from(group, 'hex'),
+				''
+			);
+		} catch {
+			return stock;
+		}
+		const added = picked.filter((r) => !anchors.has(r.anchorOutPoint));
+		for (const record of added) {
+			const size = await historyBytes(record).catch(() => undefined);
+			if (size === undefined) return stock;
+			anchors.add(record.anchorOutPoint);
+			histories.push(size);
+		}
+		if (
+			anchors.size > CONVERSION_STOCK_ANCHORS ||
+			!conversionProofsFit('to-asset', histories, true)
+		)
+			return stock;
+		stock = picked.reduce((n, r) => n + BigInt(r.amount), 0n);
+	}
+};
+
 const varint = (n: number): number => (n < 0xfd ? 1 : n <= 0xffff ? 3 : 5);
 
 /**

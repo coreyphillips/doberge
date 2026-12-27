@@ -2253,7 +2253,12 @@ of the units and the msat the trade moves at the balances the node lists
 now: the rate and the fee are firm, the amount is not. For a taker that
 opened the channel the estimate can be a few units high: the node lists no
 commitment feerate, so it prices that side's share of the commitment fee at
-253 sat/kw, where the start takes the channel's own. Each quote the
+253 sat/kw, where the start takes the channel's own. `receiveUnits` is how
+many units the wallet can be paid over the channel right after a conversion
+to an asset: those the primary brings of its own beside the ones it sells.
+The wallet asks for as many as the primary offers, at no cost, and it is 0
+when the primary brings none. On a channel barely large enough for them
+the start may leave them out: its `trade.receiveUnits` is exact. Each quote the
 primary gives counts toward its 24 a day for the channel and holds the
 channel's one live quote until a start uses it or `expiresAt` passes, so
 an ask before then is refused (`ERR_BEIGNET_LN_NO_QUOTE`). While it lives
@@ -2983,6 +2988,20 @@ if (selectedId) {
   the option, a wallet, and an application's own `price` refuse every
   conversion request with `ERR_BEIGNET_LN_NO_QUOTE`, and the application's
   price is never asked.
+- `conversionRoom: { sharePpm, maxUnits }` in an asset's entry lets a
+  wallet be paid right after its conversion to the asset; left out, as by
+  default, it can only send at first. The primary then brings units of its
+  own to the conversion beside those it sells: for one channel at most
+  `sharePpm` millionths of what the channel's whole capacity buys at the
+  quote's rate and at most `maxUnits`, and fewer when its wallet holds
+  fewer beyond what its live conversion quotes may take. A request asks for
+  them in the odd TLV 65,539 and the accept names them in the same one, so
+  with an earlier version at either end the conversion runs without them.
+  They stay the primary's: the wallet pays nothing for them, they count
+  against no `maxUnitsOut`, and a conversion to bitcoin brings them home
+  unpriced, though its quote counts them against `maxUnitsIn` with the
+  channel's other units.
+  [What the primary must hold for it](./lightning-limits.md#limits-still-open).
 - The fee and the CLTV delta of a forward are the node's own channel
   policy (`setChannelPolicy`) for its asset channels, and a forward with
   an asset leg needs a delta of at least 40 blocks: the hint of a wallet's

@@ -5,6 +5,19 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: a wallet can be paid right after it converts a channel
+  to an asset. A primary can now bring units of its own to the conversion,
+  beside those it sells: `conversionRoom: { sharePpm, maxUnits }` in the
+  asset's entry of its price policy, none when left out. The wallet's
+  request asks for as many as are offered, and `quoteConversion` and the
+  trade name them as `receiveUnits`: 0 when the primary brings none, as
+  with an earlier version at either end. What the wallet pays and keeps in
+  bitcoin does not change. The request and the accept carry the units in a
+  new odd TLV, 65,539, and `AssetQuotePrice` in `ts-tap` gains
+  `unknownOddTypes`, with which a price puts such a record in its accept. A
+  primary that sets it must hold more units, and bitcoin on chain for the
+  conversion back (`docs/lightning-limits.md`). No stored byte format
+  changes.
 - Asset Lightning: a wallet can ask its primary what an offered asset is
   called, how its amounts are shown and at what price it trades, before it
   holds a unit: `service.peerAssetOffer(peer, assetId)`. The primary sends

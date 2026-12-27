@@ -454,6 +454,16 @@ may offer it on regtest
   channel buys units at the quote's rate, less what it keeps to carry ten
   asset payments in a row. To bitcoin, the wallet sells all its units. Part
   of a balance cannot be converted.
+- **Being paid after it.** A wallet can be paid no more units over the
+  converted channel than its primary holds on its side. By default that is
+  none, so the wallet can only send at first. A primary with a
+  [`conversionRoom`](./beignet.md#a-primary) brings units of its own to the
+  conversion, and the wallet can be paid that many at once. The quote and
+  the trade name them (`receiveUnits`), and the wallet pays and keeps the
+  same bitcoin either way. They are 0 when the primary has none to spare,
+  when either end runs an earlier version, and on a channel too small for
+  units on both sides: below 9,320 sats at a commitment feerate of 253
+  sat/kw, 20,240 at 5,000.
 - **Which channels convert.**
   - To bitcoin: an asset channel of the private splice profile that holds
     units of one issuance. A channel holding units of more than one
@@ -712,6 +722,18 @@ For any wallet:
 
 For a primary:
 
+- **What bringing units takes.** A primary with a `conversionRoom` needs
+  the units it sells and those it brings, together on at most six of its
+  outputs. With fewer it brings fewer, and sells as before. It also needs
+  confirmed bitcoin on chain for the conversion back: a wallet that was
+  paid over the channel can sell units worth more than the channel's
+  bitcoin, and the primary then pays the rest: up to about the worth of the
+  units it brought, more if the asset's price has risen, and its reserve
+  and the transaction's fee on top. Without it that conversion ends before
+  anything is signed, with "Asset conversion host could not propose" as the
+  wallet's `reason`, and the channel stays as it was. Its `maxUnitsIn` must
+  leave room for the units too: a quote to bitcoin counts every unit in the
+  channel, the primary's own among them.
 - **Reservations after a restore**
   ([#229](https://github.com/coreyphillips/ts-tap/issues/229)). A restored
   primary's coins and units that a conversion held at the loss stay

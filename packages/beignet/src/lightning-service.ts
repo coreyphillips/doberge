@@ -5286,12 +5286,14 @@ export class AssetLightningService {
 	 * quote lives `lifetimeSeconds`, 120 by default, 30 to 600. The rate and
 	 * the fee are firm until `expiresAt`, the amount only an estimate, a few
 	 * units high for a taker that opened the channel: a start converts the
-	 * whole balance at the engine's facts then. Refused before the peer is
-	 * asked, in this order: a closed service, a host without the option, a
-	 * channel the node does not list, a peer not connected, a conversion in
-	 * progress, an HTLC, a pending asset payment change, an undelivered
-	 * update, a round in progress, and to bitcoin a ledger the host cannot
-	 * convert.
+	 * whole balance at the engine's facts then. To an asset it asks for as
+	 * many units beside the sale as the peer offers: `receiveUnits`, which
+	 * this wallet can be paid right after the conversion. Refused before the
+	 * peer is asked, in this order: a closed service, a host without the
+	 * option, a channel the node does not list, a peer not connected, a
+	 * conversion in progress, an HTLC, a pending asset payment change, an
+	 * undelivered update, a round in progress, and to bitcoin a ledger the
+	 * host cannot convert.
 	 */
 	async quoteConversion(params: {
 		channelId: Buffer;
