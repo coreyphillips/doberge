@@ -510,19 +510,29 @@ may offer it on regtest
   It should keep a confirmed coin apart from its conversions and its claim
   fee coins: without one, a cancel its held coins cannot pay is refused,
   and the channel waits for the conversion to confirm or for a force close.
-- **What it ran on.** It has run on regtest on Beignet 0.47.9, between two
+- **What it ran on.** It has run on regtest on Beignet 0.47.11, between two
   hosts of this library and a payer: both directions, the wallet as the
   channel's opener and as its acceptor, conversions back and again, splices
   over converted channels, the primary's cancel, reverts, reorganisations,
   restarts at each step, force closes, a breach, restores and the
-  cooperative close. Use Beignet 0.47.9 or later: the run needed fixes that
-  earlier releases lack, and 0.47.9 adds the plain channel that opens ready to
-  convert, the reserve rule and the hold of a refused adoption. It also
-  ends two limits of 0.47.8: a moment unavailable at each chain check of an
-  asset channel's splice (beignet#2304), and a restored node's refusal to
-  check a channel's splice reported at each block, now once after each
-  start (beignet#2319).
-- **Going back, and moving to 0.47.9.** While a channel of the private
+  cooperative close. Five of these ran again with units of the primary's own
+  in the conversion. Every host in it checked transfer proofs by the
+  stricter rules mainnet has had since block 971,750. Use Beignet 0.47.11 or
+  later: the run needed fixes that earlier releases lack. 0.47.9 added the
+  plain channel that opens ready to convert, the reserve rule and the hold
+  of a refused adoption. 0.47.10 ended two limits: each chain read that
+  failed while the node checked an old conversion again was reported as an
+  error, now one report after three in a row (beignet#2383), and the coins
+  of an opening or a splice that ended were kept from funding again, but for
+  one case ([below](#limits-still-open), beignet#2311). 0.47.11 ends two
+  more: a payment into a channel, or an invoice over it, refused while the
+  channel's last splice was being checked again (beignet#2398), and a final
+  wallet that could refuse to start after a reboot (beignet#2399). Start
+  each existing final wallet once on 0.47.11 before its machine reboots, so
+  that it takes the new record. The engine can no longer tell a clone or a
+  snapshot of the whole volume from the original: never start one beside
+  it, and never go back to one.
+- **Going back, and moving to 0.47.9 or later.** While a channel of the private
   splice profile, converted or not, is open and has taken a payment or a
   splice, do not go back to an earlier build of this library or of
   Beignet: close the channel first. An earlier build of this library
@@ -533,10 +543,13 @@ may offer it on regtest
   0.47.9: an
   earlier Beignet cannot read the hold's rows, and refuses every wallet
   send, open and splice, and that channel's force close, until the wallet
-  runs 0.47.9 again. Funds stay safe. Before moving to 0.47.9, let a
-  released conversion adopt and pending asset splices end: 0.47.9 refuses
-  at adoption a conversion whose opener is below its reserve after the
-  fee, and holds the channel.
+  runs 0.47.9 again. Funds stay safe. A dual-funded opening that Beignet
+  0.47.10 ended before this side signed it stays on record as ended, and an
+  earlier Beignet does not know that it ended: do not go back from 0.47.10
+  on a wallet with such an opening. Before moving to 0.47.9 or later, let a
+  released conversion adopt and pending asset splices end: from 0.47.9 the
+  engine refuses at adoption a conversion whose opener is below its reserve
+  after the fee, and holds the channel.
 
 ### What blocks
 
@@ -637,11 +650,18 @@ For any wallet:
   `htlcUsable: true` though the channel takes no payment; if it came at
   the adoption, the other side's payments over the channel stall. Nothing
   is lost: force close the channel.
-- **Coins of an opening or splice that ended** (beignet#2311).
-  The coins and units a dual-funded opening or a splice put in, once this
-  side was asked to sign it, can no longer fund another channel, splice or
-  conversion if it then ended without confirming ("Opening signer
-  transcript changed"). Ordinary sends still spend them.
+- **Coins of an opening or splice that ended** (beignet#2311). From Beignet
+  0.47.10 the coins of a dual-funded opening or a splice that ended without
+  confirming can fund another channel, splice or conversion again. An
+  opening's come back when the peer drops it, or this side force closes it,
+  before this side's signature left; a splice's when it is aborted before
+  then, and in any case once a close of its channel is 6 blocks deep. One
+  case is left. Once this side's signature has left, and only another input
+  of the transaction was spent elsewhere, nothing proves the transaction
+  dead, so its coins stay held, for ordinary sends too: a splice's until a
+  close of its channel is 6 blocks deep, an opening's for good. Before
+  0.47.10 they could not fund a channel again once this side was asked to
+  sign ("Opening signer transcript changed").
 - **The listing after a force close.** After a force close of an asset
   channel of the private splice profile, a converted one among them, the
   channel lists `recovery: 'complete'` once
@@ -670,13 +690,6 @@ For any wallet:
   can read `complete`, and be forgotten, before that HTLC's outcome
   reaches the wallet, which it then does at the node's next restart
   (beignet#2377).
-- **A chain read reported as an error** (beignet#2383). The node checks
-  each conversion it adopted again at every block, also after the
-  channel's close and after a later conversion. If the block header cannot
-  be read at that moment, as can happen while blocks arrive quickly, the
-  node reports "Asset splice header unavailable" to its `onError`, and the
-  next block checks it again. It is benign: nothing is lost. An app need
-  not show this text to its user.
 - **A stuck conversion's broadcast** (beignet#2321).
   After a conversion ends stuck, the node reports its transaction's
   broadcast as failed, 12 blocks later. It is benign: nothing is lost. If
@@ -1019,6 +1032,6 @@ has to be told of the commitment before it can spend its side. The step
 that prepares this is written and its refusals are tested, but it is not
 part of the package until it has run to the end against such a node.
 
-The conversion has run on regtest on Beignet 0.47.9; "What it ran on" under
+The conversion has run on regtest on Beignet 0.47.11; "What it ran on" under
 [Converting a channel on regtest](#converting-a-channel-on-regtest) says
 what that run covered.

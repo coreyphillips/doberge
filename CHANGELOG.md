@@ -5,6 +5,15 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: the conversion docs follow Beignet 0.47.11, which the
+  regtest run passed on, with every host checking transfer proofs by the
+  stricter rules of mainnet. The coins of a dual-funded opening or a splice
+  that ended without confirming can fund another channel again, but for one
+  case; a chain read that fails while the node checks an old conversion
+  again is no longer reported each time; and a payment to a wallet is no
+  longer refused while its channel's last splice is being checked again
+  (beignet#2398). Start each existing final wallet once on 0.47.11 before
+  its machine reboots (beignet#2399). Docs only.
 - Asset Lightning: a new entry, `@ts-tap/beignet/extension`, is the one
   extension every app loads into its Beignet daemon to hold an asset.
   `createAssetExtension(options)` takes a role, `wallet` or `primary`, and
