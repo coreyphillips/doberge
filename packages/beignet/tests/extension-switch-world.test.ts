@@ -23,6 +23,7 @@ import {
 	type Booted,
 	type ChannelRow
 } from './extension-harness';
+import { DAY } from './extension-switch-fixture';
 import {
 	ASSET,
 	ASSET_HEX,
@@ -413,10 +414,37 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 			reason: null
 		});
 		await engine.ends!();
+		const returned = { phase: 'returned', reason: 'PRIMARY_DECLINED' };
+		expect(await wallet.status(quoteId)).to.include(returned);
+		// An earlier one is in doubt, and holds the channel beside it.
+		const ended = { state: 'withdrawn', attempt: ATTEMPT } as const;
+		booted.channels[0].conversion = { ...ended, held: true };
 		expect(await wallet.status(quoteId)).to.include({
-			phase: 'returned',
-			reason: 'PRIMARY_DECLINED'
+			phase: 'uncertain',
+			held: true,
+			reason: null
 		});
+		expect(await booted.get(`/switch?to=${ASSET_HEX}`)).to.include({
+			reason: 'CHANNEL_HELD'
+		});
+		booted.channels[0].conversion = ended;
+		expect(await wallet.status(quoteId)).to.include({
+			...returned,
+			held: false
+		});
+	});
+
+	it('is refused until the next midnight when its peer gave the channel the quotes of the day', async () => {
+		const { booted, clock } = await world('bitcoin', () => ({
+			reject: { code: 1, message: 'daily-limit' }
+		}));
+		const { code, details } = await booted.refused('/switch/quote', {
+			to: ASSET_HEX
+		});
+		expect(code).to.equal('PRIMARY_DAILY_LIMIT');
+		const { retryAt } = details as { retryAt: number };
+		expect(retryAt % DAY).to.equal(0);
+		expect(Math.abs(retryAt - clock.ms)).to.be.at.most(DAY);
 	});
 
 	it('is refused by a code when its peer gives no quote, and never in its words', async () => {

@@ -161,10 +161,14 @@ const recordOf = (
 
 const refusal = (
 	code: BeignetLightningErrorCode,
-	{ reason, needs }: NonNullable<StandIn['no']>
+	{
+		reason,
+		needs,
+		wait
+	}: NonNullable<StandIn['no']> & Pick<NonNullable<StandIn['declines']>, 'wait'>
 ): TapError =>
 	new TapError(code, PEER_TEXT, {
-		details: { reason, ...(needs && { needs }) }
+		details: { reason, ...(needs && { needs }), ...(wait && { wait }) }
 	});
 
 /**
@@ -185,6 +189,8 @@ export class StandIn {
 	declines?: {
 		reason: AssetConversionReason;
 		code?: BeignetLightningErrorCode;
+		/** The channel had its quotes for the day. */
+		wait?: 'day';
 	};
 	/**
 	 * What becomes of a start with nothing in its way. `agreed`: it is on

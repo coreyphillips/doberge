@@ -207,6 +207,11 @@ export const ASSET_EXTENSION_CODES = {
 		status: 409,
 		message: 'The primary has too little to make this switch.'
 	},
+	PRIMARY_DAILY_LIMIT: {
+		status: 409,
+		message:
+			'The primary has reached a limit for the day, so nothing was done: a new day begins at 00:00 UTC.'
+	},
 	PRIMARY_DECLINED: {
 		status: 409,
 		message: 'The wallet and its primary did not agree on the switch.'
@@ -328,6 +333,13 @@ export const switchCodeFor = (error: unknown): AssetExtensionCode => {
 		? said
 		: code;
 };
+
+const DAY_MS = 86_400_000;
+/** How far the clock of a primary may be behind. */
+const CLOCK_MS = 60_000;
+/** When the day of a limit is over, in milliseconds. A primary counts it by UTC. */
+export const dayEnds = (now: number): number =>
+	(Math.floor((now - CLOCK_MS) / DAY_MS) + 1) * DAY_MS;
 
 /**
  * Whether an error says no more than that a confirmation is not there yet. A

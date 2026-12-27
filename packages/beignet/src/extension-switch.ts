@@ -1,5 +1,6 @@
 import {
 	AssetRefusal,
+	dayEnds,
 	SWITCH_CODES,
 	switchCodeFor,
 	type AssetExtensionCode
@@ -342,13 +343,17 @@ class Switches {
 
 	/** What a caller is refused with for an error of the host's. */
 	private refusal(error: unknown): AssetRefusal {
+		const { details } = error as {
+			details?: { needs?: AssetConversionNeeds; wait?: 'day' };
+		};
+		if (details?.wait)
+			return new AssetRefusal('PRIMARY_DAILY_LIMIT', undefined, {
+				retryAt: dayEnds(this.core.settings.now())
+			});
 		const code = switchCodeFor(error);
 		// Only the log can say which step of the host's it was.
 		if (code === 'SWITCH_FAILED' || code === 'WALLET_ERROR')
 			this.core.fault(error);
-		const { details } = error as {
-			details?: { needs?: AssetConversionNeeds };
-		};
 		return new AssetRefusal(code, undefined, missing(details?.needs));
 	}
 

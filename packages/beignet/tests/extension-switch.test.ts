@@ -398,6 +398,34 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			});
 		});
 
+		it('says when the new day begins once the primary has reached a limit for this one', async () => {
+			const wallet = await up();
+			// The last one is used up, and would have ended long before that.
+			await begun(wallet);
+			wallet.standIn.moves({ state: 'withdrawn', traded: 'nothing' });
+			wallet.standIn.declines = { reason: 'busy', wait: 'day' };
+			const midnight = Math.ceil(START / DAY) * DAY;
+			for (const [now, retryAt] of [
+				[START, midnight],
+				[midnight - 1, midnight],
+				// The day is the primary's, whose clock may be a little behind.
+				[midnight, midnight],
+				[midnight + 59_999, midnight],
+				[midnight + 60_000, midnight + DAY]
+			]) {
+				wallet.clock.ms = now;
+				expect(
+					await wallet.refused('/switch/quote', { to: ASSET })
+				).to.deep.equal({
+					code: 'PRIMARY_DAILY_LIMIT',
+					status: 409,
+					message:
+						'The primary has reached a limit for the day, so nothing was done: a new day begins at 00:00 UTC.',
+					details: { retryAt }
+				});
+			}
+		});
+
 		it('is of one channel: the next one is given another', async () => {
 			const wallet = await up();
 			const first = await quote(wallet, ASSET);
@@ -1070,8 +1098,8 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			],
 			[
 				'one that may have confirmed after all',
-				{ state: 'reverted', txid: TXID },
-				{ phase: 'uncertain', reason: null },
+				{ state: 'reverted', txid: TXID, held: true, reasonCode: 'failed' },
+				{ phase: 'uncertain', held: true, reason: null },
 				true
 			],
 			[
