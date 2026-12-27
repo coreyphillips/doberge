@@ -328,42 +328,41 @@ describe('the watch over conversions', () => {
 		expect(
 			look({ state: 'stuck', close: 'bitcoin' }, 'FORCE_CLOSED')
 		).to.deep.equal(['c1 a1 stuck bitcoin']);
-		expect(w.store.transaction((tx) => tx.keys(''))).to.deep.equal([]);
 	});
 
-	it('says how a channel closed that was held', () => {
-		const w = world();
-		const look = (
-			conversion: Partial<IConversionStatus> & { close?: string },
-			state = 'FORCE_CLOSED'
-		): string[] => {
-			w.set(id(0xc1), conversion, state);
-			w.watch.listed([...w.rows.values()]);
-			return taken(w.told);
-		};
-		for (const state of ['adopted', 'reverted'] as const) {
-			expect(look({ state, held: true }, 'ERRORED')).to.deep.equal([
+	it('says how a channel closed that was held, and each word of it once, however often the node starts', () => {
+		for (const [state, ...closes] of [
+			['adopted', 'open', 'asset'],
+			['reverted', 'open', 'asset'],
+			['stuck', 'bitcoin'],
+			// Held for an earlier one, of which its status says no more.
+			['withdrawn', undefined]
+		] as const) {
+			const w = world();
+			const look = (
+				conversion: Partial<IConversionStatus> & { close?: string },
+				listed = 'FORCE_CLOSED'
+			): string[] => {
+				w.set(id(0xc1), { state, ...conversion }, listed);
+				w.watch.listed([...w.rows.values()]);
+				return taken(w.told);
+			};
+			expect(look({ held: true }, 'ERRORED')).to.deep.equal([
 				`c1 a1 ${state} held`
 			]);
-			expect(look({ state, close: 'open' })).to.deep.equal([
-				`c1 a1 ${state} open`
-			]);
-			// A node that started again has not read the peer's close yet.
-			expect(look({ state, held: true }, 'ERRORED')).to.deep.equal([]);
-			expect(look({ state, close: 'open' })).to.deep.equal([]);
-			expect(look({ state, held: true }, 'ERRORED')).to.deep.equal([]);
-			expect(look({ state, close: 'asset' })).to.deep.equal([
-				`c1 a1 ${state} asset`
-			]);
-			expect(w.store.transaction((tx) => tx.keys(''))).to.deep.equal([]);
-			expect(look({ state, close: 'asset' })).to.deep.equal([]);
+			for (const close of closes) {
+				expect(look({ close })).to.deep.equal([
+					`c1 a1 ${state}${close ? ` ${close}` : ''}`
+				]);
+				// A node that started again has not read the peer's close yet.
+				expect(look({ held: true }, 'ERRORED'), state).to.deep.equal([]);
+				expect(look({ close }), state).to.deep.equal([]);
+			}
+			// There is no more to look for between blocks.
+			w.watch.moved();
+			clock.next();
+			expect(w.reads, state).to.deep.equal([]);
 		}
-		// Held for an earlier one, of which its status says no more.
-		expect(look({ state: 'withdrawn', held: true }, 'ERRORED')).to.deep.equal([
-			'c1 a1 withdrawn held'
-		]);
-		expect(look({ state: 'withdrawn' })).to.deep.equal(['c1 a1 withdrawn']);
-		expect(w.store.transaction((tx) => tx.keys(''))).to.deep.equal([]);
 	});
 
 	it('says what became of a channel that closed on the way', () => {
@@ -376,12 +375,18 @@ describe('the watch over conversions', () => {
 			w.watch.moved();
 			clock.next();
 		}
+		// A node that started again has not read the peer's close yet.
+		for (const state of ['released', 'funded'] as const) {
+			w.set(id(0xc1), { state });
+			w.watch.listed([...w.rows.values()]);
+		}
+		w.set(id(0xc1), { state: 'funded', close: 'bitcoin' }, 'FORCE_CLOSED');
+		w.watch.listed([...w.rows.values()]);
 		expect(w.told).to.deep.equal([
 			'c1 a1 released',
 			'c1 a1 released open',
 			'c1 a1 released bitcoin'
 		]);
-		expect(w.store.transaction((tx) => tx.keys(''))).to.deep.equal([]);
 	});
 
 	it('says no close twice after a restart, before which the node reads it again', () => {

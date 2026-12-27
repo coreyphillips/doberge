@@ -15,7 +15,9 @@ import type { ConversionChannelInfo } from './lightning-engine';
  * between blocks at the channels of the `told/` rows alone, each by the
  * node's read of that one row. A row is written when this side agrees to a
  * conversion and goes with its last change, so a node that converts nothing
- * has nothing to look at.
+ * has nothing to look at. That of a channel that closed stays: a node that
+ * started again names a peer's close only once it has read it from the chain
+ * again, and lists the conversion as before until then.
  */
 
 const TOLD = conversionToldKey('');
@@ -114,7 +116,10 @@ export class ConversionWatch {
 	private told(): string[] {
 		try {
 			return this.store.transaction((tx) =>
-				tx.keys(TOLD).map((key) => key.slice(TOLD.length))
+				tx
+					.keys(TOLD)
+					.map((key) => key.slice(TOLD.length))
+					.filter((id) => !readToldConversion(tx, id)?.over)
 			);
 		} catch (error) {
 			this.onError(error);
@@ -149,23 +154,25 @@ export class ConversionWatch {
 			const attempt = view.attempt.toString('hex');
 			const news = this.store.transaction((tx) => {
 				const said = readToldConversion(tx, id);
-				const known = said?.attempt === attempt && said.state === state;
+				const ended = over(row, view);
+				// One that was over before any row named it is no news.
+				if (ended && !said) return false;
+				const ours = said?.attempt === attempt;
+				const known = ours && said.state === state;
+				// The close was told, and the node has not read it again yet.
+				if (ours && (said.over || (known && said.close && !close)))
+					return false;
 				const same = known && said.held === held && said.close === close;
-				if (over(row, view)) {
-					// One that was over before any row named it is no news.
-					if (said) tx.remove(conversionToldKey(id));
-					return !!said && !same;
-				}
-				// A node that started again names a peer's close only once it has
-				// read it from the chain again.
-				if (same || (known && said.close && !close)) return false;
-				putToldConversion(tx, id, {
-					attempt,
-					state,
-					...(held && { held }),
-					...(close && { close })
-				});
-				return true;
+				if (ended && !listedClosed(row)) tx.remove(conversionToldKey(id));
+				else if (ended || !same)
+					putToldConversion(tx, id, {
+						attempt,
+						state,
+						...(held && { held }),
+						...(close && { close }),
+						...(ended && { over: true })
+					});
+				return !same;
 			});
 			if (news)
 				this.tell({
