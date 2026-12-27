@@ -3326,16 +3326,38 @@ does not count before then. The module asks every 30 seconds and waits 10 for
 an answer. A quote is given only on a price that is at most 120 seconds old,
 by that clock and by one that nobody can set. Without one there is no quote
 of any kind, for a switch or for a payment. The asset stays on the list, and
-wallets can ask again. After a start of the daemon only `time` says how old a
-price is. One that the app kept from before can then be older than that, by
-as much as the clock was set back in between or `time` lay ahead, and is
-quoted for up to 120 seconds; the daily cap bounds what it costs. So let the
-app read its prices anew at each start.
+wallets can ask again. `time` is when the market was read, not when the app
+answers: an old price that is given a new `time` at each ask counts for ever.
+After a start of the daemon only `time` says how old a price is. One that the
+app kept from before can then be older than that, by as much as the clock was
+set back in between or `time` lay ahead, and is quoted for up to 120 seconds;
+the daily cap bounds what it costs. So let the app read its prices anew at
+each start.
+
+**A quote** is good for as long as the wallet asked, ten minutes at most, and
+only while the daemon that gave it runs. A stop ends it too, and so does a
+clock that is set back by more than a second, by which a quote that is over
+would be good again. So after a restart of the primary a request to be paid
+that is out takes no payment any more.
+The payer gets the payment back, and the wallet's row of that request says
+`waiting` until its time is over. An app cannot see it, and should promise no
+more than "ask for a new one if the payer says that it failed". A payment
+that this node has taken and a switch that it has signed go on.
+
+The quote of a payment holds its units of the limit, and of what is left of
+the day's cap, until it has traded or is over. The quote of a switch holds
+them until it is over, also after the switch, which is in the day's count by
+then: all that the channel's capacity buys for one to the asset, and every
+unit in the channel for one back. One wallet can hold eight quotes and use
+none. So the limits have to be large enough for as many wallets as should
+trade within the same ten minutes, and the cap for twice that: for three that
+switch, three times and six times what such a channel buys. `quoted` shows
+what is held now.
 
 **What it can lose.**
 
-- The move of the price. A quote is good for ten minutes, on a price that was
-  up to two minutes old. So the operator can lose what the price moves in
+- The move of the price. A quote lives for ten minutes at most, on a price that
+  was up to two minutes old. So the operator can lose what the price moves in
   twelve minutes, less the spread, on `maxUnitsOut` units sold and
   `maxUnitsIn` bought at a time, and on `dailyUnits` a day each way.
 - A price that its app got wrong: up to `dailyUnits` a day each way.
@@ -3356,6 +3378,12 @@ the next just after. A lower limit or cap is for new quotes: those given
 before it can still trade. And a payer that sends more units than its quote
 asks for passes the buying side by those units, which are its own loss.
 
+The day is the one that this machine's clock shows, and a machine that has
+just started may show a wrong one. Each date keeps its count, also when the
+clock jumps over midnight and back, so no trade is lost from it and no date
+gets a second cap. A wrong date can add its own cap to a day, once, and that
+is then used up when the date comes.
+
 **To stop offering an asset,** set its `maxUnitsOut` to 0 and keep the rest.
 Wallets can then no longer be paid in it or switch to it, and can still pay
 with it and switch back to bitcoin.
@@ -3367,10 +3395,12 @@ node has taken or a switch it has signed: `underWay` has their units and
 sats. A stop, an offer that is removed or an old price shuts the way back
 too: a wallet that holds the asset then has a force close and nothing else.
 So does, until 00:00 UTC, a cap that is full on the buying side.
-`POST /primary/resume` ends the quotes from before the stop, and wallets can
-trade again at once: a channel with an unused quote for a switch from before
-it has to wait for that quote's end, ten minutes at most. After a new offer
-they can as soon as `price` has answered.
+
+`POST /primary/resume` lifts the stop. It may have been for a wrong price, so
+no price from before counts: the app is asked for each one anew, and the
+route answers once it has given them, or after ten seconds. Wallets can then
+trade each asset whose `price.reason` is null. A price that comes later, as
+after an asset is put on the list, is told by `assets:primary`.
 
 **Units of its own in a switch.** A wallet that has just switched to an asset
 can be paid at once only with units that the primary leaves in the channel.
@@ -3393,7 +3423,8 @@ The asset need not be offered yet.
 - `stopped`, since when, and `day`, the UTC day that `today` counts.
 - For each asset that is offered, held or was traded today: its `offer`; its
   last `price`, with the reason why nothing is quoted by it; `units`; what was
-  `used` and is `left` of the day's cap each way; and `underWay`. `out` is
+  `used` and is `left` of the day's cap each way; what quotes hold of that and
+  of the limits now, `quoted`; and `underWay`, which is a part of it. `out` is
   what the primary sells and `in` what it buys, a wallet's way back.
 - `units`: each unit is in one place. `inChannels` are this side's in channels
   that do not close. `coming` are sent here, or on their way back from a
@@ -3415,8 +3446,8 @@ The asset need not be offered yet.
 |Warning|What it means|
 |---|---|
 |`PRICE_MISSING`, `PRICE_STALE`|nothing is quoted, since when|
-|`UNITS_SHORT`|the next switch can take fewer units than the largest bitcoin channel buys|
-|`LIMIT_LOW`|a limit or the cap is below what the largest channel needs, in or out|
+|`UNITS_SHORT`|the next switch can take fewer units than the largest bitcoin channel buys and `room` brings beside them, so that its wallet can be paid less at first, or cannot switch|
+|`LIMIT_LOW`|a limit or the cap is below what the largest channel needs, in or out. In is its way back, with the units that `room` brings|
 |`CAP_NEAR`|four fifths of the cap are used, or less is left than the largest channel needs|
 |`BITCOIN_SHORT`|the free coins do not buy back what the wallets hold: add bitcoin. Or the eight largest, which is what one switch can take, do not buy back what one wallet holds: put small coins together|
 |`NO_FREE_COIN`|no coin pays for a switch|

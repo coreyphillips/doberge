@@ -30,14 +30,19 @@ published yet; both packages are at 0.0.1 and marked private.
   `POST /x/assets/primary/offers` what it trades: the spread, the most at a
   time, the most on one UTC day each way, and the units of its own it brings
   to a wallet's switch. No quote is given on a price older than 120 seconds,
-  and what was traded is counted in the write that trades it.
+  and what was traded is counted in the write that trades it. A quote ends
+  with the daemon that gave it, so a request to be paid takes no payment any
+  more once the primary has started again.
   `/primary/stop` refuses every new trade at once until `/primary/resume`,
   `/primary/address` gives an address to stock it, and `GET /primary` says
   where each unit is, what the coins are good for and what runs short; the
   event `assets:primary` says when to read it again. A primary's cancel of a
   switch that does not confirm no longer fails for good because the engine
-  asked for it while the daemon was starting. A wallet has none of these
-  routes, no other entry changes, and no stored byte format does.
+  asked for it while the daemon was starting. And for any primary, a quote
+  that its book refuses, as a wallet's ninth, no longer holds a part of
+  `maxUnitsOut` or `maxUnitsIn` for as long as it would have lived. A wallet
+  has none of these routes, no other entry changes, and no stored byte format
+  does.
 - Asset Lightning: a wallet can be paid right after it converts a channel
   to an asset. A primary can now bring units of its own to the conversion,
   beside those it sells: `conversionRoom: { sharePpm, maxUnits }` in the
