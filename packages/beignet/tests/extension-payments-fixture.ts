@@ -2,7 +2,12 @@ import * as native from 'beignet/lightning';
 import { createHash } from 'crypto';
 import { asset as taproot, encoding, proof, rfq } from 'ts-tap';
 import type { AssetExtensionOptions } from '../src/extension';
-import type { AssetDescription } from '../src/lightning';
+import {
+	createAssetLightningHost,
+	lightningStore,
+	type AssetDescription,
+	type AssetLightningHost
+} from '../src/lightning';
 import type { IAuxiliaryChannelConfig } from '../src/lightning-engine';
 import { AssetLightningService } from '../src/lightning-service';
 import {
@@ -14,6 +19,10 @@ import {
 	type Rows
 } from './extension-harness';
 import {
+	fakeBackend,
+	fakeChannel,
+	fakeNode,
+	fakeWallet,
 	FUNDED_ASSET,
 	KEY,
 	quotingPeer,
@@ -26,6 +35,7 @@ import {
 	HINT_TERMS,
 	PAYEE_PRIVATE,
 	PEER_PAYEE,
+	relayDiscovery,
 	TEN_SAT,
 	WALLET_KEY
 } from './lightning-profile-fixture';
@@ -73,6 +83,8 @@ export interface FakePrimary {
 	rate?: rfq.FixedPoint;
 	/** What it says it takes of each quote, where that is not all of it. */
 	fill?: bigint;
+	/** Its words where it refuses each quote with some. */
+	refuses?: string;
 	/** Connected, and answers nothing. */
 	silent: boolean;
 	/** What it was asked, in order. */
@@ -94,7 +106,10 @@ const primaryOf = (node: FakeNode): FakePrimary => {
 		{ node } as Started,
 		() => primary.rate,
 		undefined,
-		() => primary.rate && { rate: primary.rate, fill: primary.fill }
+		() =>
+			primary.refuses === undefined
+				? primary.rate && { rate: primary.rate, fill: primary.fill }
+				: { reject: { code: 1, message: primary.refuses } }
 	);
 	const quote = pages.sendRawCustomMessage;
 	pages.sendRawCustomMessage = (peer, type, payload): void => {
@@ -142,6 +157,51 @@ const primaryOf = (node: FakeNode): FakePrimary => {
 		);
 	};
 	return primary;
+};
+
+/**
+ * A node of this package in the place of the stand-in, with its own server of
+ * quotes and its own price: ten sats a unit, and `units` on its side of the
+ * wallet's channel.
+ */
+export const realPrimary = (
+	{ node, clock }: Pick<Wallet, 'node' | 'clock'>,
+	units: bigint
+): AssetLightningHost<unknown> => {
+	const key = WALLET_KEY.toString('hex');
+	const now = (): bigint => BigInt(Math.floor(clock.ms / 1000));
+	const host = createAssetLightningHost<unknown>({
+		store: lightningStore(fakeBackend()),
+		hrp: 'taprt',
+		fixedOutputFees: {},
+		forwards: true,
+		now
+	});
+	const other = fakeNode([{ pubkey: key, remoteInit: {} }], now);
+	other.hooks = host.attachment
+		.auxiliaryChannels as unknown as IAuxiliaryChannelConfig;
+	const channel = fakeChannel(1, key, 'NORMAL', units);
+	other.channels.push(channel);
+	host.attachment.bind(other);
+	host.start(fakeWallet(), {
+		fetchProvenance: async () => {
+			throw new Error('not reached in this test');
+		},
+		forwarding: true,
+		primary: {
+			assets: [
+				{
+					asset: { assetId: FUNDED_ASSET },
+					rate: () => TEN_SAT,
+					spreadPpm: 0,
+					maxUnitsOut: 10_000n,
+					maxUnitsIn: 10_000n
+				}
+			]
+		}
+	});
+	relayDiscovery({ node, key }, { node: other, key: PRIMARY });
+	return host;
 };
 
 /** A daemon's life over its database, which a test can end between two commits. */

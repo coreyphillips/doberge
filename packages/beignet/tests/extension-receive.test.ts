@@ -19,6 +19,7 @@ import {
 	offerUnits,
 	openWallet,
 	payIn,
+	realPrimary,
 	settle,
 	standIns,
 	START,
@@ -193,6 +194,57 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 				});
 			} finally {
 				undo();
+			}
+		});
+
+		it('says what a primary of this package refuses: too little at its price, and units it holds for the quotes and invoices before', async () => {
+			const wallet = await up();
+			const primary = realPrimary(wallet, 400n);
+			try {
+				const refused = (amountUnits: string): ReturnType<Wallet['refused']> =>
+					wallet.refused('/receive/quote', { assetId: HELD, amountUnits });
+				// A payer who rounds down would send none.
+				expect(await refused('1')).to.include({
+					code: 'RATE_TOO_COARSE',
+					status: 409
+				});
+				// Of 400 units an invoice holds 200, and a quote nobody uses 150.
+				await receive(wallet, (await quote(wallet, '200')).quoteId);
+				await quote(wallet, '150');
+				expect(await refused('51')).to.include({
+					code: 'INSUFFICIENT_INBOUND',
+					status: 409
+				});
+				expect(await quote(wallet, '50')).to.include({ amountUnits: '50' });
+				wallet.clock.ms += 10 * MINUTES;
+				expect(await quote(wallet, '400')).to.include({ amountUnits: '400' });
+			} finally {
+				primary.close();
+			}
+		});
+
+		it('heeds two words of a refusal, and says none of what a primary writes', async () => {
+			const wallet = await up();
+			for (const [says, code] of [
+				['rate-too-coarse', 'RATE_TOO_COARSE'],
+				['channel-short', 'INSUFFICIENT_INBOUND'],
+				...[
+					'Quote is unavailable',
+					'no-price',
+					'primary-short',
+					'channel-short: 5 units',
+					'Rate-too-coarse',
+					'constructor',
+					''
+				].map((other) => [other, 'PEER_GAVE_NO_PRICE'])
+			]) {
+				wallet.primary.refuses = says;
+				const refused = await wallet.refused('/receive/quote', {
+					assetId: HELD,
+					amountUnits: '25'
+				});
+				expect(refused, says).to.include({ code });
+				if (says) expect(JSON.stringify(refused)).to.not.include(says);
 			}
 		});
 
