@@ -500,13 +500,13 @@ may offer it on regtest
   It should keep a confirmed coin apart from its conversions and its claim
   fee coins: without one, a cancel its held coins cannot pay is refused,
   and the channel waits for the conversion to confirm or for a force close.
-- **What it ran on.** It has run on regtest on Beignet 0.47.8, between two
+- **What it ran on.** It has run on regtest on Beignet 0.47.9, between two
   hosts of this library and a payer: both directions, the wallet as the
   channel's opener and as its acceptor, conversions back and again, splices
   over converted channels, the primary's cancel, reverts, reorganisations,
   restarts at each step, force closes, a breach, restores and the
-  cooperative close. Use Beignet 0.47.9: the run needed fixes that releases
-  before 0.47.8 lack, and 0.47.9 adds the plain channel that opens ready to
+  cooperative close. Use Beignet 0.47.9 or later: the run needed fixes that
+  earlier releases lack, and 0.47.9 adds the plain channel that opens ready to
   convert, the reserve rule and the hold of a refused adoption. It also
   ends two limits of 0.47.8: a moment unavailable at each chain check of an
   asset channel's splice (beignet#2304), and a restored node's refusal to
@@ -983,6 +983,6 @@ has to be told of the commitment before it can spend its side. The step
 that prepares this is written and its refusals are tested, but it is not
 part of the package until it has run to the end against such a node.
 
-The conversion has run on regtest on Beignet 0.47.8; "What it ran on" under
+The conversion has run on regtest on Beignet 0.47.9; "What it ran on" under
 [Converting a channel on regtest](#converting-a-channel-on-regtest) says
 what that run covered.

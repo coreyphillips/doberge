@@ -1483,10 +1483,9 @@ one splice. Its option, `dualFunding.assetConversion`, and the host's members
 for it are described in the next section, "Recovering an unlocked splice on
 regtest", from the paragraph that begins "Set
 `dualFunding.assetConversion`". A conversion has run on regtest between
-three Beignet 0.47.8 nodes and Bitcoin Core: a primary and a wallet, each
+three Beignet 0.47.9 nodes and Bitcoin Core: a primary and a wallet, each
 with this library's host as its extension, and a payer with no host. This
-library has no example of it yet. Such a run takes these steps, two of
-which change on Beignet 0.47.9:
+library has no example of it yet. Such a run takes these steps:
 
 - **The nodes.** The primary and the wallet are fresh regtest wallets of
   generation 6: `beignet init --network regtest --asset-conversion`, or
@@ -1526,10 +1525,10 @@ which change on Beignet 0.47.9:
   type's parameters: a dust limit of 354 sats and at most 83 accepted HTLCs.
   The engine refuses to convert a channel opened plain with any other
   parameters ("Asset conversion requires channel parameters that fit the
-  asset type"). On 0.47.8 a Beignet node opened plain final channels
+  asset type"). Before 0.47.9 a Beignet node opened plain final channels
   (`openChannelV2` with `finalTaproot: true`) at 483 HTLCs with no option
-  for fewer, so the run set both nodes' parameters for new channels before
-  each such open. From Beignet 0.47.9 at both nodes nothing needs setting:
+  for fewer. From Beignet 0.47.9 at both nodes nothing needs setting, and
+  the run set nothing:
   a plain final channel between two nodes that both advertise bit 463
   opens at the asset type's parameters at both sides, accepts at most 83
   HTLCs in flight at each side, and can convert to an asset
@@ -1540,7 +1539,8 @@ which change on Beignet 0.47.9:
   (`startConversion`). On Beignet 0.47.9 a fresh plain channel the wallet
   funded alone converts only once a payment over it has put the primary,
   its acceptor, at its channel reserve, a hundredth of the capacity and at
-  least 546 sats: make that payment first, or the start is refused ("Asset
+  least 546 sats: make that payment first, as the run did, or the start is
+  refused ("Asset
   conversion requires both sides at their channel reserve"). Mine the
   candidate to its lock depth, 3 blocks: both
   hosts confirm it at the adoption, and
