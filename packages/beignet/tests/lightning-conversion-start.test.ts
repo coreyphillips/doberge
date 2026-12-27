@@ -1,7 +1,10 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { lightning, type TapError } from 'ts-tap';
-import { createAssetLightningHost } from '../src/lightning';
+import {
+	createAssetLightningHost,
+	type AssetConversionReason
+} from '../src/lightning';
 import {
 	conversionTermsDigest,
 	type ConversionLedger
@@ -264,14 +267,22 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 			// that does not read, or one of two fundings.
 			expect(await quote()).to.equal(LEDGER);
 			const read = c.host.conversionLedger.bind(c.host);
-			for (const view of oddLedgers()) {
+			for (const [view, reason] of oddLedgers()) {
 				c.host.conversionLedger = (): ConversionLedger => ({
 					view,
 					seed: 0n
 				});
-				expect(await quote(), JSON.stringify(Object.keys(view))).to.equal(
-					LEDGER
-				);
+				expect(await quote(), reason).to.equal(LEDGER);
+				let refused: unknown;
+				try {
+					await c.made.service.quoteConversion({
+						channelId: CHANNEL_ID,
+						feeRate: 4
+					});
+				} catch (error) {
+					refused = error;
+				}
+				expect((refused as TapError).details, reason).to.deep.equal({ reason });
 			}
 			c.host.conversionLedger = read;
 			ledger(c, [{ assetId: ASSET, local: 500_000n, peer: 100_000n }]);
@@ -1308,13 +1319,22 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 	});
 });
 
-/** Ledgers the builder cannot read at a parent: one that does not read, one of two fundings. */
-const oddLedgers = (): NonNullable<ConversionLedger['view']>[] => {
+/**
+ * Ledgers the builder cannot read at a parent, with what each means: one that
+ * does not read, and one of two fundings, as a channel in a splice has.
+ */
+const oddLedgers = (): [
+	NonNullable<ConversionLedger['view']>,
+	AssetConversionReason
+][] => {
 	const units = [{ assetId: ASSET, local: 500_000n, peer: 100_000n }];
 	const view = ledgerView(units);
 	return [
-		ledgerView(units, { unreadable: true }),
-		ledgerView(units, { fundings: [...view.fundings, ...view.fundings] })
+		[ledgerView(units, { unreadable: true }), 'records'],
+		[
+			ledgerView(units, { fundings: [...view.fundings, ...view.fundings] }),
+			'busy'
+		]
 	];
 };
 

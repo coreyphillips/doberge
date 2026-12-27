@@ -1845,6 +1845,35 @@ describe('a channel conversion era, read by the profile view through one reader 
 					undefined,
 					'reorganization'
 				],
+				[
+					'one that can never confirm, told by the era alone',
+					over,
+					'AWAITING_REESTABLISH',
+					undefined,
+					'stuck'
+				],
+				// The engine names the newest attempt, and its hold is the channel's.
+				[
+					'a block that left, after a later start that came to nothing',
+					moved,
+					'ERRORED',
+					{ state: 'withdrawn', held: true },
+					'reorganization'
+				],
+				[
+					'a block that left, while a later one waits for its own',
+					moved,
+					'ERRORED',
+					{ state: 'released', held: true },
+					'reorganization'
+				],
+				[
+					'one that can never confirm, after a later start that came to nothing',
+					over,
+					'ERRORED',
+					{ state: 'withdrawn', held: true },
+					'stuck'
+				],
 				['an error of another kind', whole, 'ERRORED', undefined, undefined],
 				[
 					'one that ended with nothing held',

@@ -18,6 +18,7 @@ import {
 	conversionQuotaKey,
 	conversionQuoteUseKey
 } from '../src/lightning-dual-conversion-store';
+import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
 	IAssetNode,
@@ -231,6 +232,15 @@ const giving = async (
 			)
 	};
 };
+/** The giver's wallet was restored from a backup that held another channel's payout. */
+const restored = (g: Giving): void =>
+	g.side.store.transaction((tx) => {
+		tx.put(dualRecoveryPrefix + '9f'.repeat(32), '{}');
+		tx.put(
+			'tap/channel/v1/restored',
+			JSON.stringify({ version: 1, at: '1000' })
+		);
+	});
 /** A payment request of the taker: to be paid `units` of the asset, or to pay `msat` with it. */
 const paymentRequest = (
 	seed: number,
@@ -368,7 +378,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				}
 		});
 
-		it('refuses, before any await and spending nothing, a malformed marker or feerate, a group key, a channel that is not open with the peer, a type that does not fit, a live conversion, and to bitcoin a ledger it cannot convert', async () => {
+		it('refuses, before any await and spending nothing, a malformed marker or feerate, a group key, a channel that is not open with the peer, any on a restored wallet, an ordinary one, a type that does not fit, a live conversion, and to bitcoin a ledger it cannot convert', async () => {
 			const cases: [
 				string,
 				string,
@@ -437,6 +447,30 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						return g.request();
 					}
 				],
+				...[true, false].flatMap(
+					(
+						toAsset
+					): [string, string, (g: Giving) => rfq.QuoteRequest, boolean][] => [
+						[
+							`a wallet restored from a backup, to ${toAsset ? 'an asset' : 'bitcoin'}`,
+							`${REFUSED} A restored payout wallet cannot convert a channel`,
+							(g): rfq.QuoteRequest => {
+								restored(g);
+								return g.request();
+							},
+							toAsset
+						],
+						[
+							`an ordinary channel, to ${toAsset ? 'an asset' : 'bitcoin'}`,
+							`${REFUSED} Asset conversion requires a final channel, not an ordinary one`,
+							(g): rfq.QuoteRequest => {
+								g.side.ordinary = true;
+								return g.request();
+							},
+							toAsset
+						]
+					]
+				),
 				[
 					'to an asset over an asset channel',
 					`${REFUSED} an asset channel converts to bitcoin, not to an asset`,
@@ -900,6 +934,18 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						says: 'ERR_BEIGNET_LN_UNKNOWN_CHANNEL the conversion quote names no open channel with the peer',
 						before: (g): void => {
 							g.side.rows = [];
+						}
+					},
+					{
+						name: 'a wallet restored from a backup',
+						says: `${REFUSED} A restored payout wallet cannot convert a channel`,
+						before: restored
+					},
+					{
+						name: 'an ordinary channel',
+						says: `${REFUSED} Asset conversion requires a final channel, not an ordinary one`,
+						before: (g): void => {
+							g.side.ordinary = true;
 						}
 					},
 					{
@@ -1944,6 +1990,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					node: () =>
 						({
 							listChannels: () => rows,
+							getRawChannel: () => null,
 							getAuxiliaryChannelInfo: () => undefined
 						}) as unknown as IAssetNode,
 					now: () => p.clock.now

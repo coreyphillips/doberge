@@ -25,12 +25,17 @@ import {
 import {
 	CONVERSION_TERMS_TEXTS,
 	conversionReserveMsat,
-	conversionTermsDigest
+	conversionTermsDigest,
+	type ConversionLedger
 } from '../src/lightning-conversion-terms';
+import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
 import { CONVERSION_VERIFY_TEXTS } from '../src/lightning-dual-conversion';
 import {
 	conversionAttemptKey,
-	conversionLastKey
+	conversionEraKey,
+	conversionJson,
+	conversionLastKey,
+	conversionRevertKey
 } from '../src/lightning-dual-conversion-store';
 import type {
 	ConversionChannelInfo,
@@ -51,6 +56,7 @@ import {
 	engineStarts,
 	keptQuote,
 	ledger,
+	PEER_HEX,
 	type Converting
 } from './lightning-conversion-start-world';
 import { internals } from './lightning-engine-internals';
@@ -138,6 +144,96 @@ const restarted = async (c: Converting): Promise<Converting> => {
 };
 const statusOf = (c: Converting): AssetConversionStatusView | undefined =>
 	c.made.service.conversionStatus(CHANNEL_ID);
+/** An asset channel in a splice: its ledger lists the funding it spends and the new one. */
+const spliced = (c: Converting): void => {
+	const { seed, view } = c.host.conversionLedger(CHANNEL);
+	const [root] = view!.fundings;
+	const child = { ...root, outpoint: 'cd'.repeat(32) + ':0' };
+	c.host.conversionLedger = (): ConversionLedger => ({
+		seed,
+		view: { ...view!, fundings: [root, child] }
+	});
+};
+/** The wallet was restored from a backup that held another channel's payout. */
+const restored = (c: Converting): void =>
+	c.made.store.transaction((tx) => {
+		tx.put(dualRecoveryPrefix + '9f'.repeat(32), '{}');
+		tx.put(
+			'tap/channel/v1/restored',
+			JSON.stringify({ version: 1, at: '1000' })
+		);
+	});
+/** The node runs the channel as a `Channel` of its own. */
+const ordinary = (c: Converting): void => {
+	(c.made.node as unknown as Record<string, unknown>).getRawChannel =
+		(): unknown => ({});
+};
+/** This host's row of a conversion that was reverted; with `settle`, one that confirmed after all. */
+const revertRow = (
+	c: Converting,
+	over: {
+		finalDigest?: string;
+		channelId?: string;
+		cause?: 'conflict' | 'stuck';
+		settle?: 'staged' | 'settled';
+	} = {}
+): void => {
+	const { settle, ...rest } = over;
+	const row = {
+		version: 1,
+		finalDigest: 'fe'.repeat(32),
+		attempt: 'e5'.repeat(32),
+		channelId: CHANNEL,
+		peer: PEER_HEX,
+		cause: 'conflict',
+		direction: 'to-asset',
+		fundingTxid: 'c7'.repeat(32),
+		fundingOutputIndex: 0,
+		conflictTxid: 'ca'.repeat(32),
+		conflictHeight: 120,
+		inputIndex: 0,
+		localInput: false,
+		record: 'present',
+		...rest,
+		...(settle && {
+			settle: {
+				status: settle,
+				blockHash: 'b0'.repeat(32),
+				blockHeight: 130,
+				imports: [],
+				spends: [],
+				quarantined: []
+			}
+		})
+	};
+	c.made.store.transaction((tx) =>
+		tx.put(conversionRevertKey(row.finalDigest), conversionJson(row))
+	);
+};
+/** This host's head of the last conversion it took the channel up on. */
+const eraRow = (
+	c: Converting,
+	mark: { reconciling: true } | { ended: 'stuck' } | object
+): void =>
+	c.made.store.transaction((tx) =>
+		tx.put(
+			conversionEraKey(CHANNEL),
+			conversionJson({
+				version: 1,
+				index: 1,
+				attempt: 'e5'.repeat(32),
+				finalDigest: 'fd'.repeat(32),
+				direction: 'to-bitcoin',
+				type: 'plain',
+				channelType: '00',
+				funding: { txid: 'c7'.repeat(32), outputIndex: 0 },
+				stateNumber: '7',
+				blockHash: 'b0'.repeat(32),
+				blockHeight: 110,
+				...mark
+			})
+		)
+	);
 
 describe('the reasons of a conversion', () => {
 	let undo: () => void;
@@ -441,6 +537,8 @@ describe('the reasons of a conversion', () => {
 			expect(
 				[...texts, HELD].filter((text) => reasonOfText(text) === undefined)
 			).to.deep.equal([]);
+			// A proof in the primary's wallet, which says nothing of the channel.
+			expect(reasonOfText(CONVERSION_PROPOSE_TEXTS.history)).to.equal('failed');
 			// Those of the call's own arguments are the app's to get right.
 			const own = CONVERSION_START_TEXTS;
 			for (const [code, text, reason] of [
@@ -501,11 +599,12 @@ describe('the reasons of a conversion', () => {
 				);
 
 		it('each word of its short list is read, and any other text is data', async () => {
-			for (const [message, reason] of [
+			for (const [message, reason, more] of [
 				['primary-short', 'primary-short'],
 				['no-price', 'no-price'],
 				['live-quote', 'busy'],
-				['daily-limit', 'busy'],
+				// Busy for the rest of the day, not for a moment.
+				['daily-limit', 'busy', { wait: 'day' }],
 				['below-reserve', 'below-reserve'],
 				// An earlier version's, a later version's, and what is no word.
 				['Quote is unavailable', 'declined'],
@@ -516,7 +615,7 @@ describe('the reasons of a conversion', () => {
 				['held', 'declined'],
 				// One of this side's own sentences.
 				['Asset conversion requires a channel with no HTLC', 'declined']
-			]) {
+			] as [string, string, object?][]) {
 				const c = track(await converting());
 				rejects(c, message);
 				const error = await quote(c);
@@ -524,7 +623,8 @@ describe('the reasons of a conversion', () => {
 				expect(error.details, message).to.deep.equal({
 					peerCode: 1,
 					peerMessage: message,
-					reason
+					reason,
+					...more
 				});
 			}
 		});
@@ -600,7 +700,16 @@ describe('the reasons of a conversion', () => {
 			...listed('AWAITING_TX_SIGNATURES', READY),
 			...listed('AWAITING_FUNDING_CONFIRMED', READY),
 			...listed('AWAITING_CHANNEL_READY', READY),
-			...listed('SPLICING', SPLICE),
+			// To an asset the node alone knows of the splice.
+			listed('SPLICING', SPLICE)[0],
+			...['SPLICING', 'NORMAL', 'AWAITING_REESTABLISH'].map((state) => ({
+				name: `an asset channel in a splice, listed ${state}`,
+				toAsset: false as const,
+				change: (c: Converting): void => {
+					c.rows[0].state = state as never;
+					spliced(c);
+				}
+			})),
 			...listed('AWAITING_REESTABLISH', PEER),
 			...(
 				[
@@ -726,6 +835,11 @@ describe('the reasons of a conversion', () => {
 			AWAITING_FUNDING_CONFIRMED: { reason: 'busy' },
 			AWAITING_CHANNEL_READY: { reason: 'busy' },
 			SPLICING: { reason: 'busy' },
+			'an asset channel in a splice, listed SPLICING': { reason: 'busy' },
+			'an asset channel in a splice, listed NORMAL': { reason: 'busy' },
+			'an asset channel in a splice, listed AWAITING_REESTABLISH': {
+				reason: 'busy'
+			},
 			AWAITING_REESTABLISH: { reason: 'offline' },
 			'conversion {"state":"pending"}': { reason: 'in-progress' },
 			'conversion {"state":"released"}': { reason: 'in-progress' },
@@ -825,17 +939,68 @@ describe('the reasons of a conversion', () => {
 			expect(await can(unread, OTHER_ASSET)).to.deep.equal(no('records'));
 		});
 
-		it('of a channel the node does not list, and of an ordinary one, says unfit, and refuses bad arguments', async () => {
+		it('of a wallet restored from a backup, and of an ordinary channel, says at once what no quote or start changes, before the peer is looked for', async () => {
+			const RESTORED = 'A restored payout wallet cannot convert a channel';
+			for (const [name, spoil, reason, text] of [
+				['restored', restored, 'not-offered', RESTORED],
+				[
+					'ordinary',
+					ordinary,
+					'unfit',
+					'Asset conversion requires a final channel, not an ordinary one'
+				],
+				[
+					'both',
+					(c: Converting): void => {
+						ordinary(c);
+						restored(c);
+					},
+					'not-offered',
+					RESTORED
+				]
+			] as const)
+				for (const toAsset of [true, false])
+					for (const connected of [true, false]) {
+						const at = `${name} ${toAsset} ${connected}`;
+						const c = track(await converting({ toAsset }));
+						c.engine = engineStarts(c, toAsset);
+						const quoteId = keptQuote(c);
+						spoil(c);
+						if (!connected) c.made.node.peers.splice(0);
+						for (const target of ['to-asset', 'to-bitcoin', OTHER_ASSET])
+							expect(
+								await c.made.service.canConvert(CHANNEL_ID, target as never),
+								at
+							).to.deep.equal(no(reason));
+						for (const call of [
+							(): Promise<unknown> =>
+								c.made.service.quoteConversion({
+									channelId: CHANNEL_ID,
+									feeRate: 4,
+									...(toAsset && { asset: ASSET })
+								}),
+							(): Promise<unknown> =>
+								c.made.service.startConversion({
+									channelId: CHANNEL_ID,
+									quoteId
+								})
+						])
+							expect(await refusal(call), at).to.deep.equal({
+								code: R,
+								text,
+								reason
+							});
+						expect(c.asked, at).to.deep.equal([]);
+						expect(c.starts, at).to.deep.equal([]);
+					}
+		});
+
+		it('of a channel the node does not list says unfit, and refuses bad arguments', async () => {
 			const c = track(await converting());
 			const service = c.made.service;
 			expect(
 				await service.canConvert(Buffer.alloc(32, 9), ASSET)
 			).to.deep.equal(no('unfit'));
-			(c.made.node as unknown as Record<string, unknown>).getRawChannel =
-				(): unknown => ({});
-			expect(await service.canConvert(CHANNEL_ID, ASSET)).to.deep.equal(
-				no('unfit')
-			);
 			for (const [id, target, text] of [
 				[
 					Buffer.alloc(31),
@@ -1164,6 +1329,205 @@ describe('the reasons of a conversion', () => {
 	});
 
 	describe('what became of a conversion, in every state', () => {
+		/** A conversion this side agreed to, beside the one its start agreed to. */
+		const recorded = (
+			c: Converting,
+			attempt: string,
+			over: Record<string, unknown> = {}
+		): void =>
+			c.made.store.transaction((tx) => {
+				const {
+					reason: _reason,
+					reasonCode: _code,
+					...kept
+				} = JSON.parse(tx.get(conversionAttemptKey(ATTEMPT_HEX))!) as Record<
+					string,
+					unknown
+				>;
+				tx.put(
+					conversionAttemptKey(attempt),
+					JSON.stringify({ ...kept, attempt, state: 'signed', ...over })
+				);
+			});
+
+		it('is said of one that an earlier version of this library finished, though that left the last one that ended', async () => {
+			const c = track(await converting());
+			c.engine = engineStarts(c, true);
+			await c.made.service.startConversion({
+				channelId: CHANNEL_ID,
+				quoteId: keptQuote(c)
+			});
+			await c.host.abandonConversion(engineContext(true), 'aborted');
+			// It knows no such row, so it removed none when it agreed to this one.
+			const later = 'b2'.repeat(32);
+			const says = (state: IConversionStatus['state']): unknown[] => {
+				c.rows[0].conversion = {
+					state,
+					attempt: later,
+					direction: 'to-asset'
+				};
+				const status = statusOf(c)!;
+				return [status.attempt!.toString('hex'), status.state, status.traded];
+			};
+			recorded(c, later);
+			// It took the funding that the last one was to spend.
+			expect(says('adopted')).to.deep.equal([later, 'adopted', 'everything']);
+			expect(says('stuck')).to.deep.equal([later, 'stuck', 'nothing']);
+			expect(says('parent-closed')).to.deep.equal([
+				later,
+				'parent-closed',
+				'nothing'
+			]);
+			// One of a funding before that is older, and so may be one that left
+			// the funding where it was.
+			const older = [ATTEMPT_HEX, 'withdrawn', 'nothing'];
+			for (const parent of [
+				{ txid: '5e'.repeat(32), outputIndex: 1 },
+				{ txid: TXID, outputIndex: 0 }
+			]) {
+				recorded(c, later, {
+					parent: { ...engineContext(true).parent, ...parent }
+				});
+				expect(says('adopted')).to.deep.equal(older);
+			}
+			recorded(c, later);
+			expect(says('reverted')).to.deep.equal(older);
+			expect(c.made.errors).to.deep.equal([]);
+		});
+
+		it("names the hold of an earlier conversion by that one's own record, and leaves out what was converted", async () => {
+			const hold = async (
+				conversion: IConversionStatus,
+				...rows: ((c: Converting) => unknown)[]
+			): Promise<unknown[]> => {
+				const c = track(await converting());
+				for (const write of rows) write(c);
+				c.rows[0].state = 'ERRORED' as never;
+				c.rows[0].conversion = {
+					attempt: ATTEMPT_HEX,
+					direction: 'to-asset',
+					held: true,
+					...conversion
+				};
+				const status = statusOf(c)!;
+				expect(c.made.errors).to.deep.equal([]);
+				return [status.held, status.hold, status.traded];
+			};
+			const left = (c: Converting): void => eraRow(c, { reconciling: true });
+			const stuck = (c: Converting): void => eraRow(c, { ended: 'stuck' });
+			const settled = (c: Converting): void =>
+				revertRow(c, { settle: 'settled' });
+			for (const [name, word, ...rows] of [
+				['its block left the chain', 'reorganization', left],
+				['it can never confirm', 'stuck', stuck],
+				[
+					'it can never confirm, and this host had not taken it up',
+					'stuck',
+					(c): void => revertRow(c, { cause: 'stuck' })
+				],
+				['it had ended, and confirmed after all', 'late', settled],
+				[
+					'the same, not all in the wallet yet',
+					'late',
+					(c): void => revertRow(c, { settle: 'staged' })
+				],
+				[
+					'its block left, after one that was cancelled',
+					'reorganization',
+					left,
+					(c): void => revertRow(c)
+				],
+				// Nothing here says which: to wait harms nobody.
+				[
+					'one that was cancelled is all there is',
+					undefined,
+					(c): void => revertRow(c)
+				],
+				[
+					'a finished one is all there is',
+					undefined,
+					(c): void => eraRow(c, {})
+				],
+				['nothing is on record', undefined],
+				[
+					'its row does not read',
+					undefined,
+					(c): void =>
+						c.made.store.transaction((tx) => {
+							tx.put(conversionEraKey(CHANNEL), '{}');
+							tx.put(conversionRevertKey('fe'.repeat(32)), '{}');
+						})
+				],
+				[
+					'a row that does not read beside the one that says it',
+					'late',
+					settled,
+					(c): void =>
+						c.made.store.transaction((tx) => {
+							tx.put(conversionEraKey(CHANNEL), '{}');
+							tx.put(conversionRevertKey('0a'.repeat(32)), '{}');
+						})
+				],
+				[
+					"another channel's",
+					undefined,
+					(c): void =>
+						revertRow(c, { channelId: '3c'.repeat(32), settle: 'settled' })
+				]
+			] as [string, string | undefined, ...((c: Converting) => unknown)[]][]) {
+				for (const state of ['withdrawn', 'reverted'] as const)
+					expect(
+						await hold({ state }, ...rows),
+						`${name}, ${state}`
+					).to.deep.equal([true, word ?? 'reorganization', undefined]);
+				// One in a block that no row explains is the node's refusal.
+				for (const state of ['released', 'funded', 'cancelled'] as const)
+					expect(
+						await hold({ state }, ...rows),
+						`${name}, ${state}`
+					).to.deep.equal([true, word ?? 'refused', undefined]);
+				// Its own.
+				expect(await hold({ state: 'stuck' }, ...rows), name).to.deep.equal([
+					true,
+					'stuck',
+					'nothing'
+				]);
+				expect(
+					await hold({ state: 'reverted', revertedConfirmed: true }, ...rows),
+					name
+				).to.deep.equal([true, 'late', undefined]);
+			}
+		});
+
+		it('gives no reason beside everything: a conversion that ended, confirmed after all and is settled did not fail', async () => {
+			const c = track(await converting());
+			c.engine = engineStarts(c, true);
+			await c.made.service.startConversion({
+				channelId: CHANNEL_ID,
+				quoteId: keptQuote(c)
+			});
+			const finalDigest = 'fd'.repeat(32);
+			recorded(c, ATTEMPT_HEX, { finalDigest });
+			c.rows[0].state = 'ERRORED' as never;
+			c.rows[0].conversion = {
+				state: 'reverted',
+				attempt: ATTEMPT_HEX,
+				direction: 'to-asset',
+				held: true,
+				revertedConfirmed: true
+			};
+			const says = (): unknown[] => {
+				const { traded, hold, reasonCode } = statusOf(c)!;
+				return [traded, hold, reasonCode];
+			};
+			revertRow(c, { finalDigest });
+			expect(says()).to.deep.equal([undefined, 'late', 'failed']);
+			revertRow(c, { finalDigest, settle: 'staged' });
+			expect(says()).to.deep.equal([undefined, 'late', 'failed']);
+			revertRow(c, { finalDigest, settle: 'settled' });
+			expect(says()).to.deep.equal(['everything', 'late', undefined]);
+		});
+
 		it('says nothing or everything where that is known, and else nothing at all', async () => {
 			const c = track(await converting());
 			const status = (
@@ -1212,11 +1576,6 @@ describe('the reasons of a conversion', () => {
 				],
 				[{ state: 'funded', held: true }, 'ERRORED', { hold: 'refused' }],
 				[{ state: 'released', held: true }, 'ERRORED', { hold: 'refused' }],
-				[
-					{ state: 'withdrawn', held: true },
-					'ERRORED',
-					{ traded: 'nothing', hold: 'late' }
-				],
 				// The channel closed as it was before.
 				[
 					{ state: 'parent-closed' },
