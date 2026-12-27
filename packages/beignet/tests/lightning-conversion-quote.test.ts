@@ -1038,6 +1038,22 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						210_000n
 					],
 					[
+						'the others, past two that also hold units the wallet does not count',
+						[
+							...coins(4, 600_000n),
+							on(coins(1, 1n)[0], {
+								assetId: OTHER_ASSET.toString('hex'),
+								spentExternally: true
+							}),
+							on(coins(2, 1n)[1], {
+								scriptKey: '03' + '0'.repeat(64),
+								spent: true
+							})
+						],
+						undefined,
+						210_000n
+					],
+					[
 						'all that a coin holds',
 						[
 							...coins(1, 700_000n),

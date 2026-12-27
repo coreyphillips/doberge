@@ -28,7 +28,10 @@ import {
 import { PayoutWallet } from '../src/lightning-dual-payout';
 import type { IAssetOpeningPayout } from '../src/lightning-engine';
 import { assetInputKey } from '../src/lightning-recovery';
-import { AssetRecoveryService } from '../src/lightning-recovery-service';
+import {
+	AssetRecoveryService,
+	type AssetRecoveryReport
+} from '../src/lightning-recovery-service';
 import type { AssetLightningWallet } from '../src/lightning-service';
 
 /*
@@ -38,6 +41,14 @@ import type { AssetLightningWallet } from '../src/lightning-service';
  */
 
 const UNITS = 410n;
+
+/** What the chain server answers when it is asked whether a coin is unspent. */
+interface Server {
+	/** How many more times it says "spent" for a coin it should list. */
+	late: number;
+	/** How many times it fails after those. */
+	fails: number;
+}
 
 /** A channel of two that a commitment closed, on the chain both sides see. */
 interface Channel {
@@ -54,22 +65,27 @@ interface Channel {
 	store: lightning.LightningStore;
 	stores: tapfreighter.FreighterStores;
 	chain: FakeChain;
-	server: { late: number };
+	server: Server;
 	freighter(): tapfreighter.Freighter;
 	broadcast(tx: proof.MsgTx): Promise<void>;
 }
 
 /** A closed channel, up to the import of what it pays this side. */
 interface Closed {
-	/** How many more times the server answers "spent" for a coin it should list. */
-	server: { late: number };
+	server: Server;
 	/** The transaction with this side's units at its output `index`. */
 	coin: { tx: proof.MsgTx; index: number };
 	broadcast(tx: proof.MsgTx): Promise<void>;
 	/** Takes the block of `coin` off the chain. It is mined again in another. */
 	reorg(): void;
+	/** Whether the import is on record as done, so that no start repeats it. */
+	done(): boolean;
 	/** A new process over the same stores, until it has nothing left to import. */
 	run(): Promise<tapfreighter.Freighter>;
+	/** A new process, until it says that its import failed. */
+	fail(): Promise<tapfreighter.Freighter>;
+	/** A new process that ends as soon as this side's units are stored. */
+	end(): Promise<void>;
 }
 
 const channel = async (): Promise<Channel> => {
@@ -138,7 +154,7 @@ const channel = async (): Promise<Channel> => {
 	);
 	await env.wallet.broadcast(built.template.tx);
 	const mined = env.wallet.broadcasts;
-	const server = { late: 0 };
+	const server: Server = { late: 0, fails: 0 };
 	const chain = Object.assign(env.chain, {
 		transactionStatus: async (id: Buffer): Promise<string> =>
 			mined.some((tx) => proof.txid(tx).equals(id)) ? 'confirmed' : 'absent',
@@ -149,6 +165,10 @@ const channel = async (): Promise<Channel> => {
 			if (server.late > 0) {
 				server.late--;
 				return false;
+			}
+			if (server.fails > 0) {
+				server.fails--;
+				throw Error('The server does not answer');
 			}
 			const is = (op: asset.OutPoint): boolean =>
 				op.index === point.index && op.hash.equals(point.hash);
@@ -200,10 +220,30 @@ const until = async (what: string, done: () => boolean): Promise<void> => {
 	}
 };
 
+/**
+ * Until `freighter` has stored units of its wallet's. That call never
+ * returns, as if the process had ended there.
+ */
+const stored = (freighter: tapfreighter.Freighter): Promise<void> =>
+	new Promise((resolve) => {
+		const real = freighter.importProof.bind(freighter);
+		freighter.importProof = async (
+			...args
+		): Promise<tapgarden.OwnedAssetRecord> => {
+			const imported = await real(...args);
+			if (imported.watchOnly) return imported;
+			resolve();
+			return new Promise((): void => undefined);
+		};
+	});
+
 /** A commitment whose units a sweep pays to this wallet, as `PayoutWallet` imports it. */
 const payout = async (): Promise<Closed> => {
 	const c = await channel();
-	const service = (freighter: tapfreighter.Freighter): PayoutWallet =>
+	const service = (
+		freighter: tapfreighter.Freighter,
+		onError?: () => void
+	): PayoutWallet =>
 		new PayoutWallet(
 			{
 				keys: c.keys,
@@ -217,7 +257,8 @@ const payout = async (): Promise<Closed> => {
 			{
 				fetchProvenance: (): Promise<proof.File> => {
 					throw Error('Missing confirmed history');
-				}
+				},
+				onError
 			}
 		);
 	const parent = Transaction.fromBuffer(proof.encodeTx(c.close));
@@ -270,6 +311,7 @@ const payout = async (): Promise<Closed> => {
 			left = block();
 			c.chain.reorgOut(tx);
 		},
+		done: (): boolean => block() !== undefined,
 		run: async (): Promise<tapfreighter.Freighter> => {
 			const freighter = c.freighter();
 			const started = service(freighter);
@@ -279,6 +321,23 @@ const payout = async (): Promise<Closed> => {
 			);
 			started.close();
 			return freighter;
+		},
+		fail: async (): Promise<tapfreighter.Freighter> => {
+			const freighter = c.freighter();
+			let failed = false;
+			const started = service(freighter, (): void => {
+				failed = true;
+			});
+			await until('the failure of the import', () => failed);
+			started.close();
+			return freighter;
+		},
+		end: async (): Promise<void> => {
+			const freighter = c.freighter();
+			const ended = stored(freighter);
+			const started = service(freighter);
+			await ended;
+			started.close();
 		}
 	};
 };
@@ -320,6 +379,29 @@ const recovery = async (): Promise<Closed> => {
 			})
 		);
 	});
+	const recover = (
+		freighter: tapfreighter.Freighter
+	): Promise<AssetRecoveryReport> =>
+		new AssetRecoveryService({
+			node: {
+				getRawChannel: (): undefined => undefined,
+				getChannelMonitorState: (): undefined => undefined,
+				listChannels: (): [] => []
+			},
+			chain: c.chain as unknown as tapfreighter.TransferChain,
+			freighter: freighter as never,
+			stores: c.stores,
+			store: c.store,
+			verifier: freighter.verifierContext() as never,
+			resolveOwnership: async (
+				_channelId,
+				_assetId,
+				scriptKey
+			): Promise<tapfreighter.Ownership | undefined> =>
+				scriptKey.equals(ownedScript(tapgarden.keyRecord(c.script)))
+					? { scriptKey: c.script, anchorKey: c.anchor }
+					: undefined
+		}).recover(Buffer.from(c.id, 'hex'));
 	return {
 		server: c.server,
 		coin: {
@@ -328,31 +410,27 @@ const recovery = async (): Promise<Closed> => {
 		},
 		broadcast: c.broadcast,
 		reorg: (): void => c.chain.reorgOut(c.close),
+		done: (): boolean =>
+			c.store.transaction(
+				(rows) => JSON.parse(rows.get(job)!).status === 'complete'
+			),
 		run: async (): Promise<tapfreighter.Freighter> => {
 			const freighter = c.freighter();
-			const report = await new AssetRecoveryService({
-				node: {
-					getRawChannel: (): undefined => undefined,
-					getChannelMonitorState: (): undefined => undefined,
-					listChannels: (): [] => []
-				},
-				chain: c.chain as unknown as tapfreighter.TransferChain,
-				freighter: freighter as never,
-				stores: c.stores,
-				store: c.store,
-				verifier: freighter.verifierContext() as never,
-				resolveOwnership: async (
-					_channelId,
-					_assetId,
-					scriptKey
-				): Promise<tapfreighter.Ownership | undefined> =>
-					scriptKey.equals(ownedScript(tapgarden.keyRecord(c.script)))
-						? { scriptKey: c.script, anchorKey: c.anchor }
-						: undefined
-			}).recover(Buffer.from(c.id, 'hex'));
+			const report = await recover(freighter);
 			expect(report.errors).to.deep.equal([]);
 			expect(report.completed).to.deep.equal([txid]);
 			return freighter;
+		},
+		fail: async (): Promise<tapfreighter.Freighter> => {
+			const freighter = c.freighter();
+			expect((await recover(freighter)).errors).to.have.length(1);
+			return freighter;
+		},
+		end: async (): Promise<void> => {
+			const freighter = c.freighter();
+			const ended = stored(freighter);
+			void recover(freighter);
+			await ended;
 		}
 	};
 };
@@ -434,6 +512,38 @@ describe('the units of a closed channel and a chain server that is late to list 
 				await freighter.reconcile();
 				expect(await shown(freighter)).to.deep.equal([UNITS]);
 			});
+
+			for (const [read, late] of [
+				['first', 0],
+				['second', 1]
+			] as const)
+				it(`comes back when the server failed at the ${read} read`, async () => {
+					const c = await closed();
+					Object.assign(c.server, { late, fails: 1 });
+					const freighter = await c.fail();
+					expect(c.done()).to.equal(false);
+					expect(await shown(freighter)).to.deep.equal([]);
+					// The next start imports it again, without a reconcile().
+					expect(await shown(await c.run())).to.deep.equal([UNITS]);
+					expect(c.done()).to.equal(true);
+				});
+
+			for (const [answers, before, after] of [
+				['late, then not', Infinity, 0],
+				['in time, then late', 0, Infinity]
+			] as const)
+				it(`follows the last answer when the process ended between the import and its record: ${answers}`, async () => {
+					const c = await closed();
+					c.server.late = before;
+					await c.end();
+					expect(c.done()).to.equal(false);
+					c.server.late = after;
+					const freighter = await c.run();
+					expect(await shown(freighter)).to.deep.equal(after ? [] : [UNITS]);
+					c.server.late = 0;
+					await freighter.reconcile();
+					expect(await shown(freighter)).to.deep.equal([UNITS]);
+				});
 
 			it('stays hidden when the coin really was spent elsewhere', async () => {
 				const c = await closed();

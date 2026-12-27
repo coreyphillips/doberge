@@ -257,13 +257,20 @@ const spendExternally = (
 		lockTime: 0
 	});
 
-/** `e`'s chain lists no coin as unspent while the returned server is `late`. */
-const lateServer = (e: Awaited<ReturnType<typeof env>>): { late: boolean } => {
-	const server = { late: true };
+/**
+ * `e`'s chain lists no coin as unspent while the returned server is `late`,
+ * and does not answer while it is `gone`.
+ */
+const lateServer = (
+	e: Awaited<ReturnType<typeof env>>
+): { late: boolean; gone: boolean } => {
+	const server = { late: true, gone: false };
 	const { chain } = e.cfg;
 	const unspent = chain.isAnchorUnspent.bind(chain);
-	chain.isAnchorUnspent = async (point, script): Promise<boolean> =>
-		!server.late && unspent(point, script);
+	chain.isAnchorUnspent = async (point, script): Promise<boolean> => {
+		if (server.gone) throw new Error('the server is gone');
+		return !server.late && unspent(point, script);
+	};
 	return server;
 };
 
@@ -1174,6 +1181,61 @@ describe('tapfreighter flows', () => {
 				expect(await again.resumeReceives()).deep.equal([]);
 				expect(await again.reconcile()).deep.equal([]);
 				expect(await shown(again)).deep.equal([]);
+				server.late = false;
+				await again.reconcile();
+				expect(await shown(again)).deep.equal([250n]);
+			});
+
+		it('is not complete when the server fails at the read, and the next try imports it', async () => {
+			const { e, addr } = await paid();
+			const server = lateServer(e);
+			server.gone = true;
+			let said = '';
+			try {
+				await e.receiver.receive(addr);
+			} catch (error) {
+				said = (error as Error).message;
+			}
+			expect(said).equal('the server is gone');
+			expect(await e.receiver.listAssets()).deep.equal([]);
+			server.gone = server.late = false;
+			const again = new Freighter(e.receiverCfg);
+			expect((await again.resumeReceives()).map((o) => o.state)).deep.equal([
+				ReceiveState.Complete
+			]);
+			expect(await shown(again)).deep.equal([250n]);
+		});
+
+		for (const [name, before, after] of [
+			['late, then not', true, false],
+			['in time, then late', false, true]
+		] as const)
+			it(`follows the last answer when the process ended between the import and its record: ${name}`, async () => {
+				const { e, addr } = await paid();
+				const server = lateServer(e);
+				server.late = before;
+				const { stores } = e.receiverCfg;
+				const receives: ReceiveStore = {
+					getReceive: (id) => stores.receives.getReceive(id),
+					listReceives: () => stores.receives.listReceives(),
+					putReceive: async (r: ReceiveRecord): Promise<void> => {
+						if (r.state === ReceiveState.Complete) throw new Error('stop');
+						await stores.receives.putReceive(r);
+					}
+				};
+				try {
+					await new Freighter({
+						...e.receiverCfg,
+						stores: { ...stores, receives }
+					}).receive(addr);
+				} catch {}
+				expect(await e.receiver.listAssets()).length(1);
+				server.late = after;
+				const again = new Freighter(e.receiverCfg);
+				expect((await again.resumeReceives()).map((o) => o.state)).deep.equal([
+					ReceiveState.Complete
+				]);
+				expect(await shown(again)).deep.equal(after ? [] : [250n]);
 				server.late = false;
 				await again.reconcile();
 				expect(await shown(again)).deep.equal([250n]);

@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
 import * as native from 'beignet/lightning';
 import * as ecc from '@bitcoinerlab/secp256k1';
+import type { tapgarden } from 'ts-tap';
 import type { IAssetOpenContext } from '../src/lightning-engine';
 import {
 	checkedPair,
@@ -10,6 +11,7 @@ import {
 	type LocalPlan,
 	type Proposal
 } from '../src/lightning-dual-funding-data';
+import { selectAssets } from '../src/lightning-dual-proposal';
 
 const xonly = (index: number): string =>
 	Buffer.from(ecc.pointFromScalar(Buffer.alloc(32, index), true)!)
@@ -81,4 +83,59 @@ describe('private asset opening proposals', () => {
 			).to.throw();
 		}
 	});
+});
+
+describe('the coins an opening, a splice or a conversion takes its units from', () => {
+	const key = { family: 212, index: 0, pubKey: '02' + xonly(5) };
+	const wanted = 'bb'.repeat(32);
+	const units = (
+		coin: number,
+		assetId: string,
+		amount: string,
+		over: Partial<tapgarden.OwnedAssetRecord> = {}
+	): tapgarden.OwnedAssetRecord => ({
+		assetId,
+		scriptKey: '02' + String(coin).repeat(64),
+		name: 'units',
+		type: 0,
+		amount,
+		asset: '',
+		anchorOutPoint: String(coin).repeat(64) + ':0',
+		scriptKeyDescriptor: key,
+		anchorKeyDescriptor: key,
+		watchOnly: false,
+		...over
+	});
+	const select = (
+		...records: tapgarden.OwnedAssetRecord[]
+	): tapgarden.OwnedAssetRecord[] =>
+		selectAssets(
+			records,
+			[{ assetId: Buffer.from(wanted, 'hex'), amount: 500n }],
+			undefined,
+			'opening'
+		);
+	const shown = units(1, wanted, '1000');
+	const other = units(2, wanted, '700');
+
+	for (const [name, hidden] of [
+		['marked as spent outside the wallet', { spentExternally: true }],
+		['stored as spent', { spent: true }]
+	] as const)
+		for (const [which, assetId] of [
+			['another asset', 'aa'.repeat(32)],
+			['the asset itself', wanted]
+		])
+			it(`are none that also hold units of ${which} ${name}`, () => {
+				const beside = units(1, assetId, '123', {
+					scriptKey: '03' + '1'.repeat(64),
+					...hidden
+				});
+				expect(select(beside, shown, other)).to.deep.equal([other]);
+				expect(() => select(beside, shown)).to.throw(
+					'Insufficient available assets for opening'
+				);
+				// Without them this coin is taken: it is the first by its outpoint.
+				expect(select(shown, other)).to.deep.equal([shown]);
+			});
 });
