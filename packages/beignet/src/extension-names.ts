@@ -161,9 +161,10 @@ class Offers {
 	}
 
 	/**
-	 * Asks what the asset in the wallet's channel is called, while that is not
-	 * known. No pass waits for it: a primary that does not know the question
-	 * leaves it open for five seconds.
+	 * Asks what the assets in the wallet's channels are called, while that is
+	 * not known. Closed channels are listed too, and their peers may be gone.
+	 * No pass waits for it: a primary that does not know the question leaves
+	 * it open for five seconds.
 	 */
 	nameHeld(): void {
 		const { core } = this;
@@ -172,25 +173,23 @@ class Offers {
 		const held = service
 			.channels()
 			.flatMap(({ peer, assets }) =>
-				assets.map(({ assetId }) => ({ peer, assetId }))
-			)
-			.find(({ assetId }) => !core.names.complete(hex(assetId)));
-		if (!held) return;
-		const id = hex(held.assetId);
+				assets.map(({ assetId }) => ({ peer, assetId, id: hex(assetId) }))
+			);
 		const learn = async (): Promise<void> => {
-			try {
-				core.names.learn(
-					id,
-					await service.peerAssetOffer(held.peer, held.assetId),
-					true
-				);
-				// `/state` says it from now on, which the next pass tells the app.
-				if (core.names.complete(id)) core.ask();
-			} catch (error) {
-				this.log(error);
-			} finally {
-				this.naming = false;
-			}
+			for (const { peer, assetId, id } of held)
+				try {
+					if (core.names.complete(id)) continue;
+					core.names.learn(
+						id,
+						await service.peerAssetOffer(peer, assetId),
+						true
+					);
+					// `/state` says it from now on, which the next pass tells the app.
+					if (core.names.complete(id)) core.ask();
+				} catch (error) {
+					this.log(error);
+				}
+			this.naming = false;
 		};
 		this.naming = true;
 		void learn();

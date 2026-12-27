@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import type { rfq } from 'ts-tap';
 import {
 	allRows,
+	asset,
 	engineFits,
 	plain,
 	PRIMARY,
@@ -60,11 +61,15 @@ describe('what an asset is called, in @ts-tap/beignet/extension', function () {
 		for (const wallet of running) await wallet.stop();
 		running = [];
 	});
+	/** The first pass has asked for a name, and got none: the answer comes a turn after the ask. */
+	const asked = async (wallet: Wallet): Promise<void> => {
+		await wallet.until(() => wallet.primary.asked.length > 0, 'the ask');
+		await new Promise((resolve) => setImmediate(resolve));
+	};
 	/** A wallet whose channel holds the dollar, which its primary offers. */
 	const dollars = async (): Promise<Wallet> => {
 		const wallet = await up({ channel: { assetId: DOLLAR.assetId } });
-		// The first pass has asked for the name by then, and got none.
-		await wallet.until(() => wallet.primary.asked.length > 0);
+		await asked(wallet);
 		wallet.primary.offers = [
 			{
 				assetId: DOLLAR.assetId,
@@ -142,6 +147,43 @@ describe('what an asset is called, in @ts-tap/beignet/extension', function () {
 		expect(wallet.log.filter(({ level }) => level !== 'info')).to.deep.equal(
 			[]
 		);
+	});
+
+	describe('of a wallet with a closed channel, whose asset nobody names', () => {
+		const both = async (): Promise<Wallet> => {
+			const closed = { state: 'CLOSED' } as const;
+			const wallet = await up({ channel: { info: closed, row: closed } });
+			await asked(wallet);
+			asset(wallet, 3, { assetId: DOLLAR.assetId });
+			return wallet;
+		};
+
+		it('is learned for the channel it has now', async () => {
+			const wallet = await both();
+			wallet.primary.offers = [{ assetId: DOLLAR.assetId, says: DOLLAR }];
+			pass(wallet);
+			await learned(wallet);
+			expect(await unit(wallet)).to.deep.equal(NAMED);
+		});
+
+		it('is not asked for by a module whose database has gone meanwhile, and the daemon goes on', async () => {
+			const wallet = await both();
+			const ends: (() => void)[] = [];
+			calls.put(
+				'peerAssetOffer',
+				() =>
+					new Promise((_, reject) => {
+						ends.push(() => reject(new Error('it failed')));
+					})
+			);
+			pass(wallet);
+			await wallet.until(() => ends.length > 0);
+			await wallet.rebuild();
+			ends[0]();
+			// Whatever that throws is thrown by then, and the stop says it.
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			expect(await unit(wallet)).to.deep.equal(unnamed(ID));
+		});
 	});
 
 	it('stays known with the primary away, after a restart, and once it is not offered any more', async () => {

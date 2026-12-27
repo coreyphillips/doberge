@@ -217,10 +217,14 @@ export const until = async (
 
 export const PRIMARY = KEY.toString('hex');
 
+/** The rejections nobody handled: a daemon ends by one, and mocha says nothing of it. */
+const unhandled: unknown[] = [];
+const noted = (error: unknown): unknown => unhandled.push(error);
+
 /**
  * The module in the engine's own extension host, over a wallet with no
  * server and a fake node, and started. `attachOnly` leaves out the bind and
- * the start.
+ * the start. Its `stop` throws what nobody handled until then.
  */
 export const boot = async (
 	options: AssetExtensionOptions,
@@ -237,6 +241,8 @@ export const boot = async (
 		attachOnly?: boolean;
 	} = {}
 ): Promise<Booted> => {
+	if (!process.listeners('unhandledRejection').includes(noted))
+		process.on('unhandledRejection', noted);
 	const rows = given.rows ?? newRows();
 	const chain = given.chain ?? { height: 120, down: false };
 	const channels = given.channels ?? [];
@@ -330,6 +336,8 @@ export const boot = async (
 		stop: async (): Promise<void> => {
 			await host.shutdown();
 			await wallet.stop();
+			const [error] = unhandled.splice(0);
+			if (error !== undefined) throw error;
 		}
 	};
 };
