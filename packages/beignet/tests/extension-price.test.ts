@@ -346,6 +346,23 @@ describe('the prices of @ts-tap/beignet/extension', () => {
 			expect(quote(prices)).to.equal('PRICE_STALE');
 		});
 
+		it('is as old as its time says after a restart, when no more is known of it', async () => {
+			const source: AssetPriceSource = () => ({ rate: 250, time: START });
+			await make(source).ask();
+			pass(100_000);
+			// The clock is set back while the daemon does not run.
+			clock.now -= 90_000;
+			const prices = make(source);
+			await prices.ask();
+			pass(110_000);
+			expect(quote(prices)).to.equal(250);
+			pass(1);
+			expect(quote(prices)).to.equal('PRICE_STALE');
+			const next = make(source);
+			await next.ask();
+			expect(quote(next)).to.equal('PRICE_STALE');
+		});
+
 		it('is not told of an asset that is not offered any more', async () => {
 			const app = byHand();
 			const prices = make(app.source);

@@ -3326,7 +3326,11 @@ does not count before then. The module asks every 30 seconds and waits 10 for
 an answer. A quote is given only on a price that is at most 120 seconds old,
 by that clock and by one that nobody can set. Without one there is no quote
 of any kind, for a switch or for a payment. The asset stays on the list, and
-wallets can ask again.
+wallets can ask again. After a start of the daemon only `time` says how old a
+price is. One that the app kept from before can then be older than that, by
+as much as the clock was set back in between or `time` lay ahead, and is
+quoted for up to 120 seconds; the daily cap bounds what it costs. So let the
+app read its prices anew at each start.
 
 **What it can lose.**
 
