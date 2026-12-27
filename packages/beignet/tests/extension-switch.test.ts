@@ -1005,6 +1005,27 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				}
 		});
 
+		it('trades nothing under a quote that a payment overtook before the primary had answered', async () => {
+			for (const [holds, to, amount] of [
+				['bitcoin', ASSET, 600_000_001n],
+				['asset', 'bitcoin', 4_999_999n]
+			] as const) {
+				const wallet = await up({ holds });
+				const { waits, open } = gate();
+				wallet.standIn.waits.quote = waits;
+				const asked = quote(wallet, to);
+				await wallet.until(() => wallet.standIn.asks.length === 1);
+				holdsNow(wallet, amount);
+				open();
+				const given = await asked;
+				expect(await wallet.refused('/switch/start', given)).to.deep.include({
+					code: 'QUOTE_EXPIRED',
+					details: { retryAt: given.expiresAt, started: false }
+				});
+				expect(wallet.standIn.starts).to.deep.equal([]);
+			}
+		});
+
 		it('is not said to be unknown while its start is still at its check', async () => {
 			for (const no of [undefined, { reason: 'busy' }] as const) {
 				const wallet = await up();

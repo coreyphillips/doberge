@@ -781,6 +781,31 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				}
 			});
 
+			it('says so when it cannot read what a channel that switches back to bitcoin holds', async () => {
+				const booted = await up();
+				asset(booted, 2, {
+					units: null,
+					row: {
+						conversion: {
+							state: 'released',
+							attempt: ATTEMPT,
+							direction: 'to-plain',
+							candidateTxid: TXID
+						}
+					}
+				});
+				expect(await state(booted)).to.deep.include({
+					unit: null,
+					assetBalance: balance(null, { reason: 'RECORDS_UNREADABLE' }),
+					...both({ maxUnits: null, reason: 'RECORDS_UNREADABLE' }),
+					conversion: known({
+						phase: 'confirming',
+						to: 'bitcoin',
+						txid: TXID
+					})
+				});
+			});
+
 			it('says nothing of one that is over', async () => {
 				const booted = await up();
 				asset(booted, 2, { row: { conversion: { state: 'adopted' } } });
