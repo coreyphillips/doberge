@@ -205,7 +205,7 @@ class Switches {
 	async start({ body }: ExtensionRequest): Promise<AssetExtensionSwitch> {
 		const id = idOf('quoteId', body.quoteId);
 		const begun = this.begun(id);
-		if (begun) return answerOf(begun.row);
+		if (begun) return answerOf(this.core, begun.row);
 		// Whoever asks meanwhile hears the same: that nothing began must not be
 		// said of a quote that another ask is about to start.
 		let start = this.starts.get(id);
@@ -223,7 +223,7 @@ class Switches {
 		// A start that is still at its check may begin it in a moment.
 		if (!act)
 			throw new AssetRefusal(this.starts.has(id) ? 'SWITCH_BUSY' : 'NOT_FOUND');
-		return answerOf(act.row);
+		return answerOf(this.core, act.row);
 	}
 
 	/** Takes in what the host says now of the switches it may still say something of. */
@@ -508,7 +508,7 @@ class Switches {
 		}
 		const refusal = await within(this.run(act, service), START_MS, undefined);
 		if (refusal) throw refusal;
-		return answerOf(act.row);
+		return answerOf(this.core, act.row);
 	}
 
 	/** Writes the row of a switch, which has not begun before that. */

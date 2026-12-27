@@ -44,6 +44,8 @@ export interface AssetExtensionInfo {
 	backup: { state: 'missing' | 'unknown' };
 	/** What the module could not do, and tries again. */
 	failing: FailingStep[];
+	/** The wallet's own time when it answered: the clock of an app may be off. */
+	now: number;
 }
 
 export interface AssetExtensionLimit {
@@ -173,7 +175,8 @@ const infoOf = async (core: ExtensionCore): Promise<AssetExtensionInfo> => {
 		converts: converts(node?.getLocalFeatures?.()),
 		primary,
 		backup: { state: backup === undefined ? 'missing' : 'unknown' },
-		failing: core.failing()
+		failing: core.failing(),
+		now: core.settings.now()
 	};
 };
 
@@ -526,7 +529,11 @@ export const reads: ExtensionPart = {
 					name: 'state',
 					async run(): Promise<void> {
 						if (!core.service()) return;
-						const state = JSON.stringify(await stateOf(core));
+						// The wallet's own time beside a switch is no change of it.
+						const state = JSON.stringify(
+							await stateOf(core),
+							(name, value: unknown) => (name === 'now' ? undefined : value)
+						);
 						if (state !== last) core.emit('state', {});
 						last = state;
 					}

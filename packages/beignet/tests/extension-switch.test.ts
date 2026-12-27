@@ -648,7 +648,8 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 					needed: 3,
 					held: false,
 					reason: null,
-					at: START + 1_000
+					at: START + 1_000,
+					now: START + 1_000
 				});
 				expect(wallet.standIn.starts).to.deep.equal([given.quoteId]);
 				// The one form, wherever it is read.
@@ -685,9 +686,10 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			expect(second).to.deep.equal(first);
 			standIn.moves({ state: 'released', txid: TXID });
 			clock.ms += DAY;
-			expect(await start(wallet, given)).to.include({ phase: 'confirming' });
+			const later = { phase: 'confirming', at: START, now: START + DAY };
+			expect(await start(wallet, given)).to.include(later);
 			wallet = await restarted(wallet);
-			expect(await start(wallet, given)).to.include({ phase: 'confirming' });
+			expect(await start(wallet, given)).to.include(later);
 			expect(standIn.starts).to.deep.equal([given.quoteId]);
 		});
 

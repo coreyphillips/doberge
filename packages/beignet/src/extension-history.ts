@@ -72,6 +72,8 @@ export interface AssetExtensionHistory {
 	})[];
 	/** What the next page is asked with, as `before`. Null at the end. */
 	next: string | null;
+	/** The wallet's own time when it answered: the clock of an app may be off. */
+	now: number;
 }
 
 /** An act as it is kept. */
@@ -205,7 +207,7 @@ export class ActHistory {
 
 /** `GET /history?before=&limit=` */
 export const historyOf = (
-	{ history, names }: ExtensionCore,
+	{ history, names, settings }: ExtensionCore,
 	{ query }: ExtensionRequest
 ): AssetExtensionHistory => {
 	const { rows, next } = history.page(
@@ -217,6 +219,7 @@ export const historyOf = (
 			...row,
 			unit: row.assetId === null ? null : names.of(row.assetId)
 		})),
-		next
+		next,
+		now: settings.now()
 	};
 };

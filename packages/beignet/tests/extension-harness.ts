@@ -252,6 +252,18 @@ const noted = (error: unknown): unknown => unhandled.push(error);
  * server and a fake node, and started. `attachOnly` leaves out the bind and
  * the start. Its `stop` throws what nobody handled until then.
  */
+/** Fails for a time in an answer that has not the wallet's own time beside it, or further out. */
+const timed = (answer: unknown, beside = false): void => {
+	if (typeof answer !== 'object' || answer === null) return;
+	const { now } = answer as { now?: unknown };
+	const has = beside || typeof now === 'number';
+	for (const [name, value] of Object.entries(answer)) {
+		if (typeof value === 'number' && !has && /^(at|since)$|At$/.test(name))
+			throw new Error(`\`${name}\` has no \`now\` beside it`);
+		timed(value, has);
+	}
+};
+
 export const boot = async (
 	options: AssetExtensionOptions,
 	given: {
@@ -326,8 +338,11 @@ export const boot = async (
 			...(idempotencyKey === undefined ? {} : { idempotencyKey })
 		});
 	};
-	const json = <T>(answer: unknown): T =>
-		JSON.parse(JSON.stringify(answer)) as T;
+	const json = <T>(answer: unknown): T => {
+		const read = JSON.parse(JSON.stringify(answer)) as T;
+		timed(read);
+		return read;
+	};
 	return {
 		host,
 		supply: () => supply,
@@ -350,8 +365,9 @@ export const boot = async (
 				answer = await call(route, body);
 			} catch (error) {
 				const refusal = extensionRefusal(error);
-				if (refusal) return refusal;
-				throw error;
+				if (!refusal) throw error;
+				timed(refusal);
+				return refusal;
 			}
 			throw new Error(`${route} answered ${JSON.stringify(answer)}`);
 		},

@@ -15,9 +15,10 @@ published yet; both packages are at 0.0.1 and marked private.
   `/x/assets/state` tells the whole of the switch that is under way, and shows
   a channel that closed during its switch until it is certain which side of it
   comes back. The event `assets:switch` tells each phase and confirmation once.
-  The new option `reconnect` is for an app whose node does not dial its peers
-  by itself. An ordinary wait for a confirmation is no warning in the daemon's
-  log any more. `docs/beignet.md` has the phases and the codes.
+  Every time in an answer of the extension has the wallet's own time beside it,
+  as `now`. The new option `reconnect` is for an app whose node does not dial
+  its peers by itself. An ordinary wait for a confirmation is no warning in the
+  daemon's log any more. `docs/beignet.md` has the phases and the codes.
 - Asset Lightning: the extension an app loads receives and sends units.
   `/x/assets/receive/quote` and `/receive` make an invoice for exactly the
   units asked for, `/send/quote` and `/send` pay a Lightning invoice once and

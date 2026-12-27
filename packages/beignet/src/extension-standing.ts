@@ -70,6 +70,8 @@ export interface AssetExtensionSwitch {
 	reason: AssetExtensionCode | null;
 	/** When it began, in milliseconds. */
 	at: number | null;
+	/** The wallet's own time when it answered: the clock of an app may be off. */
+	now: number;
 }
 
 /** What the module keeps of a switch beside its row. */
@@ -317,7 +319,24 @@ export const changeOf = (
 	return ends('uncertain', !newest);
 };
 
-export const answerOf = ({
+export const answerOf = (
+	{ settings }: ExtensionCore,
+	{
+		id,
+		phase,
+		to,
+		gives,
+		gets,
+		receiveUnits,
+		feeSats,
+		txid,
+		confirmations,
+		needed,
+		held,
+		reason,
+		at
+	}: Omit<AssetExtensionSwitch, 'now'>
+): AssetExtensionSwitch => ({
 	id,
 	phase,
 	to,
@@ -330,21 +349,8 @@ export const answerOf = ({
 	needed,
 	held,
 	reason,
-	at
-}: AssetExtensionSwitch): AssetExtensionSwitch => ({
-	id,
-	phase,
-	to,
-	gives,
-	gets,
-	receiveUnits,
-	feeSats,
-	txid,
-	confirmations,
-	needed,
-	held,
-	reason,
-	at
+	at,
+	now: settings.now()
 });
 
 /** The module's own newest switch of a channel, as the host has it now. */
@@ -382,7 +388,7 @@ export const switchOf = (
 	if (conversion?.state === 'parent-closed') return {};
 	const own = newestOf(core, service, hex(channelId));
 	if (own?.open)
-		return own.row.phase === 'done' ? {} : { shown: answerOf(own.row) };
+		return own.row.phase === 'done' ? {} : { shown: answerOf(core, own.row) };
 	// The module has none that is open. The engine may.
 	if (!conversion || (PHASES[conversion.state] === null && !conversion.held))
 		return {};
@@ -398,7 +404,7 @@ export const switchOf = (
 				? hex(status.host.trade.assetId)
 				: null;
 	return {
-		shown: answerOf({
+		shown: answerOf(core, {
 			...NEW_SWITCH,
 			id: status.host ? hex(status.host.quoteId) : null,
 			phase,

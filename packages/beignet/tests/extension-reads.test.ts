@@ -32,6 +32,7 @@ const UNIT = unnamed(ASSET);
 const OTHER = Buffer.alloc(32, 0xc3);
 const STRANGER = '02' + 'ab'.repeat(32);
 const TXID = '7d'.repeat(32);
+const NOW = 1_900_000_000_000;
 const NOTHING = { maxUnits: '0', reason: 'NO_CHANNEL' };
 const none = (reason: string): object => ({ maxUnits: '0', reason });
 const both = (limit: object): object => ({ send: limit, receive: limit });
@@ -50,6 +51,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 			{
 				role: 'wallet',
 				primaryPeer: () => PRIMARY,
+				now: () => NOW,
 				...options
 			} as AssetExtensionOptions,
 			given
@@ -84,6 +86,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 		held: false,
 		reason: null,
 		at: null,
+		now: NOW,
 		...more
 	});
 	const balance = (total: string | null, more: object = {}): object => ({
@@ -835,7 +838,8 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 		it('is cued by a pass that finds it changed, and by no other', async () => {
 			const flows = watchFlows();
 			try {
-				const booted = await up();
+				let ms = NOW;
+				const booted = await up({ now: () => ms });
 				const cues = (): unknown[] =>
 					booted.events
 						.filter(({ name }) => name === 'assets:state')
@@ -854,6 +858,14 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				expect(cues()).to.deep.equal([{}, {}]);
 				await pass(123);
 				expect(cues()).to.deep.equal([{}, {}]);
+				booted.channels[0].conversion = { state: 'released' };
+				await pass(124);
+				expect(cues()).to.have.length(3);
+				// The wallet's own time beside a switch is no change of it.
+				ms += 60_000;
+				await pass(125);
+				expect(cues()).to.have.length(3);
+				expect((await state(booted)).conversion).to.include({ now: ms });
 			} finally {
 				flows.undo();
 			}
@@ -883,7 +895,8 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 					reason: null
 				},
 				backup: { state: 'missing' },
-				failing: []
+				failing: [],
+				now: NOW
 			});
 		});
 
@@ -950,7 +963,8 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 			...unnamed(id.toString('hex')),
 			bid: null,
 			ask: null,
-			priceAt: null
+			priceAt: null,
+			now: NOW
 		}));
 		const list = (booted: Booted): Promise<AssetExtensionAssets> =>
 			booted.get<never>('/assets');

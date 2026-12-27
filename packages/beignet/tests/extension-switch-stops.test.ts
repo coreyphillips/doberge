@@ -192,7 +192,10 @@ describe('a switch that is cut off, in @ts-tap/beignet/extension', function () {
 				expect(new Set(said).size, said.join()).to.equal(said.length);
 				// It goes on answering, and nothing begins it again.
 				next.clock.ms += 400 * DAY;
-				expect(await start(next, given)).to.deep.equal(last);
+				expect(await start(next, given)).to.deep.equal({
+					...last,
+					now: next.clock.ms
+				});
 				expect(standIn.starts.length, `at ${n}`).to.be.at.most(1);
 			}
 			// Each place to stop in is among them: before the row, between it and

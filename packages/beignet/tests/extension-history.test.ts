@@ -107,7 +107,7 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 		closed = (): boolean => false
 	): Promise<Booted> => {
 		const booted = await boot(
-			{ role: 'wallet', primaryPeer: () => PRIMARY },
+			{ role: 'wallet', primaryPeer: () => PRIMARY, now: () => START },
 			{ rows, closed, attachOnly: true }
 		);
 		running.push(booted);
@@ -217,7 +217,8 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 		};
 		expect(await page(wallet)).to.deep.equal({
 			rows: [sending, receiving],
-			next: null
+			next: null,
+			now: START + 5_000
 		});
 
 		// Each is changed where it stands, whichever began later.
@@ -339,7 +340,8 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 	it('is empty before the first act', async () => {
 		expect(await page(await attached(newRows()))).to.deep.equal({
 			rows: [],
-			next: null
+			next: null,
+			now: START
 		});
 	});
 

@@ -311,13 +311,18 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 				amountUnits: '25',
 				receivedUnits: '0',
 				bolt11,
-				expiresAt
+				expiresAt,
+				now: START
 			});
 			const invoice = native.invoice.decode(bolt11);
 			expect(invoice.paymentHash.toString('hex')).to.equal(paymentHash);
 			expect(invoice.amountMsat).to.equal(250_000n);
 			expect(invoice.description).to.equal('Two caf\u{e9}s, \u{1f9c3}');
-			expect(await found(wallet, answer)).to.deep.equal(answer);
+			wallet.clock.ms += 3_000;
+			expect(await found(wallet, answer)).to.deep.equal({
+				...answer,
+				now: START + 3_000
+			});
 			expect(told(wallet, 'receive')).to.deep.equal([
 				{ paymentHash, phase: 'waiting' }
 			]);
@@ -544,7 +549,8 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 				const [htlc] = offerUnits(wallet, asked, [25n]);
 				claimed(wallet, asked);
 				const waits = async (at: Wallet): Promise<void> => {
-					expect(await found(at, asked)).to.deep.equal(asked);
+					const { ms: now } = at.clock;
+					expect(await found(at, asked)).to.deep.equal({ ...asked, now });
 					const [row] = (await history(at)).rows;
 					expect(row).to.include({ phase: 'waiting', units: '25' });
 				};
@@ -557,7 +563,8 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 				expect(await found(next, asked)).to.deep.equal({
 					...asked,
 					phase,
-					receivedUnits: came
+					receivedUnits: came,
+					now: next.clock.ms
 				});
 				expect((await history(next)).rows[0]).to.include({ phase, units });
 				expect([...phases(wallet), ...phases(next)]).to.deep.equal([
@@ -719,7 +726,8 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 					expect(await found(next, asked)).to.deep.equal({
 						...asked,
 						phase,
-						receivedUnits: came
+						receivedUnits: came,
+						now: next.clock.ms
 					});
 					expect((await history(next)).rows[0]).to.include({ phase, units });
 				}

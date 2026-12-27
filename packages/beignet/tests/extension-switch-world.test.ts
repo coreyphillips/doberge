@@ -293,7 +293,8 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 			needed: 3,
 			held: false,
 			reason: null,
-			at: clock.ms
+			at: clock.ms,
+			now: clock.ms
 		});
 		expect(await wallet.start(quoteId)).to.deep.equal(started);
 		expect(await wallet.state()).to.deep.include({
