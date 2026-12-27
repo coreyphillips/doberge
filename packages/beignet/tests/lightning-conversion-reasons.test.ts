@@ -979,6 +979,17 @@ describe('the reasons of a conversion', () => {
 						c.host
 							.proposeConversion(engineContext(true), {} as never)
 							.catch(() => undefined)
+				],
+				// It refused a step of another attempt, whose end never came.
+				[
+					'declined',
+					(c: Converting): unknown =>
+						c.host
+							.proposeConversion(
+								{ ...engineContext(true), attempt: Buffer.alloc(32, 0xb2) },
+								{} as never
+							)
+							.catch(() => undefined)
 				]
 			] as const) {
 				const c = track(await converting());

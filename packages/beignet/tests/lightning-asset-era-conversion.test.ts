@@ -1804,8 +1804,9 @@ describe('a channel conversion era, read by the profile view through one reader 
 		});
 
 		it('a channel the engine holds for a conversion lists held with why, nothing of it payable, though its own era is whole; the era says why where the engine does not (#260)', () => {
-			const { w1, b1 } = b();
-			const whole = [w1.devices[1], w1.confirmed[1]] as const;
+			const { w1, w2, b1 } = b();
+			// Both sides hold units in it.
+			const whole = [w2.devices[1], w2.confirmed[1]] as const;
 			const moved = [w1.devices[1], w1.reconciling[1]] as const;
 			const over = [b1.devices[0], b1.stuck[0]] as const;
 			for (const [name, [d, rows], state, conversion, hold, plain] of [
@@ -1909,8 +1910,10 @@ describe('a channel conversion era, read by the profile view through one reader 
 					row.assets.some((item) => (item.local ?? 0n) > 0n),
 					name
 				).to.equal(true);
-				expect(row.localAssetBalance > 0n, `${name}: payable`).to.equal(!hold);
-				if (hold) expect(row.remoteAssetBalance, name).to.equal(0n);
+				expect(
+					[row.localAssetBalance > 0n, row.remoteAssetBalance > 0n],
+					`${name}: payable`
+				).to.deep.equal([!hold, !hold]);
 			}
 		});
 
