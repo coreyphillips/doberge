@@ -67,8 +67,10 @@ export const BeignetLightningErrorCode = {
 	/**
 	 * The wallet declined the terms of an asset conversion (beignet#2151),
 	 * or will not quote a conversion of the channel as it stands. The
-	 * message says which check failed. A declined attempt wrote nothing,
-	 * and its quote stays usable while it lasts.
+	 * message says which check failed, and `details.reason` names it in one
+	 * word of `ASSET_CONVERSION_REASONS`, as every refusal of
+	 * `quoteConversion` and `startConversion` does. A declined attempt wrote
+	 * nothing, and its quote stays usable while it lasts.
 	 */
 	ConversionRefused: 'ERR_BEIGNET_LN_CONVERSION_REFUSED',
 	/**

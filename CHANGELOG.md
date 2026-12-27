@@ -5,6 +5,31 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: a conversion says why it cannot start, what became of it
+  and when it changes. A refused `quoteConversion` or `startConversion`
+  names its reason in `details.reason`, one word of the new
+  `ASSET_CONVERSION_REASONS`; its code and its message are as before.
+  `canConvert(channelId, target)` answers by the start's own checks without
+  asking the primary, and says which side lacks how much bitcoin. A side
+  below its channel reserve is now refused before the primary is asked.
+  `conversionStatus` gains `reasonCode`, `traded`, `hold` and `close`, which
+  read the same after a restart: `close` says when a channel that closed
+  during a conversion has given its money back, and as what. `channels()`
+  lists an asset channel the node holds for a conversion as `held`, with
+  its `hold` (#260). `onEvent` gets a `conversion` event at each change, at
+  both sides; an application that narrows `AssetLightningEvent` by every type
+  needs a case for it. A primary checks that its units and its bitcoin cover
+  a conversion before it quotes it, and its reject carries one of five
+  words, which an earlier wallet ignores. `BeignetWallet` gains
+  `previewFunding`, and `RfqServerOptions` in `ts-tap` gains
+  `rejectMessage`. `docs/beignet.md` has the reasons, with what a person can
+  do. No stored byte format changes.
+- Asset Lightning: a primary gets its own units back when the cancel of a
+  conversion lost and the channel then closed on the new funding before the
+  lock. The node goes on naming such a conversion `cancelled`, and the pass
+  that settles it looked for `funded` and `released` ones only, so the
+  primary's asset change, or the units it bought, stayed out of its balance.
+  They come in at the next `resume()`. No stored byte format changes.
 - Asset Lightning: the conversion docs follow Beignet 0.47.11, which the
   regtest run passed on, with every host checking transfer proofs by the
   stricter rules of mainnet. The coins of a dual-funded opening or a splice
