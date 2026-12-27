@@ -35,7 +35,7 @@ import {
 	mine,
 	tapd
 } from './helpers';
-import { freePort, until } from './lightning-regtest';
+import { assertListens, freePort, until } from './lightning-regtest';
 import { openDurable } from './restart';
 
 type Role = 'initiator' | 'acceptor';
@@ -229,6 +229,7 @@ function owner(dir: string, role: Role, port: number): Owner {
 				extensions: [extension]
 			};
 			node = await BeignetNode.create(options);
+			assertListens(node);
 			const features = node.lightningNode.getLocalFeatures();
 			// 461: the profile; 465: its payments; 467: its cooperative close.
 			for (const bit of [461, 465, 467])

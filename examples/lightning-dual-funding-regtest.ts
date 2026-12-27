@@ -33,7 +33,7 @@ import {
 	mine,
 	tapd
 } from './helpers';
-import { freePort, until } from './lightning-regtest';
+import { assertListens, freePort, until } from './lightning-regtest';
 import { openDurable } from './restart';
 import {
 	advanceEmptyPayoutBlock,
@@ -543,6 +543,7 @@ export function wallet(
 				extensions: [extension]
 			};
 			node = await engine.create(options);
+			assertListens(node);
 			if (recovery)
 				assert(
 					node.lightningNode.getLocalFeatures().hasBit(461),

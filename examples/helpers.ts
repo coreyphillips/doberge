@@ -175,9 +175,8 @@ export const bootstrapChain = async (): Promise<void> => {
 	if (height < 101) await mine(101 - height);
 };
 
-export const bootstrap = async (): Promise<void> => {
-	await bootstrapChain();
-	const lnd = JSON.parse(
+const lncli = <T>(...args: string[]): T =>
+	JSON.parse(
 		execFileSync(
 			'docker',
 			[
@@ -189,14 +188,24 @@ export const bootstrap = async (): Promise<void> => {
 				'lnd',
 				'lncli',
 				'--network=regtest',
-				'newaddress',
-				'p2wkh'
+				...args
 			],
 			{ encoding: 'utf8' }
 		)
-	) as { address: string };
-	await bitcoin('sendtoaddress', [lnd.address, 10]);
+	) as T;
+
+export const bootstrap = async (): Promise<void> => {
+	await bootstrapChain();
+	const { address } = lncli<{ address: string }>('newaddress', 'p2wkh');
+	await bitcoin('sendtoaddress', [address, 10]);
 	await mine(6);
+	// LND answers before it has caught up with the first blocks. tapd, started
+	// next, exits when it asks for blocks in between.
+	for (let i = 0; i < 120; i++) {
+		if (lncli<{ state: string }>('state').state === 'SERVER_ACTIVE') return;
+		await new Promise((resolve) => setTimeout(resolve, 500));
+	}
+	throw new Error('LND has not caught up with the chain after a minute');
 };
 
 export const makeWallet = async (
