@@ -28,6 +28,8 @@ export interface AssetExtensionSendQuote {
 	carrierSats: number;
 	/** No payment starts from then on, in milliseconds. */
 	expiresAt: number;
+	/** The wallet's own time when it answered: the clock of an app may be off. */
+	now: number;
 }
 
 /** `POST /send` and `GET /send`: a payment out, and how it stands. */
@@ -55,7 +57,9 @@ interface Own {
 	preimage?: string;
 }
 type Send = KeptAct<SendAct, Own>;
-type Quote = AssetExtensionSendQuote & { description: string | null };
+type Quote = Omit<AssetExtensionSendQuote, 'now'> & {
+	description: string | null;
+};
 
 /** How long the end of a payment is waited for. */
 const END_MS = 8_000;
@@ -66,6 +70,11 @@ const MSAT_PER_BTC = 100_000_000_000n;
  * The quote says the cost before anything is paid.
  */
 const SMALL_FEE_LIMIT_MSAT = 10_000n;
+/**
+ * The longest a price is good. It must not grow: an app that has lost the
+ * answer to a start calls it failed once this and a margin of its own are over.
+ */
+const PRICE_MS = 60_000;
 
 const hex = (bytes: Buffer): string => bytes.toString('hex');
 const satsUp = (msat: bigint): number => Number((msat + 999n) / 1000n);
@@ -267,7 +276,11 @@ export class Sends {
 			totalUnits: String(total),
 			sats: satsUp(amountMsat),
 			carrierSats: satsUp(quote.carrierMsat),
-			expiresAt: Math.min(Number(quote.expiresAt) * 1000, ends),
+			expiresAt: Math.min(
+				Number(quote.expiresAt) * 1000,
+				core.settings.now() + PRICE_MS,
+				ends
+			),
 			description: invoice.description || null
 		};
 	}

@@ -1155,6 +1155,18 @@ export class AssetPayments {
 			return this.madeHere(context.paymentHash)
 				? this.lostReceived(context)
 				: this.lostIncoming(context);
+		// The units first: after a stop in between the HTLC is still reserved,
+		// which keeps the quote and the invoice until its end is told again.
+		let received: bigint | undefined;
+		if (context.direction === RECEIVED && outcome === 'settled')
+			received = this.taking(context, () =>
+				this.noteReceived(
+					context.paymentHash,
+					context.channelId,
+					context.htlcId,
+					context.auxiliaryAmount
+				)
+			);
 		this.taking(context, () =>
 			this.resolveReservation(
 				context.peerPubkey,
@@ -1166,16 +1178,6 @@ export class AssetPayments {
 				outcome
 			)
 		);
-		let received: bigint | undefined;
-		if (context.direction === RECEIVED && outcome === 'settled')
-			received = this.taking(context, () =>
-				this.noteReceived(
-					context.paymentHash,
-					context.channelId,
-					context.htlcId,
-					context.auxiliaryAmount
-				)
-			);
 		if (context.direction === OFFERED)
 			this.taking(context, () =>
 				this.sent.resolve(
@@ -1267,7 +1269,7 @@ export class AssetPayments {
 	 * reserved. Said through `onHtlc` with `lost`.
 	 */
 	private lostReceived(context: IAuxiliaryHtlcResolved): void {
-		this.taking(context, () => this.lostReservation(context));
+		// The units first, as for one that settled.
 		const received = this.taking(context, () =>
 			this.noteLost(
 				context.paymentHash,
@@ -1276,6 +1278,7 @@ export class AssetPayments {
 				context.auxiliaryAmount
 			)
 		);
+		this.taking(context, () => this.lostReservation(context));
 		this.announce({
 			direction: 'received',
 			channelId: Buffer.from(context.channelId),
@@ -4350,25 +4353,16 @@ export class AssetPayments {
 	}
 
 	/**
-	 * Whether the end of an HTLC that pays an invoice is still to come: it is
-	 * held, or its reservation has settled and its units are not written down,
-	 * so the engine tells its end again.
+	 * Whether the end of an HTLC that pays an invoice is still to come. Its
+	 * reservation ends last, after its units are written down.
 	 */
 	holdsFor({ paymentHash, quotes }: lightning.AssetInvoice): boolean {
 		const hash = paymentHash.toString('hex');
-		const ended = this.options.store.transaction((tx) => ({
-			...readUnitsRow(tx.get(RECEIVED_PREFIX + hash)),
-			...readUnitsRow(tx.get(LOST_PREFIX + hash))
-		}));
 		return quotes.some(({ peer, id }) =>
 			this.quotes
 				.get(peer, id)
 				?.reservations.some(
-					(each) =>
-						each.paymentHash === hash &&
-						(each.state === 'reserved' ||
-							(each.state === 'settled' &&
-								!(each.circuit.replace(`:${RECEIVED}:`, ':') in ended)))
+					(each) => each.paymentHash === hash && each.state === 'reserved'
 				)
 		);
 	}

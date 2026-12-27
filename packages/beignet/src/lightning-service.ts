@@ -4678,6 +4678,9 @@ export class AssetLightningService {
 		return reports;
 	}
 
+	/** Whether `resume()` went by once: its first look drops no payment, so who reads at a start sees every end. */
+	private pruned = false;
+
 	/** Drops the quotes of invoices and payments whose time has passed. */
 	private pruneQuotes(): void {
 		const now = this.now();
@@ -4702,12 +4705,14 @@ export class AssetLightningService {
 					if (row.status !== 'complete' && row.status !== 'failed') continue;
 					if (row.endedAt === undefined)
 						tx.put(key, JSON.stringify({ ...row, endedAt: now.toString() }));
-					else if (BigInt(row.endedAt) + 604_800n <= now) tx.remove(key);
+					else if (this.pruned && BigInt(row.endedAt) + 604_800n <= now)
+						tx.remove(key);
 				} catch {
 					// A row that does not read back is kept: it may be a payment.
 				}
 			}
 		});
+		this.pruned = true;
 	}
 
 	private open(asset: rfq.AssetSpecifier): PaymentChannelInfo[] {

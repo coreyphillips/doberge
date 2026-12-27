@@ -20,6 +20,8 @@ export interface AssetExtensionReceiveQuote {
 	opensChannel: boolean;
 	/** The end of the quote, and of the invoice made of it, in milliseconds. */
 	expiresAt: number;
+	/** The wallet's own time when it answered: the clock of an app may be off. */
+	now: number;
 }
 
 /** `POST /receive` and `GET /receive`: an invoice of the wallet's, and what came of it. */
@@ -36,6 +38,7 @@ export interface AssetExtensionReceive {
 	expiresAt: number;
 }
 
+type Quote = Omit<AssetExtensionReceiveQuote, 'now'>;
 /** What the module keeps of an invoice beside its row of the history. */
 interface Own {
 	key?: string;
@@ -66,7 +69,7 @@ const answerOf = ({ row, own }: Receive): AssetExtensionReceive => ({
 
 /** Being paid in units. */
 export class Receives {
-	private readonly quotes: Quotes<AssetExtensionReceiveQuote>;
+	private readonly quotes: Quotes<Quote>;
 	/** The invoices that are being made, by quote: who asks for one again waits for it. */
 	private readonly making = new Map<string, Promise<Receive>>();
 
@@ -117,17 +120,16 @@ export class Receives {
 		const said = service.invoice(Buffer.from(row.paymentHash, 'hex'));
 		if (!said) return;
 		const { status, receivedAssetAmount, held, dropped } = said;
-		// One part of a payment can be taken back while another is still held.
+		// Units have come once they are counted. Before that the engine may have
+		// taken the payment where the primary has not, and a part can be taken
+		// back while another is still held.
 		const phase =
-			status === 'open'
+			status === 'open' ||
+			(!receivedAssetAmount && !dropped && (held || status === 'paid'))
 				? 'waiting'
-				: status === 'lost' && held
-					? 'paid'
-					: status;
-		// The engine says that it is paid before the units are counted. It takes
-		// no fewer than were asked for.
+				: status;
 		const received =
-			status === 'paid' ? String(receivedAssetAmount || own.asked) : '0';
+			phase === 'paid' ? String(receivedAssetAmount || own.asked) : '0';
 		const news = phase !== row.phase || received !== own.received;
 		this.core.history.change(act, {
 			row: { phase, units: phase === 'paid' ? received : own.asked },
@@ -140,10 +142,7 @@ export class Receives {
 		if (news) this.tell(act);
 	}
 
-	private async ask(
-		assetId: string,
-		amount: bigint
-	): Promise<AssetExtensionReceiveQuote> {
+	private async ask(assetId: string, amount: bigint): Promise<Quote> {
 		const { unit, receive } = await stateOf(this.core);
 		if (receive.reason) throw new AssetRefusal(receive.reason);
 		if (unit === 'bitcoin' || unit?.assetId !== assetId)
@@ -167,7 +166,7 @@ export class Receives {
 	}
 
 	private async make(
-		quote: AssetExtensionReceiveQuote,
+		quote: Quote,
 		description: string,
 		key?: string
 	): Promise<Receive> {

@@ -59,11 +59,12 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	QUOTE_CHANGED: {
 		status: 409,
-		message: 'The price moved since the quote, so nothing was done.'
+		message: 'More would leave than was agreed to, so nothing was done.'
 	},
 	RATE_TOO_COARSE: {
 		status: 409,
-		message: 'At this price that amount is too small to be paid or asked for.'
+		message:
+			'At this price that amount cannot be named exactly, or is too small.'
 	},
 	// The wallet's channel.
 	NO_CHANNEL: { status: 409, message: 'This wallet has no asset channel.' },

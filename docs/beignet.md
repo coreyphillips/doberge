@@ -3373,7 +3373,8 @@ token can receive, and the admin alone can send. Units are decimal strings
 of whole base units, sats are numbers, and times are milliseconds. Where an
 amount has a part of a sat, what leaves is rounded up and what comes in is
 rounded down. What is not known is null, never 0, and the `reason` beside it
-is a code.
+is a code. A quote has the wallet's own time beside its `expiresAt`, as `now`,
+for an app whose clock is another.
 
 - `GET /info`: `role`, `ready`, `network`, whether this node and its
   `primary` can convert a channel (`converts`), whether the primary is
@@ -3392,7 +3393,7 @@ is a code.
   `priceAt` is when they came. A price is dropped after two minutes, and the
   asset stays. A primary that does not answer within four seconds gives way
   to the list it gave last since the daemon started. Of a primary itself the
-  list has no prices yet.
+  list has no names and no prices yet.
 
 An asset is named in the same way everywhere:
 `{ assetId, shortId, name, ticker, decimals, source }`. The last four are
@@ -3400,7 +3401,7 @@ null until the asset's own genesis has said them, which the asset ID proves:
 `source` is then `issuer`. `decimals` null is not 0: the amount can only be
 shown in base units. What was learned is kept, also while the primary is away
 and once it no longer offers the asset. Anyone can use the name of another, so
-show the `shortId` beside it.
+show the `shortId` beside it: the first and the last six characters of the ID.
 
 The units of a channel that closes stay in `assetBalance` until all of them
 are back on chain, so the two are not to be added up. While one channel
@@ -3438,10 +3439,10 @@ new `phase`, also for what changed while the daemon was off.
 
 |`phase`|What it says|
 |---|---|
-|`waiting`|nothing has come|
+|`waiting`|nothing has come for good yet. A payment that is held is still `waiting`, also past `expiresAt`|
 |`paid`|`receivedUnits` came. Each part of a payment in parts raises it|
-|`expired`|the time is over. It still turns `paid` when the payment had come in before|
-|`lost`|the units were taken back on chain, which is possible when the channel is force closed while they come in. Final. Of a part taken back `receivedUnits` goes down, and it stays `paid` while another part stays or can still come|
+|`expired`|the time is over, and nothing is held for it|
+|`lost`|the units were taken back on chain, which is possible when the channel is force closed while they come in. Final. Of a part taken back `receivedUnits` goes down. It stays `paid` while another part stays, and is `waiting` again while none does and another can still come|
 
 ### Sending units
 
@@ -3466,14 +3467,20 @@ new `phase`, also for what changed while the daemon was off.
 |`failed`|nothing left, or it came back. The invoice can be paid with a new quote|
 |`uncertain`|it may have been paid, and nothing can tell: the node has no record of it. It is not paid again by itself, and becomes `paid` or `failed` only if the node can tell after all|
 
-- An app that lost an answer sends the same `quoteId` again: it is told how
-  the payment stands, and nothing is paid twice. A quote starts nothing once
-  its `expiresAt` has come or the daemon has restarted.
+- An app that lost an answer asks `GET /send?paymentHash=` how the payment
+  stands. The same `quoteId` sent again pays nothing twice, but with the same
+  `X-Idempotency-Key` the daemon repeats its first answer for a day.
+- A quote starts nothing once its `expiresAt` has come or the daemon has
+  restarted. It is good for 60 seconds at most, and never for longer in a later
+  version: an app that finds no payment once they and a margin of its own are
+  over may say that none was started.
 - A refused `POST /send` means that nothing left the wallet. `NOT_FOUND` means
-  that no payment of the invoice was started here.
+  that no payment of the invoice was started here, among the newest 2,000 rows
+  of the history.
 - An invoice is paid once. While it is `sending`, `paid` or `uncertain`, a
   quote and a start are refused with `ALREADY_PAID`, and `details.phase` says
-  which, also when the daemon's own routes paid it.
+  which, also when the daemon's own routes paid it. From a day after that only
+  the start is refused.
 
 ### What a receive or a send is refused with
 

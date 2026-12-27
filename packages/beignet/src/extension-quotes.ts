@@ -20,13 +20,14 @@ export class Quotes<Quote extends { quoteId: string; expiresAt: number }> {
 
 	constructor(private readonly now: () => number) {}
 
-	async give(asked: Promise<Quote>): Promise<Quote> {
+	/** What the asker is told: the quote, and what time it is here. */
+	async give(asked: Promise<Quote>): Promise<Quote & { now: number }> {
 		const quote = await within(asked, QUOTE_MS, undefined);
 		if (!quote) throw new AssetRefusal('PEER_UNREACHABLE');
 		for (const { quoteId, expiresAt } of this.given.values())
 			if (expiresAt <= this.now()) this.given.delete(quoteId);
 		this.given.set(quote.quoteId, quote);
-		return quote;
+		return { ...quote, now: this.now() };
 	}
 
 	/** Refuses one that has run out, and one that nobody was given. */

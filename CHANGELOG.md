@@ -16,9 +16,10 @@ published yet; both packages are at 0.0.1 and marked private.
   instead of 5. In the host, `service.invoice(paymentHash)` is one invoice, and
   says how it ended also once its record has been pruned; the record of a
   payment is kept for a week from its end, where it was a week from its start;
-  `quotePayment` takes `maxFeeMsat`, which the payment keeps to; and a try the
+  `quotePayment` takes `maxFeeMsat`, which the payment keeps to; a try the
   engine never had is no longer pending without a word where the engine holds
-  the failure of an earlier one. Two reasons have a place in an error's
+  the failure of an earlier one; and a payment cancelled while its HTLC is out
+  is failed only once that has come back. Two reasons have a place in an error's
   `details`: `noRoute` where no route carries a payment within its fee limit,
   and `tooSmall` where an amount comes to nothing at the rate of a quote. No
   stored byte format changes.

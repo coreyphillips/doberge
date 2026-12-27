@@ -9,7 +9,7 @@ import type { LightningStoreBackend } from './lightning-store';
 /** An asset as an app shows it. What nobody has said of it is null. */
 export interface AssetExtensionUnit {
 	assetId: string;
-	/** Its first 8 characters, to tell assets apart by eye. */
+	/** Its first 6 characters and its last 6, to tell assets apart by eye. */
 	shortId: string;
 	name: string | null;
 	ticker: string | null;
@@ -39,14 +39,15 @@ const UNKNOWN: Known = { name: null, ticker: null, decimals: null };
 
 const shown = (assetId: string, known: Known): AssetExtensionUnit => ({
 	assetId,
-	shortId: assetId.slice(0, 8),
+	shortId: `${assetId.slice(0, 6)}\u{2026}${assetId.slice(-6)}`,
 	...known,
 	source: known.name === null && known.decimals === null ? null : 'issuer'
 });
 
-/** A text of somebody else's without what hides or turns the text around it. */
+/** A text of somebody else's without what is drawn as nothing, or turns the text around it. */
 const clean = (text: string | undefined): string | null =>
-	text?.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').trim() || null;
+	text?.replace(/[\p{C}\p{Zl}\p{Zp}\p{DI}\u{2800}\u{1d159}]/gu, '').trim() ||
+	null;
 
 /** What assets are called, as the wallet has learned it. */
 export class AssetNames {
@@ -108,6 +109,8 @@ const LIST_MS = 4_000;
 /** How many assets it is asked about at once. The host takes no more than 8 such asks. */
 const AT_ONCE = 4;
 const FRESH_MS = 120_000;
+/** How long an answer that left something out stands before a pass asks that peer again. */
+const ANEW_MS = 3_600_000;
 
 const hex = (bytes: Buffer): string => bytes.toString('hex');
 
@@ -138,6 +141,8 @@ class Offers {
 	private last?: Offered;
 	private round?: Promise<void>;
 	private naming = false;
+	/** When a peer last answered a pass about an asset, by the two. */
+	private readonly answered = new Map<string, number>();
 
 	constructor(private readonly core: ExtensionCore) {}
 
@@ -162,7 +167,9 @@ class Offers {
 
 	/**
 	 * Asks what the assets in the wallet's channels are called, while that is
-	 * not known. Closed channels are listed too, and their peers may be gone.
+	 * not known: again at once where no answer came, and after an hour where
+	 * it left something out, which an issuer may have done for good. Closed
+	 * channels are listed too, and their peers may be gone.
 	 * No pass waits for it: a primary that does not know the question leaves
 	 * it open for five seconds.
 	 */
@@ -178,12 +185,13 @@ class Offers {
 		const learn = async (): Promise<void> => {
 			for (const { peer, assetId, id } of held)
 				try {
-					if (core.names.complete(id)) continue;
-					core.names.learn(
-						id,
-						await service.peerAssetOffer(peer, assetId),
-						true
-					);
+					const about = hex(peer) + id;
+					const since =
+						core.settings.now() - (this.answered.get(about) ?? -Infinity);
+					if (core.names.complete(id) || since < ANEW_MS) continue;
+					const offer = await service.peerAssetOffer(peer, assetId);
+					this.answered.set(about, core.settings.now());
+					core.names.learn(id, offer, true);
 					// `/state` says it from now on, which the next pass tells the app.
 					if (core.names.complete(id)) core.ask();
 				} catch (error) {

@@ -303,9 +303,10 @@ export class SentPayments {
 	/**
 	 * Reads what the engine knows of a pending row's try, and writes its end
 	 * when the engine gives one: `complete` only with the preimage, `failed`
-	 * only for a failure the engine reports of this very try. An engine with
-	 * no record of the try, on a channel that holds no HTLC of the payment,
-	 * ends nothing: the row stays pending and says so in `engineHasNoRecord`.
+	 * only for a failure the engine reports of this very try, once its HTLC
+	 * has left the channel. An engine with no record of the try, on a channel
+	 * that holds no HTLC of the payment, ends nothing: the row stays pending
+	 * and says so in `engineHasNoRecord`.
 	 */
 	refresh(paymentHash: Buffer, node: IAssetNode): SentRow | undefined {
 		const row = this.get(paymentHash);
@@ -330,7 +331,11 @@ export class SentPayments {
 					preimage: hex(preimage),
 					...(fee === undefined ? {} : { feeMsat: fee.toString() })
 				};
-			else if (failed)
+			// A cancel fails the record while the HTLC is out and can settle.
+			else if (
+				failed &&
+				!this.inChannel(row.channelId, paymentHash, node, true)
+			)
 				next = {
 					...kept,
 					status: 'failed',
@@ -464,12 +469,14 @@ export class SentPayments {
 	/**
 	 * Whether the channel, as the engine holds it, has an HTLC of the hash.
 	 * A channel of the private splice profile has no raw `Channel`: its
-	 * info lists its HTLCs. An info that cannot be read, or none, says no.
+	 * info lists its HTLCs, and one that settled leaves that list before its
+	 * end is told. No info says no, and one that cannot be read `unread`.
 	 */
 	private inChannel(
 		channelId: string,
 		paymentHash: Buffer,
-		node: IAssetNode
+		node: IAssetNode,
+		unread = false
 	): boolean {
 		const id = Buffer.from(channelId, 'hex');
 		const channel = node.getRawChannel(id);
@@ -478,10 +485,11 @@ export class SentPayments {
 				const info = node.getAuxiliaryChannelInfo(id);
 				return (
 					info?.kind === 'profile' &&
-					info.htlcs.some((htlc) => htlc.paymentHash.equals(paymentHash))
+					(!!info.undelivered ||
+						info.htlcs.some((htlc) => htlc.paymentHash.equals(paymentHash)))
 				);
 			} catch {
-				return false;
+				return unread;
 			}
 		}
 		const state = channel.getFullState();
