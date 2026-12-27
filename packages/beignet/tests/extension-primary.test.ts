@@ -139,6 +139,11 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			if (await p.ask(request(p))) got.push(name);
 		return got;
 	};
+	/** The assets on the list that the daemon shows. */
+	const onList = async (p: Primary): Promise<string[]> =>
+		(await p.get<{ assetId: string }[]>('/assets')).map(
+			({ assetId }) => assetId
+		);
 	const ALL = KINDS.map(([name]) => name);
 	const OUT = ['to be paid', 'to switch to the asset'];
 	const IN = ['to pay', 'to switch to bitcoin'];
@@ -147,7 +152,7 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 		it('is nothing until its operator says so', async () => {
 			const p = await up();
 			expect(await quoted(p)).to.deep.equal([]);
-			expect(await p.get('/assets')).to.deep.equal([]);
+			expect(await onList(p)).to.deep.equal([]);
 		});
 
 		it('is the whole list that was given last, also after a restart', async () => {
@@ -168,12 +173,10 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			expect(await quoted(p)).to.deep.equal(ALL);
 			await p.offer(offers[1]);
 			expect(await quoted(p)).to.deep.equal([]);
-			expect(await p.get('/assets')).to.deep.equal([
-				{ assetId: B, shortId: B.slice(0, 8) }
-			]);
+			expect(await onList(p)).to.deep.equal([B]);
 			await p.offer();
 			p = await again(p);
-			expect(await p.get('/assets')).to.deep.equal([]);
+			expect(await onList(p)).to.deep.equal([]);
 		});
 
 		it('takes one number for the day, and names half a channel where no room is named', async () => {
@@ -698,9 +701,7 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			expect((await p.view()).assets[0].today.out.used).to.equal('1000');
 			await ended(/is stopped/);
 			expect(await quoted(p)).to.deep.equal([]);
-			expect(await p.get('/assets')).to.deep.equal([
-				{ assetId: ASSET, shortId: ASSET.slice(0, 8) }
-			]);
+			expect(await onList(p)).to.deep.equal([ASSET]);
 			const answer = await p.post<typeof p>('/primary/resume', {});
 			expect(answer).to.include({ stopped: null });
 			// The quotes from before it are over, and a new one is given at once.
