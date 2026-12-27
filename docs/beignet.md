@@ -2739,6 +2739,33 @@ are omitted. An ordinary wallet or a primary configured with `assets: []`
 replies with an empty list. An offline peer raises
 `ERR_BEIGNET_LN_PEER_OFFLINE`. A peer that ignores discovery times out.
 
+`service.peerAssetOffer(primaryPubkey, assetId)` asks what one of those
+assets is called, how its amounts are shown and at what price the primary
+trades it, before the wallet holds a unit. It answers `name`, `ticker`,
+`decimalDisplay`, `bid`, `ask` and `receivedAt` (Unix seconds by the wallet's
+clock), and leaves out what it does not know: all but the time for an asset
+the primary does not offer by its ID.
+
+- The primary sends the asset's genesis and metadata, and the wallet takes
+  only what the asset ID proves. The rest is left out and said to `onError`,
+  and the price stays.
+- The ID proves what the issuer wrote, not that it is true: anyone can issue
+  an asset with the name of another. Tell assets apart by ID. `name` and
+  `ticker` come as they were written, so clean them before drawing them.
+- `decimalDisplay` is 0 for an asset without decimals, and absent when its
+  metadata did not come.
+- `bid` is how many units the primary gives for a bitcoin, and `ask` how many
+  it takes for one: the rates its quotes start from, before a payment's size
+  moves them. Only a quote holds a price.
+- A description never changes: keep it, and ask with
+  `{ skipDescription: true }` for a new price.
+
+A primary reads the description from its own wallet's proofs, once while the
+asset is offered. For an asset its wallet does not hold yet, give the policy's
+entry a `description`: the `genesis`, and the `meta` when it has any, as
+`freighter.lookupAsset` answers them. A policy with a `description` that the
+asset ID does not commit to is refused.
+
 To change the offers on a running primary, assign a new array to
 `primary.assets`. Discovery and new quotes use that list. If the
 replacement fails validation, the host reports the error through
@@ -2772,9 +2799,21 @@ read is said to `onError`, and the invoice names the last terms that peer
 stated, or lnd's defaults; with channels of both kinds, each field of the hint
 is the larger of the overlay channel's terms and the page's.
 
+A request of kind `3` (50 bytes) asks about one asset: the header, the asset
+ID, and a byte that is `1` when the wallet has the description already, else
+`0`. The reply is the header and a TLV stream, each record optional: type 1
+the genesis, 3 the metadata reveal (empty when it is over 65,000 bytes), 5 the
+bid and 7 the ask, both encoded as a rate in a quote's accept. A reader
+ignores an unknown odd type and refuses the reply for an unknown even one. A
+read is allowed five seconds, and eight may wait at once beside those of the
+list. A primary from before this page ignores the request, and the read times
+out.
+
 ```ts
-const ids = await service.listPeerAssetIds(primaryPubkey);
-const selectedId = await chooseAsset(ids);
+const offers = [];
+for (const id of await service.listPeerAssetIds(primaryPubkey))
+	offers.push(await service.peerAssetOffer(primaryPubkey, id));
+const selectedId = await chooseAsset(offers);
 if (selectedId) {
 	const quote = await service.quoteInvoice({
 		peer: primaryPubkey,
@@ -2815,7 +2854,9 @@ if (selectedId) {
 - `primary` is the price policy (`primaryNodePrice`), per asset ID or
   group key. `rate()` is the application's mid; a throw refuses the
   request, and both rates keep its scale, so give it at a scale fine
-  enough for the amounts. `spreadPpm` is what each side is off the mid.
+  enough for the amounts. `peerAssetOffer` reads it too, and a throw leaves
+  the price out there. `description`, when given, is what `peerAssetOffer`
+  says of the asset. `spreadPpm` is what each side is off the mid.
   `maxUnitsOut` and `maxUnitsIn` bound what live quotes may commit the node
   to pay out and to take in, and `lifetimeSeconds` is at most and by
   default 3600. `start` refuses `forwarding` without `primary`, `primary`

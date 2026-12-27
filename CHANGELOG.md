@@ -5,6 +5,17 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: a wallet can ask its primary what an offered asset is
+  called, how its amounts are shown and at what price it trades, before it
+  holds a unit: `service.peerAssetOffer(peer, assetId)`. The primary sends
+  the asset's genesis and metadata with its bid and ask, the rates its quotes
+  start from, and the wallet believes only what the asset ID proves; a false
+  description is left out and said to `onError`, and the price stays. A
+  primary reads the description from its own wallet's proofs, or takes it
+  from the new `description` of an entry of `primary.assets`. The request is
+  a third page kind of the private discovery message: a primary from before
+  it ignores the request, which times out after five seconds.
+  `listPeerAssetIds` is unchanged, and so is every stored byte format.
 - Asset Lightning: a dual-funded opening the peer aborts while this host
   signs its funding now gives its coins and asset units back (#262). With
   Beignet 0.47.10 the engine ends such an opening, drops the answer and
