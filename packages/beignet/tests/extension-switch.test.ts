@@ -1435,7 +1435,16 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			);
 			open();
 			await pass(wallet);
-			expect(await status(wallet, given)).to.include({ confirmations: 3 });
+			// The next look mends the row, but not what an app was told.
+			expect(told(wallet).slice(-2)).to.deep.equal([
+				{
+					id: given.quoteId,
+					phase: 'confirming',
+					confirmations: 0,
+					held: false
+				},
+				{ id: given.quoteId, phase: 'done', confirmations: 3, held: false }
+			]);
 		});
 
 		it('are none, and no fault, while the server has no such transaction yet', async () => {
