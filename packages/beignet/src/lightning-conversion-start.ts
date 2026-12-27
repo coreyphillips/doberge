@@ -171,9 +171,10 @@ export interface AssetConversionStatusView {
 	 */
 	reasonCode?: AssetConversionReason;
 	/**
-	 * Whether nothing was converted, or the whole balance. Absent while that
-	 * is open or not known: while the conversion runs, while its channel is
-	 * held, and where the node's own record does not read.
+	 * Whether nothing was converted, or the whole balance. Absent while the
+	 * conversion runs, and where it is not known: under a hold other than
+	 * `stuck`, a `late` one only until this side has settled its part, and
+	 * where the node's own record does not read.
 	 */
 	traded?: ConversionOutcome['traded'];
 	/**

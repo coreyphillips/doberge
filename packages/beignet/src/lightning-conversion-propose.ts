@@ -409,7 +409,8 @@ const checkCarriesNothing = (
 };
 /**
  * The BIP 86 key a wallet coin is spent by, or undefined for a P2WPKH one;
- * a coin of any other kind is refused, as T0 and the engine take none.
+ * a coin of any other kind is refused, since neither the signing here nor
+ * the engine takes one.
  */
 const coinKey = (script: Buffer, internal?: Buffer): Buffer | undefined => {
 	const key =

@@ -443,7 +443,9 @@ may offer it on regtest
   feerate, since the node does not list the channel's own, so a side
   barely at its reserve can pass them and still be refused by the engine at
   the start. Its quote then stays unused, and starts the conversion once a
-  payment has settled, while it lives.
+  payment has settled, while it lives. On a channel under 54,600 sats it can
+  be the primary's node alone that refuses: the start then resolves and
+  ends, and its quote is used.
   The same rule holds an asset splice: one whose result would
   leave either side below its reserve at the new capacity, as a splice
   that adds funds can while the peer holds less than a hundredth of it, is

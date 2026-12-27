@@ -2321,7 +2321,9 @@ wallet funded alone holds nothing at its acceptor, so pay over it first. The
 node lists no commitment feerate, so the two calls count the opener's fee
 at the least one, and the engine can still refuse a start they let through:
 its quote then stays unused, and starts the conversion once a payment has
-settled, while it lives. A node whose
+settled, while it lives. On a channel under 54,600 sats it can be the
+primary's engine alone that refuses: the start then resolves, the attempt
+ends, and its quote is used. A node whose
 wallet is not of generation 6 converts nothing, and the engine refuses every
 start there ("Asset conversion is not offered by this node"). It is regtest
 only, as generation 6 is, and apps may call it there, within
@@ -2366,8 +2368,9 @@ same after a restart:
 - `reasonCode`: why it ended, one of the words above. Absent while it runs,
   and for an attempt an earlier version of this library ended.
 - `traded`: whether `nothing` was converted, or `everything`. Absent while
-  that is open or not known: while it runs, while its channel is held, and
-  where the node's record of it does not read.
+  it runs, and where it is not known: under a `reorganization` or `refused`
+  hold, under a `late` one until the wallet has settled its part, and where
+  the node's record of it does not read.
 - `hold`, exactly while `held` is set: `reorganization` (the block of a
   finished conversion left the chain, and may come back), `stuck` (that
   conversion can never confirm any more), `late` (one that counted as ended
