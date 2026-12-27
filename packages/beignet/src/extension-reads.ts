@@ -2,7 +2,11 @@ import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionRole } from './extension-networks';
 import type { FailingStep } from './extension-pass';
-import { switchOf, type AssetExtensionSwitch } from './extension-standing';
+import {
+	OVER,
+	switchOf,
+	type AssetExtensionSwitch
+} from './extension-standing';
 import type { ExtensionCore, ExtensionPart } from './extension-types';
 import { carrierMsat } from './lightning-carrier';
 import type { IAssetNode, IConversionStatus } from './lightning-engine';
@@ -90,7 +94,7 @@ export interface AssetExtensionState {
 	};
 	send: AssetExtensionLimit;
 	receive: AssetExtensionLimit;
-	/** How many other channels that held an asset close, with something still to come back. */
+	/** How many other channels close with units that have still to come back, or may have. */
 	othersClosing: number;
 	/** The switch of the channel, while one is under way. */
 	conversion: AssetExtensionSwitch | null;
@@ -118,8 +122,6 @@ const WORDS = new Map<string, ChannelWord>([
 	['FORCE_CLOSED', 'closing'],
 	['ERRORED', 'failed']
 ]);
-/** The states of a channel that is over, once nothing of it has to come back. */
-const OVER = ['CLOSED', 'FORCE_CLOSED'];
 
 /** The engine sets it, required or optional, only for a wallet that can switch. */
 const CONVERSION_FEATURE = 462;
@@ -214,10 +216,13 @@ const channelsOf = (
 				: !conversion && OVER.includes(row.state))
 		)
 			return [];
-		const held = view?.held === true || row.conversion?.held === true;
 		// A channel that takes payments of an asset is open by the host's
 		// view alone: the engine lists it as ready.
 		const word = WORDS.get(view?.state ?? row.state) ?? 'waiting';
+		// The engine goes on saying so of one that has closed.
+		const held =
+			word !== 'closing' &&
+			(view?.held === true || row.conversion?.held === true);
 		// The engine lists a channel it holds for a switch as failed too.
 		const waits = word === 'failed' && (held || conversion);
 		return [{ row, view, word: waits ? 'waiting' : word, held, conversion }];
@@ -234,8 +239,8 @@ const undecided = (each: Channel): boolean => !live(each) && !!each.conversion;
  * The channels `/state` could be about: those that hold an asset, else the
  * bitcoin channel that is being switched, else the bitcoin channels with the
  * primary. One that closes counts only where no other of its kind is left.
- * One that closed during its switch comes after an open bitcoin channel too,
- * since the engine may never say that it is over.
+ * One that closed during its switch, whatever it holds, comes after an open
+ * bitcoin channel too, since the engine may never say that it is over.
  */
 const candidates = (
 	channels: readonly Channel[],
@@ -246,9 +251,10 @@ const candidates = (
 	const home = plain.filter(({ row }) => row.peerPubkey === primary);
 	const kinds = [
 		asset.filter(live),
-		asset,
+		asset.filter((each) => !undecided(each)),
 		plain.filter((each) => each.conversion && live(each)),
 		home.filter(live),
+		asset,
 		plain.filter(({ conversion }) => conversion),
 		home
 	];
@@ -419,7 +425,13 @@ export const stateOf = async (
 	const [channel, ...more] = candidates(channels, primary);
 	const shown = more.length ? undefined : channel;
 	const othersClosing = channels.filter(
-		(each) => each.row.auxiliary && each !== shown && !live(each)
+		(each) =>
+			!live(each) &&
+			each !== shown &&
+			// The host says when a switch that was cut off is over, and never of
+			// one that was held.
+			(each.row.auxiliary ||
+				service.conversionStatus(each.row.channelId)?.close === 'open')
 	).length;
 	if (!channel || more.length) {
 		// Which of a wallet's bitcoin channels is the one, only its primary says.

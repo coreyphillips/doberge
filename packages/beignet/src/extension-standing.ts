@@ -64,7 +64,7 @@ export interface AssetExtensionSwitch {
 	/** The blocks it has, up to `needed`. */
 	confirmations: number | null;
 	needed: number;
-	/** The channel is kept from payments until the wallet has taken over what is on chain. */
+	/** The channel carries no payment because of a switch. Most such holds last until it is closed by force. */
 	held: boolean;
 	/** Why nothing was traded, of one that was returned. */
 	reason: AssetExtensionCode | null;
@@ -175,6 +175,33 @@ const tradeOf = (
 	receiveUnits: to === 'bitcoin' ? null : String(trade.receiveUnits)
 });
 
+/** The states of a channel that is over, once nothing of it has to come back. */
+export const OVER = ['CLOSED', 'FORCE_CLOSED'];
+
+/** A channel in the engine's list. */
+interface Listed {
+	channelId: Buffer;
+	state?: unknown;
+	conversion?: IConversionStatus;
+}
+/**
+ * The host's word on the switch of a channel. The engine goes on calling a
+ * channel held that has closed. Nobody says then which side of the switch
+ * comes back, unless all of it was traded.
+ */
+const statusOf = (
+	service: AssetLightningService,
+	{ channelId, state }: Listed
+): AssetConversionStatusView | undefined => {
+	const status = service.conversionStatus(channelId);
+	if (!status?.held || !OVER.includes(String(state))) return status;
+	return {
+		...(status.traded === 'everything' ? {} : { close: 'open' }),
+		...status,
+		held: undefined
+	};
+};
+
 /** The host's word on a channel: undefined while it had no attempt, null where nothing reads. */
 const wordOn = (
 	core: ExtensionCore,
@@ -182,8 +209,9 @@ const wordOn = (
 	channelId: Buffer
 ): AssetConversionStatusView | undefined | null => {
 	try {
-		if (!listedChannel(core.node()!, channelId)) return null;
-		const status = service.conversionStatus(channelId);
+		const row = listedChannel(core.node()!, channelId);
+		if (!row) return null;
+		const status = statusOf(service, row);
 		return status?.state === 'unreadable' ? null : status;
 	} catch (error) {
 		if (isFenced(error)) throw error;
@@ -347,11 +375,9 @@ export interface ChannelSwitch {
 export const switchOf = (
 	core: ExtensionCore,
 	service: AssetLightningService,
-	{
-		channelId,
-		conversion
-	}: { channelId: Buffer; conversion?: IConversionStatus }
+	row: Listed
 ): ChannelSwitch => {
+	const { channelId, conversion } = row;
 	// It closed as it was before, and shows what it held.
 	if (conversion?.state === 'parent-closed') return {};
 	const own = newestOf(core, service, hex(channelId));
@@ -360,7 +386,7 @@ export const switchOf = (
 	// The module has none that is open. The engine may.
 	if (!conversion || (PHASES[conversion.state] === null && !conversion.held))
 		return {};
-	const status = service.conversionStatus(channelId);
+	const status = statusOf(service, row);
 	if (!status) return {};
 	if (status.close && status.close !== 'open') return { decided: true };
 	const phase = phaseOf(status);
