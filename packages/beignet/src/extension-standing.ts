@@ -14,6 +14,8 @@ import type {
 import { CONVERSION_LOCK_DEPTH } from './lightning-conversion-terms';
 import { listedChannel } from './lightning-dual-conversion';
 import {
+	readConversionAttempt,
+	readConversionDigest,
 	readConversionOfQuote,
 	type ConversionAttemptRecord
 } from './lightning-dual-conversion-store';
@@ -191,6 +193,33 @@ const wordOn = (
 };
 
 /**
+ * The phase of a switch of the module's own. The engine takes one over first,
+ * and has the host do so after it. Until the host has, what came in is in no
+ * record of the wallet's.
+ */
+const standingOf = (
+	core: ExtensionCore,
+	status: AssetConversionStatusView,
+	before: SwitchPhase
+): SwitchPhase => {
+	const phase = phaseOf(status);
+	const { state, attempt } = status;
+	if (phase !== 'done' || before === phase || state !== 'adopted' || !attempt)
+		return phase;
+	try {
+		return lightningStore(core.storage, ROWS.lightning).transaction((tx) => {
+			const digest = readConversionAttempt(tx, hex(attempt))?.finalDigest;
+			const word = digest && readConversionDigest(tx, digest)?.status;
+			return digest && (!word || word === 'staged') ? 'confirming' : phase;
+		});
+	} catch (error) {
+		if (isFenced(error)) throw error;
+		core.fault(error);
+		return 'uncertain';
+	}
+};
+
+/**
  * What the host's word changes of a switch now. `refused` is what the host
  * refused its start with, when that has just come back.
  */
@@ -204,7 +233,7 @@ export const changeOf = (
 	const newest = status?.attempt && hex(status.attempt);
 	const quote = status?.host && hex(status.host.quoteId);
 	if (status && (quote ? quote === row.id : newest && newest === own.attempt)) {
-		const phase = phaseOf(status);
+		const phase = standingOf(core, status, row.phase);
 		const held = status.held === true;
 		return {
 			row: {

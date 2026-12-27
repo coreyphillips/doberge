@@ -89,6 +89,10 @@ const QUOTE = `${ROWS.app}switch/quote`;
 const CHECK_MS = 3_000;
 /** How long the host is waited for before a start answers with the phase so far. */
 const START_MS = 6_000;
+/** How soon a switch that has all its blocks is looked at again, at first. */
+const SOON_MS = 1_000;
+/** From when on the next pass, which comes in a minute, is soon enough. */
+const LATE_MS = 60_000;
 /** How long a quote is waited for, and the asks before it. */
 const ASK_MS = 20_000;
 /** How long the wallet's fee estimates may take to be read again. */
@@ -135,6 +139,7 @@ class Switches {
 	/** The starts that run, by their quote's ID. */
 	private readonly starts = new Map<string, Promise<AssetExtensionSwitch>>();
 	private dialing = false;
+	private next?: ReturnType<typeof setTimeout>;
 
 	constructor(private readonly core: ExtensionCore) {}
 
@@ -231,9 +236,24 @@ class Switches {
 		const acts = this.watched();
 		const away = acts.filter((act) => this.dial(act));
 		for (const act of acts) await this.count(act);
+		clearTimeout(this.next);
+		const full = acts.find(
+			({ row: { phase, confirmations, needed } }) =>
+				phase === 'confirming' && confirmations === needed
+		);
+		if (full) this.soon(full.row.updatedAt);
 		return (
 			away.length > 0 || acts.some(({ row }) => MOVING.includes(row.phase))
 		);
+	}
+
+	/** Asks for a pass, later each time: nothing says when the host has taken a switch over. */
+	private soon(since: number): void {
+		const age = Math.abs(this.core.settings.now() - since);
+		if (age >= LATE_MS) return;
+		this.next = setTimeout(() => this.core.ask(), Math.max(SOON_MS, age));
+		// A process that has nothing else to do may end.
+		(this.next as { unref?: () => void }).unref?.();
 	}
 
 	private service(): AssetLightningService {

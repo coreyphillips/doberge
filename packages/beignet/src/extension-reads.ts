@@ -327,9 +327,16 @@ const assetSideOf = (
 	const { view } = channel;
 	const [units, ...more] = view?.assets ?? [];
 	const { local, remote } = units ?? {};
+	const stopped = stoppedBy(channel, connected);
 	// The host gives no units of a ledger it cannot read, and this module
 	// makes no channel that holds units of several issuances.
-	if (!view || more.length || local === undefined || remote === undefined)
+	if (!view || more.length || local === undefined || remote === undefined) {
+		// Until the host has taken a switch to an asset over, no record has them.
+		const { conversion } = channel;
+		const reason =
+			conversion && conversion.to !== 'bitcoin'
+				? stopped
+				: 'RECORDS_UNREADABLE';
 		return {
 			unit: null,
 			assetBalance: {
@@ -338,13 +345,13 @@ const assetSideOf = (
 				receivableUnits: null,
 				sendablePayments: null,
 				onChainUnits: null,
-				reason: 'RECORDS_UNREADABLE'
+				reason
 			},
-			send: unknown('RECORDS_UNREADABLE'),
-			receive: unknown('RECORDS_UNREADABLE')
+			send: unknown(reason),
+			receive: unknown(reason)
 		};
+	}
 	const unit = names.of(hex(units.assetId));
-	const stopped = stoppedBy(channel, connected);
 	const usable = !stopped || PASSING.includes(stopped);
 	const available = local > view.reserved ? local - view.reserved : 0n;
 	const home = onChain.assets?.find(({ assetId }) => assetId === unit.assetId);
