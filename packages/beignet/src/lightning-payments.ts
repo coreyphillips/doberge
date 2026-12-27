@@ -6793,41 +6793,53 @@ export const primaryNodePrice = (
 	};
 };
 
+const TERM_FIELDS = [
+	'feeBaseMsat',
+	'feeProportionalMillionths',
+	'cltvExpiryDelta'
+] as const;
+
 /**
- * What the terms a primary states fall short of its node's own forwarding
- * policy by, one text for each field below it: the node's answer for any
- * raw `Channel` that keeps no override (`source: 'default'`), the highest
- * where several answer, since a lease only lowers its fees. The terms are
- * `stated`, or lnd's defaults when the primary states none. Empty when the
- * node has no such read or no such channel.
+ * The node's own forwarding policy, as far as its channels show it: its
+ * answer for any raw `Channel` that keeps no override (`source: 'default'`),
+ * the highest where several answer, since a lease only lowers its fees.
+ * Undefined when the node has no such read or no such channel.
+ */
+export const chargedForwardingTerms = (
+	node: Pick<IAssetNode, 'listChannels' | 'getRawChannel' | 'getChannelPolicy'>
+): AssetForwardingTerms | undefined => {
+	let most: AssetForwardingTerms | undefined;
+	for (const { channelId } of node.listChannels()) {
+		if (!node.getRawChannel(channelId)) continue;
+		const policy = node.getChannelPolicy?.(channelId);
+		if (policy?.source !== 'default') continue;
+		most ??= {
+			feeBaseMsat: 0,
+			feeProportionalMillionths: 0,
+			cltvExpiryDelta: 0
+		};
+		for (const field of TERM_FIELDS)
+			if (Number.isSafeInteger(policy[field]))
+				most[field] = Math.max(most[field], policy[field]);
+	}
+	return most;
+};
+
+/**
+ * What the terms a primary states fall short of its node's own by
+ * (`chargedForwardingTerms`), one text for each field below it. The terms
+ * are `stated`, or lnd's defaults when the primary states none. Empty when
+ * the node's own are not known.
  */
 export const forwardingTermsBelow = (
 	node: Pick<IAssetNode, 'listChannels' | 'getRawChannel' | 'getChannelPolicy'>,
 	stated: AssetForwardingTerms | undefined
 ): string[] => {
 	const terms = stated ?? ASSET_HINT_DEFAULT_TERMS;
-	const fields = [
-		'feeBaseMsat',
-		'feeProportionalMillionths',
-		'cltvExpiryDelta'
-	] as const;
-	const most = {
-		feeBaseMsat: -1,
-		feeProportionalMillionths: -1,
-		cltvExpiryDelta: -1
-	};
-	for (const { channelId } of node.listChannels()) {
-		if (!node.getRawChannel(channelId)) continue;
-		const policy = node.getChannelPolicy?.(channelId);
-		if (policy?.source !== 'default') continue;
-		for (const field of fields)
-			if (Number.isSafeInteger(policy[field]))
-				most[field] = Math.max(most[field], policy[field]);
-	}
-	return fields
-		.filter((field) => terms[field] < most[field])
-		.map(
-			(field) =>
-				`the forwarding terms this primary states are below the node's: ${field} ${terms[field]} under ${most[field]}; its wallets' asset invoices over the profile would be refused`
-		);
+	const charged = chargedForwardingTerms(node);
+	if (!charged) return [];
+	return TERM_FIELDS.filter((field) => terms[field] < charged[field]).map(
+		(field) =>
+			`the forwarding terms this primary states are below the node's: ${field} ${terms[field]} under ${charged[field]}; its wallets' asset invoices over the profile would be refused`
+	);
 };

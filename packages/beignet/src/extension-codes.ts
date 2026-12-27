@@ -30,6 +30,11 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'The database holds the records of the older Umbrel host, which this module does not open.'
 	},
+	INVALID_PARAMS: {
+		status: 400,
+		message: 'The request is not one this route takes, so nothing was done.'
+	},
+	NOT_FOUND: { status: 404, message: 'There is nothing here by that name.' },
 	// The primary and its prices.
 	NO_PRIMARY: {
 		status: 409,
@@ -99,6 +104,67 @@ export const ASSET_EXTENSION_CODES = {
 	SWITCH_IN_PROGRESS: {
 		status: 409,
 		message: 'The channel is being switched, and takes no payment until it is.'
+	},
+	// What a primary offers, and what its operator has to look after.
+	PRICE_MISSING: {
+		status: 409,
+		message: 'The asset has no price, so it is not offered.'
+	},
+	PRICE_STALE: {
+		status: 409,
+		message: 'The price of the asset is too old to quote by.'
+	},
+	CAP_MISSING: {
+		status: 409,
+		message: 'The asset has no daily limit, so it is not offered.'
+	},
+	CAP_NEAR: {
+		status: 409,
+		message: 'Most of what the asset may trade in a day is used.'
+	},
+	LIMIT_LOW: {
+		status: 409,
+		message: 'A limit of the asset is below what the largest channel needs.'
+	},
+	OFFER_MISSING: {
+		status: 409,
+		message:
+			'Channels hold an asset that the primary does not buy, so their wallets cannot switch back.'
+	},
+	UNITS_SHORT: {
+		status: 409,
+		message: 'One switch can take fewer units than the largest channel buys.'
+	},
+	BITCOIN_SHORT: {
+		status: 409,
+		message:
+			'The free coins are too few to buy back the units that the wallets hold.'
+	},
+	NO_FREE_COIN: {
+		status: 409,
+		message: 'No free coin is large enough to pay for a switch.'
+	},
+	SPARE_COINS_LOW: {
+		status: 409,
+		message:
+			'Few spare coins are left for claims, and without them payments stop.'
+	},
+	ROUTING_TERMS_LOW: {
+		status: 409,
+		message:
+			'The forwarding terms stated to wallets are below what the node charges, so nothing is quoted.'
+	},
+	TERMS_UNCHECKED: {
+		status: 409,
+		message: 'No ordinary channel shows yet what the node charges.'
+	},
+	COURIER_MISSING: {
+		status: 409,
+		message: 'The app has set no proof courier, so there is no address to give.'
+	},
+	COURIER_UNREACHABLE: {
+		status: 502,
+		message: 'The proof courier gave no usable answer: try again soon.'
 	}
 } satisfies Record<string, { status: number; message: string }>;
 

@@ -1,4 +1,4 @@
-import { proof, TapError, tapgarden } from 'ts-tap';
+import { proof, TapError, tapgarden, type lightning } from 'ts-tap';
 import {
 	CONVERSION_LOCK_TEXTS,
 	conversionFundingCore,
@@ -80,6 +80,17 @@ const readClosed = (raw: string): ConversionClosedRow => {
 		throw Error(C.unreadable);
 	return row;
 };
+
+/** What a conversion pays this side though its channel closed before the lock, as the pass below imports it. */
+export const closedConversionOutputs = (
+	store: lightning.LightningStore,
+	attempt: string
+): tapgarden.OwnedAssetRecord[] =>
+	store.transaction((tx) => {
+		const digest = readConversionAttempt(tx, attempt)?.finalDigest;
+		const raw = digest && tx.get(conversionClosedKey(digest));
+		return raw ? readClosed(raw).imports : [];
+	});
 
 /**
  * The cue: each attempt the listing names `funded` or `released` on a

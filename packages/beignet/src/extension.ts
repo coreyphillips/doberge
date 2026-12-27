@@ -11,15 +11,17 @@ import {
 	isNotYet,
 	loggable
 } from './extension-codes';
-import { NETWORKS } from './extension-networks';
+import { NETWORKS, type AssetExtensionRole } from './extension-networks';
 import {
 	checkOptions,
 	type AssetExtensionOptions,
 	type ExtensionSettings
 } from './extension-options';
 import { Pass, within, type PassStep } from './extension-pass';
+import { primary } from './extension-primary';
 import { reads } from './extension-reads';
 import { assetBackend, refuseOlderRows, ROWS } from './extension-rows';
+import { Trades } from './extension-trades';
 import type {
 	AssetExtension,
 	ExtensionAttachment,
@@ -49,6 +51,12 @@ export type {
 	AssetWalletOptions
 } from './extension-options';
 export type { FailingStep } from './extension-pass';
+export type { AssetPrice, AssetPriceSource } from './extension-price';
+export type { AssetExtensionOffer } from './extension-primary';
+export type {
+	AssetExtensionPrimary,
+	AssetExtensionWarning
+} from './extension-primary-view';
 export type {
 	AssetExtensionAssets,
 	AssetExtensionInfo,
@@ -61,7 +69,9 @@ export type { AssetExtension } from './extension-types';
 const VERSION = '0.0.1';
 
 /** The reads come last: their step tells the app what the steps before it changed. */
-const PARTS: readonly ExtensionPart[] = [reads];
+const PARTS: readonly ExtensionPart[] = [primary, reads];
+const partsOf = (role: AssetExtensionRole): ExtensionPart[] =>
+	PARTS.filter((part) => part.role === undefined || part.role === role);
 
 /** What the engine has to name, and what a primary needs beside it. */
 const SURFACES = [
@@ -123,12 +133,15 @@ const createHost = (
 	const declined = async (): Promise<never> => {
 		throw new Error('This wallet takes no asset opening and no asset splice');
 	};
+	const forwards = settings.role === 'primary';
 	try {
 		return createAssetLightningHost({
-			store: lightningStore(storage, ROWS.lightning),
+			store: forwards
+				? new Trades(storage, settings.now).counted()
+				: lightningStore(storage, ROWS.lightning),
 			hrp: address.TapHrp[network.tap],
 			fixedOutputFees: network.feeCoins,
-			forwards: settings.role === 'primary',
+			forwards,
 			// A channel gets its units by a switch alone.
 			dualFunding: {
 				assetSpliceRecovery: true,
@@ -273,6 +286,7 @@ const attach = (
 		settings.role === 'primary'
 			? { assets: [], forwardingTerms: settings.forwardingTerms }
 			: undefined;
+	let begun = (): void => undefined;
 	const core: ExtensionCore = {
 		...built,
 		settings,
@@ -280,6 +294,9 @@ const attach = (
 		policy,
 		node: () => node,
 		service: () => (started ? host.service() : undefined),
+		started: new Promise((resolve) => {
+			begun = resolve;
+		}),
 		async primaryPeer(): Promise<string | undefined> {
 			try {
 				const peer = await within(settings.primaryPeer?.(), PEER_MS, 'late');
@@ -315,10 +332,11 @@ const attach = (
 			onEvent: () => core.emit('state', {})
 		});
 		started = true;
+		begun();
 		core.emit('status', { ready: true });
 	};
 
-	const parts = PARTS.map((part) => part.attach(core));
+	const parts = partsOf(settings.role).map((part) => part.attach(core));
 	const pass = new Pass(
 		[...ownSteps(core, start), ...parts.flatMap(({ steps }) => steps)],
 		{
@@ -370,6 +388,7 @@ const attach = (
 			node?.off('block:processed', onBlock);
 			node?.off('peer:connect', onConnect);
 			await pass.stop();
+			for (const part of parts) part.stop?.();
 			host.close();
 		},
 		status: () => ({
@@ -389,12 +408,13 @@ export const createAssetExtension = (
 	options: AssetExtensionOptions
 ): AssetExtension => {
 	const settings = checkOptions(options);
+	const parts = partsOf(settings.role);
 	return {
 		id: 'assets',
 		version: VERSION,
 		api: 1,
-		routes: PARTS.flatMap(({ routes }) => routes),
-		events: ['status', 'error', ...PARTS.flatMap(({ events }) => events)],
+		routes: parts.flatMap(({ routes }) => routes),
+		events: ['status', 'error', ...parts.flatMap(({ events }) => events)],
 		attach: (context) => attach(context, settings)
 	};
 };

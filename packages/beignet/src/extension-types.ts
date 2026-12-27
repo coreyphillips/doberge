@@ -5,7 +5,7 @@ import type { AssetLightningHost } from './lightning-host';
 import type { PrimaryPricePolicy } from './lightning-payments';
 import type { AssetLightningService } from './lightning-service';
 import type { LightningStoreBackend } from './lightning-store';
-import type { AssetNetwork } from './extension-networks';
+import type { AssetExtensionRole, AssetNetwork } from './extension-networks';
 import type { ExtensionSettings } from './extension-options';
 import type { FailingStep, PassStep } from './extension-pass';
 
@@ -83,6 +83,8 @@ export interface ExtensionCore {
 	node(): IAssetNode | undefined;
 	/** Undefined until the host has started. */
 	service(): AssetLightningService | undefined;
+	/** Settles once the host has started. */
+	started: Promise<void>;
 	/** The primary's node ID as the app answers it now, for a wallet. */
 	primaryPeer(): Promise<string | undefined>;
 	/** The steps of the pass that failed and have not worked since. */
@@ -99,10 +101,14 @@ export interface ExtensionCore {
  * the handlers and what it adds to the pass, after the steps of its own.
  */
 export interface ExtensionPart {
+	/** Whose part it is: the other role has none of it. Left out, it is for both. */
+	role?: AssetExtensionRole;
 	routes: readonly ExtensionRoute[];
 	events: readonly string[];
 	attach(core: ExtensionCore): {
 		handlers: Record<string, ExtensionHandler>;
 		steps: readonly PassStep[];
+		/** Ends what the part started itself, such as a timer. Called once, after the last pass. */
+		stop?(): void;
 	};
 }
