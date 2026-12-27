@@ -3438,7 +3438,7 @@ promise of it. `rate` is a number, the asset's smallest units for one
 bitcoin: 64,000,000,000 for a token with six decimals that trades at 64,000.
 `time` is when that was read, by this machine's clock; one that lies ahead
 does not count before then. The module asks every 30 seconds and waits 10 for
-an answer. A quote is given only on a price that is at most 120 seconds old,
+an answer. A quote is priced only on a price that is at most 120 seconds old,
 by that clock and by one that nobody can set. Without one there is no quote
 of any kind, for a switch or for a payment. The asset stays on the list, and
 wallets can ask again. `time` is when the market was read, not when the app
@@ -3468,7 +3468,9 @@ none. So the limits have to be large enough for as many wallets as should
 trade within the same ten minutes, and the cap for twice that: for three that
 switch, three times and six times what such a channel buys. `quoted` shows
 what is held now. A wallet that finds no room is told whether less, some
-minutes or the next day would help, and none of the numbers.
+minutes or the next day would help. No refusal names a number, but with some 23
+requests a wallet that has a channel with units can work out what the day has
+left, and so what others trade.
 
 **What it can lose.**
 
