@@ -978,7 +978,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						name: "the wallet's side below what its commitment costs at the channel's own feerate",
 						says: RESERVE,
 						word: 'below-reserve',
-						before: (g) => {
+						before: (g): void => {
 							g.side.feerate = 5_000;
 							Object.assign(g.side.rows[0], {
 								localBalanceMsat: 985_000_000n,

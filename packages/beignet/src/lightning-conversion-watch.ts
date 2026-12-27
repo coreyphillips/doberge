@@ -106,20 +106,23 @@ export class ConversionWatch {
 		this.looks++;
 		this.timer = setTimeout(() => {
 			this.timer = undefined;
-			if (this.told().filter((id) => this.lookAt(id)).length && !this.stopped)
+			if (
+				this.told(true).filter((id) => this.lookAt(id)).length &&
+				!this.stopped
+			)
 				this.next();
 		}, wait);
 		this.timer.unref?.();
 	}
 
-	/** The channels there may be more to say of. */
-	private told(): string[] {
+	/** The channels with a row, or only those that are not over. */
+	private told(running = false): string[] {
 		try {
 			return this.store.transaction((tx) =>
 				tx
 					.keys(TOLD)
 					.map((key) => key.slice(TOLD.length))
-					.filter((id) => !readToldConversion(tx, id)?.over)
+					.filter((id) => !running || !readToldConversion(tx, id)?.over)
 			);
 		} catch (error) {
 			this.onError(error);
@@ -158,13 +161,15 @@ export class ConversionWatch {
 				// One that was over before any row named it is no news.
 				if (ended && !said) return false;
 				const ours = said?.attempt === attempt;
+				const closed = listedClosed(row);
 				const known = ours && said.state === state;
-				// The close was told, and the node has not read it again yet.
-				if (ours && (said.over || (known && said.close && !close)))
+				// The close was told, and the node has not read it again yet. One
+				// that was open can be gone, and the conversion go on.
+				if (!closed && ((ours && said.over) || (known && said.close)))
 					return false;
 				const same = known && said.held === held && said.close === close;
-				if (ended && !listedClosed(row)) tx.remove(conversionToldKey(id));
-				else if (ended || !same)
+				if (ended && !closed) tx.remove(conversionToldKey(id));
+				else if (!same)
 					putToldConversion(tx, id, {
 						attempt,
 						state,

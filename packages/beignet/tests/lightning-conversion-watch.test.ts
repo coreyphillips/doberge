@@ -362,6 +362,10 @@ describe('the watch over conversions', () => {
 			w.watch.moved();
 			clock.next();
 			expect(w.reads, state).to.deep.equal([]);
+			// A block that leaves the chain too opens the close again.
+			if (closes.length < 2) continue;
+			for (const close of closes)
+				expect(look({ close })).to.deep.equal([`c1 a1 ${state} ${close}`]);
 		}
 	});
 
@@ -376,12 +380,14 @@ describe('the watch over conversions', () => {
 			clock.next();
 		}
 		// A node that started again has not read the peer's close yet.
-		for (const state of ['released', 'funded'] as const) {
-			w.set(id(0xc1), { state });
+		for (const [conversion, state] of [
+			[{ state: 'released' }, 'NORMAL'],
+			[{ state: 'funded' }, 'NORMAL'],
+			[{ state: 'released', close: 'bitcoin' }, 'FORCE_CLOSED']
+		] as const) {
+			w.set(id(0xc1), conversion, state);
 			w.watch.listed([...w.rows.values()]);
 		}
-		w.set(id(0xc1), { state: 'funded', close: 'bitcoin' }, 'FORCE_CLOSED');
-		w.watch.listed([...w.rows.values()]);
 		expect(w.told).to.deep.equal([
 			'c1 a1 released',
 			'c1 a1 released open',
