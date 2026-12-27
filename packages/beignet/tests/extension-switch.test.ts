@@ -12,6 +12,7 @@ import {
 	BeignetLightningErrorCode
 } from '../src/lightning';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
+import { conversionAttemptKey } from '../src/lightning-dual-conversion-store';
 import { AssetLightningService } from '../src/lightning-service';
 import {
 	allRows,
@@ -1195,6 +1196,11 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 						reason: null
 					});
 			}
+			// Its transaction was named once: a record that is gone says nothing.
+			const rows = viewOf(wallet.rows);
+			for (const { key } of rows.list(`ln/${conversionAttemptKey('')}`))
+				rows.delete(key);
+			expect(await status(wallet, given)).to.include({ phase: 'uncertain' });
 			// It is for good then, and keeps no other switch from the channel.
 			wallet.standIn.moves({ state: 'adopted', traded: 'everything' }, false);
 			await status(wallet, given);
