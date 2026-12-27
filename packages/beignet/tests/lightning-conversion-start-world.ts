@@ -202,7 +202,8 @@ export const engineContext = (
 /**
  * The engine's start as the fake gives it: the initiator's terms, then
  * its verify, each declining the start with the engine's text, and, with
- * `abandon`, the attempt's end told before the start resolves.
+ * `abandon`, the attempt's end told before the start resolves. `between`
+ * the two something settles, and gives the facts the verify then has.
  */
 export const engineStarts =
 	(
@@ -212,6 +213,7 @@ export const engineStarts =
 			facts?: Partial<IAssetConversionParentFacts>;
 			abandon?: string;
 			opener?: boolean;
+			between?: () => Partial<IAssetConversionParentFacts>;
 		} = {}
 	) =>
 	async (
@@ -231,7 +233,10 @@ export const engineStarts =
 			throw Error(DECLINED);
 		}
 		const digest = conversionTermsDigest(bytes);
-		if (!(await c.host.verifyConversionTerms(ctx, JSON.parse(bytes), digest)))
+		const read = options.between
+			? engineContext(toAsset, options.between(), options.opener)
+			: ctx;
+		if (!(await c.host.verifyConversionTerms(read, JSON.parse(bytes), digest)))
 			throw Error(DECLINED);
 		if (options.abandon) await c.host.abandonConversion(ctx, options.abandon);
 		return {

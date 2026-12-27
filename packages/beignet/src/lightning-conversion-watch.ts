@@ -149,24 +149,23 @@ export class ConversionWatch {
 			const attempt = view.attempt.toString('hex');
 			const news = this.store.transaction((tx) => {
 				const said = readToldConversion(tx, id);
-				const same =
-					said?.attempt === attempt &&
-					said.state === state &&
-					said.held === held &&
-					said.close === close;
+				const known = said?.attempt === attempt && said.state === state;
+				const same = known && said.held === held && said.close === close;
 				if (over(row, view)) {
 					// One that was over before any row named it is no news.
 					if (said) tx.remove(conversionToldKey(id));
 					return !!said && !same;
 				}
-				if (!same)
-					putToldConversion(tx, id, {
-						attempt,
-						state,
-						...(held && { held }),
-						...(close && { close })
-					});
-				return !same;
+				// A node that started again names a peer's close only once it has
+				// read it from the chain again.
+				if (same || (known && said.close && !close)) return false;
+				putToldConversion(tx, id, {
+					attempt,
+					state,
+					...(held && { held }),
+					...(close && { close })
+				});
+				return true;
 			});
 			if (news)
 				this.tell({

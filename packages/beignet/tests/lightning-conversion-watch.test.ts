@@ -348,13 +348,10 @@ describe('the watch over conversions', () => {
 			expect(look({ state, close: 'open' })).to.deep.equal([
 				`c1 a1 ${state} open`
 			]);
-			// The close is undone, and comes again.
-			expect(look({ state, held: true }, 'ERRORED')).to.deep.equal([
-				`c1 a1 ${state} held`
-			]);
-			expect(look({ state, close: 'open' })).to.deep.equal([
-				`c1 a1 ${state} open`
-			]);
+			// A node that started again has not read the peer's close yet.
+			expect(look({ state, held: true }, 'ERRORED')).to.deep.equal([]);
+			expect(look({ state, close: 'open' })).to.deep.equal([]);
+			expect(look({ state, held: true }, 'ERRORED')).to.deep.equal([]);
 			expect(look({ state, close: 'asset' })).to.deep.equal([
 				`c1 a1 ${state} asset`
 			]);
@@ -384,6 +381,35 @@ describe('the watch over conversions', () => {
 			'c1 a1 released open',
 			'c1 a1 released bitcoin'
 		]);
+		expect(w.store.transaction((tx) => tx.keys(''))).to.deep.equal([]);
+	});
+
+	it('says no close twice after a restart, before which the node reads it again', () => {
+		const first = world();
+		first.agree(id(0xc1));
+		first.set(id(0xc1), { state: 'released', close: 'open' }, 'FORCE_CLOSED');
+		first.watch.listed([...first.rows.values()]);
+		expect(first.told).to.deep.equal(['c1 a1 released open']);
+
+		const w = world(first.store);
+		const look = (
+			conversion: Partial<IConversionStatus> & { close?: string },
+			state?: string
+		): string[] => {
+			w.set(id(0xc1), conversion, state);
+			w.watch.listed([...w.rows.values()]);
+			return taken(w.told);
+		};
+		expect(look({ state: 'released' })).to.deep.equal([]);
+		expect(
+			look({ state: 'released', close: 'open' }, 'FORCE_CLOSED')
+		).to.deep.equal([]);
+		// The close is gone from the chain, and the conversion goes on.
+		expect(look({ state: 'funded' })).to.deep.equal(['c1 a1 funded']);
+		expect(
+			look({ state: 'funded', close: 'open' }, 'FORCE_CLOSED')
+		).to.deep.equal(['c1 a1 funded open']);
+		expect(look({ state: 'adopted' })).to.deep.equal(['c1 a1 adopted']);
 		expect(w.store.transaction((tx) => tx.keys(''))).to.deep.equal([]);
 	});
 

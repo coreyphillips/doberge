@@ -1133,6 +1133,31 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				}
 			});
 
+		it('what settles once the amount was compared ends the start too, which keeps nothing and leaves the quote', async () => {
+			for (const toAsset of [true, false]) {
+				const c = track(await converting({ toAsset }));
+				const quoteId = keptQuote(c);
+				const kept = [...c.made.backend.rows];
+				c.engine = engineStarts(c, toAsset, {
+					between: () => {
+						settles(c);
+						return parentOf(c);
+					}
+				});
+				expect(
+					await start(c, quoteId, toAsset ? 585_502n : 500_000n)
+				).to.deep.equal({
+					refused: `${R} Asset conversion terms differ from the quote`,
+					details: { reason: 'failed' }
+				});
+				expect([...c.made.backend.rows]).to.deep.equal(kept);
+				engineReads(c);
+				expect(
+					await start(c, quoteId, toAsset ? 885_502n : 700_000n)
+				).to.have.property('units');
+			}
+		});
+
 		it('a sat or a unit more or less is another amount, and a part of a sat counts as a whole one', async () => {
 			for (const [toAsset, exact] of [
 				[true, 585_502n],
@@ -1234,6 +1259,9 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 					refused: HELD,
 					details: { reason: 'in-progress' }
 				});
+				// The engine may have let go of the first, and take this one: its
+				// amount would then be compared with nothing.
+				expect(runs, at).to.equal(second === undefined ? 2 : 1);
 				go();
 				expect(await first, at).to.deep.include(said);
 				// And it goes with that start.
