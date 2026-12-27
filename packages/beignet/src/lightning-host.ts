@@ -3,6 +3,7 @@ import {
 	isConversionRequest,
 	NO_CONVERSION_QUOTE
 } from './lightning-conversion-quote';
+import { rejecting } from './lightning-conversion-reasons';
 import {
 	DEFAULT_CONVERSION_MARGIN_PER_KW,
 	DualConversionHost
@@ -597,8 +598,14 @@ export const createAssetLightningHost = <F = unknown>(
 		price: (peer, request): ReturnType<lightning.RfqServerOptions['price']> => {
 			// Only a started primary with the conversion opt-in prices a
 			// conversion request: no wallet's or application's price sees one.
-			if (isConversionRequest(request) && !(conversions && primary))
-				return refuse(BeignetLightningErrorCode.NoQuote, NO_CONVERSION_QUOTE);
+			if (isConversionRequest(request) && !(conversions && primary)) {
+				const none = new TapError(
+					BeignetLightningErrorCode.NoQuote,
+					NO_CONVERSION_QUOTE
+				);
+				// One that converts, and gives no price now, says so.
+				throw conversions ? rejecting('no-price', none) : none;
+			}
 			return (price ?? waiting())(peer, request);
 		},
 		invoiceRetentionSeconds: options.invoiceRetentionSeconds,
@@ -620,7 +627,8 @@ export const createAssetLightningHost = <F = unknown>(
 	conversions?.link({
 		quotes: payments.quotes,
 		node: (): IAssetNode | undefined => node,
-		now: options.now
+		now: options.now,
+		moved: (): void => service?.conversionMoved()
 	});
 	const attachment: AssetLightningAttachment<F | undefined> = {
 		auxiliaryChannels: {

@@ -1,4 +1,4 @@
-import { proof, TapError, tapgarden } from 'ts-tap';
+import { proof, TapError, tapgarden, type lightning } from 'ts-tap';
 import {
 	CONVERSION_LOCK_TEXTS,
 	conversionFundingCore,
@@ -79,6 +79,15 @@ const readClosed = (raw: string): ConversionClosedRow => {
 	)
 		throw Error(C.unreadable);
 	return row;
+};
+
+/** The block a `closed/` row settled its candidate in; undefined with no row, or while the settle is owed. */
+export const conversionClosedBlock = (
+	tx: lightning.LightningStoreTransaction,
+	finalDigest: string
+): ConversionClosedRow['block'] => {
+	const raw = tx.get(conversionClosedKey(finalDigest));
+	return raw === undefined ? undefined : readClosed(raw).block;
 };
 
 /**

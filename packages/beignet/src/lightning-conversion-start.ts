@@ -10,9 +10,26 @@ import {
 	conversionProofsFit
 } from './lightning-conversion-propose';
 import {
+	conversionHold,
+	conversionOutcome,
+	endedReason,
+	type AssetConversionHold,
+	type ConversionOutcome
+} from './lightning-conversion-outcome';
+import {
+	conversionReason,
+	listedReason,
+	reasonOfText,
+	refusalText,
+	refuseFor,
+	type AssetConversionNeeds,
+	type AssetConversionReason
+} from './lightning-conversion-reasons';
+import {
 	CONVERSION_TERMS_TEXTS,
 	conversionFeeSats,
 	conversionKeepMsat,
+	conversionReserveMsat,
 	conversionTermsDigest,
 	conversionTermsOf,
 	unitsWorthMsat,
@@ -20,11 +37,13 @@ import {
 } from './lightning-conversion-terms';
 import {
 	conversionInProgress,
+	listedChannel,
 	type DualConversionHost
 } from './lightning-dual-conversion';
 import {
 	conversionTermsKey,
 	readConversionAttempt,
+	readLastConversion,
 	type ConversionAttemptRecord,
 	type ConversionState
 } from './lightning-dual-conversion-store';
@@ -111,6 +130,21 @@ export interface AssetConversionQuoteView {
 	receiveUnits: bigint;
 }
 
+/**
+ * Whether a conversion of a channel could start now (`canConvert`), and if
+ * not why. `ok: true` says that nothing this wallet can see stands in the
+ * way: what the primary asks for it and can pay, and the node's own fee
+ * estimate, only the quote and the start tell.
+ */
+export type AssetConversionCheck =
+	| { ok: true }
+	| {
+			ok: false;
+			reason: AssetConversionReason;
+			/** With `below-reserve`, and with `nothing` to an asset: the bitcoin that is missing. */
+			needs?: AssetConversionNeeds;
+	  };
+
 /** A conversion the engine started (`startConversion`). */
 export interface AssetConversionStart {
 	/** The engine's attempt ID. */
@@ -131,11 +165,33 @@ export interface AssetConversionStatusView {
 	direction?: AssetConversionDirection;
 	/** The peer's text when the peer ended it: data, never to be trusted. */
 	reason?: string;
+	/**
+	 * Why it ended, one of `ASSET_CONVERSION_REASONS`. Absent while it runs,
+	 * and for an attempt an earlier version ended.
+	 */
+	reasonCode?: AssetConversionReason;
+	/**
+	 * Whether nothing was converted, or the whole balance. Absent while that
+	 * is open or not known: while the conversion runs, while its channel is
+	 * held, and where the node's own record does not read.
+	 */
+	traded?: ConversionOutcome['traded'];
+	/**
+	 * Only of a channel that closed before its conversion was done: `open`
+	 * until the close is deep and this side's units, if they are what came
+	 * back, are in the wallet; then what came back, `asset` or `bitcoin`.
+	 */
+	close?: ConversionOutcome['close'];
 	/** The conversion holds the channel. */
 	held?: true;
+	/** Why, exactly while `held` is set. */
+	hold?: AssetConversionHold;
 	/** In display order. */
 	candidateTxid?: string;
-	/** The engine's status of the newest attempt, unchanged. */
+	/**
+	 * The engine's status of the newest attempt, unchanged. For an attempt
+	 * the engine names no more, the status this wallet's record gives.
+	 */
 	engine: IConversionStatus;
 	/** This wallet's record of the attempt, when it agreed to its terms. */
 	host?: {
@@ -168,7 +224,9 @@ export const CONVERSION_START_TEXTS = {
 	lifetime: 'a conversion quote lives from 30 to 600 seconds',
 	unknownChannel: 'no channel of this node has this channel ID',
 	quote: 'the conversion quote is used or expired: ask for a new one',
-	engine: 'this engine starts no asset conversion'
+	engine: 'this engine starts no asset conversion',
+	target:
+		'a conversion goes to-asset, to-bitcoin, or to an asset ID of 32 bytes'
 } as const;
 
 /**
@@ -182,6 +240,7 @@ export const CONVERSION_ENGINE_TEXTS = {
 	outbox: 'Asset conversion requires no pending asset payment change',
 	undelivered: 'Asset conversion requires every asset update delivered',
 	round: 'Asset conversion requires no asset update round in progress',
+	reserve: 'Asset conversion requires both sides at their channel reserve',
 	declined: 'Asset conversion host declined the terms'
 } as const;
 
@@ -196,6 +255,7 @@ export interface ConversionStartContext {
 	onError?: (error: unknown) => void;
 }
 
+const DIRECTIONS: readonly string[] = ['to-asset', 'to-bitcoin'];
 const T = CONVERSION_START_TEXTS;
 const E = CONVERSION_ENGINE_TEXTS;
 const X = CONVERSION_TERMS_TEXTS;
@@ -220,34 +280,17 @@ const report = (c: ConversionStartContext, error: unknown): void => {
 	}
 };
 
-/** The text a refusal or fault carries, without the code a TapError puts before it. */
-const textOf = (error: unknown): string => {
-	if (!(error instanceof Error)) return String(error);
-	const coded = error instanceof TapError ? error.code + ': ' : undefined;
-	return coded && error.message.startsWith(coded)
-		? error.message.slice(coded.length)
-		: error.message;
-};
-
 const channelIdOf = (value: unknown): Buffer =>
 	Buffer.isBuffer(value) && value.length === 32
 		? Buffer.from(value)
 		: refuse(Code.Invalid, T.channelId);
-
-const rowOf = (
-	c: ConversionStartContext,
-	channelId: Buffer
-): ConversionChannelInfo | undefined =>
-	(c.node.listChannels() as ConversionChannelInfo[]).find((row) =>
-		row.channelId.equals(channelId)
-	);
 
 /** The channel's row, refused unless the node lists it and its peer is connected. */
 const channelOf = (
 	c: ConversionStartContext,
 	channelId: Buffer
 ): { row: ConversionChannelInfo; peer: Buffer; toAsset: boolean } => {
-	const row = rowOf(c, channelId);
+	const row = listedChannel(c.node, channelId);
 	if (!row) return refuse(Code.UnknownChannel, T.unknownChannel);
 	const peer = Buffer.from(row.peerPubkey, 'hex');
 	if (!c.connected(peer)) refuse(Code.PeerOffline, E.peer);
@@ -307,7 +350,16 @@ const preconditions = (
 	assetId?: Buffer
 ): { ledger: ConversionLedger; assetId: Buffer } | undefined => {
 	const R = Code.ConversionRefused;
-	if (conversionInProgress(row.conversion)) refuse(R, E.held);
+	if (conversionInProgress(row.conversion))
+		refuseFor(
+			listedReason(row) === 'unfit'
+				? 'unfit'
+				: row.conversion?.held
+					? 'held'
+					: 'in-progress',
+			R,
+			E.held
+		);
 	const info = c.node.getAuxiliaryChannelInfo(row.channelId);
 	const profile = info?.kind === 'profile' ? info : undefined;
 	if ((row.htlcCount ?? 0) > 0 || (profile?.htlcs?.length ?? 0) > 0)
@@ -321,8 +373,9 @@ const preconditions = (
 	// then a held one refused, as the builder refuses it.
 	const ledger = c.conversions.conversionLedger(hex(row.channelId));
 	const view = ledger.view;
+	// An asset channel of the other kind has no such ledger at all.
 	if (!view || view.unreadable || view.fundings.length !== 1)
-		return refuse(R, X.ledger);
+		return refuseFor(info && !profile ? 'unfit' : 'records', R, X.ledger);
 	if (view.held) refuse(R, HELD);
 	if (view.issuances.length > 1) refuse(R, X.several);
 	if (
@@ -349,6 +402,116 @@ const proofsFit = async (
 		: [];
 	if (!conversionProofsFit('to-bitcoin', sizes))
 		refuse(Code.ConversionRefused, CONVERSION_PROPOSE_TEXTS.proofs);
+};
+
+/** Whether the row's balances make up the channel: no HTLC, and nothing lost. */
+const addsUp = (row: ConversionChannelInfo): boolean =>
+	BigInt(row.localBalanceMsat) + BigInt(row.remoteBalanceMsat) ===
+	1000n * BigInt(row.fundingSatoshis);
+
+/**
+ * What each side holds of its reserve, in msat, less than 0 when it lacks
+ * some. The listing may not name the commitment feerate: the opener's fee is
+ * then counted at the least one, and more may be missing.
+ */
+const aboveReserve = (
+	row: ConversionChannelInfo
+): { local: bigint; peer: bigint } => {
+	const facts = listingFacts(row);
+	const capacity = BigInt(row.fundingSatoshis);
+	const opener = row.isOpener === true;
+	return {
+		local:
+			BigInt(row.localBalanceMsat) -
+			conversionReserveMsat(opener, capacity, facts),
+		peer:
+			BigInt(row.remoteBalanceMsat) -
+			conversionReserveMsat(!opener, capacity, facts)
+	};
+};
+
+/**
+ * Whether a side of an open channel is below the reserve both engines ask of
+ * a conversion's start. What the listing says is over or not open yet, and
+ * balances that do not add up, are left to the engine.
+ */
+export const belowReserve = (row: ConversionChannelInfo): boolean => {
+	if (listedReason(row) || !addsUp(row)) return false;
+	const { local, peer } = aboveReserve(row);
+	return local < 0n || peer < 0n;
+};
+
+/**
+ * Refuses a trade the channel's balances leave no room for, whatever the
+ * rate. Both sides must be at their reserve, as both engines ask of a start.
+ * To an asset this side must also hold more than its keep, its units' carrier
+ * (#2151 T3a) and the room for its asset payments (TF2) included as the
+ * builder keeps them, and the fee; to bitcoin a unit of the asset.
+ *
+ * The sentence is the one the step that would refuse next says: the engine's
+ * at a start, whose reserve check goes first, and the builder's "nothing to
+ * trade" at a quote. The reason and what is missing are the same at both.
+ */
+const tradeable = (
+	row: ConversionChannelInfo,
+	bitcoin: ReturnType<typeof preconditions>,
+	feeratePerKw: number,
+	step: 'quote' | 'start'
+): void => {
+	// Balances that do not add up are left to the builder, which refuses them
+	// first, and a channel that is over or not open yet to the engine.
+	if (!addsUp(row) || (step === 'start' && listedReason(row))) return;
+	const code = Code.ConversionRefused;
+	if (bitcoin) {
+		const held = bitcoin.ledger.view?.fundings[0].balances.find((b) =>
+			b.assetId.equals(bitcoin.assetId)
+		);
+		if ((held?.local ?? 0n) < 1n) refuse(code, X.nothing);
+	}
+	const under = belowReserve(row);
+	const above = aboveReserve(row);
+	// What this side lacks of what the trade must leave it; the other lacks
+	// what it is below its reserve.
+	const lacks = bitcoin
+		? under
+			? -above.local
+			: 0n
+		: conversionKeepMsat(
+				row.isOpener === true,
+				BigInt(row.fundingSatoshis),
+				listingFacts(row),
+				true
+			) +
+			1000n * conversionFeeSats(feeratePerKw) -
+			BigInt(row.localBalanceMsat);
+	if (!under && lacks <= 0n) return;
+	const nothing = !bitcoin && lacks > 0n && (step === 'quote' || !under);
+	const text = nothing ? X.nothing : E.reserve;
+	// What one side lacks only the other can pay it: where that would put the
+	// other below its reserve, the channel is too small.
+	if (lacks > above.peer) refuseFor('unfit', code, text);
+	const msat = lacks > 0n ? lacks : -above.peer;
+	refuseFor(under ? 'below-reserve' : 'nothing', code, text, {
+		side: lacks > 0n ? 'local' : 'peer',
+		satoshis: (msat + 999n) / 1000n
+	});
+};
+
+/**
+ * Everything a start is refused for before the engine is asked, but for its
+ * quote: the engine's preconditions as this side sees them, to bitcoin the
+ * size of the proofs, and the balances. `startConversion` and `canConvert`
+ * run it alike.
+ */
+const startChecks = async (
+	c: ConversionStartContext,
+	row: ConversionChannelInfo,
+	toAsset: boolean,
+	assetId?: Buffer
+): Promise<void> => {
+	const bitcoin = preconditions(c, row, toAsset, assetId);
+	if (bitcoin) await proofsFit(c, row);
+	tradeable(row, bitcoin, CONVERSION_FEERATE_MIN_PER_KW, 'start');
 };
 
 /**
@@ -494,6 +657,38 @@ export const listingFacts = (
 };
 
 /**
+ * The terms a start of the quote `stored` would build over the listing row:
+ * to bitcoin with the channel's ledger, whose own state is then the parent's.
+ */
+export const listingTerms = (
+	row: ConversionChannelInfo,
+	stored: lightning.StoredQuote,
+	ledger?: ConversionLedger,
+	facts = listingFacts(row)
+): IAssetConversionTerms =>
+	conversionTermsOf(
+		{
+			channelId: hex(row.channelId),
+			parent: {
+				txid: row.fundingTxid ?? '00'.repeat(32),
+				outputIndex: row.fundingOutputIndex ?? 0,
+				// To bitcoin the state the build compares with: the round
+				// head's, else the era's seed (#2151 T5b4c); to an asset 0.
+				stateNumber: ledger
+					? String(ledger.view?.head?.stateNumber ?? ledger.seed)
+					: '0',
+				type: ledger ? 'asset' : 'plain',
+				channelType: ''
+			},
+			direction: ledger ? 'to-plain' : 'to-asset',
+			isOpener: row.isOpener === true
+		},
+		facts,
+		stored,
+		ledger
+	);
+
+/**
  * Asks the channel's peer for a conversion quote, after the early
  * refusals, and gives it with an estimate of its trade.
  */
@@ -534,43 +729,29 @@ export async function quoteConversion(
 	if (bitcoin) await proofsFit(c, row);
 	const assetId = bitcoin?.assetId ?? asked;
 	if (!assetId) return refuse(Code.Invalid, T.asset);
-	// What no rate makes worth trading is the builder's "nothing to trade"
-	// whatever the peer answers, so it is refused before the ask, which
-	// would spend a quote of the giver's day and hold the channel's one
-	// live quote: to bitcoin no unit of the asset on this side, to an asset
-	// a balance short of this side's keep, its units' carrier (#2151 T3a)
-	// and the room for its asset payments (TF2) included as the builder
-	// keeps them, and the fee. Balances that do not add up are left to the
-	// builder, which refuses them first.
-	const parentSats = BigInt(row.fundingSatoshis);
-	const localMsat = BigInt(row.localBalanceMsat);
-	if (localMsat + BigInt(row.remoteBalanceMsat) === 1000n * parentSats) {
-		const held = bitcoin?.ledger.view?.fundings[0].balances.find((b) =>
-			b.assetId.equals(assetId)
-		);
-		if (
-			bitcoin
-				? (held?.local ?? 0n) < 1n
-				: localMsat -
-						conversionKeepMsat(
-							row.isOpener === true,
-							parentSats,
-							listingFacts(row),
-							true
-						) -
-						1000n * conversionFeeSats(feeratePerKw) <
-					0n
-		)
-			refuse(Code.ConversionRefused, X.nothing);
-	}
-	const stored = await c.payments.askConversionQuote({
-		peer,
-		channelId,
-		assetId,
-		toAsset,
-		feeratePerKw,
-		lifetimeSeconds: params.lifetimeSeconds
-	});
+	// Both before the ask, which would spend a quote of the giver's day and
+	// hold the channel's one live quote.
+	tradeable(row, bitcoin, feeratePerKw, 'quote');
+	const stored = await c.payments
+		.askConversionQuote({
+			peer,
+			channelId,
+			assetId,
+			toAsset,
+			feeratePerKw,
+			lifetimeSeconds: params.lifetimeSeconds
+		})
+		.catch((error: unknown) => {
+			// A primary that gives no word may refuse for what the listing
+			// shows here too: a channel that is over, or not open yet.
+			const listed =
+				conversionReason(error) === 'declined' && listedReason(row);
+			if (listed && error instanceof TapError)
+				Object.assign(error, {
+					details: { ...error.details, reason: listed }
+				});
+			throw error;
+		});
 	try {
 		return quoteView(
 			{ channelId, row, peer, toAsset, assetId, bitcoin, feeratePerKw },
@@ -605,32 +786,13 @@ const quoteView = (
 	const { channelId, row, peer, toAsset, assetId, bitcoin, feeratePerKw } =
 		asked;
 	const rate = rateOf(stored);
-	// The builder over the listing: the parent's state is the ledger's own,
-	// so the estimate reads the ledger the start would.
-	const isOpener = row.isOpener === true;
-	const ctx: Parameters<typeof conversionTermsOf>[0] = {
-		channelId: hex(channelId),
-		parent: {
-			txid: row.fundingTxid ?? '00'.repeat(32),
-			outputIndex: row.fundingOutputIndex ?? 0,
-			// To bitcoin the state the build compares with: the round
-			// head's, else the era's seed (#2151 T5b4c); to an asset 0.
-			stateNumber: bitcoin
-				? String(bitcoin.ledger.view?.head?.stateNumber ?? bitcoin.ledger.seed)
-				: '0',
-			type: toAsset ? 'plain' : 'asset',
-			channelType: ''
-		},
-		direction: toAsset ? 'to-asset' : 'to-plain',
-		isOpener
-	};
 	const tradeAt = (
 		facts: IAssetConversionParentFacts
 	): AssetConversionTrade | undefined =>
 		tradeOf(
-			conversionTermsOf(ctx, facts, stored, bitcoin?.ledger),
+			listingTerms(row, stored, bitcoin?.ledger, facts),
 			rate,
-			isOpener,
+			row.isOpener === true,
 			bitcoin?.ledger
 		);
 	// The ledger read above is at its own head, so a trade always reads.
@@ -677,7 +839,7 @@ export async function startConversion(
 	const { row, peer, toAsset } = channelOf(c, channelId);
 	const channel = hex(channelId);
 	const assetId = startableQuote(c, peer, quoteId, channel, toAsset);
-	if (preconditions(c, row, toAsset, assetId)) await proofsFit(c, row);
+	await startChecks(c, row, toAsset, assetId);
 	if (typeof c.node.startConversion !== 'function')
 		refuse(Code.Unsupported, T.engine);
 	// Only a text a member keeps during this start replaces the engine's
@@ -694,12 +856,18 @@ export async function startConversion(
 	}
 	const kept = c.conversions.takeKept(channel);
 	if (failure) {
-		const text = textOf(failure.error);
-		throw new TapError(
-			Code.ConversionRefused,
-			text === E.declined && kept !== undefined ? kept : text,
-			{ cause: failure.error }
-		);
+		const said = refusalText(failure.error);
+		const text = said === E.declined && kept !== undefined ? kept : said;
+		// Until a start resolves its refusal is this side's or its engine's
+		// own, never the peer's text, so its sentence names the reason; the
+		// listing tells a channel that is not open yet from one of another kind.
+		const reason = reasonOfText(text) ?? 'failed';
+		throw new TapError(Code.ConversionRefused, text, {
+			cause: failure.error,
+			details: {
+				reason: reason === 'unfit' ? (listedReason(row) ?? reason) : reason
+			}
+		});
 	}
 	const attempt = String(started!.attempt);
 	const result: AssetConversionStart = {
@@ -726,17 +894,132 @@ export async function startConversion(
 }
 
 /**
- * The channel's conversion: undefined while the engine's row has none;
- * else the engine's status, with this wallet's record of the attempt when
- * it agreed to its terms.
+ * Whether a start could pass now, from what this side sees without asking
+ * the peer, writing or reserving anything: the start's own checks
+ * (`startChecks`), and for what only the engine checks there, the state the
+ * node lists the channel in. `target` is a direction, or the asset ID to
+ * convert to; one the channel already has leaves nothing to convert.
+ */
+export async function canConvert(
+	c: ConversionStartContext,
+	id: Buffer,
+	target: AssetConversionDirection | Buffer
+): Promise<AssetConversionCheck> {
+	const channelId = channelIdOf(id);
+	const asset = Buffer.isBuffer(target) ? target : undefined;
+	if (asset ? asset.length !== 32 : !DIRECTIONS.includes(target as string))
+		refuse(Code.Invalid, T.target);
+	const no = (reason: AssetConversionReason): AssetConversionCheck => ({
+		ok: false,
+		reason
+	});
+	const row = listedChannel(c.node, channelId);
+	const listed = row && listedReason(row);
+	// Before the peer is looked for: a channel that is over stays so, and so
+	// does an ordinary one, which the node runs as a `Channel` of its own.
+	if (c.node.getRawChannel(channelId)) return no('unfit');
+	if (listed === 'unfit' || listed === 'records') return no(listed);
+	try {
+		const { row: now, toAsset } = channelOf(c, channelId);
+		if (toAsset ? target === 'to-bitcoin' : target !== 'to-bitcoin') {
+			if (!asset) return no('nothing');
+			// The asset the channel holds, or another one, for which it has to
+			// become a bitcoin channel first.
+			const { view } = c.conversions.conversionLedger(hex(channelId));
+			if (!view || view.unreadable) return no('records');
+			return no(
+				view.issuances.some((held) => held.equals(asset)) ? 'nothing' : 'unfit'
+			);
+		}
+		await startChecks(c, now, toAsset);
+	} catch (error) {
+		if (!(error instanceof TapError)) throw error;
+		const needs = error.details?.needs as AssetConversionNeeds | undefined;
+		return {
+			ok: false,
+			reason: conversionReason(error),
+			...(needs && { needs })
+		};
+	}
+	return listed ? no(listed) : { ok: true };
+}
+
+/** What the engine said of an attempt it names no more, from this side's record of it. */
+const statusOf = (record: ConversionAttemptRecord): IConversionStatus => ({
+	state: 'withdrawn',
+	attempt: record.attempt,
+	direction: record.direction === 'to-asset' ? 'to-asset' : 'to-plain',
+	giver: (record.role === 'giver') === record.isOpener ? 'opener' : 'acceptor',
+	isInitiator: record.isInitiator,
+	...(record.reason !== undefined && { reason: record.reason })
+});
+
+/** A record of an attempt this side agreed to: a tombstone of another names no quote. */
+const agreed = (
+	record: ConversionAttemptRecord | undefined,
+	channelId: string
+): record is ConversionAttemptRecord &
+	Required<Pick<ConversionAttemptRecord, 'role' | 'reference'>> =>
+	record?.channelId === channelId && !!record.role && !!record.reference;
+
+/**
+ * This side's last ended attempt, when it is newer than the one the engine
+ * names: that one is over, and none was agreed since the last ended. A start
+ * this side refused itself is newer still, and shown unless only what this
+ * side agreed to is asked for.
+ */
+const lastEnded = (
+	c: ConversionStartContext,
+	channelId: string,
+	listed: IConversionStatus | undefined,
+	agreedOnly: boolean
+): ConversionAttemptRecord | undefined => {
+	if (
+		listed &&
+		(listed.state === 'unreadable' ||
+			listed.state === 'cancelled' ||
+			conversionInProgress(listed))
+	)
+		return undefined;
+	return c.store.transaction((tx) => {
+		const last = readLastConversion(tx, channelId);
+		if (!agreed(last, channelId) || last.attempt === listed?.attempt)
+			return undefined;
+		const refused =
+			listed?.state === 'withdrawn' &&
+			!agreed(readConversionAttempt(tx, listed.attempt!), channelId);
+		return refused && !agreedOnly ? undefined : last;
+	});
+};
+
+/**
+ * The channel's conversion: undefined while there was none; else the
+ * engine's status of the newest attempt, with this wallet's record of it when
+ * it agreed to its terms, and what became of it. The engine names an attempt
+ * that ended early only while it runs: this side's own record of its last one
+ * takes its place then.
+ *
+ * With `read`, the listing row the events' look has just read, a start this
+ * side refused is left out: no event is about one.
  */
 export function conversionStatus(
 	c: ConversionStartContext,
-	channelId: Buffer
+	channelId: Buffer,
+	read?: ConversionChannelInfo
 ): AssetConversionStatusView | undefined {
 	const id = channelIdOf(channelId);
-	const engine = rowOf(c, id)?.conversion;
+	const row = read ?? listedChannel(c.node, id);
+	if (!row) return undefined;
+	const channel = hex(id);
+	let last: ConversionAttemptRecord | undefined;
+	try {
+		last = lastEnded(c, channel, row.conversion, !!read);
+	} catch (error) {
+		report(c, error);
+	}
+	const engine = last ? statusOf(last) : row.conversion;
 	if (!engine) return undefined;
+	const hold = conversionHold(engine);
 	const view: AssetConversionStatusView = {
 		channelId: id,
 		state: engine.state,
@@ -747,41 +1030,51 @@ export function conversionStatus(
 			direction: spelled(engine.direction)
 		}),
 		...(engine.reason !== undefined && { reason: engine.reason }),
-		...(engine.held && { held: true as const }),
+		...(hold && { held: true as const, hold }),
 		...(engine.candidateTxid !== undefined && {
 			candidateTxid: engine.candidateTxid
 		}),
 		engine: { ...engine }
 	};
 	if (engine.attempt === undefined) return view;
-	let record: ConversionAttemptRecord | undefined;
+	let record = last;
 	try {
-		record = c.store.transaction((tx) =>
+		record ??= c.store.transaction((tx) =>
 			readConversionAttempt(tx, engine.attempt!)
 		);
 	} catch (error) {
 		report(c, error);
-		return view;
 	}
-	// A tombstone names no quote: no terms of it were agreed here.
-	if (
-		!record ||
-		record.channelId !== hex(id) ||
-		!record.role ||
-		!record.reference
-	)
-		return view;
+	const ours = agreed(record, channel) ? record : undefined;
+	try {
+		const info =
+			engine.state === 'parent-closed'
+				? c.node.getAuxiliaryChannelInfo(id)
+				: undefined;
+		const recovered = info?.kind === 'profile' && info.closeRecovered === true;
+		Object.assign(
+			view,
+			c.store.transaction((tx) =>
+				conversionOutcome(tx, row, engine, ours, recovered)
+			)
+		);
+	} catch (error) {
+		report(c, error);
+	}
+	const reasonCode = endedReason(engine, ours);
+	if (reasonCode) view.reasonCode = reasonCode;
+	if (!ours) return view;
 	let trade: AssetConversionTrade | undefined;
 	try {
-		trade = recordedTrade(c, record, record.termsDigest);
+		trade = recordedTrade(c, ours, ours.termsDigest);
 	} catch (error) {
 		report(c, error);
 	}
 	view.host = {
-		state: record.state,
-		role: record.role,
-		quoteId: Buffer.from(record.reference, 'hex'),
-		...(record.reason !== undefined && { reason: record.reason }),
+		state: ours.state,
+		role: ours.role,
+		quoteId: Buffer.from(ours.reference, 'hex'),
+		...(ours.reason !== undefined && { reason: ours.reason }),
 		...(trade && { trade })
 	};
 	return view;

@@ -139,6 +139,26 @@ export const conversionKeepMsat = (
 	return 1000n * (reserve + room + cost);
 };
 
+/**
+ * The msat a side holds at least before a conversion of its channel starts,
+ * at capacity `capacitySats`: the channel's reserve and, for the opener, the
+ * commitment's fee with no HTLC and its two anchors, as both engines check
+ * the parent. The reserve is the larger of the two sides' rules, since a
+ * start needs both engines to pass.
+ */
+export const conversionReserveMsat = (
+	opener: boolean,
+	capacitySats: bigint,
+	facts: KeepFacts
+): bigint => {
+	const dust = largerDust(facts);
+	const least = [capacitySats / 100n, 546n, dust].reduce((a, b) =>
+		a > b ? a : b
+	);
+	const cost = opener ? openerCostSats(facts.commitmentFeeratePerKw, 0) : 0n;
+	return 1000n * (least + cost);
+};
+
 /** What `units` whole units are worth at `rate`, in msat, as the protocol rounds. */
 export const unitsWorthMsat = (units: bigint, rate: rfq.FixedPoint): bigint =>
 	rfq.unitsToMilliSatoshi({ coefficient: units, scale: 0 }, rate);
