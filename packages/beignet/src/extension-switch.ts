@@ -267,12 +267,13 @@ class Switches {
 	}
 
 	/**
-	 * The open ones, the newest, and the newest that did not come to nothing: a
-	 * reorganization can still hold one that has ended.
+	 * The open ones, the newest, and the newest that has an attempt, which is
+	 * the one the engine names: a reorganization can still hold one that has
+	 * ended, or have one confirm that came to nothing.
 	 */
 	private watched(): Switch[] {
 		const acts = switchesOf(this.core);
-		const last = acts.findIndex(({ row }) => row.phase !== 'returned');
+		const last = acts.findIndex(({ own }) => own.attempt);
 		return acts.filter(({ open }, index) => open || !index || index === last);
 	}
 

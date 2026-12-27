@@ -1650,6 +1650,25 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			expect(told(wallet).at(-1)).to.include({ id: first.quoteId, held: true });
 			expect(await status(wallet, second)).to.include({ phase: 'returned' });
 		});
+
+		it('is taken back too where it had come to nothing, and confirms after all', async () => {
+			const wallet = await up();
+			const first = await begun(wallet);
+			wallet.standIn.moves({
+				state: 'reverted',
+				txid: TXID,
+				traded: 'nothing',
+				reasonCode: 'failed'
+			});
+			await wallet.until(() => phases(wallet).at(-1) === 'returned');
+			wallet.standIn.goes = 'refused';
+			const second = await quote(wallet, ASSET);
+			await wallet.refused('/switch/start', second);
+			wallet.standIn.moves({ held: true, traded: undefined });
+			await wallet.until(() => phases(wallet).at(-1) === 'uncertain');
+			expect(told(wallet).at(-1)).to.include({ id: first.quoteId, held: true });
+			expect(await status(wallet, second)).to.include({ phase: 'returned' });
+		});
 	});
 
 	describe('its confirmations', () => {
