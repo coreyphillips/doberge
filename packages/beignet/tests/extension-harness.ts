@@ -409,6 +409,8 @@ export const asset = (
 		row?: Partial<ChannelRow>;
 		/** The bitcoin of each side. */
 		msat?: [bigint, bigint];
+		/** The round that left the units so: a payment is one of its own. */
+		round?: bigint;
 	} = {}
 ): string => {
 	const {
@@ -431,7 +433,7 @@ export const asset = (
 			],
 			...(group ? { group } : {}),
 			head: {
-				stateNumber: 1n,
+				stateNumber: given.round ?? 1n,
 				balances: [{ assetId, local: units[0], peer: units[1] }, ...more]
 			}
 		});

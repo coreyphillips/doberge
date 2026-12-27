@@ -38,6 +38,13 @@ const PHASES: Partial<Record<Attempt['state'], string>> = {
 	reverted: 'returned'
 };
 const DONE = { state: 'adopted', traded: 'everything' } as const;
+/** One that nobody has on record began nothing, and one that only the engine has taken over is not done. */
+const phaseOf = (attempt?: Partial<Attempt>): string | undefined =>
+	attempt?.behind
+		? 'confirming'
+		: attempt?.state
+			? PHASES[attempt.state]
+			: 'returned';
 
 describe('a switch that is cut off, in @ts-tap/beignet/extension', function () {
 	this.timeout(120000);
@@ -108,8 +115,13 @@ describe('a switch that is cut off, in @ts-tap/beignet/extension', function () {
 				chain.height = Math.max(chain.height, 120 + depth);
 				return pass(wallet);
 			}),
+			// The engine first, and the host after it, which tells nobody.
 			(): Promise<void> => {
-				standIn.moves(DONE);
+				standIn.moves({ ...DONE, behind: true });
+				return pass(wallet);
+			},
+			(): Promise<void> => {
+				standIn.moves({ behind: undefined }, false);
 				return phaseIs(wallet, of, 'done');
 			}
 		];
@@ -155,10 +167,7 @@ describe('a switch that is cut off, in @ts-tap/beignet/extension', function () {
 				const row = await found(next, given);
 				// There is no row only where the host was never called.
 				if (!row) expect(standIn.starts, `at ${n}`).to.deep.equal([]);
-				else
-					expect(row.phase, `at ${n}`).to.equal(
-						newest ? PHASES[newest.state] : 'returned'
-					);
+				else expect(row.phase, `at ${n}`).to.equal(phaseOf(newest));
 				const end = row?.phase ?? 'none';
 				ends[end] = (ends[end] ?? 0) + 1;
 
@@ -363,8 +372,8 @@ describe('a switch that is cut off, in @ts-tap/beignet/extension', function () {
 				{ state: 'released', txid: TXID },
 				{ state: 'withdrawn', traded: 'nothing', reasonCode: 'declined' }
 			],
-			released: [{ state: 'funded' }, { ...DONE }],
-			funded: [{ ...DONE }, { state: 'cancelled' }],
+			released: [{ state: 'funded' }, { ...DONE, behind: true }],
+			funded: [{ ...DONE, behind: true }, { state: 'cancelled' }],
 			cancelled: [{ state: 'reverted', traded: 'nothing' }, { ...DONE }]
 		};
 		const phases = new Set<string>();
@@ -396,10 +405,7 @@ describe('a switch that is cut off, in @ts-tap/beignet/extension', function () {
 					if (!row) expect(standIn.starts, said).to.not.include(quoteId);
 					else {
 						phases.add(row.phase);
-						const { state } = states.get(quoteId) ?? {};
-						expect(row.phase, said).to.equal(
-							state ? PHASES[state] : 'returned'
-						);
+						expect(row.phase, said).to.equal(phaseOf(states.get(quoteId)));
 						if (!['done', 'returned'].includes(row.phase)) open++;
 					}
 				}
@@ -440,10 +446,12 @@ describe('a switch that is cut off, in @ts-tap/beignet/extension', function () {
 					case 4:
 					case 5: {
 						const { newest } = standIn;
-						const next = NEXT[newest?.state ?? 'adopted'];
+						const next = newest?.behind
+							? [{ behind: undefined }]
+							: NEXT[newest?.state ?? 'adopted'];
 						if (!next || !newest?.agreed || life.over) break;
 						const change = next[pick(next.length)];
-						steps.push(`${change.state}`);
+						steps.push(change.state ?? 'taken over');
 						standIn.moves(change, pick(2) > 0);
 						break;
 					}

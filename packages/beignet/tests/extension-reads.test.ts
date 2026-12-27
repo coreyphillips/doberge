@@ -394,7 +394,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 					onChain: { assets: [], reason: null },
 					...both(none('CHANNEL_HELD')),
 					othersClosing: 0,
-					// Its block has left the chain, and may come back.
+					// Its block has left the chain. The hold stays, also when it is back.
 					conversion: known({ phase: 'uncertain', held: true })
 				});
 			}
@@ -671,10 +671,11 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 									candidateTxid: TXID
 								}
 							};
-							const channelId =
+							const closes = (seed: number): string =>
 								direction === 'to-asset'
-									? plain(booted, 1, row)
-									: asset(booted, 1, { info: { state: closed }, row });
+									? plain(booted, seed, row)
+									: asset(booted, seed, { info: { state: closed }, row });
+							const channelId = closes(1);
 							expect(await state(booted)).to.deep.equal({
 								unit: null,
 								channel: {
@@ -704,9 +705,8 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 										conversion: null
 									});
 								});
-							if (direction === 'to-plain') continue;
-							// The engine never ends such a switch, so there can be two.
-							plain(booted, 2, row);
+							// There can be two until the host says what came back.
+							closes(2);
 							expect(await state(booted)).to.deep.include({
 								unit: null,
 								channel: null,
@@ -719,8 +719,66 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 								channelId: next,
 								state: 'open'
 							});
-							expect(answer.othersClosing).to.equal(0);
+							// What comes back from the others is in no amount.
+							expect(answer.othersClosing).to.equal(2);
+							await saying({ close: 'bitcoin' }, async () => {
+								expect((await state(booted)).othersClosing).to.equal(0);
+							});
 						}
+			});
+
+			it('says a channel is held no more once it has closed, and shows the next one in its place', async () => {
+				for (const [holds, word, direction] of [
+					['bitcoin', 'adopted', 'to-plain'],
+					['bitcoin', 'stuck', 'to-asset'],
+					['bitcoin', 'reverted', 'to-asset'],
+					['asset', 'adopted', 'to-asset'],
+					['asset', 'stuck', 'to-plain']
+				] as const) {
+					const booted = await up();
+					const row: Partial<ChannelRow> = {
+						state: 'FORCE_CLOSED',
+						conversion: {
+							state: word,
+							attempt: ATTEMPT,
+							direction,
+							candidateTxid: TXID,
+							held: true
+						}
+					};
+					const channelId =
+						holds === 'bitcoin'
+							? plain(booted, 1, row)
+							: asset(booted, 1, { info: { state: 'FORCE_CLOSED' }, row });
+					expect(await state(booted), word).to.deep.include({
+						unit: null,
+						channel: {
+							channelId,
+							state: 'closing',
+							held: false,
+							closing: true
+						},
+						...both({ maxUnits: null, reason: 'CHANNEL_CLOSING' }),
+						conversion: known({
+							phase: 'closed',
+							to: direction === 'to-plain' ? 'bitcoin' : null,
+							txid: TXID
+						})
+					});
+					const next = plain(booted, 2);
+					expect(await state(booted), word).to.deep.include({
+						unit: 'bitcoin',
+						channel: {
+							channelId: next,
+							state: 'open',
+							held: false,
+							closing: false
+						},
+						conversion: null,
+						// Nobody says when one that was held is over, unless its units are home.
+						othersClosing: holds === 'asset' ? 1 : 0
+					});
+				}
 			});
 
 			it('says nothing of one that is over', async () => {

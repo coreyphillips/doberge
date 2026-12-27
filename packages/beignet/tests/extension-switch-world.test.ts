@@ -8,6 +8,10 @@ import type {
 } from '../src/extension';
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
 import type { DualConversionHost } from '../src/lightning-dual-conversion';
+import {
+	conversionAttemptKey,
+	conversionDigestKey
+} from '../src/lightning-dual-conversion-store';
 import type {
 	IAssetConversionContext,
 	IConversionStartResult,
@@ -17,6 +21,7 @@ import {
 	asset,
 	boot,
 	engineFits,
+	hostStore,
 	plain,
 	PRIMARY,
 	unnamed,
@@ -268,6 +273,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 			keepsSats: 14_498,
 			receiveUnits: '300000',
 			expiresAt: (Math.floor(clock.ms / 1000) + 120) * 1000,
+			now: clock.ms,
 			warnings: []
 		});
 		expect(wallet.asked.map(({ id }) => id.toString('hex'))).to.deep.equal([
@@ -319,6 +325,70 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 		});
 		expect(phases(wallet)).to.deep.equal(WHOLE);
 		expect(wallet.starts).to.deep.equal([quoteId]);
+	});
+
+	it('is done only once the host has taken over what the engine has', async () => {
+		const wallet = await world('bitcoin');
+		const { booted, block, status, state } = wallet;
+		const { quoteId } = await wallet.quote(ASSET_HEX);
+		await wallet.start(quoteId);
+		const store = hostStore(booted.rows);
+		const finalDigest = 'fd'.repeat(32);
+		/** The host's word on the candidate: seen at its block, then taken over. */
+		const digest = (word: 'staged' | 'confirmed'): void =>
+			store.transaction((tx) =>
+				tx.put(
+					conversionDigestKey(finalDigest),
+					JSON.stringify({
+						version: 1,
+						status: word,
+						blockHash: '00'.repeat(32),
+						blockHeight: 122,
+						imports: [],
+						spends: []
+					})
+				)
+			);
+		store.transaction((tx) => {
+			const key = conversionAttemptKey(ATTEMPT);
+			const record = JSON.parse(tx.get(key)!) as object;
+			tx.put(key, JSON.stringify({ ...record, state: 'signed', finalDigest }));
+		});
+		/** The channel as the engine lists it from its adoption on. */
+		const holds = (units: [bigint, bigint] | null): void => {
+			const [{ conversion }] = booted.channels.splice(0);
+			booted.node.channels.splice(0);
+			asset(booted, 2, {
+				assetId: ASSET,
+				units,
+				row: { ...LISTED, conversion } as Partial<ChannelRow>
+			});
+		};
+		booted.chain.blocks = { [NEXT]: 122 };
+		await block(122, { state: 'funded', candidateTxid: NEXT });
+		holds(null);
+		await block(124, { state: 'adopted' });
+		const waits = { maxUnits: null, reason: 'SWITCH_IN_PROGRESS' };
+		for (const word of [undefined, 'staged'] as const) {
+			if (word) digest(word);
+			await booted.until(
+				async () => (await status(quoteId)).confirmations === 3
+			);
+			expect(await status(quoteId)).to.include({ phase: 'confirming' });
+			const now = await state();
+			expect(now).to.deep.include({ unit: null, send: waits, receive: waits });
+			expect(now.conversion).to.include({ id: quoteId, phase: 'confirming' });
+		}
+		expect(phases(wallet)).to.not.deep.include(['done', 3]);
+		digest('confirmed');
+		holds([581_002n, 300_000n]);
+		expect(await status(quoteId)).to.include({ phase: 'done' });
+		const { unit, assetBalance, conversion } = await state();
+		expect({ unit, conversion }).to.deep.equal({
+			unit: unnamed(ASSET_HEX),
+			conversion: null
+		});
+		expect(assetBalance).to.include({ totalUnits: '581002', reason: null });
 	});
 
 	it('runs from the quote to its last block, back to bitcoin', async () => {

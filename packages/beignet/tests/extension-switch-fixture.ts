@@ -15,6 +15,7 @@ import {
 } from '../src/lightning';
 import {
 	conversionAttemptKey,
+	conversionDigestKey,
 	type ConversionAttemptRecord
 } from '../src/lightning-dual-conversion-store';
 import type { IConversionStatus } from '../src/lightning-engine';
@@ -133,6 +134,8 @@ export interface Attempt {
 	traded?: 'nothing' | 'everything';
 	close?: 'open' | 'asset' | 'bitcoin';
 	reasonCode?: AssetConversionReason;
+	/** The engine has adopted it, and the host has still to take it over. */
+	behind?: true;
 }
 const RECORD = 'stand-in';
 const RUNNING: readonly string[] = ['pending', 'released', 'funded'];
@@ -156,8 +159,24 @@ const recordOf = (
 				? 'abandoned'
 				: 'signed',
 	reference: quoteId,
-	role: 'taker'
+	role: 'taker',
+	...(state !== 'pending' && state !== 'withdrawn'
+		? { finalDigest: digestOf(attempt) }
+		: {})
 });
+/** The digest of the transaction that both sides have signed. */
+const digestOf = (attempt: string): string =>
+	attempt.slice(0, 32) + 'fd'.repeat(16);
+/** What the host writes once it has taken over what the engine has adopted. */
+export const takenOver = (status = 'confirmed'): string =>
+	JSON.stringify({
+		version: 1,
+		status,
+		blockHash: '00'.repeat(32),
+		blockHeight: 121,
+		imports: [],
+		spends: []
+	});
 
 const refusal = (
 	code: BeignetLightningErrorCode,
@@ -245,7 +264,13 @@ export class StandIn {
 					`ln/${conversionAttemptKey(attempt.attempt)}`,
 					JSON.stringify(recordOf(attempt, this.channelId))
 				);
+			if (attempt.agreed && attempt.state === 'adopted' && !attempt.behind)
+				rows.set(this.digestKey(attempt.attempt), takenOver());
 		});
+	}
+	/** Where the host's word on the transaction of a switch is. */
+	digestKey(attempt = this.newest!.attempt): string {
+		return `ln/${conversionDigestKey(digestOf(attempt))}`;
 	}
 	private alive(): void {
 		if (this.life.over)
@@ -589,6 +614,21 @@ export const status = (
 	wallet: Wallet,
 	of: { quoteId: string }
 ): Promise<AssetExtensionSwitch> => wallet.get(pathOf(of));
+let round = 1n;
+/** A payment moves what the wallet has in the channel: msat, or units where it holds an asset. */
+export const holdsNow = (wallet: Wallet, amount: bigint): void => {
+	const { channel, channels, node } = wallet;
+	if (!channel.auxiliary) channel.localBalanceMsat = amount;
+	else {
+		node.channels.pop();
+		asset(wallet, 2, {
+			units: [amount, 6_000_000n - amount],
+			round: ++round
+		});
+		// The row is the same one, with the word of the stand-in on it.
+		channels.pop();
+	}
+};
 
 /** Runs a pass from its first step to its last. */
 export const pass = async (wallet: Wallet): Promise<void> => {
@@ -610,6 +650,8 @@ export const told = ({ events }: Pick<Booted, 'events'>): object[] =>
 export const WAITS = {
 	/** For the host's check of what is in the way. */
 	check: 3_000,
+	/** For the host to take over a switch that has all its blocks, at first. */
+	soon: 1_000,
 	/** For the wallet's estimates. */
 	fees: 5_000,
 	/** For the host's answer to a start. */

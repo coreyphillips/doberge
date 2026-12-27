@@ -28,6 +28,7 @@ import {
 	DAY,
 	FEE_SATS,
 	gate,
+	holdsNow,
 	openWallet,
 	OTHER,
 	pass,
@@ -38,6 +39,7 @@ import {
 	START,
 	start,
 	status,
+	takenOver,
 	told,
 	TXID,
 	WAITS,
@@ -96,6 +98,11 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 		log.filter(({ level }) => level === 'warn').map(({ message }) => message);
 	const phases = (wallet: Wallet): unknown[] =>
 		told(wallet).map((data) => (data as { phase: string }).phase);
+	/** The channel is closed by force. */
+	const closes = ({ channel, node }: Wallet): void => {
+		channel.state = 'FORCE_CLOSED';
+		Object.assign(node.channels[0]?.info ?? {}, { state: 'FORCE_CLOSED' });
+	};
 	const NO = { needs: null, retryAt: null, warnings: [] };
 
 	describe('GET /switch', () => {
@@ -283,6 +290,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				keepsSats: 10_499,
 				receiveUnits: '2000000',
 				expiresAt: START + 120_000,
+				now: START,
 				warnings: []
 			});
 			const back = await up({ holds: 'asset' });
@@ -295,6 +303,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				keepsSats: 600_000,
 				receiveUnits: null,
 				expiresAt: START + 120_000,
+				now: START,
 				warnings: []
 			});
 			expect(wallet.standIn.asks).to.deep.equal([{ to: ASSET, feeRate: 6 }]);
@@ -348,16 +357,21 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			let wallet = await up();
 			const { standIn, clock } = wallet;
 			const first = await quote(wallet, ASSET);
+			clock.ms += 1;
+			const later = { ...first, now: clock.ms };
 			// The primary would refuse another one.
-			expect(await quote(wallet, ASSET)).to.deep.equal(first);
+			expect(await quote(wallet, ASSET)).to.deep.equal(later);
 			expect(await quote(wallet, ASSET, { satPerVbyte: 6 })).to.deep.equal(
-				first
+				later
 			);
 			wallet = await restarted(wallet);
-			clock.ms += 119_999;
+			clock.ms += 119_998;
 			// Also while something is in the way, which may be gone at its start.
 			standIn.no = { reason: 'busy' };
-			expect(await quote(wallet, ASSET)).to.deep.equal(first);
+			expect(await quote(wallet, ASSET)).to.deep.equal({
+				...first,
+				now: clock.ms
+			});
 			delete standIn.no;
 			expect(standIn.asks).to.have.length(1);
 			clock.ms += 1;
@@ -365,6 +379,13 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			expect(second.quoteId).to.not.equal(first.quoteId);
 			expect(second.expiresAt).to.equal(first.expiresAt + 120_000);
 			expect(standIn.asks).to.have.length(2);
+		});
+
+		it('has the time of its answer beside its end, for an app whose clock is off', async () => {
+			const wallet = await up();
+			const asked = quote(wallet, ASSET);
+			wallet.clock.ms += 3_000;
+			expect(await asked).to.include({ now: START + 3_000 });
 		});
 
 		it('says until when a live one keeps another from being given', async () => {
@@ -423,6 +444,35 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 						'The primary has reached a limit for the day, so nothing was done: a new day begins at 00:00 UTC.',
 					details: { retryAt }
 				});
+			}
+		});
+
+		it('is not given again once a payment has changed what it was made for', async () => {
+			for (const [holds, to, amount] of [
+				['bitcoin', ASSET, 600_000_001n],
+				['asset', 'bitcoin', 4_999_999n]
+			] as const) {
+				let wallet = await up({ holds });
+				const given = await quote(wallet, to);
+				const { expiresAt: retryAt } = given;
+				holdsNow(wallet, amount);
+				for (let i = 0; i < 2; i++) {
+					// The primary gives no other one before it has ended.
+					expect(await wallet.refused('/switch/quote', { to })).to.deep.include(
+						{ code: 'SWITCH_BUSY', details: { retryAt } }
+					);
+					expect(await check(wallet, to)).to.include({
+						can: false,
+						reason: 'SWITCH_BUSY',
+						retryAt
+					});
+					wallet = await restarted(wallet);
+				}
+				expect(wallet.standIn.asks).to.have.length(1);
+				wallet.clock.ms = retryAt;
+				const next = await quote(wallet, to);
+				expect(next.quoteId).to.not.equal(given.quoteId);
+				expect(await start(wallet, next)).to.include({ phase: 'agreeing' });
 			}
 		});
 
@@ -901,20 +951,113 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 		});
 
 		it('keeps no new channel from switching once the old one closed in the middle of it', async () => {
-			const wallet = await up();
+			for (const [holds, to] of [
+				['bitcoin', ASSET],
+				['asset', 'bitcoin']
+			] as const) {
+				const wallet = await up({ holds });
+				const first = await begun(wallet, to);
+				closes(wallet);
+				wallet.standIn.moves(
+					{ state: 'released', txid: TXID, close: 'open' },
+					false
+				);
+				expect(await status(wallet, first)).to.include({ phase: 'closed' });
+				const channelId = plain(wallet, 3, { localBalanceMsat: 600_000_000n });
+				const { channel, conversion, othersClosing } = await state(wallet);
+				expect(channel).to.include({ channelId });
+				expect(conversion).to.equal(null);
+				// What comes back from it is in no amount, so that there is one is said.
+				expect(othersClosing).to.equal(1);
+				expect(await check(wallet, ASSET)).to.include({ can: true });
+				expect((await quote(wallet, ASSET)).quoteId).to.not.equal(
+					first.quoteId
+				);
+			}
+		});
+
+		it('trades what the quote was made for, or nothing', async () => {
+			for (const [holds, to, was, ...amounts] of [
+				['bitcoin', ASSET, 600_000_000n, 600_000_001n, 200_000_000n],
+				['asset', 'bitcoin', 5_000_000n, 5_000_001n, 1n]
+			] as const)
+				for (const amount of amounts) {
+					const wallet = await up({ holds });
+					const given = await quote(wallet, to);
+					holdsNow(wallet, amount);
+					expect(await wallet.refused('/switch/start', given)).to.deep.include({
+						code: 'QUOTE_EXPIRED',
+						details: { retryAt: given.expiresAt, started: false }
+					});
+					expect(wallet.standIn.starts).to.deep.equal([]);
+					expect(await wallet.refused(pathOf(given))).to.include({
+						code: 'NOT_FOUND'
+					});
+					// A payment that is on its way may still come back.
+					wallet.standIn.no = { reason: 'busy' };
+					expect(await wallet.refused('/switch/start', given)).to.deep.include({
+						code: 'SWITCH_BUSY',
+						details: { started: false }
+					});
+					delete wallet.standIn.no;
+					holdsNow(wallet, was);
+					expect(await start(wallet, given)).to.include({ phase: 'agreeing' });
+				}
+		});
+
+		it('is not said to be unknown while its start is still at its check', async () => {
+			for (const no of [undefined, { reason: 'busy' }] as const) {
+				const wallet = await up();
+				const given = await quote(wallet, ASSET);
+				const { waits, open } = gate();
+				wallet.standIn.waits.check = waits;
+				// Nobody hears this answer.
+				const lost = start(wallet, given).catch(() => undefined);
+				await wallet.until(() => wallet.standIn.checks.length === 2);
+				const meanwhile = await wallet.refused(pathOf(given));
+				wallet.standIn.no = no;
+				open();
+				await lost;
+				expect(meanwhile).to.include({ code: 'SWITCH_BUSY' });
+				if (no)
+					expect(await wallet.refused(pathOf(given))).to.include({
+						code: 'NOT_FOUND'
+					});
+				else
+					expect(await status(wallet, given)).to.include({ phase: 'agreeing' });
+			}
+		});
+
+		it('is the only one also after a restart: no price for another, and no start', async () => {
+			let wallet = await up();
+			const { standIn, clock } = wallet;
 			const first = await begun(wallet);
-			wallet.channel.state = 'FORCE_CLOSED';
-			wallet.standIn.moves(
-				{ state: 'released', txid: TXID, close: 'open' },
-				false
+			standIn.moves({ state: 'released', txid: TXID });
+			for (const later of [0, 130_000]) {
+				clock.ms += later;
+				wallet = await restarted(wallet);
+				for (const to of [ASSET, OTHER])
+					expect(await wallet.refused('/switch/quote', { to })).to.include({
+						code: 'SWITCH_IN_PROGRESS'
+					});
+				expect(await start(wallet, first)).to.include({ phase: 'confirming' });
+			}
+			expect(standIn.asks).to.have.length(1);
+			expect(standIn.starts).to.have.length(1);
+			// One that was done, and that a reorganization opens again beside a new quote.
+			standIn.moves({ state: 'adopted', traded: 'everything' });
+			await wallet.until(
+				async () => (await status(wallet, first)).phase === 'done'
 			);
-			expect(await status(wallet, first)).to.include({ phase: 'closed' });
-			const channelId = plain(wallet, 3, { localBalanceMsat: 600_000_000n });
-			const { channel, conversion } = await state(wallet);
-			expect(channel).to.include({ channelId });
-			expect(conversion).to.equal(null);
-			expect(await check(wallet, ASSET)).to.include({ can: true });
-			expect((await quote(wallet, ASSET)).quoteId).to.not.equal(first.quoteId);
+			const second = await quote(wallet, ASSET);
+			standIn.moves({ state: 'reverted', traded: undefined });
+			await status(wallet, first);
+			wallet = await restarted(wallet);
+			expect(await wallet.refused('/switch/start', second)).to.deep.include({
+				code: 'SWITCH_IN_PROGRESS',
+				details: { started: false }
+			});
+			expect(standIn.starts).to.have.length(1);
 		});
 
 		it('starts no other switch while one of the channel is open', async () => {
@@ -1104,8 +1247,14 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			],
 			[
 				'one that is stuck',
-				{ state: 'stuck', txid: TXID, traded: 'nothing', reasonCode: 'held' },
-				{ phase: 'stuck', reason: null },
+				{
+					state: 'stuck',
+					txid: TXID,
+					traded: 'nothing',
+					held: true,
+					reasonCode: 'held'
+				},
+				{ phase: 'stuck', held: true, reason: null },
 				true
 			],
 			[
@@ -1136,10 +1285,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 						wallet,
 						holds === 'asset' ? 'bitcoin' : ASSET
 					);
-					wallet.channel.state = 'FORCE_CLOSED';
-					Object.assign(wallet.node.channels[0]?.info ?? {}, {
-						state: 'FORCE_CLOSED'
-					});
+					closes(wallet);
 					wallet.standIn.moves(
 						{ state: word, txid: TXID, close: 'open' },
 						false
@@ -1171,8 +1317,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			for (const close of ['open', 'asset'] as const) {
 				const wallet = await up({ holds: 'asset' });
 				const given = await begun(wallet, 'bitcoin');
-				wallet.channel.state = 'FORCE_CLOSED';
-				Object.assign(wallet.node.channels[0].info, { state: 'FORCE_CLOSED' });
+				closes(wallet);
 				wallet.standIn.moves(
 					{ state: 'parent-closed', close, traded: 'nothing' },
 					false
@@ -1186,6 +1331,40 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				expect(answer.assetBalance).to.include({ totalUnits: '5000000' });
 				expect(answer.send.reason).to.equal('CHANNEL_CLOSING');
 			}
+		});
+
+		it('is of a channel that has closed, and is held no more, once the one it held was closed by force', async () => {
+			for (const [holds, to] of [
+				['bitcoin', ASSET],
+				['asset', 'bitcoin']
+			] as const)
+				for (const [change, phase] of [
+					[{ state: 'adopted' }, 'closed'],
+					[{ state: 'stuck', traded: 'nothing' }, 'closed'],
+					[{ state: 'reverted' }, 'closed'],
+					[{ state: 'withdrawn' }, 'closed'],
+					[{ state: 'reverted', traded: 'everything' }, 'done']
+				] as const) {
+					const wallet = await up({ holds });
+					const given = await begun(wallet, to);
+					wallet.standIn.moves({ txid: TXID, held: true, ...change }, false);
+					expect(await status(wallet, given)).to.include({ held: true });
+					expect((await state(wallet)).channel).to.include({ held: true });
+					expect(await check(wallet, to)).to.include({
+						reason: 'CHANNEL_HELD'
+					});
+					closes(wallet);
+					const row = await status(wallet, given);
+					expect(row, change.state).to.include({ phase, held: false });
+					expect(told(wallet).at(-1)).to.include({ phase, held: false });
+					const { channel, conversion } = await state(wallet);
+					expect(channel?.held ?? false).to.equal(false);
+					expect(conversion).to.deep.equal(phase === 'closed' ? row : null);
+					expect((await check(wallet, to)).reason).to.be.oneOf([
+						'CHANNEL_CLOSING',
+						'NO_CHANNEL'
+					]);
+				}
 		});
 
 		it('says that nobody can tell while the record does not read, and goes on once it does', async () => {
@@ -1345,6 +1524,107 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 		});
 	});
 
+	describe('its end', () => {
+		const adopted = {
+			state: 'adopted',
+			txid: TXID,
+			traded: 'everything',
+			behind: true
+		} as const;
+
+		it('comes once the host has taken over what the engine has, and is told though nothing says so', async () => {
+			for (const [holds, to] of [
+				['bitcoin', ASSET],
+				['asset', 'bitcoin']
+			] as const) {
+				undo.push(cutShort(WAITS.soon));
+				const wallet = await up({ holds });
+				const given = await begun(wallet, to);
+				Object.assign(wallet.chain, { height: 123, blocks: { [TXID]: 121 } });
+				wallet.standIn.moves(adopted);
+				await wallet.until(
+					async () => (await status(wallet, given)).confirmations === 3
+				);
+				const waiting = { phase: 'confirming', confirmations: 3, held: false };
+				expect(await status(wallet, given)).to.include(waiting);
+				expect((await state(wallet)).conversion).to.include(waiting);
+				viewOf(wallet.rows).set(
+					wallet.standIn.digestKey(),
+					takenOver('staged')
+				);
+				expect(await status(wallet, given)).to.include(waiting);
+				expect(phases(wallet)).to.not.include('done');
+				wallet.standIn.moves({ behind: undefined }, false);
+				await wallet.until(() => phases(wallet).includes('done'));
+				expect((await state(wallet)).conversion).to.equal(null);
+			}
+		});
+
+		it('is looked for later each time, and in the end by the pass of each minute', async () => {
+			const real = globalThis.setTimeout;
+			undo.push(() => {
+				globalThis.setTimeout = real;
+			});
+			const waits = new Set<number | undefined>();
+			globalThis.setTimeout = ((run: () => void, ms?: number) => {
+				waits.add(ms);
+				return real(run, ms);
+			}) as typeof setTimeout;
+			const wallet = await up();
+			const given = await begun(wallet);
+			Object.assign(wallet.chain, { height: 123, blocks: { [TXID]: 121 } });
+			wallet.standIn.moves(adopted);
+			await wallet.until(
+				async () => (await status(wallet, given)).confirmations === 3
+			);
+			for (const [since, looks] of [
+				[7_001, true],
+				[59_999, true],
+				[60_001, false],
+				// The clock of the app was set back.
+				[-DAY, false]
+			] as const) {
+				wallet.clock.ms = START + since;
+				waits.clear();
+				await pass(wallet);
+				expect(waits.has(since), String(since)).to.equal(looks);
+				expect(waits.has(60_000)).to.equal(true);
+			}
+		});
+
+		it('is not known while the word of the host on it does not read, and stays once it is told', async () => {
+			const wallet = await up();
+			const given = await begun(wallet);
+			const says = (word: string): void =>
+				viewOf(wallet.rows).set(wallet.standIn.digestKey(), word);
+			wallet.standIn.moves(adopted, false);
+			says('{');
+			expect(await status(wallet, given)).to.include({
+				phase: 'uncertain',
+				held: false
+			});
+			expect(warned(wallet)).to.have.length(1);
+			says(takenOver());
+			expect(await status(wallet, given)).to.include({ phase: 'done' });
+			says('{');
+			expect(await status(wallet, given)).to.include({ phase: 'done' });
+		});
+
+		it('is taken back by a reorganization, also with a later one behind it that came to nothing', async () => {
+			const wallet = await up();
+			const first = await begun(wallet);
+			wallet.standIn.moves({ ...adopted, behind: undefined });
+			await wallet.until(() => phases(wallet).includes('done'));
+			wallet.standIn.goes = 'refused';
+			const second = await quote(wallet, ASSET);
+			await wallet.refused('/switch/start', second);
+			wallet.standIn.moves({ held: true, traded: undefined });
+			await wallet.until(() => phases(wallet).at(-1) === 'uncertain');
+			expect(told(wallet).at(-1)).to.include({ id: first.quoteId, held: true });
+			expect(await status(wallet, second)).to.include({ phase: 'returned' });
+		});
+	});
+
 	describe('its confirmations', () => {
 		const confirming = async (wallet: Wallet): Promise<{ quoteId: string }> => {
 			const given = await begun(wallet);
@@ -1413,7 +1693,15 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			Object.assign(wallet.chain, { height: 123, blocks: { [TXID]: 122 } });
 			await pass(wallet);
 			expect(await status(wallet, given)).to.include({ confirmations: 2 });
-			// It is as before once the wallet has taken the block over again.
+			// The hold stays when the block is back, and the phase with it.
+			wallet.chain.height = 124;
+			await pass(wallet);
+			expect(await status(wallet, given)).to.include({
+				phase: 'uncertain',
+				held: true,
+				confirmations: 3
+			});
+			// No engine ends such a hold so far. Where one does, it is as before.
 			wallet.standIn.moves({ held: undefined, traded: 'everything' });
 			await wallet.until(() => phases(wallet).at(-1) === 'done');
 			expect(await status(wallet, given)).to.include({
@@ -1538,6 +1826,42 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				held: false,
 				reason: null
 			});
+		});
+
+		it('is kept for good, however much the wallet does after it', async () => {
+			let wallet = await up();
+			const first = await begun(wallet);
+			wallet.standIn.moves({
+				state: 'adopted',
+				txid: TXID,
+				traded: 'everything'
+			});
+			await wallet.until(
+				async () => (await status(wallet, first)).phase === 'done'
+			);
+			await wallet.stop();
+			const rows = viewOf(wallet.rows);
+			const keyOf = (number: number): string =>
+				`app/1/history/${String(number).padStart(16, '0')}`;
+			// As many payments as the history keeps, all of them over.
+			for (let number = 2; number <= 2_001; number++)
+				rows.set(
+					keyOf(number),
+					JSON.stringify({
+						row: { kind: 'send', id: String(number), phase: 'paid' },
+						own: {},
+						open: false
+					})
+				);
+			wallet = await restarted(wallet);
+			await begun(wallet);
+			for (const answer of [status(wallet, first), start(wallet, first)])
+				expect(await answer).to.include({ phase: 'done' });
+			// It is the payments that make room.
+			expect([2, 3].map((number) => !!rows.get(keyOf(number)))).to.deep.equal([
+				false,
+				true
+			]);
 		});
 
 		it('is looked at again in a minute while something may move it, and not after that', async () => {
