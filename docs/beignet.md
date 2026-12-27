@@ -1483,7 +1483,7 @@ one splice. Its option, `dualFunding.assetConversion`, and the host's members
 for it are described in the next section, "Recovering an unlocked splice on
 regtest", from the paragraph that begins "Set
 `dualFunding.assetConversion`". A conversion has run on regtest between
-three Beignet 0.47.8 nodes and Bitcoin Core: a primary and a wallet, each
+three Beignet 0.47.9 nodes and Bitcoin Core: a primary and a wallet, each
 with this library's host as its extension, and a payer with no host. This
 library has no example of it yet. Such a run takes these steps:
 
@@ -1525,15 +1525,24 @@ library has no example of it yet. Such a run takes these steps:
   type's parameters: a dust limit of 354 sats and at most 83 accepted HTLCs.
   The engine refuses to convert a channel opened plain with any other
   parameters ("Asset conversion requires channel parameters that fit the
-  asset type"). A Beignet node opens plain final channels (`openChannelV2`
-  with `finalTaproot: true`) at 483 HTLCs and has no option for fewer, so
-  the run set both nodes' parameters for new channels before each such
-  open. An app cannot do that yet: a plain channel opened with the defaults
-  can never convert to an asset (beignet#2359), so its way to an asset
-  today is a channel opened as an asset, converted to bitcoin and back.
+  asset type"). Before 0.47.9 a Beignet node opened plain final channels
+  (`openChannelV2` with `finalTaproot: true`) at 483 HTLCs with no option
+  for fewer. From Beignet 0.47.9 at both nodes nothing needs setting, and
+  the run set nothing:
+  a plain final channel between two nodes that both advertise bit 463
+  opens at the asset type's parameters at both sides, accepts at most 83
+  HTLCs in flight at each side, and can convert to an asset
+  (beignet#2371). One opened before 0.47.9, or with a peer on an earlier
+  version, keeps its parameters and cannot.
 - **The conversion.** The wallet asks its primary for a quote
   (`quoteConversion`) and starts the conversion under it
-  (`startConversion`). Mine the candidate to its lock depth, 3 blocks: both
+  (`startConversion`). On Beignet 0.47.9 a fresh plain channel the wallet
+  funded alone converts only once a payment over it has put the primary,
+  its acceptor, at its channel reserve, a hundredth of the capacity and at
+  least 546 sats: make that payment first, as the run did, or the start is
+  refused ("Asset
+  conversion requires both sides at their channel reserve"). Mine the
+  candidate to its lock depth, 3 blocks: both
   hosts confirm it at the adoption, and
   `conversionStatus(channelId).engine.state` reads `adopted`. A channel
   converted to an asset then lists with `kind: 'profile'` and
@@ -1556,7 +1565,8 @@ library has no example of it yet. Such a run takes these steps:
   splice profile only on a host made with `assetClose`, and without it
   refuses with `ERR_BEIGNET_LN_UNKNOWN_CHANNEL`. That option, and the
   cooperative closes the run made with it, are not for apps yet (see "A
-  cooperative close on regtest").
+  cooperative close on regtest"). A channel held by a refused adoption
+  (Beignet 0.47.9, below) comes out the same way.
 
 The run also took the wallet as the channel's opener and as its acceptor, a
 channel opened as an asset to bitcoin and back, splices over converted
@@ -1588,6 +1598,14 @@ so a peer on an earlier build still splices with this one. A splice finalized
 before this version keeps its earlier bundle, every output's file, and is
 confirmed, paid out and spliced from as before, as is an attempt planned
 before it. Conversions keep every output's file.
+
+From Beignet 0.47.9 an asset splice whose candidate would leave either side
+below its channel reserve at the new capacity (for the opener, after the
+commitment fee and anchors it pays) is refused once both contributions are
+known and before anything is signed ("Asset splice requires both sides at their
+channel reserve", beignet#2379). The side that refuses drops the attempt,
+its host's `abandonSplice` releasing the wallet's inputs, the peer drops it
+too, and the channel moves as before.
 
 After the channel opens, and after each conversion's release, save the
 output of `assetLightningBackup` and an
@@ -2133,7 +2151,9 @@ generation 6, which the engine allows on regtest only, advertises bit 463,
 the conversion's optional feature bit, in its init; a node of generation 5
 advertises nothing new and converts nothing. Such a node opens and accepts
 plain final channels with a peer of generation 6 that advertises the bit
-too, offers `startConversion` and answers a peer's conversion terms. Its
+too (from Beignet 0.47.9 at both ends, at the asset type's channel
+parameters, so that they can convert to an asset: beignet#2371), offers
+`startConversion` and answers a peer's conversion terms. Its
 `cancelConversion` works, while `bumpConversion` refuses ("Asset conversion
 host cannot bump a conversion"). It calls the lock members, and the quote
 giver's timeout cancels a released candidate at each block; a timeout cancel
@@ -2147,9 +2167,14 @@ engine broadcasts a released candidate again until it confirms, and sends
 What an app then sees: the service's `quoteConversion`, `startConversion`
 and `conversionStatus` reach real conversions; a channel's conversion is
 listed in states beyond `pending` and `withdrawn`; the engine's
-`CHANNEL_ERROR` texts come, and a channel it holds is listed `ERRORED`;
-payments, splices and the cooperative close of a channel are refused while
-its conversion holds it quiet or its candidate is released; and the init
+`CHANNEL_ERROR` texts come, and a channel it holds is listed `ERRORED`,
+from Beignet 0.47.9 also one whose conversion's adoption it refused once
+the funding was in a block (beignet#2375), with `htlcUsable: false` and
+`conversion.held: true`, which `conversionStatus` reads as `held: true`
+(the service's `channels()` row does not mark it `held`), and whose way
+out is a force close; payments, splices and the cooperative
+close of a channel are refused while its conversion holds it quiet or its
+candidate is released; and the init
 carries bit 463. After an adoption the host's view and listing of the
 channel follow its new type, and payments run over it (see the private
 splice profile above), and so do splices. The restore also
@@ -2157,13 +2182,13 @@ takes a store
 holding only the conversion rows an abandon or a revert wrote before the
 service started (above). The option is regtest only, and apps may turn it
 on there, within
-[its limits](./lightning-limits.md#converting-a-channel-on-regtest). Not
-covered yet is how an app's Bitcoin wallet reaches a convertible channel: a
-plain final channel opened just in time at the asset type's parameters (a
-plain channel opened with the defaults can never convert to an asset,
-beignet#2359; see
-[Converting a channel on regtest](#converting-a-channel-on-regtest)), a
-migration of existing wallets, and final wallets on mainnet.
+[its limits](./lightning-limits.md#converting-a-channel-on-regtest). With
+Beignet 0.47.9 at both ends a plain final channel between two such nodes
+opens ready to convert to an asset (see
+[Converting a channel on regtest](#converting-a-channel-on-regtest)); one
+opened before 0.47.9, or with a peer on an earlier version, cannot. Not
+covered yet is how an app's existing Bitcoin wallet reaches a convertible
+channel: a migration of existing wallets, and final wallets on mainnet.
 
 A conversion's quote giver funds it from its own wallet: always at least one
 native witness coin (P2WPKH or P2TR), chosen as a channel's funding chooses
@@ -2270,7 +2295,20 @@ the channel's funding output whose proofs would pass 4 MiB ("Asset
 conversion proofs would exceed the 4 MiB limit"). The engine's
 own refusal of a start is `ERR_BEIGNET_LN_CONVERSION_REFUSED` with its
 text, and its "Asset conversion host declined the terms" says this
-wallet's reason instead when the decline was this start's. A node whose
+wallet's reason instead when the decline was this start's. Neither call
+refuses early a side below its channel reserve. From Beignet 0.47.9 the
+engine refuses a start while either side of the channel is below it (a
+hundredth of the capacity, and at least 546 sats; for the opener, after the
+commitment fee and anchors it pays), and terms that would leave a side
+below it, before anything is signed or funded ("Asset conversion requires
+both sides at their channel reserve"). `startConversion` then rejects with
+that text and the quote stays unused: a fresh plain channel the wallet
+funded alone holds nothing at its acceptor, so pay over it first, and the
+same quote starts while it lives. The primary holds the rule at its side
+too, and on a channel under 54,600 sats it keeps 546 sats where the
+wallet's check asks less of it: a start that only the primary refuses
+resolves, the attempt then ends with that text as its `reason`, and its
+quote is used, so ask for another once that one expires. A node whose
 wallet is not of generation 6 converts nothing, and the engine refuses every
 start there ("Asset conversion is not offered by this node"). It is regtest
 only, as generation 6 is, and apps may call it there, within

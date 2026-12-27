@@ -428,6 +428,28 @@ may offer it on regtest
   quote or a start is refused while an HTLC is in flight, an asset payment
   change is pending, an update is undelivered or a round is running. Ask
   again once the payment has settled.
+- **Both sides at their reserve.** From Beignet 0.47.9 a conversion starts
+  only while each side of the channel holds at least its channel reserve,
+  a hundredth of the capacity and at least 546 sats, and the opener that
+  much beyond the commitment fee and anchors it pays, and only on terms
+  that leave both sides there. Otherwise the engine refuses it before
+  anything is signed or funded ("Asset conversion requires both sides at
+  their channel reserve"). A fresh plain channel the wallet funded alone
+  holds nothing at its acceptor, the primary, so pay over the channel first:
+  once a payment puts the primary at its reserve, the channel converts.
+  `quoteConversion` does not check this. `startConversion` is refused with
+  `ERR_BEIGNET_LN_CONVERSION_REFUSED` and that text, and its quote stays
+  unused, so the same quote starts the conversion once the payment has
+  settled, while it lives. On a channel under 54,600 sats the primary
+  keeps 546 sats where the wallet's check asks less of it: a start that
+  only the primary refuses resolves, then ends with that text as its
+  `reason`, and its quote is used, so ask for another once that one
+  expires. The same rule holds an asset splice: one whose result would
+  leave either side below its reserve at the new capacity, as a splice
+  that adds funds can while the peer holds less than a hundredth of it, is
+  refused before it is signed ("Asset splice requires both sides at their
+  channel reserve"), both sides drop it, the wallet's inputs released, and
+  the channel moves as before.
 - **The whole balance converts.** To an asset, the wallet's bitcoin in the
   channel buys units at the quote's rate, less what it keeps to carry ten
   asset payments in a row. To bitcoin, the wallet sells all its units. Part
@@ -437,15 +459,17 @@ may offer it on regtest
     units of one issuance. A channel holding units of more than one
     issuance of a group does not convert ("Asset conversion of several
     issuances needs a later version").
-  - To an asset: a channel opened as an asset and converted to bitcoin
-    before, or a plain final channel that both sides opened at the asset
-    type's parameters, a dust limit of 354 sats and at most 83 HTLCs. The
-    engine refuses a channel opened plain with any other parameters ("Asset
-    conversion requires channel parameters that fit the asset type"). A
-    Beignet node opens plain final channels at 483 HTLCs and has no option
-    for fewer, so a plain channel opened with the defaults can never
-    convert to an asset (beignet#2359). Today the channel that converts to
-    an asset is one opened as an asset and converted to bitcoin before.
+  - To an asset: a plain final channel that both sides opened at the asset
+    type's parameters, a dust limit of 354 sats and at most 83 HTLCs, or a
+    channel opened as an asset and converted to bitcoin before. With
+    Beignet 0.47.9 at both ends, a plain final channel between two nodes
+    that both offer conversion (wallets of generation 6 with
+    `dualFunding.assetConversion` on) opens at those parameters by itself,
+    so it can convert to an asset: such a channel takes at most 83 HTLCs in
+    flight at each side, where other channels take 483. A plain channel
+    opened before 0.47.9, or with a peer on an earlier version, keeps its
+    parameters and cannot convert to an asset ("Asset conversion requires
+    channel parameters that fit the asset type").
   - A converted channel converts back, and again.
 - **The quote.** Its rate and its fee hold until it expires, two minutes
   after it is given unless the wallet asks for another time, from half a
@@ -476,19 +500,33 @@ may offer it on regtest
   It should keep a confirmed coin apart from its conversions and its claim
   fee coins: without one, a cancel its held coins cannot pay is refused,
   and the channel waits for the conversion to confirm or for a force close.
-- **What it ran on.** It has run on regtest on Beignet 0.47.8, between two
+- **What it ran on.** It has run on regtest on Beignet 0.47.9, between two
   hosts of this library and a payer: both directions, the wallet as the
   channel's opener and as its acceptor, conversions back and again, splices
   over converted channels, the primary's cancel, reverts, reorganisations,
   restarts at each step, force closes, a breach, restores and the
-  cooperative close. Use 0.47.8: the run needed fixes that earlier releases
-  lack.
-- **Going back.** While a channel of the private splice profile,
-  converted or not, is open and has taken a payment or a splice, do not go
-  back to an earlier build of this library or of Beignet: close the channel
-  first. An earlier build of this library cannot read a splice this one
-  finalized, nor claim a converted channel's outputs above its seed, and an
-  earlier Beignet cannot read an update round that 0.47.8 ran.
+  cooperative close. Use Beignet 0.47.9 or later: the run needed fixes that
+  earlier releases lack, and 0.47.9 adds the plain channel that opens ready to
+  convert, the reserve rule and the hold of a refused adoption. It also
+  ends two limits of 0.47.8: a moment unavailable at each chain check of an
+  asset channel's splice (beignet#2304), and a restored node's refusal to
+  check a channel's splice reported at each block, now once after each
+  start (beignet#2319).
+- **Going back, and moving to 0.47.9.** While a channel of the private
+  splice profile, converted or not, is open and has taken a payment or a
+  splice, do not go back to an earlier build of this library or of
+  Beignet: close the channel first. An earlier build of this library
+  cannot read a splice this one finalized, nor claim a converted channel's
+  outputs above its seed, and an earlier Beignet cannot read an update
+  round that 0.47.8 or later ran. A channel held by a refused adoption
+  must be force closed, or leave the hold, before going back from Beignet
+  0.47.9: an
+  earlier Beignet cannot read the hold's rows, and refuses every wallet
+  send, open and splice, and that channel's force close, until the wallet
+  runs 0.47.9 again. Funds stay safe. Before moving to 0.47.9, let a
+  released conversion adopt and pending asset splices end: 0.47.9 refuses
+  at adoption a conversion whose opener is below its reserve after the
+  fee, and holds the channel.
 
 ### What blocks
 
@@ -498,7 +536,22 @@ may offer it on regtest
   ended confirms after all. A held channel lists `held: true`, shows
   nothing to pay or be paid, and takes no payment, splice, conversion or
   cooperative close. It stays held, and its units come home by its force
-  close, but for the case below.
+  close, but for the deep reorganisation after payments below.
+- **A refused adoption holds the channel.** From Beignet 0.47.9, a
+  conversion whose adoption the engine refuses once its transaction is in
+  a block holds the channel: the node lists it `ERRORED`, with
+  `htlcUsable: false` and `conversion.held: true`, and
+  `conversionStatus(channelId)` reads `held: true`. Unlike the holds above,
+  the service's `channels()` row does not mark it: a channel of the profile
+  converting to bitcoin lists `state: 'ERRORED'` with no `held`, its units
+  as before, and a plain channel converting to an asset has no row there.
+  Its payments, splices and cooperative close are refused ("Asset
+  conversion funding confirmed but its adoption was refused"). It stays
+  held until it is force closed,
+  its transaction leaves the chain, or a restart finds the adoption's
+  rules passing. Force close it through the node to bring its funds home.
+  An upgrade can cause it (see "Going back"). Before 0.47.9 such a channel
+  stayed listed `NORMAL` on its spent funding.
 - **A seed mismatch stops payments for good.** Once both sides have paid
   over a converted channel, the wallet checks the engine's record of the
   channel's first state against its own. If they differ, it refuses that
@@ -552,12 +605,6 @@ See also [what a backup restores](#what-a-backup-restores).
 
 For any wallet:
 
-- **A moment unavailable at each chain check** (beignet#2304). While the
-  node checks again the splice that an asset channel's funding came from,
-  at each block and each minute, the channel is unavailable for under a
-  second to a few seconds. A quote, a conversion or a payment that lands
-  then is refused, and can be asked again a moment later. A splice started
-  then can report an error and still complete.
 - **A lock check asked again.** At the blocks a conversion or a splice is
   locked and taken in, a newer chain check can overtake the wallet's verify
   or confirm. The wallet then refuses it with "Original device lock
@@ -574,15 +621,20 @@ For any wallet:
   in, one side holds the channel and the other keeps listing it usable on
   its old funding, though it can take no payment. Payments over it fail. A
   force close is the way out.
+- **A refusal at one side only** (beignet#2373). When only one side
+  refuses a conversion's adoption, the other side is not told. If the
+  refusal came before the lock, the other side waits, listed `NORMAL` with
+  `htlcUsable: true` though the channel takes no payment; if it came at
+  the adoption, the other side's payments over the channel stall. Nothing
+  is lost: force close the channel.
 - **Coins of an opening or splice that ended** (beignet#2311).
   The coins and units a dual-funded opening or a splice put in, once this
   side was asked to sign it, can no longer fund another channel, splice or
   conversion if it then ended without confirming ("Opening signer
   transcript changed"). Ordinary sends still spend them.
-- **The listing after a force close**
-  ([#256](https://github.com/coreyphillips/ts-tap/issues/256)). After a
-  force close of an asset channel of the private splice profile, a
-  converted one among them, the channel lists `recovery: 'complete'` once
+- **The listing after a force close.** After a force close of an asset
+  channel of the private splice profile, a converted one among them, the
+  channel lists `recovery: 'complete'` once
   the engine reads the close recovered: every output of this wallet's on
   it spent 6 blocks deep and each asset payout imported. It reads so at
   once after a restart. `forgetChannel()` then drops the row, as it does a
@@ -602,13 +654,19 @@ For any wallet:
   as a giver's change, are in the balance, since the engine reads only the
   close's outputs: they come in by the wallet's own conversion passes at a
   later `resume()`, once the candidate is 6 blocks deep or at its lock depth
-  if deeper, whether or not the row was forgotten.
-- **Checks after a close** (beignet#2319).
-  Once a channel with a splice has closed, the node still checks that
-  splice at each block. A restored node reports each such check of a
-  restored channel as refused ("A restored payout locator cannot confirm or
-  adopt channel funding"), once a block, before the close and after it.
-  Nothing is lost, and these reports can be left out of what a user sees.
+  if deeper, whether or not the row was forgotten
+  ([#259](https://github.com/coreyphillips/ts-tap/issues/259)). And after a
+  store fault at the node's write of an HTLC's end on the chain, a close
+  can read `complete`, and be forgotten, before that HTLC's outcome
+  reaches the wallet, which it then does at the node's next restart
+  (beignet#2377).
+- **A chain read reported as an error** (beignet#2383). The node checks
+  each conversion it adopted again at every block, also after the
+  channel's close and after a later conversion. If the block header cannot
+  be read at that moment, as can happen while blocks arrive quickly, the
+  node reports "Asset splice header unavailable" to its `onError`, and the
+  next block checks it again. It is benign: nothing is lost. An app need
+  not show this text to its user.
 - **A stuck conversion's broadcast** (beignet#2321).
   After a conversion ends stuck, the node reports its transaction's
   broadcast as failed, 12 blocks later. It is benign: nothing is lost. If
@@ -925,6 +983,6 @@ has to be told of the commitment before it can spend its side. The step
 that prepares this is written and its refusals are tested, but it is not
 part of the package until it has run to the end against such a node.
 
-The conversion has run on regtest on Beignet 0.47.8; "What it ran on" under
+The conversion has run on regtest on Beignet 0.47.9; "What it ran on" under
 [Converting a channel on regtest](#converting-a-channel-on-regtest) says
 what that run covered.
