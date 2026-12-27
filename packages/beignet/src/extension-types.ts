@@ -88,7 +88,7 @@ export interface ExtensionCore {
 	names: AssetNames;
 	/** The wallet's acts: each part writes its own through it. */
 	history: ActHistory;
-	/** The switches, by their quote's ID, whose start the host has not answered yet. */
+	/** The switches that begin, by their quote's ID: the host may have none of them yet. */
 	starting: Set<string>;
 	/** Of a primary: the host reads `assets` again at every quote. */
 	policy?: PrimaryPricePolicy;

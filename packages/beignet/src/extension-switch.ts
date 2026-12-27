@@ -455,6 +455,8 @@ class Switches {
 			{ channelId, peer, ...(before && { before: hex(before) }) },
 			true
 		);
+		// Before anybody is told: who hears of it may ask at once how it stands.
+		this.core.starting.add(id);
 		this.emit(act);
 		return act;
 	}
@@ -465,7 +467,6 @@ class Switches {
 		const { id } = act.row;
 		const { channelId } = act.own;
 		const service = this.service();
-		core.starting.add(id);
 		let refusal: AssetRefusal | undefined;
 		try {
 			await service.startConversion({

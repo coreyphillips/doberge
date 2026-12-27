@@ -1489,6 +1489,20 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 			expect(told(last)).to.deep.equal([]);
 		});
 
+		it('are true also for a listener that asks in the moment it is told', async () => {
+			const wallet = await up();
+			const given = await quote(wallet, ASSET);
+			const asked: Promise<AssetExtensionSwitch>[] = [];
+			wallet.host.onEvent((name) => {
+				if (name === 'assets:switch') asked.push(status(wallet, given));
+			});
+			await start(wallet, given);
+			expect(
+				(await Promise.all(asked)).map(({ phase }) => phase)
+			).to.deep.equal(['starting', 'agreeing']);
+			expect(phases(wallet)).to.deep.equal(['starting', 'agreeing']);
+		});
+
 		it('cue the state as well, and a hold after its end is told', async () => {
 			const wallet = await up();
 			const { quoteId: id } = await begun(wallet);

@@ -45,18 +45,21 @@ describe('a switch that is cut off, in @ts-tap/beignet/extension', function () {
 	});
 	let running: Wallet[] = [];
 	const undo: (() => void)[] = [];
-	const up = async (
-		holds: 'bitcoin' | 'asset' = 'bitcoin'
-	): Promise<Wallet> => {
-		const wallet = await openWallet({ holds });
+	/** With an app in the same process that asks for a switch in the moment it is told of it. */
+	const read = (wallet: Wallet): Wallet => {
 		running.push(wallet);
+		wallet.host.onEvent((name, data) => {
+			if (name === 'assets:switch')
+				status(wallet, { quoteId: (data as { id: string }).id }).catch(
+					() => undefined
+				);
+		});
 		return wallet;
 	};
-	const restarted = async (wallet: Wallet): Promise<Wallet> => {
-		const next = await again(wallet);
-		running.push(next);
-		return next;
-	};
+	const up = async (holds: 'bitcoin' | 'asset' = 'bitcoin'): Promise<Wallet> =>
+		read(await openWallet({ holds }));
+	const restarted = async (wallet: Wallet): Promise<Wallet> =>
+		read(await again(wallet));
 	beforeEach(() => {
 		undo.push(standInHosts());
 	});
