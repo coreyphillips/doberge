@@ -3440,8 +3440,10 @@ text of a peer's is in an answer. Events tell an app to read a route again,
 and carry no amounts: `assets:status`, `assets:state` and `assets:error`, and
 of a wallet `assets:receive` and `assets:payment`, with the `paymentHash` and
 the new `phase`, and `assets:switch`, with the `id`, `phase`, `confirmations`
-and `held` of a switch, once at each change of one, also for what changed while
-the daemon was off.
+and `held` of a switch, once at each change of one. An event reaches only who
+listens at that moment, and what changed while the daemon was off is told as
+it starts. So after connecting read `/state`, and how a payment or a switch
+stands that was under way.
 
 ### Switching the channel
 
@@ -3533,7 +3535,7 @@ them.
 |`PEER_GAVE_NO_PRICE`, `PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
 |`SWITCH_FEERATE`|name a higher `satPerVbyte`, or try later|
 |`SWITCH_NOT_OFFERED`|use another primary: one whose node makes no switches says so only at the start. A wallet restored from a backup with an asset channel in it makes none with anybody, and only a new wallet helps|
-|`SWITCH_UNFIT`|use another channel. One that was opened before Beignet 0.47.9 can say so only at the start|
+|`SWITCH_UNFIT`|from one asset to another, switch to bitcoin first. Otherwise use another channel: one that was opened before Beignet 0.47.9 can say so only at the start|
 |`SWITCH_PROOFS_TOO_BIG`|close the channel: the proofs of its units are too long to send|
 |`PRIMARY_SHORT`|try later, and ask the primary's operator when it stays|
 |`PRIMARY_DECLINED`|ask for a new quote. The two sides did not agree, and nothing says which of them refused: the price can have ended meanwhile. Ask the primary's operator when it stays|
