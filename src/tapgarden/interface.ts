@@ -256,11 +256,13 @@ export interface OwnedAssetRecord {
 	anchorKeyDescriptor?: KeyRecord;
 	spent?: boolean;
 	/**
-	 * Set when the anchor was found spent on chain by a transaction this
-	 * wallet has no record of, such as one made by another copy of the wallet.
-	 * The record leaves balances but spent stays false, because a spend still
-	 * in the mempool can be evicted and the store never clears spent. The
-	 * freighter clears this when it finds the anchor unspent again.
+	 * Set when the chain does not list the anchor as unspent: a transaction
+	 * this wallet has no record of spent it, such as one made by another copy
+	 * of the wallet, or its units have just come to the wallet and the chain's
+	 * server is late to list it. The record leaves balances but spent stays
+	 * false, because a spend still in the mempool can be evicted, a late server
+	 * catches up, and the store never clears spent. The freighter clears this
+	 * when it finds the anchor unspent again.
 	 */
 	spentExternally?: boolean;
 	reservedBy?: string;

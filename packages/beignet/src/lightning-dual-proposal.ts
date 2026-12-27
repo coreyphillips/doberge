@@ -39,7 +39,14 @@ export function selectAssets(
 	)
 		throw Error('Opening requires distinct asset allocations');
 	const available = records.filter((a) => !a.spent && !a.spentExternally);
+	// A plan that does not name everything a coin holds is refused.
+	const partial = new Set(
+		records
+			.filter((a) => a.spent || a.spentExternally)
+			.map((a) => a.anchorOutPoint)
+	);
 	const eligible = (r: tapgarden.OwnedAssetRecord): boolean =>
+		!partial.has(r.anchorOutPoint) &&
 		!r.watchOnly &&
 		!!r.anchorKeyDescriptor &&
 		!!r.scriptKeyDescriptor &&

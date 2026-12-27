@@ -1,5 +1,11 @@
 import { expect } from 'chai';
-import { AssetType, type OutPoint } from '../../src/asset';
+import {
+	AssetType,
+	decodeAsset,
+	parseOutPoint,
+	type OutPoint
+} from '../../src/asset';
+import { MemoryCourier } from '../../src/courier';
 import { ecc } from '../../src/crypto/keys';
 import { computeTaprootScript } from '../../src/tapscript';
 import {
@@ -29,6 +35,7 @@ import {
 	Freighter,
 	memoryFreighterStores,
 	type FreighterConfig,
+	type FreighterStores,
 	type TransferWallet,
 	type TransferChain
 } from '../../src/tapfreighter';
@@ -1434,6 +1441,110 @@ describe('a proof import over an input that a funding holds', () => {
 				(record) => record.watchOnly && record.amount === '750'
 			)
 		).to.equal(true);
+	});
+});
+
+describe('a funding of a wallet with units marked as spent outside it', () => {
+	interface Split {
+		env: Setup;
+		/** The coin selection meets first, spent outside the wallet and marked. */
+		gone: OwnedAssetRecord;
+		live: OwnedAssetRecord;
+		prepare(amount: bigint): ReturnType<FundingWallet['prepare']>;
+		/** The anchors with a reserved record. */
+		held(): Promise<string[]>;
+	}
+	/** A wallet with 400 units on one coin and 600 on another. */
+	const split = async (): Promise<Split> => {
+		const env = await setup();
+		const courier = new MemoryCourier();
+		const wallet = new Freighter({
+			...env.cfg,
+			stores: env.cfg.stores as FreighterStores,
+			activationHeight: 1,
+			courier: (): MemoryCourier => courier
+		});
+		const primary = env.inputs.find((item) => item.name === 'funding-primary')!;
+		const to = await wallet.createAddress({
+			genesis: decodeAsset(Buffer.from(primary.asset, 'hex')).genesis,
+			amount: 400n,
+			proofCourierAddr: 'universerpc://localhost:10029'
+		});
+		const sent = await wallet.send({ addresses: [to], feeRate: 1 });
+		await wallet.waitForConfirmation(sent.id);
+		await wallet.receive(to);
+		const coins = (await wallet.listAssets()).filter(
+			(record) => record.assetId === primary.assetId && !record.spent
+		);
+		expect(coins.map((record) => record.amount).sort()).to.deep.equal([
+			'400',
+			'600'
+		]);
+		env.inputs.push(...coins);
+		const [gone, live] = coins;
+		await env.wallet.broadcast({
+			version: 2,
+			txIn: [
+				{
+					prevOut: parseOutPoint(gone.anchorOutPoint),
+					signatureScript: Buffer.alloc(0),
+					witness: [],
+					sequence: 0xffffffff
+				}
+			],
+			txOut: [{ value: 1n, pkScript: Buffer.from('51', 'hex') }],
+			lockTime: 0
+		});
+		expect(
+			(await wallet.reconcile()).map((record) => record.anchorOutPoint)
+		).to.include(gone.anchorOutPoint);
+		const funding = new FundingWallet(env.cfg);
+		return {
+			env,
+			gone,
+			live,
+			prepare: (amount): ReturnType<FundingWallet['prepare']> =>
+				funding.prepare({
+					...env.request,
+					terms: {
+						...env.request.terms,
+						assets: [{ assetId: Buffer.from(primary.assetId, 'hex'), amount }]
+					}
+				}),
+			held: async (): Promise<string[]> => [
+				...new Set(
+					(await wallet.listAssets())
+						.filter((record) => record.reservedBy)
+						.map((record) => record.anchorOutPoint)
+				)
+			]
+		};
+	};
+
+	it('takes the units it has beside them', async () => {
+		const { live, prepare, held } = await split();
+		expect((await prepare(300n)).stage).to.equal('proposed');
+		expect(await held()).to.deep.equal([live.anchorOutPoint]);
+	});
+
+	it('takes the others first, also when the chain lists their coin again', async () => {
+		const { env, live, prepare, held } = await split();
+		env.wallet.broadcasts.pop();
+		await prepare(300n);
+		expect(await held()).to.deep.equal([live.anchorOutPoint]);
+	});
+
+	it('counts them only once the chain lists their coin again', async () => {
+		const { env, gone, live, prepare, held } = await split();
+		await reject(prepare(900n), 'insufficient spendable assets');
+		expect(await held()).to.deep.equal([]);
+		// What spent the coin leaves the mempool.
+		env.wallet.broadcasts.pop();
+		expect((await prepare(900n)).stage).to.equal('proposed');
+		expect(await held()).to.have.members([
+			gone.anchorOutPoint,
+			live.anchorOutPoint
+		]);
 	});
 });
 

@@ -78,6 +78,7 @@ import {
 	type SendParcel,
 	type ReceiveStore,
 	type ReceiveRecord,
+	type Ownership,
 	type OwnershipProofRequest
 } from '../../src/tapfreighter';
 import {
@@ -255,6 +256,23 @@ const spendExternally = (
 		txOut: [{ value: 1n, pkScript: Buffer.from([0x6a]) }],
 		lockTime: 0
 	});
+
+/**
+ * `e`'s chain lists no coin as unspent while the returned server is `late`,
+ * and does not answer while it is `gone`.
+ */
+const lateServer = (
+	e: Awaited<ReturnType<typeof env>>
+): { late: boolean; gone: boolean } => {
+	const server = { late: true, gone: false };
+	const { chain } = e.cfg;
+	const unspent = chain.isAnchorUnspent.bind(chain);
+	chain.isAnchorUnspent = async (point, script): Promise<boolean> => {
+		if (server.gone) throw new Error('the server is gone');
+		return !server.late && unspent(point, script);
+	};
+	return server;
+};
 
 describe('tapfreighter flows', () => {
 	it('normalizes odd-y BIP86 outputs to the canonical script key accepted by tapd', () => {
@@ -962,6 +980,296 @@ describe('tapfreighter flows', () => {
 				)
 			).equals(bytes)
 		).equal(true);
+	});
+	describe('an import that marks a spent anchor, for units that just came back', () => {
+		const mark = { markSpentExternally: true };
+		const own = (a: OwnedAssetRecord): Ownership => ({
+			scriptKey: keyFromRecord(a.scriptKeyDescriptor!),
+			anchorKey: keyFromRecord(a.anchorKeyDescriptor!)
+		});
+		const fileOf = (f: Freighter, a: OwnedAssetRecord): Promise<Buffer> =>
+			f.exportProof(
+				Buffer.from(a.assetId, 'hex'),
+				Buffer.from(a.scriptKey, 'hex'),
+				a.anchorOutPoint
+			);
+		/** `e`'s keys over empty stores, and its chain, which is late. */
+		const empty = (
+			e: Awaited<ReturnType<typeof env>>
+		): {
+			freighter: Freighter;
+			stores: FreighterStores;
+			chain: { late: boolean };
+			protectedAnchors: string[];
+		} => {
+			const protectedAnchors: string[] = [];
+			const stores = memoryFreighterStores();
+			e.cfg.wallet.protectAnchor = async (point): Promise<void> => {
+				protectedAnchors.push(point);
+			};
+			return {
+				freighter: new Freighter({ ...e.cfg, stores }),
+				stores,
+				chain: lateServer(e),
+				protectedAnchors
+			};
+		};
+
+		it('hides the units while the chain does not list their coin, and reconcile() brings them back once it does', async () => {
+			const e = await env();
+			const [a] = await e.minter.listAssets();
+			const bytes = await fileOf(e.freighter, a);
+			const { freighter, chain, protectedAnchors } = empty(e);
+			const imported = await freighter.importProof(bytes, own(a), [], mark);
+			expect(imported.spent).equal(false);
+			expect(imported.spentExternally).equal(true);
+			expect(protectedAnchors).deep.equal([a.anchorOutPoint]);
+			expect(await freighter.reconcile()).deep.equal([]);
+			expect(await freighter.listBalances()).deep.equal([]);
+			chain.late = false;
+			expect(
+				(await freighter.reconcile()).map((r) => r.spentExternally)
+			).deep.equal([undefined]);
+			expect((await freighter.listBalances()).map((b) => b.balance)).deep.equal(
+				[1000n]
+			);
+		});
+
+		it('keeps the units out of a send until the chain lists their coin', async () => {
+			const e = await env();
+			const [a] = await e.minter.listAssets();
+			const addr = await address(e, 100n);
+			const bytes = await fileOf(e.freighter, a);
+			const { freighter, chain } = empty(e);
+			await freighter.importProof(bytes, own(a), [], mark);
+			let code = '';
+			try {
+				await freighter.send({ addresses: [addr], feeRate: 1 });
+			} catch (error) {
+				code = (error as { code: string }).code;
+			}
+			expect(code).equal(TapfreighterErrorCode.InsufficientBalance);
+			expect(e.wallet.transferFunds).equal(0);
+			chain.late = false;
+			const sent = await freighter.send({ addresses: [addr], feeRate: 1 });
+			await freighter.waitForConfirmation(sent.id);
+			expect((await freighter.listBalances()).map((b) => b.balance)).deep.equal(
+				[900n]
+			);
+		});
+
+		it('writes what the chain says at each import, and an import that is not told to leaves the mark', async () => {
+			const e = await env();
+			const [a] = await e.minter.listAssets();
+			const bytes = await fileOf(e.freighter, a);
+			const { freighter, chain } = empty(e);
+			const marked = async (): Promise<[boolean, boolean]> => {
+				const [r] = await freighter.listAssets();
+				return [!!r.spent, !!r.spentExternally];
+			};
+			for (const late of [false, true, false, true]) {
+				chain.late = late;
+				await freighter.importProof(bytes, own(a), [], mark);
+				expect(await marked()).deep.equal([false, late]);
+			}
+			chain.late = false;
+			await freighter.importProof(bytes, own(a));
+			expect(await marked()).deep.equal([false, true]);
+		});
+
+		it('leaves a burn and a tombstone spent, whatever the chain says', async () => {
+			const e = await env(1);
+			const [a] = await e.minter.listAssets();
+			const burn = await e.freighter.burn({
+				assetId: Buffer.from(a.assetId, 'hex'),
+				amount: 400n,
+				feeRate: 1
+			});
+			await e.freighter.waitForConfirmation(burn.id);
+			const sent = await e.freighter.send({
+				addresses: [await address(e, 600n)],
+				feeRate: 1
+			});
+			await e.freighter.waitForConfirmation(sent.id);
+			const never = (await e.freighter.listAssets()).filter(
+				(r) =>
+					r.scriptKeyType === ScriptKeyType.Burn ||
+					r.scriptKeyType === ScriptKeyType.Tombstone
+			);
+			expect(never).length(2);
+			const { chain } = empty(e);
+			for (const late of [true, false])
+				for (const r of never) {
+					chain.late = late;
+					const imported = await new Freighter({
+						...e.cfg,
+						stores: memoryFreighterStores()
+					}).importProof(await fileOf(e.freighter, r), undefined, [], mark);
+					expect(imported.spent).equal(true);
+					expect(imported.spentExternally).equal(undefined);
+				}
+		});
+
+		it('leaves a record that is spent already', async () => {
+			const e = await env();
+			const [a] = await e.minter.listAssets();
+			const bytes = await fileOf(e.freighter, a);
+			const { freighter, chain } = empty(e);
+			await freighter.importProof(bytes, own(a));
+			for (const late of [true, false]) {
+				chain.late = late;
+				const imported = await freighter.importProof(bytes, own(a), [], mark);
+				for (const r of [imported, ...(await freighter.listAssets())]) {
+					expect(r.spent).equal(true);
+					expect(r.spentExternally).equal(undefined);
+				}
+			}
+		});
+
+		it('leaves a reserved record to whoever reserved it, marked or not', async () => {
+			for (const late of [false, true]) {
+				const e = await env();
+				const [a] = await e.minter.listAssets();
+				const bytes = await fileOf(e.freighter, a);
+				const { freighter, stores, chain, protectedAnchors } = empty(e);
+				chain.late = late;
+				const held = await freighter.importProof(bytes, own(a), [], mark);
+				expect(await stores.assets.reserveAssets!('send:one', [held])).equal(
+					true
+				);
+				protectedAnchors.length = 0;
+				chain.late = !late;
+				await freighter.importProof(bytes, own(a), [], mark);
+				const [kept] = await freighter.listAssets();
+				expect(kept.reservedBy).equal('send:one');
+				expect(kept.spent).equal(false);
+				expect(!!kept.spentExternally).equal(late);
+				// The holder is spending a coin that the chain no longer lists.
+				expect(protectedAnchors).deep.equal(late ? [a.anchorOutPoint] : []);
+				await stores.assets.releaseAssets!('send:one');
+				await freighter.importProof(bytes, own(a), [], mark);
+				expect(!!(await freighter.listAssets())[0].spentExternally).equal(
+					!late
+				);
+			}
+		});
+	});
+	describe('a receive whose coin the chain does not list as unspent', () => {
+		/** 250 units on the chain for an address of `e`'s receiver. */
+		const paid = async (
+			version?: number
+		): Promise<{ e: Awaited<ReturnType<typeof env>>; addr: TapAddress }> => {
+			const e = await env();
+			const addr = await address(e, 250n, version);
+			const sent = await e.freighter.send({ addresses: [addr], feeRate: 1 });
+			await e.freighter.waitForConfirmation(sent.id);
+			return { e, addr };
+		};
+		const shown = async (f: Freighter): Promise<bigint[]> =>
+			(await f.listBalances()).map((b) => b.balance);
+
+		for (const version of [AddressVersion.V1, AddressVersion.V2])
+			it(`is complete with its units hidden, and reconcile() brings them back once the chain lists it (V${version})`, async () => {
+				const { e, addr } = await paid(version);
+				const server = lateServer(e);
+				expect((await e.receiver.receive(addr)).state).equal(
+					ReceiveState.Complete
+				);
+				expect(await shown(e.receiver)).deep.equal([]);
+				// Started again: nothing is left to receive, so only this asks again.
+				const again = new Freighter(e.receiverCfg);
+				expect(await again.resumeReceives()).deep.equal([]);
+				expect(await again.reconcile()).deep.equal([]);
+				expect(await shown(again)).deep.equal([]);
+				server.late = false;
+				await again.reconcile();
+				expect(await shown(again)).deep.equal([250n]);
+			});
+
+		it('is not complete when the server fails at the read, and the next try imports it', async () => {
+			const { e, addr } = await paid();
+			const server = lateServer(e);
+			server.gone = true;
+			let said = '';
+			try {
+				await e.receiver.receive(addr);
+			} catch (error) {
+				said = (error as Error).message;
+			}
+			expect(said).equal('the server is gone');
+			expect(await e.receiver.listAssets()).deep.equal([]);
+			server.gone = server.late = false;
+			const again = new Freighter(e.receiverCfg);
+			expect((await again.resumeReceives()).map((o) => o.state)).deep.equal([
+				ReceiveState.Complete
+			]);
+			expect(await shown(again)).deep.equal([250n]);
+		});
+
+		for (const [name, before, after] of [
+			['late, then not', true, false],
+			['in time, then late', false, true]
+		] as const)
+			it(`follows the last answer when the process ended between the import and its record: ${name}`, async () => {
+				const { e, addr } = await paid();
+				const server = lateServer(e);
+				server.late = before;
+				const { stores } = e.receiverCfg;
+				const receives: ReceiveStore = {
+					getReceive: (id) => stores.receives.getReceive(id),
+					listReceives: () => stores.receives.listReceives(),
+					putReceive: async (r: ReceiveRecord): Promise<void> => {
+						if (r.state === ReceiveState.Complete) throw new Error('stop');
+						await stores.receives.putReceive(r);
+					}
+				};
+				try {
+					await new Freighter({
+						...e.receiverCfg,
+						stores: { ...stores, receives }
+					}).receive(addr);
+				} catch {}
+				expect(await e.receiver.listAssets()).length(1);
+				server.late = after;
+				const again = new Freighter(e.receiverCfg);
+				expect((await again.resumeReceives()).map((o) => o.state)).deep.equal([
+					ReceiveState.Complete
+				]);
+				expect(await shown(again)).deep.equal(after ? [] : [250n]);
+				server.late = false;
+				await again.reconcile();
+				expect(await shown(again)).deep.equal([250n]);
+			});
+
+		it('stays hidden when another copy of the wallet spent its coin', async () => {
+			const { e, addr } = await paid();
+			const { locator } = await e.receiver.receive(addr, ReceiveState.Located);
+			await spendExternally(e, locator!.anchorOutPoint);
+			expect((await e.receiver.receive(addr)).state).equal(
+				ReceiveState.Complete
+			);
+			expect(await e.receiver.listAssets()).length(1);
+			expect(await shown(e.receiver)).deep.equal([]);
+			await e.receiver.reconcile();
+			expect(await shown(e.receiver)).deep.equal([]);
+		});
+
+		it('is stored as any import stores it when the chain lists its coin at once', async () => {
+			const { e, addr } = await paid();
+			const r = await e.receiver.receive(addr);
+			const held = await e.receiver.listAssets();
+			const plain = new Freighter({
+				...e.receiverCfg,
+				stores: memoryFreighterStores()
+			});
+			await plain.importProof(Buffer.from(r.file!, 'hex'), {
+				scriptKey: keyFromRecord(r.scriptKey),
+				anchorKey: keyFromRecord(r.anchorKey)
+			});
+			expect(held).deep.equal(await plain.listAssets());
+			expect(await shown(e.receiver)).deep.equal([250n]);
+			expect(await e.receiver.reconcile()).deep.equal([]);
+		});
 	});
 	it('marks an anchor spent by an external transaction and selects nothing from it', async () => {
 		const e = await env();

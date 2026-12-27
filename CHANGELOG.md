@@ -47,6 +47,18 @@ published yet; both packages are at 0.0.1 and marked private.
   engine calls it only when no funding witness of this side's left the
   node, so the host now releases them, and a later `signFunding` is
   refused as before. No stored byte format changes.
+- The units of a receive, and those a closed channel pays or its recovery
+  brings back, no longer stay out of the balance for good when the chain
+  server is late to list their coin (#265). Their import marks them
+  `spentExternally`, and `freighter.reconcile()` brings them back once the
+  server lists it, so hosts should run it on each new block and not only at
+  startup. `freighter.importProof` has a new fourth argument for this,
+  `{ markSpentExternally: true }`, and is unchanged without it. The funding
+  of an overlay channel now treats units marked so as a send does: they come
+  last, and count only if the server lists their coin again. A dual-funded
+  opening, a splice or a conversion takes no coin that also holds units the
+  wallet does not count; before, its plan was refused each time. Units
+  stored as spent before this stay so (#218). No stored byte format changes.
 - Asset Lightning: the conversion docs follow Beignet 0.47.9. With 0.47.9
   at both ends, a plain final channel between two nodes that both offer
   conversion opens ready to convert to an asset; a conversion or an asset

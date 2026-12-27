@@ -995,7 +995,13 @@ export class AssetRecoveryService {
 			p.inclusionProof.internalKey
 		);
 		const key = this.saveFile(channelId.toString('hex'), file);
-		await this.options.freighter.importProof(proof.encodeFile(file), ownership);
+		// The server that confirmed the transaction may list its coin later.
+		await this.options.freighter.importProof(
+			proof.encodeFile(file),
+			ownership,
+			undefined,
+			{ markSpentExternally: true }
+		);
 		return key;
 	}
 

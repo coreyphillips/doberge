@@ -484,12 +484,15 @@ export class PayoutWallet {
 				point(proof.proofOutPoint(last))
 			);
 			if (this.closed) return;
+			// The server that confirmed the payout may list its coin later.
 			const imported = await this.wallet.freighter.importProof(
 				proof.encodeFile(f),
 				{
 					scriptKey: tapgarden.keyFromRecord(held.script),
 					anchorKey: tapgarden.keyFromRecord(held.anchor)
-				}
+				},
+				undefined,
+				{ markSpentExternally: true }
 			);
 			if (this.closed) return;
 			if (
