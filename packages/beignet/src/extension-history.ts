@@ -142,7 +142,12 @@ export class ActHistory {
 			own,
 			open
 		};
-		const old = new Set(acts.slice(KEPT - 1).filter((each) => !each.open));
+		// A switch stays: that there is none of an ID says that none began.
+		const old = new Set(
+			acts
+				.slice(KEPT - 1)
+				.filter((each) => !each.open && each.row.kind !== 'switch')
+		);
 		this.storage.transaction(() => {
 			this.write(act);
 			for (const { number } of old) this.storage.delete(keyOf(number));

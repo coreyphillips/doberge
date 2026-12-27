@@ -222,7 +222,7 @@ class Switches {
 		return answerOf(act.row);
 	}
 
-	/** Takes in what the host says now of the switches that are open, and of the newest. */
+	/** Takes in what the host says now of the switches it may still say something of. */
 	look(): void {
 		const service = this.core.service();
 		if (!service) return;
@@ -262,9 +262,14 @@ class Switches {
 		return service;
 	}
 
-	/** One that has ended can still be held, by a reorganization. */
+	/**
+	 * The open ones, the newest, and the newest that did not come to nothing: a
+	 * reorganization can still hold one that has ended.
+	 */
 	private watched(): Switch[] {
-		return switchesOf(this.core).filter(({ open }, index) => open || !index);
+		const acts = switchesOf(this.core);
+		const last = acts.findIndex(({ row }) => row.phase !== 'returned');
+		return acts.filter(({ open }, index) => open || !index || index === last);
 	}
 
 	private begun(id: string): Switch | undefined {
