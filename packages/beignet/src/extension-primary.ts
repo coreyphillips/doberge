@@ -270,6 +270,10 @@ export const primary: ExtensionPart = {
 			get maxUnitsIn(): bigint {
 				return limit(offer, 'in');
 			},
+			startOfDay: {
+				out: limitsOf(offer, 'out').most,
+				in: limitsOf(offer, 'in').most
+			},
 			lifetimeSeconds: QUOTE_SECONDS,
 			conversionRoom: {
 				sharePpm: offer.room.sharePpm,

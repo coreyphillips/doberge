@@ -60,6 +60,7 @@ import {
 import {
 	rejecting,
 	rejectWordOf,
+	waitOf,
 	type ConversionRejectWord
 } from './lightning-conversion-reasons';
 import {
@@ -2881,8 +2882,7 @@ export class AssetPayments {
 					this.quotes.prune();
 					return this.options.price!(peer, request);
 				},
-				rejectMessage: (error, request): string | undefined =>
-					isConversionRequest(request) ? rejectWordOf(error) : undefined,
+				rejectMessage: rejectWordOf,
 				now: this.now,
 				onError: (error): void => this.options.onError?.(error)
 			});
@@ -3314,10 +3314,11 @@ export class AssetPayments {
 		}
 		if (response.kind !== 'accepted') {
 			const { code, message } = (response as rfq.RejectedQuote).reject;
+			const peerMessage = peerMessageOf(message);
 			throw new TapError(
 				BeignetLightningErrorCode.NoQuote,
 				'the peer refused to price the asset',
-				{ details: { peerCode: code, peerMessage: peerMessageOf(message) } }
+				{ details: { peerCode: code, peerMessage, ...waitOf(peerMessage) } }
 			);
 		}
 		return response as rfq.AcceptedQuote;
@@ -6009,6 +6010,13 @@ export interface PrimaryAssetPrice {
 	 * (`PayInvoice`: units in, bitcoin out) may commit it to take in.
 	 */
 	maxUnitsIn: bigint;
+	/**
+	 * What `maxUnitsOut` and `maxUnitsIn` are as a UTC day begins, for an
+	 * application that lowers them by what the day traded. A wallet that asks
+	 * for more than is left, and no more than this, is told that the next day
+	 * has room for it.
+	 */
+	startOfDay?: { out: bigint; in: bigint };
 	/** Seconds a quote lives, at most and by default 3600. A request's own expiry stands when it is sooner. */
 	lifetimeSeconds?: number;
 	/**
@@ -6493,6 +6501,37 @@ export const primaryNodePrice = (
 		return total;
 	};
 	/**
+	 * Refuses units that pass the entry's limit beside those of the live
+	 * quotes. The word says what helps: nothing now, another amount or
+	 * channel, the next day, or the end of those quotes.
+	 */
+	const requireLimit = (
+		book: readonly lightning.StoredQuote[],
+		now: bigint,
+		entry: PrimaryAssetPrice,
+		buy: boolean,
+		units: bigint
+	): void => {
+		const limit = buy ? entry.maxUnitsOut : entry.maxUnitsIn;
+		if (committed(book, now, entry, buy) + units <= limit) return;
+		const most = entry.startOfDay?.[buy ? 'out' : 'in'] ?? limit;
+		throw rejecting(
+			most === 0n
+				? 'no-price'
+				: units > most
+					? 'primary-short'
+					: units > limit
+						? 'daily-limit'
+						: 'live-quote',
+			new TapError(
+				BeignetLightningErrorCode.PriceBound,
+				buy
+					? 'live quotes would commit this node to pay out more of the asset than maxUnitsOut'
+					: 'live quotes would commit this node to take in more of the asset than maxUnitsIn'
+			)
+		);
+	};
+	/**
 	 * What the node's unexpired quotes of conversions to `assetId` may take
 	 * from its wallet: the fill of each and the units it brings beside it. One
 	 * a start used still counts, as in `committed`.
@@ -6712,22 +6751,8 @@ export const primaryNodePrice = (
 				BeignetLightningErrorCode.RateTooCoarse,
 				'at this rate the channel converts no unit'
 			);
-		if (
-			committed(book, now, entry, toAsset) + units >
-			(toAsset ? entry.maxUnitsOut : entry.maxUnitsIn)
-		) {
-			const code = BeignetLightningErrorCode.PriceBound;
-			if (toAsset)
-				told(
-					'primary-short',
-					code,
-					'live quotes would commit this node to pay out more of the asset than maxUnitsOut'
-				);
-			refuse(
-				code,
-				'live quotes would commit this node to take in more of the asset than maxUnitsIn'
-			);
-		}
+		requireLimit(book, now, entry, toAsset, units);
+		payments.quotes.requirePlace(peer);
 		// Counted in its own transaction before the quote is priced: a
 		// store fault leaves no quote in the map, only a count.
 		host.countQuote(marker.channelId, now);
@@ -6869,11 +6894,7 @@ export const primaryNodePrice = (
 					BeignetLightningErrorCode.InsufficientOutbound,
 					"the peer's live quotes and this one pass what its channels hold on this side"
 				);
-			if (committed(book, now, entry, buy) + units > entry.maxUnitsOut)
-				refuse(
-					BeignetLightningErrorCode.PriceBound,
-					'live quotes would commit this node to pay out more of the asset than maxUnitsOut'
-				);
+			requireLimit(book, now, entry, buy, units);
 		} else {
 			const milliSatoshi = request.maxInAsset;
 			const need = ceilDiv(milliSatoshi * rates.ask.coefficient, btc);
@@ -6892,11 +6913,7 @@ export const primaryNodePrice = (
 					BeignetLightningErrorCode.InsufficientInbound,
 					"the peer's asset channels hold fewer units on its side than the payment takes"
 				);
-			if (committed(book, now, entry, buy) + units > entry.maxUnitsIn)
-				refuse(
-					BeignetLightningErrorCode.PriceBound,
-					'live quotes would commit this node to take in more of the asset than maxUnitsIn'
-				);
+			requireLimit(book, now, entry, buy, units);
 		}
 		const limit =
 			now + BigInt(entry.lifetimeSeconds ?? PRIMARY_QUOTE_MAX_LIFETIME_SECONDS);
