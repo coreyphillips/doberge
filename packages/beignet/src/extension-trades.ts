@@ -1,8 +1,13 @@
 import { lightning, rfq } from 'ts-tap';
 import { ROWS } from './extension-rows';
 import {
+	conversionMarkerOf,
+	isConversionRequest
+} from './lightning-conversion-quote';
+import {
 	conversionAttemptKey,
 	conversionNamespace,
+	conversionQuotaKey,
 	conversionTermsKey,
 	type ConversionAttemptRecord,
 	type ConversionRevertRow
@@ -42,6 +47,8 @@ const QUOTES = 'tap/quotes/';
 const quoteKey = (peer: string, id: string): string => `${QUOTES}${peer}/${id}`;
 const ATTEMPT = new RegExp(`^${conversionAttemptKey('[0-9a-f]{64}')}$`);
 const REVERTS = `${conversionNamespace}revert/`;
+/** The host counts each quote of a switch here as soon as it has read the rate. */
+const PRICED = conversionQuotaKey('');
 
 const parsed = <T>(raw: string | undefined): T | undefined =>
 	raw === undefined ? undefined : (JSON.parse(raw) as T);
@@ -65,6 +72,8 @@ export class Trades {
 	private run = newRun();
 	/** The run whose elders are out of the book. */
 	private cleared = '';
+	/** By channel: the run in which a switch of it was priced last. */
+	private readonly priced = new Map<string, string>();
 	/** What the clock said last, and the steady clock then. */
 	private last = -Infinity;
 	private looked = 0;
@@ -166,6 +175,8 @@ export class Trades {
 								value = this.quote(tx.get(key), value);
 							else if (ATTEMPT.test(key)) this.attempt(tx, key, value);
 							else if (key.startsWith(REVERTS)) this.revert(tx, key, value);
+							else if (key.startsWith(PRICED))
+								this.priced.set(key.slice(PRICED.length), this.run);
 							tx.put(key, value);
 						}
 					});
@@ -205,6 +216,14 @@ export class Trades {
 			const { expiry } = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
 			if (Number(expiry) > this.clock() / 1000 + this.longest)
 				throw new Error('The clock was set back while the quote was priced');
+			// Nor does a stop let one through that was priced before it, when it
+			// was lifted meanwhile.
+			const request = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
+			const priced =
+				isConversionRequest(request) &&
+				this.priced.get(conversionMarkerOf(request).channelId);
+			if (priced && priced !== this.run)
+				throw new Error('The primary was stopped while the quote was priced');
 			quote.run = this.run;
 		} else if (quote.reservations.some(({ circuit }) => !before.has(circuit)))
 			this.requireGood(last);
