@@ -2398,12 +2398,14 @@ same after a restart but for one hold, below:
   finished conversion left the chain), `stuck` (that conversion can never
   confirm any more), `late` (one that counted as ended confirmed after all)
   or `refused` (the node did not take the channel up on a conversion that is
-  in a block). A hold stays until the channel is closed by force, after a
+  in a block). A channel stays held until it is closed by force, after a
   `reorganization` also when the conversion confirms again; only a `refused`
-  one can end by itself. The node holds the channel, so the hold can be an
-  earlier conversion's than the attempt it stands beside. Beside an attempt
-  that has ended it also reads `reorganization` while this wallet's records
-  do not say which conversion it is: read it again after a few blocks.
+  hold can end by itself. After the close this status still says `held`, so
+  look at the channel's own state first. The node holds the channel, so the
+  hold can be an earlier conversion's than the attempt it stands beside.
+  Beside an attempt that has ended it also reads `reorganization` while this
+  wallet's records do not say which conversion it is: read it again after a
+  few blocks.
   `channels()` lists an asset channel so held as `held: true` with the same
   `hold`, and nothing payable on it. A bitcoin channel has no row there.
   After an attempt that ended while the node was running, the node does not
@@ -3414,7 +3416,8 @@ show the `shortId` beside it: the first and the last six characters of the ID.
 
 The units of a channel that closes stay in `assetBalance` until all of them
 are back on chain, so the two are not to be added up. While one channel
-that holds an asset is open, another that closes is not shown:
+that holds an asset is open, another that closes is not shown. Nor is one
+that closed before its switch was done, beside any open channel.
 `othersClosing` says how many there are. A node with several open ones, as a
 primary has, gets `SEVERAL_CHANNELS` and no sum. `sendablePayments` is null
 unless this side's bitcoin is too little for one more payment, which the
@@ -3424,7 +3427,10 @@ A channel that closes before its switch is done is `closing` with `unit`
 null, since nobody knows yet which side of the switch comes back. It leaves
 `/state` once that is certain. Units that come back are in the wallet by then.
 Bitcoin may not be: the closing transaction can still be unconfirmed, and after
-a force close the bitcoin stays locked for the channel's delay.
+a force close the bitcoin stays locked for the channel's delay. Nobody says
+that much of a channel that was held for a switch when it closed: it stays
+until the wallet has another channel, and is not in `othersClosing` then unless
+it held an asset.
 
 A refusal is a code with an HTTP status and one sentence, which the daemon
 answers as `error.extension.code` and `error.message`.
@@ -3452,7 +3458,9 @@ the channel carries no payment until that has 3 confirmations. `to` is
 - `POST /switch/quote { to, satPerVbyte? }` says what the switch `gives` and
   `getsAbout`, with `feeSats` counted in. `keepsSats` is the wallet's bitcoin
   that stays in the channel, and `receiveUnits` about what it can be paid
-  right after a switch to an asset. `expiresAt` is two minutes away at most.
+  right after a switch to an asset. `expiresAt` is two minutes away at most. A
+  quote is for what the wallet holds at that moment: once a payment has changed
+  that it starts nothing, and the next one comes after `expiresAt`.
 - `POST /switch/start { quoteId }` starts it, once for a quote, and answers
   within ten seconds with the switch as it stands then.
 - `GET /switch/status?id=` says how it stands, also long after its end. The
@@ -3467,31 +3475,39 @@ sides have agreed.
 |---|---|
 |`starting`|the primary was asked, and nothing is agreed yet|
 |`agreeing`|both sides sign|
-|`confirming`|the transaction is out, with `confirmations` of the `needed` blocks. Null: not read yet|
+|`confirming`|the transaction is out, with `confirmations` of the `needed` blocks. Null: not read yet. It can have them all for a moment, until the wallet has taken over what came in|
 |`done`|the channel holds what it was switched to|
 |`returned`|nothing was traded, and the channel is as it was. `reason` says why|
 |`cancelling`|it is being taken back on chain. It ends as `returned`, or as `done` if the switch confirms first|
-|`closed`|the channel closed before the switch was done. One side of the switch comes back on chain, and this does not say that it has|
+|`closed`|the channel closed before the switch was done, or while it was `held`. One side of the switch comes back on chain, and this does not say that it has|
 |`stuck`|its transaction can never confirm any more. Force close the channel|
-|`uncertain`|it is not known now what became of it: its block left the chain, the channel is held for an earlier switch, or a record does not read. It ends by itself once that is known|
+|`uncertain`|it is not known what became of it. With `held`, its block left the chain, or the channel is held for an earlier switch: it stays so until the channel is closed. Without, a record does not read now, and it ends by itself once that does|
 
-`held` says that the channel carries no payment until the wallet has taken over
-what is on chain. After a reorganization a few blocks bring it back. Force close
-one that stays held.
+`held` says that the channel carries no payment because of a switch. Beside
+`confirming` and `cancelling` that can end by itself, once the wallet has taken
+over what is on chain. Beside any other phase it stays, also when a switch that
+a reorganization took back confirms again: force close the channel, after a
+reorganization once a few blocks have passed. So an app shows such a switch as
+a channel to close, and not as one to wait for. Once the channel has closed it
+is not `held` any more, and the switch is `closed`, or `done` where it confirmed
+after all.
 
 - An app that lost an answer sends the same `quoteId` again, or reads the
   status: it is told how the switch stands, and nothing starts twice. With an
   idempotency key the daemon repeats its first answer for a day, so follow a
   switch by its status.
-- `NOT_FOUND` means that no switch was started with that quote. A quote starts
-  nothing once its `expiresAt` has come.
+- `NOT_FOUND` means that no switch was started with that quote so far. It is
+  final once the quote's `expiresAt` has come: until then a start can still be
+  on its way. While the wallet looks whether one can begin, the status is
+  `SWITCH_BUSY`.
 - A refused start has `details.started: false` where nothing began. Without it
   nobody could tell at that moment, and the status says it later.
 - The primary gives a channel one quote at a time. While one is live, the same
   ask gets the same quote, after a restart too, until a start has used it. Any
   other ask is `SWITCH_BUSY`, and `retryAt` says when the next can come.
-- A switch stays `uncertain` for good only where something else than this
-  module has switched the channel since. It keeps no new switch from starting.
+- Without `held`, a switch stays `uncertain` for good only where something else
+  than this module has switched the channel since. It keeps no new switch from
+  starting.
 - `satPerVbyte` is above 0 and at most 250. Left out, it is 1.5 times the
   wallet's estimate for a fast transaction, since nobody can raise the fee once
   both sides have signed. Below the estimate for six blocks, and without an
@@ -3513,7 +3529,7 @@ them.
 |`SWITCH_BUSY`|try again at `retryAt`, or in a moment where there is none|
 |`PRIMARY_DAILY_LIMIT`|try again at `retryAt`, 00:00 UTC. A primary gives a channel 24 quotes a day|
 |`SWITCH_IN_PROGRESS`|show the switch that is under way|
-|`QUOTE_EXPIRED`|ask for a new quote|
+|`QUOTE_EXPIRED`|ask for a new quote, at `retryAt` where there is one: a payment has then changed what the wallet holds|
 |`PEER_GAVE_NO_PRICE`, `PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
 |`SWITCH_FEERATE`|name a higher `satPerVbyte`, or try later|
 |`SWITCH_NOT_OFFERED`|use another primary: one whose node makes no switches says so only at the start. A wallet restored from a backup with an asset channel in it makes none with anybody, and only a new wallet helps|
@@ -3522,7 +3538,8 @@ them.
 |`PRIMARY_SHORT`|try later, and ask the primary's operator when it stays|
 |`PRIMARY_DECLINED`|ask for a new quote. The two sides did not agree, and nothing says which of them refused: the price can have ended meanwhile. Ask the primary's operator when it stays|
 |`NO_PRIMARY`, `NO_CHANNEL`, `SEVERAL_CHANNELS`, `CHANNEL_CLOSING`|`/state` shows why there is no one channel to switch|
-|`CHANNEL_HELD`, `SWITCH_RECORDS`|wait a few blocks, and force close the channel when it stays so|
+|`CHANNEL_HELD`|force close the channel, after a reorganization once a few blocks have passed. Only beside a switch that is `confirming` or `cancelling` can the hold end by itself|
+|`SWITCH_RECORDS`|ask again, and force close the channel when it stays so|
 |`SWITCH_FAILED`|ask for a new quote. A step failed, which the daemon's log names, or the transaction was taken back, by either side, or never confirmed|
 |`RECORDS_UNREADABLE`, `WALLET_ERROR`|the daemon's log says more|
 
@@ -3626,7 +3643,7 @@ trade, null until both nodes have agreed. A row is there from the start of what
 it is about, and is changed in place, also after that ended. It keeps its
 place, so a page is the rows that began before `before`, as they stand now: new
 ones are on the first page alone, and none is missed or comes twice. The newest
-2,000 are kept, and each one that is still open.
+2,000 are kept, each one that is still open, and every switch.
 
 ## Scope
 
