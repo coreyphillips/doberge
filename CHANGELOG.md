@@ -21,8 +21,12 @@ published yet; both packages are at 0.0.1 and marked private.
   the failure of an earlier one; and a payment cancelled while its HTLC is out
   is failed only once that has come back. Two reasons have a place in an error's
   `details`: `noRoute` where no route carries a payment within its fee limit,
-  and `tooSmall` where an amount comes to nothing at the rate of a quote. No
-  stored byte format changes.
+  and `tooSmall` where an amount comes to nothing at the rate of a quote. A
+  primary's reject of a request to be paid says in a word that the rate is too
+  coarse for the amount, or that its side of the wallet's channel holds too few
+  units beside the wallet's live quotes: `quoteInvoice` then refuses with
+  `ERR_BEIGNET_LN_RATE_TOO_COARSE` or `ERR_BEIGNET_LN_INSUFFICIENT_INBOUND`, no
+  longer `ERR_BEIGNET_LN_NO_QUOTE`. No stored byte format changes.
 - Asset Lightning: a conversion says why it cannot start, what became of it
   and when it changes. A refused `quoteConversion` or `startConversion`
   names its reason in `details.reason`, one word of the new

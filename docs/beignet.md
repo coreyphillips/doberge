@@ -3011,6 +3011,14 @@ if (selectedId) {
   its channels hold. `maxIssuedQuotesPerPeer`, given to
   `createAssetLightningHost`, is how many live quotes one peer may hold, 8
   by default.
+- The reject of a request to be paid has one of two words as its whole
+  message where the wallet can ask for another amount: `rate-too-coarse`, and
+  `channel-short` when the primary's side of that wallet's channels holds too
+  few units beside the wallet's live quotes. The wallet's `quoteInvoice` then
+  refuses with `ERR_BEIGNET_LN_RATE_TOO_COARSE` or
+  `ERR_BEIGNET_LN_INSUFFICIENT_INBOUND`, and with `ERR_BEIGNET_LN_NO_QUOTE`
+  for any other text. A missing price, a bound that is reached and every
+  request to pay keep the usual text.
 - Each forward is checked against its quote (the asset, the units, the
   rate, the expiry, the peer) and reserved by its incoming HTLC before
   anything is offered. An expired or used quote, a second payment on one
@@ -3494,6 +3502,7 @@ quote with its own code.
 |`QUOTE_EXPIRED`|ask for a new quote|
 |`QUOTE_CHANGED`|more than `maxUnits` would leave: show a new quote|
 |`RATE_TOO_COARSE`|choose another amount, or ask for an invoice for more: this one is worth less than a unit or a sat, or no whole number of units|
+|`INSUFFICIENT_INBOUND`|ask for fewer units, or later: the primary's side of the channel holds too few beside the quotes and invoices the wallet has. A quote nobody used and an unpaid invoice hold their units for ten minutes|
 |`PEER_GAVE_NO_PRICE`|try later: the primary has no price now. It also keeps no more than eight unused quotes of a wallet, so ask at the review and not at each key|
 |`PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
 |`PAYMENT_UNSUPPORTED`|ask for a Lightning invoice: an asset wallet pays no address and no offer|

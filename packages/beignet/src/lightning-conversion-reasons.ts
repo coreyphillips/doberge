@@ -100,23 +100,45 @@ export type ConversionRejectWord = keyof typeof CONVERSION_REJECT_WORDS;
 const REASON_OF_WORD: ReadonlyMap<string, AssetConversionReason> = new Map(
 	Object.entries(CONVERSION_REJECT_WORDS)
 );
+/**
+ * The same for the reject of a request to be paid units, and the code the
+ * asking wallet refuses with. Both are about what that wallet knows: its
+ * amount, and its own channel, quotes and invoices with the primary. What else
+ * the primary lacks or bounds has no word.
+ */
+export const RECEIVE_REJECT_WORDS = Object.freeze({
+	'rate-too-coarse': BeignetLightningErrorCode.RateTooCoarse,
+	'channel-short': BeignetLightningErrorCode.InsufficientInbound
+} as const);
+/** By the message of a peer, which can be any text. */
+export const CODE_OF_RECEIVE_WORD: ReadonlyMap<
+	string,
+	BeignetLightningErrorCode
+> = new Map(Object.entries(RECEIVE_REJECT_WORDS));
+
+export type RejectWord =
+	ConversionRejectWord | keyof typeof RECEIVE_REJECT_WORDS;
 /** Beside the error, which stays as it was thrown for whoever reads the log. */
-const WORD_OF_ERROR = new WeakMap<object, ConversionRejectWord>();
+const WORD_OF_ERROR = new WeakMap<object, RejectWord>();
 
 /** Gives `error` back, noted to travel as `word` when it refuses a quote. */
-export const rejecting = (
-	word: ConversionRejectWord,
-	error: unknown
-): unknown => {
+export const rejecting = (word: RejectWord, error: unknown): unknown => {
 	if (typeof error === 'object' && error) WORD_OF_ERROR.set(error, word);
 	return error;
 };
 
-/** The word a refusal of a conversion quote travels as, or undefined for none. */
+/**
+ * The word a refusal travels as, or undefined for none: only one of `words`,
+ * those of what was asked, since an application can throw one error twice.
+ */
 export const rejectWordOf = (
-	error: unknown
-): ConversionRejectWord | undefined =>
-	typeof error === 'object' && error ? WORD_OF_ERROR.get(error) : undefined;
+	error: unknown,
+	words: object = CONVERSION_REJECT_WORDS
+): RejectWord | undefined => {
+	const word =
+		typeof error === 'object' && error ? WORD_OF_ERROR.get(error) : undefined;
+	return word && word in words ? word : undefined;
+};
 
 /**
  * What each sentence of a refusal means: this library's own and the

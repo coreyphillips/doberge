@@ -4678,7 +4678,10 @@ export class AssetLightningService {
 		return reports;
 	}
 
-	/** Whether `resume()` went by once: its first look drops no payment, so who reads at a start sees every end. */
+	/**
+	 * Whether `resume()` went by once: its first look drops no payment, so who
+	 * reads at a start sees every end.
+	 */
 	private pruned = false;
 
 	/** Drops the quotes of invoices and payments whose time has passed. */

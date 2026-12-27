@@ -58,9 +58,12 @@ import {
 	NO_CONVERSION_QUOTE
 } from './lightning-conversion-quote';
 import {
+	CODE_OF_RECEIVE_WORD,
+	CONVERSION_REJECT_WORDS,
+	RECEIVE_REJECT_WORDS,
 	rejecting,
 	rejectWordOf,
-	type ConversionRejectWord
+	type RejectWord
 } from './lightning-conversion-reasons';
 import {
 	belowReserve,
@@ -2897,7 +2900,12 @@ export class AssetPayments {
 					return this.options.price!(peer, request);
 				},
 				rejectMessage: (error, request): string | undefined =>
-					isConversionRequest(request) ? rejectWordOf(error) : undefined,
+					rejectWordOf(
+						error,
+						isConversionRequest(request)
+							? CONVERSION_REJECT_WORDS
+							: RECEIVE_REJECT_WORDS
+					),
 				now: this.now,
 				onError: (error): void => this.options.onError?.(error)
 			});
@@ -3311,12 +3319,13 @@ export class AssetPayments {
 	 * A quote from the peer, or `ERR_BEIGNET_LN_NO_QUOTE` when it gives none:
 	 * with the code and message of its reject in `details` when it refused,
 	 * and with the cause when it gave no answer or one that could not be
-	 * taken.
+	 * taken. A reject whose message is one of `words` has the code of that word.
 	 */
 	private async ask(
 		client: lightning.RfqClient,
 		peer: Buffer,
-		request: Parameters<lightning.RfqClient['requestQuote']>[1]
+		request: Parameters<lightning.RfqClient['requestQuote']>[1],
+		words?: ReadonlyMap<string, BeignetLightningErrorCode>
 	): Promise<rfq.AcceptedQuote> {
 		let response: Awaited<ReturnType<lightning.RfqClient['requestQuote']>>;
 		try {
@@ -3330,10 +3339,11 @@ export class AssetPayments {
 		}
 		if (response.kind !== 'accepted') {
 			const { code, message } = (response as rfq.RejectedQuote).reject;
+			const peerMessage = peerMessageOf(message);
 			throw new TapError(
-				BeignetLightningErrorCode.NoQuote,
+				words?.get(peerMessage) ?? BeignetLightningErrorCode.NoQuote,
 				'the peer refused to price the asset',
-				{ details: { peerCode: code, peerMessage: peerMessageOf(message) } }
+				{ details: { peerCode: code, peerMessage } }
 			);
 		}
 		return response as rfq.AcceptedQuote;
@@ -4014,17 +4024,22 @@ export class AssetPayments {
 		const client = this.requireClient();
 		this.reconcileReservations();
 		this.selectChannel(params.peer, params.asset, params.amount);
-		const accepted = await this.ask(client, params.peer, {
-			version: 1,
-			id: rfq.generateQuoteId(this.random),
-			transferType: rfq.TransferType.ReceivePayment,
-			expiry: this.now() + BigInt(quoteLifetime),
-			inAsset: params.asset,
-			outAsset: { assetId: Buffer.alloc(32) },
-			maxInAsset: params.amount,
-			minInAsset: params.amount,
-			executionPolicy: rfq.ExecutionPolicy.FillOrKill
-		});
+		const accepted = await this.ask(
+			client,
+			params.peer,
+			{
+				version: 1,
+				id: rfq.generateQuoteId(this.random),
+				transferType: rfq.TransferType.ReceivePayment,
+				expiry: this.now() + BigInt(quoteLifetime),
+				inAsset: params.asset,
+				outAsset: { assetId: Buffer.alloc(32) },
+				maxInAsset: params.amount,
+				minInAsset: params.amount,
+				executionPolicy: rfq.ExecutionPolicy.FillOrKill
+			},
+			CODE_OF_RECEIVE_WORD
+		);
 		// Refused before the quote is kept: the peer names the rate, and one
 		// too coarse for the amount would make an invoice far fewer units
 		// could settle.
@@ -6351,7 +6366,9 @@ const quotedTerms = (
  *   request is refused when the wallet asking would refuse the rate (one
  *   unit, for instance), when no channel with the peer holds U on this
  *   side, when the peer's live quotes and U pass what those channels hold,
- *   and when all live quotes of the asset and U pass `maxUnitsOut`.
+ *   and when all live quotes of the asset and U pass `maxUnitsOut`. The
+ *   reject says the first three in a word (`RECEIVE_REJECT_WORDS`), which the
+ *   wallet can find out for itself, and never the last.
  * - **To pay** (`PayInvoice`: the peer pays R millisatoshis through the
  *   node with units) at the ask, the mid and the spread, rounded up. The
  *   payer sends the units R comes to at the rate, rounded down, and the
@@ -6380,6 +6397,14 @@ export const primaryNodePrice = (
 	conversions?: DualConversionHost
 ): lightning.RfqServerOptions['price'] => {
 	checkPrimaryPolicy(policy);
+	/** Refuses, and the reject says why in `word`. */
+	const told = (
+		word: RejectWord,
+		code: BeignetLightningErrorCode,
+		text: string
+	): never => {
+		throw rejecting(word, new TapError(code, text));
+	};
 	const clock =
 		policy.now ?? ((): bigint => BigInt(Math.floor(Date.now() / 1000)));
 	/** By peer and quote ID: dropped once the book holds one, or its time is over. */
@@ -6565,13 +6590,6 @@ export const primaryNodePrice = (
 		request: rfq.QuoteRequest
 	): Promise<lightning.AssetQuotePrice> => {
 		const refused = BeignetLightningErrorCode.ConversionRefused;
-		const told = (
-			word: ConversionRejectWord,
-			code: (typeof BeignetLightningErrorCode)[keyof typeof BeignetLightningErrorCode],
-			text: string
-		): never => {
-			throw rejecting(word, new TapError(code, text));
-		};
 		const peerHex = peer.toString('hex');
 		const marker = conversionMarkerOf(request);
 		const toAsset = request.transferType === rfq.TransferType.ReceivePayment;
@@ -6849,11 +6867,14 @@ export const primaryNodePrice = (
 		let units: bigint;
 		if (buy) {
 			units = request.maxInAsset;
-			if (!channels.some((info) => info.localAssetBalance >= units))
-				refuse(
-					BeignetLightningErrorCode.InsufficientOutbound,
-					'no asset channel with the peer holds that many units on this side'
-				);
+			if (!channels.some((info) => info.localAssetBalance >= units)) {
+				const code = BeignetLightningErrorCode.InsufficientOutbound;
+				const text =
+					'no asset channel with the peer holds that many units on this side';
+				// With no channel that takes a payment, fewer units would not do.
+				if (channels.length) told('channel-short', code, text);
+				refuse(code, text);
+			}
 			const bid = rates.bid.coefficient;
 			const carrier = channels.reduce((most, info) => {
 				const own = carrierMsat(info.dustLimitSatoshis);
@@ -6874,7 +6895,8 @@ export const primaryNodePrice = (
 			// quote that fails it: refused here, with the reason.
 			const back = unitsAfterRoundTrip(units, rate);
 			if (back === 0n || back < units - 1n)
-				refuse(
+				told(
+					'rate-too-coarse',
 					BeignetLightningErrorCode.RateTooCoarse,
 					`at this node's rate an invoice for ${units} unit${
 						units === 1n ? '' : 's'
@@ -6885,7 +6907,8 @@ export const primaryNodePrice = (
 				0n
 			);
 			if (committed(book, now, entry, buy, peerHex) + units > holds)
-				refuse(
+				told(
+					'channel-short',
 					BeignetLightningErrorCode.InsufficientOutbound,
 					"the peer's live quotes and this one pass what its channels hold on this side"
 				);
