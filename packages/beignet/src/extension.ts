@@ -128,20 +128,18 @@ const createHost = (
 	{ storage }: ExtensionContext,
 	network: ExtensionCore['network'],
 	settings: ExtensionSettings,
+	trades: Trades | undefined,
 	onError: (error: unknown) => void
 ): ExtensionCore['host'] => {
 	const declined = async (): Promise<never> => {
 		throw new Error('This wallet takes no asset opening and no asset splice');
 	};
-	const forwards = settings.role === 'primary';
 	try {
 		return createAssetLightningHost({
-			store: forwards
-				? new Trades(storage, settings.now).counted()
-				: lightningStore(storage, ROWS.lightning),
+			store: trades?.counted() ?? lightningStore(storage, ROWS.lightning),
 			hrp: address.TapHrp[network.tap],
 			fixedOutputFees: network.feeCoins,
-			forwards,
+			forwards: trades !== undefined,
 			// A channel gets its units by a switch alone.
 			dualFunding: {
 				assetSpliceRecovery: true,
@@ -151,7 +149,7 @@ const createHost = (
 				selectContribution: declined,
 				selectSplice: declined
 			},
-			now: secondsOf(settings),
+			now: secondsOf(settings, trades),
 			onError
 		});
 	} catch (error) {
@@ -163,9 +161,9 @@ const createHost = (
 };
 
 const secondsOf =
-	({ now }: ExtensionSettings) =>
+	({ now }: ExtensionSettings, trades: Trades | undefined) =>
 	(): bigint =>
-		BigInt(Math.floor(now() / 1000));
+		BigInt(Math.floor((trades?.clock() ?? now()) / 1000));
 
 /** The whole history of units, which the host asks for by their last proof: the wallet's own copy. */
 const provenanceOf =
@@ -257,14 +255,22 @@ const attach = (
 		told.add(text);
 	};
 
-	const build = (): Pick<ExtensionCore, 'network' | 'adapter' | 'host'> => {
+	const build = (): Pick<
+		ExtensionCore,
+		'network' | 'adapter' | 'trades' | 'host'
+	> => {
 		const network = networkOf(context.network);
 		refuseOlderRows(storage);
 		requireEngine(settings.role, context.engineVersion);
+		const trades =
+			settings.role === 'primary'
+				? new Trades(storage, settings.now)
+				: undefined;
 		return {
 			network,
 			adapter: createAdapter(context, network, settings),
-			host: createHost(context, network, settings, fault)
+			trades,
+			host: createHost(context, network, settings, trades, fault)
 		};
 	};
 	/** What the engine or a route's caller reads of an error: a code and its sentence. */
@@ -327,7 +333,7 @@ const attach = (
 							throw new AssetRefusal('PEER_GAVE_NO_PRICE');
 						}
 					}),
-			now: secondsOf(settings),
+			now: secondsOf(settings, core.trades),
 			onError: fault,
 			onEvent: () => core.emit('state', {})
 		});

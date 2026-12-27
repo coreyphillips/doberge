@@ -6241,6 +6241,40 @@ interface PricedQuote {
 }
 
 /**
+ * The units a quote this node gave commits it to at `now`: its full fill
+ * while it is unexpired and unspent, or while it holds a reservation still
+ * reserved, and none after that.
+ */
+export const quotedUnits = (
+	quote: lightning.StoredQuote,
+	now: bigint
+): bigint => {
+	const terms = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
+	const accept = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
+	// A conversion quote a start used is spent, and still commits the
+	// node until it expires, as before its spend (#251).
+	if (
+		(accept.expiry <= now || (quote.spent && !isConversionRequest(terms))) &&
+		!quote.reservations.some((r) => r.state === 'reserved')
+	)
+		return 0n;
+	const fill = accept.maxInAsset || terms.maxInAsset;
+	if (terms.transferType === rfq.TransferType.ReceivePayment) return fill;
+	let units = 0n;
+	try {
+		units = lightning.quotePaymentUnits(terms, accept, fill);
+	} catch {
+		// A fill that comes to no unit commits the node to none.
+	}
+	// The parts of a payment in parts each bring up to a unit more than
+	// they come to: their units, where those pass.
+	const parts = quote.reservations
+		.filter((reservation) => reservation.state !== 'failed')
+		.reduce((sum, reservation) => sum + BigInt(reservation.assetAmount), 0n);
+	return parts > units ? parts : units;
+};
+
+/**
  * The price policy of a primary: a node that converts between bitcoin and
  * an asset for the wallets behind it, at a rate the application supplies.
  * It answers both requests of a peer that shares an asset channel with it.
@@ -6271,7 +6305,8 @@ interface PricedQuote {
  * it holds a reservation still reserved, and a quote to pay its parts'
  * units where they pass what its fill comes to: counted from the book, and from
  * the quotes priced here that the book does not hold yet, since the rfq
- * server stores a quote only once its price is answered. A request whose
+ * server stores a quote only once its price is answered. It does so before
+ * the loop turns, or refuses the quote for good. A request whose
  * quote ID gives a short channel id that another quote already has is
  * refused, so that no peer can make a wallet's alias ambiguous.
  */
@@ -6284,8 +6319,14 @@ export const primaryNodePrice = (
 	checkPrimaryPolicy(policy);
 	const clock =
 		policy.now ?? ((): bigint => BigInt(Math.floor(Date.now() / 1000)));
-	/** By peer and quote ID: dropped once the book holds one, or its time is over. */
+	/** By peer and quote ID: dropped once the book holds one, or has refused it. */
 	const priced = new Map<string, PricedQuote>();
+	const answered = (key: string): void => {
+		const quoted = priced.get(key);
+		setImmediate(() => {
+			if (priced.get(key) === quoted) priced.delete(key);
+		});
+	};
 	/** The book as it is now, the priced quotes it holds or whose time is over dropped. */
 	const current = (now: bigint): lightning.StoredQuote[] => {
 		const book = payments.quotes.list();
@@ -6373,40 +6414,13 @@ export const primaryNodePrice = (
 			if (quote.origin !== 'local' || (onlyPeer && quote.peer !== onlyPeer))
 				continue;
 			const terms = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
-			const accept = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
 			if (
 				(terms.transferType === rfq.TransferType.ReceivePayment) !== buy ||
 				(onlyPeer && isConversionRequest(terms)) ||
 				!countsFor(entry, terms)
 			)
 				continue;
-			// A conversion quote a start used is spent, and still commits the
-			// node until it expires, as before its spend (#251).
-			if (
-				(accept.expiry <= now ||
-					(quote.spent && !isConversionRequest(terms))) &&
-				!quote.reservations.some((r) => r.state === 'reserved')
-			)
-				continue;
-			const fill = accept.maxInAsset || terms.maxInAsset;
-			if (buy) total += fill;
-			else {
-				let units = 0n;
-				try {
-					units = lightning.quotePaymentUnits(terms, accept, fill);
-				} catch {
-					// A fill that comes to no unit commits the node to none.
-				}
-				// The parts of a payment in parts each bring up to a unit
-				// more than they come to: their units, where those pass.
-				const parts = quote.reservations
-					.filter((reservation) => reservation.state !== 'failed')
-					.reduce(
-						(sum, reservation) => sum + BigInt(reservation.assetAmount),
-						0n
-					);
-				total += parts > units ? parts : units;
-			}
+			total += quotedUnits(quote, now);
 		}
 		for (const quote of priced.values())
 			if (
@@ -6673,12 +6687,15 @@ export const primaryNodePrice = (
 		};
 	};
 	return (peer, request) => {
+		const peerHex = peer.toString('hex');
+		const key = `${peerHex}:${request.id.toString('hex')}`;
 		if (isConversionRequest(request))
 			return conversions
-				? conversionPrice(conversions, peer, request)
+				? conversionPrice(conversions, peer, request).finally(() =>
+						answered(key)
+					)
 				: refuse(BeignetLightningErrorCode.NoQuote, NO_CONVERSION_QUOTE);
 		const now = clock();
-		const peerHex = peer.toString('hex');
 		const asset = lightning.quoteAssetSpecifier(request);
 		const entry = policy.assets.find((candidate) =>
 			sameAsset(candidate.asset, asset)
@@ -6781,7 +6798,7 @@ export const primaryNodePrice = (
 		const limit =
 			now + BigInt(entry.lifetimeSeconds ?? PRIMARY_QUOTE_MAX_LIFETIME_SECONDS);
 		const expiry = request.expiry < limit ? request.expiry : limit;
-		priced.set(`${peerHex}:${request.id.toString('hex')}`, {
+		priced.set(key, {
 			peer: peerHex,
 			scid,
 			asset: entry.asset,
@@ -6789,6 +6806,7 @@ export const primaryNodePrice = (
 			units,
 			expiry
 		});
+		answered(key);
 		return { assetRate: rate, expiry };
 	};
 };

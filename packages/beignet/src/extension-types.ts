@@ -8,6 +8,7 @@ import type { LightningStoreBackend } from './lightning-store';
 import type { AssetExtensionRole, AssetNetwork } from './extension-networks';
 import type { ExtensionSettings } from './extension-options';
 import type { FailingStep, PassStep } from './extension-pass';
+import type { Trades } from './extension-trades';
 
 /*
  * What Beignet gives a host extension and takes from it (its
@@ -79,6 +80,8 @@ export interface ExtensionCore {
 	host: Host;
 	/** Of a primary: the host reads `assets` again at every quote. */
 	policy?: PrimaryPricePolicy;
+	/** Of a primary: what the host's store counts. */
+	trades?: Trades;
 	/** Undefined until the engine has given the node. */
 	node(): IAssetNode | undefined;
 	/** Undefined until the host has started. */

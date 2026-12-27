@@ -8,6 +8,7 @@ import {
 	type ConversionRevertRow
 } from './lightning-dual-conversion-store';
 import type { IAssetConversionTerms } from './lightning-engine';
+import { quotedUnits } from './lightning-payments';
 import { lightningStore, type LightningStoreBackend } from './lightning-store';
 
 /** `out`: the primary sells units. `in`: it buys them. */
@@ -27,10 +28,16 @@ interface Day {
 	switched: Record<string, Switched>;
 }
 
+/** A quote as this module keeps it. */
+interface Quote extends lightning.StoredQuote {
+	/** Of one this node gave: the run it was given in, and is good in. */
+	run?: string;
+}
+
 const DAYS = `${ROWS.app}day/`;
 const STOPPED = `${ROWS.app}stopped`;
-/** The switches that the last stop ended between their agreement and their signature. */
-const ENDED = `${ROWS.app}ended`;
+/** How far a clock may be set back, in milliseconds, before every quote ends. */
+const STEP_MS = 1_000;
 const QUOTES = 'tap/quotes/';
 const quoteKey = (peer: string, id: string): string => `${QUOTES}${peer}/${id}`;
 const ATTEMPT = new RegExp(`^${conversionAttemptKey('[0-9a-f]{64}')}$`);
@@ -42,26 +49,46 @@ const settled = (row?: ConversionRevertRow): boolean =>
 	row?.settle?.status === 'settled';
 
 /**
- * What a primary traded today, and whether its operator stopped it. Both are
- * read from the database at every use and written inside the host's own
- * transactions, so that an act and its count are kept together or not at all.
+ * What a primary traded today, whether its operator stopped it, and which of
+ * its quotes are good. What was traded and the stop are read from the database
+ * at every use and written inside the host's own transactions, so that an act
+ * and its count are kept together or not at all.
+ *
+ * A quote is good in the run it was given in. A run ends with the process, at
+ * a stop, and when the clock is set back: by that clock a quote whose time is
+ * over would be good once more, beside those that were given its room.
  */
 export class Trades {
 	/** The host's own records, past the counting. */
 	private readonly store: lightning.LightningStore;
 	private readonly book: lightning.QuoteBook;
+	private run = newRun();
+	/** The run whose elders are out of the book. */
+	private cleared = '';
+	/** What the clock said last, and the steady clock then. */
+	private last = -Infinity;
+	private looked = 0;
 
 	constructor(
 		private readonly rows: LightningStoreBackend,
 		private readonly now: () => number
 	) {
 		this.store = lightningStore(rows, ROWS.lightning);
-		this.book = new lightning.QuoteBook(this.store);
+		this.book = new lightning.QuoteBook(this.counted());
 	}
 
+	/** The time that quotes and days go by, in milliseconds. It waits where the clock was set back a little. */
+	clock(): number {
+		const now = this.now();
+		const steady = performance.now();
+		if (this.last + steady - this.looked - now > STEP_MS) this.run = newRun();
+		else if (now < this.last) return this.last;
+		this.looked = steady;
+		return (this.last = now);
+	}
 	/** The UTC day it is now. */
 	date(): string {
-		return new Date(this.now()).toISOString().slice(0, 10);
+		return new Date(this.clock()).toISOString().slice(0, 10);
 	}
 	/** The units that moved today, by asset. Throws when the day's row does not read. */
 	today(): Map<string, Record<Direction, bigint>> {
@@ -96,6 +123,14 @@ export class Trades {
 				}))
 		);
 	}
+	/** What each quote holds of the limits now, as the host counts it. */
+	quoted(): { assetId: string; direction: Direction; units: bigint }[] {
+		const now = BigInt(Math.floor(this.clock() / 1000));
+		return this.given().map((quote) => ({
+			...tradeOf(quote),
+			units: quotedUnits(quote, now)
+		}));
+	}
 
 	/** When the operator stopped the primary, in milliseconds. Null while it runs. */
 	stoppedAt(): number | null {
@@ -105,72 +140,81 @@ export class Trades {
 	}
 	/** From this write on `counted` refuses whatever would begin something. */
 	stop(): void {
-		if (this.stoppedAt() === null) this.rows.set(STOPPED, String(this.now()));
+		if (this.stoppedAt() !== null) return;
+		this.rows.set(STOPPED, String(this.now()));
+		this.run = newRun();
 	}
-	/** Ends what was quoted and agreed before the stop, so that none of it lives on at the old price. */
 	resume(): void {
-		if (this.stoppedAt() === null) return;
-		const given = this.given();
-		this.store.transaction((tx) => {
-			for (const { peer, id } of given)
-				this.book.spendIn(tx, Buffer.from(peer, 'hex'), Buffer.from(id, 'hex'));
-			const agreed = tx
-				.keys(conversionAttemptKey(''))
-				.filter((key) => ATTEMPT.test(key))
-				.map((key) => parsed<ConversionAttemptRecord>(tx.get(key))!)
-				.filter(({ state }) => state !== 'signed' && state !== 'abandoned');
-			this.rows.set(ENDED, JSON.stringify(agreed.map((each) => each.attempt)));
-			this.rows.delete(STOPPED);
-		});
+		this.rows.delete(STOPPED);
 	}
 
 	/** The store of the host, which counts each trade in the write that makes it. */
 	counted(): lightning.LightningStore {
 		return {
-			transaction: (operation) =>
-				this.store.transaction((tx) =>
-					operation({
+			transaction: (operation) => {
+				const { run } = this;
+				const result = this.store.transaction((tx) => {
+					if (this.cleared !== run) this.clear(tx);
+					return operation({
 						get: (key) => tx.get(key),
 						keys: (prefix) => tx.keys(prefix),
 						remove: (key) => tx.remove(key),
 						put: (key, value) => {
-							if (key.startsWith(QUOTES)) this.quote(tx.get(key), value);
+							if (key.startsWith(QUOTES))
+								value = this.quote(tx.get(key), value);
 							else if (ATTEMPT.test(key)) this.attempt(tx, key, value);
 							else if (key.startsWith(REVERTS)) this.revert(tx, key, value);
 							tx.put(key, value);
 						}
-					})
-				)
+					});
+				});
+				this.cleared = run;
+				return result;
+			}
 		};
 	}
+	/** Takes the quotes of earlier runs out of the book, where they would hold their room until their time is over. */
+	private clear(tx: lightning.LightningStoreTransaction): void {
+		for (const key of tx.keys(QUOTES))
+			try {
+				const quote = JSON.parse(tx.get(key)!) as Quote;
+				if (quote.origin !== 'local' || quote.run === this.run) continue;
+				// The host still ends what was taken under one.
+				if (quote.reservations.length)
+					tx.put(key, JSON.stringify({ ...quote, spent: true }));
+				else tx.remove(key);
+			} catch {
+				// It has ended all the same, and holds nothing else up.
+			}
+	}
 
-	private quote(raw: string | undefined, value: string): void {
-		const quote = JSON.parse(value) as lightning.StoredQuote;
-		if (quote.origin !== 'local') return;
+	/** Answers the row to write. */
+	private quote(raw: string | undefined, value: string): string {
+		const quote = JSON.parse(value) as Quote;
+		if (quote.origin !== 'local') return value;
+		const last = parsed<Quote>(raw);
 		const before = new Map(
-			parsed<lightning.StoredQuote>(raw)?.reservations.map((each) => [
-				each.circuit,
-				each.state
-			])
+			last?.reservations.map(({ circuit, state }) => [circuit, state])
 		);
-		if (
-			raw === undefined ||
-			quote.reservations.some(({ circuit }) => !before.has(circuit))
-		)
+		if (!last) {
 			this.refuseStopped();
+			quote.run = this.run;
+		} else if (quote.reservations.some(({ circuit }) => !before.has(circuit)))
+			this.requireGood(last);
 		const units = quote.reservations
 			.filter(
 				({ circuit, state }) =>
 					state === 'settled' && before.get(circuit) !== 'settled'
 			)
 			.reduce((sum, { assetAmount }) => sum + BigInt(assetAmount), 0n);
-		if (!units) return;
-		this.change(({ paid }) => {
-			const { assetId, direction } = tradeOf(quote);
-			const each = (paid[assetId] ??= { out: '0', in: '0' });
-			each[direction] = String(BigInt(each[direction]) + units);
-			return true;
-		});
+		if (units)
+			this.change(({ paid }) => {
+				const { assetId, direction } = tradeOf(quote);
+				const each = (paid[assetId] ??= { out: '0', in: '0' });
+				each[direction] = String(BigInt(each[direction]) + units);
+				return true;
+			});
+		return JSON.stringify(quote);
 	}
 
 	private attempt(
@@ -182,20 +226,12 @@ export class Trades {
 		const before = parsed<ConversionAttemptRecord>(tx.get(key))?.state;
 		const { state, role, peer, reference, attempt } = record;
 		if (role !== 'giver' || state === before) return;
-		if (state === 'verified') {
-			this.refuseStopped();
-			// The host asks whether a switch used its quote, not whether it ended.
-			const quote = parsed<lightning.StoredQuote>(
-				tx.get(quoteKey(peer, reference!))
-			);
-			if (quote?.spent) throw new Error('The quote of the switch has ended');
-		} else if (state === 'signed') {
-			this.refuseStopped();
-			if (this.rows.get(ENDED)?.includes(attempt))
-				throw new Error('The switch was agreed before the stop');
+		if (state === 'verified' || state === 'signed')
+			this.requireGood(parsed<Quote>(tx.get(quoteKey(peer, reference!))));
+		if (state === 'signed') {
 			// Past this time the quote holds no room under the limits.
 			const { expiresAt } = termsOf(tx, attempt).agreement;
-			if (Number(expiresAt) * 1000 <= this.now())
+			if (Number(expiresAt) * 1000 <= this.clock())
 				throw new Error('The quote of the switch ran out while it was signed');
 			this.count(tx, record);
 		} else if (state === 'abandoned') this.uncount(attempt);
@@ -239,6 +275,12 @@ export class Trades {
 	private refuseStopped(): void {
 		if (this.stoppedAt() !== null) throw new Error('The primary is stopped');
 	}
+	private requireGood(quote: Quote | undefined): void {
+		this.refuseStopped();
+		// The clock may have been set back since the host looked at the time.
+		this.clock();
+		if (quote?.run !== this.run) throw new Error('The quote has ended');
+	}
 	/** The quotes this node gave. */
 	private given(): lightning.StoredQuote[] {
 		return this.book.list().filter(({ origin }) => origin === 'local');
@@ -260,6 +302,7 @@ export class Trades {
 	}
 }
 
+const newRun = (): string => globalThis.crypto.randomUUID();
 const UNREADABLE = 'The count of the day does not read';
 const dayOf = (raw: string | null): Day => {
 	if (raw === null) return { version: 1, paid: {}, switched: {} };

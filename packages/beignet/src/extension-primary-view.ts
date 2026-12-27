@@ -87,6 +87,8 @@ export interface AssetExtensionPrimary {
 		today: Both<{ used: string | null; left: string | null }> & {
 			reason: Reason;
 		};
+		/** What the quotes that are out hold of the limits, those of `underWay` among them. */
+		quoted: Both<string> | null;
 		/** The most that payments and switches under way still move. No stop ends them. */
 		underWay: Both<{ units: string; sats: number }> | null;
 	}[];
@@ -180,6 +182,7 @@ class Held {
 		out: { units: 0n, msat: 0n },
 		in: { units: 0n, msat: 0n }
 	};
+	quoted: Both<bigint> = { out: 0n, in: 0n };
 }
 type HeldOf = (assetId: string) => Held;
 
@@ -412,6 +415,9 @@ export const primaryView = async (
 		}));
 	const today = await read(() => trades.today());
 	for (const assetId of today?.keys() ?? []) held(assetId);
+	const quoted = await read(() => trades.quoted());
+	for (const { assetId, direction, units } of quoted ?? [])
+		if (units) held(assetId).quoted[direction] += units;
 	const sponsor = await read(() => core.host.sponsorStatus());
 	const stated = core.settings.forwardingTerms;
 	const terms =
@@ -442,15 +448,22 @@ export const primaryView = async (
 			channels && rates?.bid.coefficient && limitsOf(offer, 'out').most
 				? mostUnitsWithin(1000n * channels.widest, rates.bid)
 				: 0n;
-		if (anchors && here.switchable < bought)
+		/** With the units of its own that it brings beside them. */
+		const filled =
+			bought +
+			smaller(
+				(bought * BigInt(offer.room.sharePpm)) / 1_000_000n,
+				BigInt(offer.room.maxUnits)
+			);
+		if (anchors && here.switchable < filled)
 			warn('UNITS_SHORT', {
 				assetId,
 				direction: 'out',
 				has: String(here.switchable),
-				needs: String(bought)
+				needs: String(filled)
 			});
 		// The quote for a way back counts every unit in the channel.
-		const needs = { out: bought, in: larger(here.fullest, bought) };
+		const needs = { out: bought, in: larger(here.fullest, filled) };
 		for (const direction of SIDES) {
 			const { cap, most, left } = limitsOf(offer, direction, used[direction]);
 			const need = needs[direction];
@@ -554,6 +567,9 @@ export const primaryView = async (
 					})),
 					reason: today ? null : 'RECORDS_UNREADABLE'
 				},
+				quoted: quoted
+					? both((direction) => String(here.quoted[direction]))
+					: null,
 				underWay: channels
 					? both((direction) => ({
 							units: String(here.underWay[direction].units),

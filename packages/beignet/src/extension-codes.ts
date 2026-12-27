@@ -133,7 +133,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	UNITS_SHORT: {
 		status: 409,
-		message: 'One switch can take fewer units than the largest channel buys.'
+		message: 'One switch can take fewer units than the largest channel needs.'
 	},
 	BITCOIN_SHORT: {
 		status: 409,

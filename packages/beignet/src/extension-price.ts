@@ -18,6 +18,8 @@ export type AssetPriceSource = (
 export const PRICE_MOST_MS = 120_000;
 /** How long the app may take to answer. */
 const ANSWER_MS = 10_000;
+/** How many prices of an asset are known when they come again: a day of them. */
+const KNOWN = 2_880;
 
 /** Why an asset has no price that counts, and since when. */
 export interface PriceGap {
@@ -27,9 +29,8 @@ export interface PriceGap {
 
 interface Kept extends AssetPrice {
 	point: rfq.FixedPoint;
-	/** How old it was when it came, and the steady clock then. */
-	age: number;
-	came: number;
+	/** When it was read, by the steady clock, or when it came if that lay ahead. */
+	read: number;
 }
 
 /** The digits a number is sure of, and the finest scale the host prices at. */
@@ -50,14 +51,17 @@ export const pricePoint = (rate: unknown): rfq.FixedPoint | undefined => {
 };
 
 /**
- * The app's prices of the assets a primary offers. The last one of each is
- * kept, also while the asset is not offered: what the app says again is then
- * known to be old.
+ * The app's prices of the assets a primary offers. How old each one is stays
+ * known, whatever comes after it: the app may give it again, by a clock that
+ * was set back.
  */
 export class Prices {
 	private readonly kept = new Map<string, Kept>();
+	/** By asset and time: when each price was read, by the steady clock. */
+	private readonly known = new Map<string, Map<number, number>>();
 	private readonly gaps = new Map<string, PriceGap>();
-	private readonly asking = new Set<string>();
+	/** By asset: the question that the app has not answered yet. */
+	private readonly asking = new Map<string, symbol>();
 	private stopped = false;
 
 	constructor(
@@ -79,6 +83,14 @@ export class Prices {
 	stop(): void {
 		this.stopped = true;
 	}
+	/** No price counts from here on but one the app is asked for anew, except for the assets in `stay`. */
+	forget(stay: readonly string[] = []): void {
+		for (const assetId of [...this.kept.keys(), ...this.asking.keys()])
+			if (!stay.includes(assetId)) {
+				this.kept.delete(assetId);
+				this.asking.delete(assetId);
+			}
+	}
 
 	/** The rate to quote by. Throws while there is none that counts. */
 	rate(assetId: string): rfq.FixedPoint {
@@ -99,8 +111,8 @@ export class Prices {
 			return this.gapFrom(assetId, 'PRICE_MISSING', known?.since ?? now);
 		}
 		// The clock of the app can be set back, which makes no price younger.
-		const steady = kept.age + performance.now() - kept.came;
-		if (Math.max(now - kept.time, steady) > PRICE_MOST_MS) {
+		const age = Math.max(now - kept.time, performance.now() - kept.read);
+		if (age > PRICE_MOST_MS) {
 			if (known?.reason === 'PRICE_STALE') return known;
 			const over = Math.min(now, kept.time + PRICE_MOST_MS);
 			return this.gapFrom(assetId, 'PRICE_STALE', known?.since ?? over);
@@ -128,46 +140,45 @@ export class Prices {
 	private async askFor(assetId: string): Promise<void> {
 		const { source, fault } = this.given;
 		if (source && !this.asking.has(assetId)) {
-			this.asking.add(assetId);
+			const question = Symbol(assetId);
+			const isOpen = (): boolean => this.asking.get(assetId) === question;
+			this.asking.set(assetId, question);
 			try {
-				const price = await within(
+				const answer = await within(
 					(async (): Promise<unknown> => source(assetId))(),
 					ANSWER_MS,
 					'late'
 				);
-				if (price === 'late') throw new Error('price() did not answer in time');
-				if (!this.stopped) this.take(assetId, price);
+				if (answer === 'late')
+					throw new Error('price() did not answer in time');
+				const price = this.priceOf(assetId, answer);
+				if (!this.stopped && isOpen()) this.take(assetId, price);
 			} catch (error) {
 				fault(error);
 			} finally {
-				this.asking.delete(assetId);
+				if (isOpen()) this.asking.delete(assetId);
 			}
 		}
 		if (!this.stopped && this.given.assets().includes(assetId))
 			this.check(assetId);
 	}
-	private take(assetId: string, price: unknown): void {
-		const now = this.given.now();
-		const { rate, time } = (price ?? {}) as Partial<AssetPrice>;
+	private priceOf(assetId: string, answer: unknown): Kept | undefined {
+		const { rate, time } = (answer ?? {}) as Partial<AssetPrice>;
 		const point = pricePoint(rate);
-		if (!point || !Number.isFinite(time)) {
-			this.kept.delete(assetId);
-			return;
-		}
-		const kept = this.kept.get(assetId);
-		if (kept?.time === time) {
-			// Read when the kept one was, so it is as old as that is.
-			this.kept.set(assetId, { ...kept!, rate: rate!, point });
-			return;
-		}
-		if (kept && kept.time > time! && kept.time <= now) return;
-		this.kept.set(assetId, {
-			rate: rate!,
-			time: time!,
-			point,
-			// One that lies ahead counts from its time on, and gets old from now on.
-			age: Math.max(now - time!, 0),
-			came: performance.now()
-		});
+		if (!point || !Number.isFinite(time)) return undefined;
+		const known = this.known.get(assetId) ?? new Map<number, number>();
+		this.known.set(assetId, known);
+		// One that lies ahead counts from its time on, and gets old from now on.
+		const age = Math.max(this.given.now() - time!, 0);
+		const read = known.get(time!) ?? performance.now() - age;
+		known.set(time!, read);
+		if (known.size > KNOWN) known.delete(known.keys().next().value!);
+		return { rate: rate!, time: time!, point, read };
+	}
+	private take(assetId: string, price: Kept | undefined): void {
+		const last = this.kept.get(assetId);
+		if (!price) this.kept.delete(assetId);
+		else if (!last || last.time <= price.time || last.time > this.given.now())
+			this.kept.set(assetId, price);
 	}
 }

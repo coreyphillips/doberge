@@ -8,7 +8,7 @@ import {
 	type AssetExtensionPrimary
 } from './extension-primary-view';
 import { ROWS } from './extension-rows';
-import { Trades, type Direction } from './extension-trades';
+import type { Direction } from './extension-trades';
 import type {
 	ExtensionCore,
 	ExtensionPart,
@@ -192,7 +192,7 @@ export const primary: ExtensionPart = {
 		{
 			method: 'POST',
 			path: '/primary/resume',
-			summary: 'Trades again, and ends the quotes from before the stop'
+			summary: 'Trades again, once the app has given its prices anew'
 		},
 		{
 			method: 'POST',
@@ -205,7 +205,7 @@ export const primary: ExtensionPart = {
 		const { settings, storage, adapter } = core;
 		const { now, forwardingTerms } = settings;
 		const policy = core.policy!;
-		const trades = new Trades(storage, now);
+		const trades = core.trades!;
 		let offers: AssetExtensionOffer[] = [];
 		let unread: string[] = [];
 		let over = false;
@@ -318,6 +318,7 @@ export const primary: ExtensionPart = {
 						for (const offer of given)
 							storage.set(OFFERS + offer.assetId, JSON.stringify(offer));
 					});
+					prices.forget(offers.map(({ assetId }) => assetId));
 					load();
 					void prices.ask();
 					return look();
@@ -326,8 +327,11 @@ export const primary: ExtensionPart = {
 					trades.stop();
 					return look();
 				},
-				'POST /primary/resume': (): Promise<AssetExtensionPrimary> => {
+				'POST /primary/resume': async (): Promise<AssetExtensionPrimary> => {
+					// The stop may have been for a price that was wrong.
+					prices.forget();
 					trades.resume();
+					await prices.ask();
 					return look();
 				},
 				'POST /primary/address': (request) => addressFor(core, request)
