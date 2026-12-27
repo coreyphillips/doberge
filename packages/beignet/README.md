@@ -1,23 +1,76 @@
 # @ts-tap/beignet
 
 Connects a [Beignet](https://github.com/coreyphillips/beignet) wallet to
-[ts-tap](https://github.com/coreyphillips/ts-tap): keys, signing, fee
-funding, chain access and anchor protection for Taproot Assets.
+[ts-tap](https://github.com/coreyphillips/ts-tap), so that it can hold, send
+and receive Taproot Assets. It has three entries:
 
-> **Not ready for mainnet.** Do not use it to hold or move real assets.
+- `@ts-tap/beignet`: assets on chain. Keys, signing, fee funding, chain
+  access and protection of the coins that carry assets.
+- `@ts-tap/beignet/lightning`: asset channels, for a host that runs Beignet's
+  own Lightning node.
+- `@ts-tap/beignet/extension`: both of them as the extension a Beignet daemon
+  loads, with HTTP routes for an app.
 
-`ts-tap` and `beignet` are peer dependencies: the adapter works on the
-host's own `Wallet` instance.
+> **Young, and not ready for mainnet.** One person writes this and runs it,
+> and nobody has reviewed its security independently. Do not use it to hold
+> or move real assets. Read
+> [the limits](https://github.com/coreyphillips/ts-tap/blob/main/docs/lightning-limits.md)
+> first.
 
-```ts
-import { createBeignetAdapter } from '@ts-tap/beignet';
+## Install
 
-const tap = createBeignetAdapter(wallet, { stores, keyIndexes });
+```sh
+npm install @ts-tap/beignet ts-tap beignet@0.47
 ```
 
-Pass the same durable `stores` and `keyIndexes` every time the adapter is
-rebuilt. The [Beignet walkthrough](https://github.com/coreyphillips/ts-tap/blob/main/docs/beignet.md)
-covers persistence, couriers, fees and recovery.
+`ts-tap` and `beignet` are peer dependencies: the adapter works on the
+host's own `Wallet` instance. It takes Beignet 0.47.11 or a later 0.47, and
+exactly its own version of `ts-tap`, so update the two together.
+
+## Use
+
+This runs as it is, offline and in memory:
+
+```js
+const { Wallet, generateMnemonic } = require('beignet');
+const { createBeignetAdapter } = require('@ts-tap/beignet');
+
+(async () => {
+	const created = await Wallet.create({
+		mnemonic: generateMnemonic(),
+		network: 'regtest',
+		remainOffline: true
+	});
+	if (created.isErr()) throw created.error;
+	const tap = createBeignetAdapter(created.value);
+	console.log(await tap.freighter.listBalances()); // []
+})();
+```
+
+An app opens its own wallet and gives the adapter durable stores,
+`createBeignetAdapter(wallet, { stores, keyIndexes })`: the same ones every
+time the adapter is rebuilt, or it forgets its assets and hands out keys it
+has already used. The
+[Beignet walkthrough](https://github.com/coreyphillips/ts-tap/blob/main/docs/beignet.md)
+covers persistence, couriers, fees, recovery, asset channels and the
+extension.
+
+## What later versions keep
+
+Until 1.0 a new minor version may change the JavaScript API. This holds for
+every 0.x after 0.1.0:
+
+- **Stored rows.** It reads every row an earlier one wrote. It may add rows
+  and optional fields. Going back to an earlier version is not covered while
+  an asset channel is open.
+- **Messages between two hosts.** It may add messages and odd records, which
+  an earlier host passes over. A changed opening, splice, conversion or close
+  gets a new version number, and a host that does not know that number
+  refuses before it signs the transaction. What both sides build for the
+  payments of an open channel stays as it is.
+- **The extension's routes.** It may add routes, fields, options, events and
+  codes, so pass over what you do not know. It does not rename or remove one,
+  or change its meaning or its unit. Texts for people may change.
 
 ## License
 

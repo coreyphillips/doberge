@@ -1,7 +1,7 @@
 # Changelog
 
-Notable changes to `ts-tap` and `@ts-tap/beignet`. Nothing has been
-published yet; both packages are at 0.0.1 and marked private.
+Notable changes to `ts-tap` and `@ts-tap/beignet`, which are released
+together under one version.
 
 ## Unreleased
 
@@ -14,6 +14,21 @@ published yet; both packages are at 0.0.1 and marked private.
   longer refused while its channel's last splice is being checked again
   (beignet#2398). Start each existing final wallet once on 0.47.11 before
   its machine reboots (beignet#2399). Docs only.
+- Both packages can be released to npm, by the steps in `docs/releasing.md`:
+  they are at 0.1.0, no longer private, and `npm publish` takes them only as
+  the tarballs of `npm run pack:release`. The adapter's README says what
+  every later 0.x keeps of the stored rows, the messages between two hosts
+  and the extension's routes.
+- The adapter takes Beignet `>=0.47.11 <0.48.0`, and its tests run on
+  0.47.11. An older engine is no longer in its peer range.
+- `pack:release` installs its tarballs as a host does, without
+  `--prefer-dedupe`, and asks for one copy only of the packages whose
+  objects, classes or state cross between Beignet, the adapter and `ts-tap`.
+  More copies of a library that turns bytes into bytes, `@noble/hashes`
+  above all, are no fault (#190). It also refuses a tarball with any file
+  that is no part of a build.
+- `scripts/engine-from-tarball.cjs` names the engine on stderr, so the output
+  of the program it is loaded into stays whole.
 - Asset Lightning: a new entry, `@ts-tap/beignet/extension`, is the one
   extension every app loads into its Beignet daemon to hold an asset.
   `createAssetExtension(options)` takes a role, `wallet` or `primary`, and
@@ -519,11 +534,6 @@ published yet; both packages are at 0.0.1 and marked private.
   proofs pass 4 MiB.
 - Asset Lightning: `conversionStatus` keeps showing the trade after the
   quote expires, from the rate the attempt's record now keeps.
-- `pack:release` now prefers compatible copies of shared dependencies when
-  installing its tarballs. This lets Beignet and `ts-tap` share the pinned
-  `@noble/hashes` even when a transitive dependency accepts a newer patch.
-  CI checks the tarballs and the adapter with Beignet 0.47.9 in addition to
-  testing the adapter on 0.45.1.
 - Asset Lightning, conversion splice (beignet#2151): with
   `dualFunding.assetConversion` on, the service has `quoteConversion`,
   `startConversion` and `conversionStatus` for the wallet that takes a

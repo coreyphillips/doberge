@@ -4,11 +4,15 @@ A TypeScript implementation of the [Taproot Assets Protocol](https://github.com/
 (TAP), modelled on [rust-tap](https://github.com/coreyphillips/rust-tap) and
 built to be consumed by [beignet](https://github.com/coreyphillips/beignet).
 
-> **Not ready for mainnet.** ts-tap implements on-chain minting, sending,
-> receiving, burning, proof import/export and proof delivery. The Beignet
-> adapter and isolated regtest examples exercise these operations with real
-> Bitcoin transactions. This is experimental protocol software; do not use
-> it to hold or move real assets.
+> **Young, and not ready for mainnet.** One person writes ts-tap and runs it,
+> and nobody has reviewed its security independently. It implements on-chain
+> minting, sending, receiving, burning, proof import/export and proof
+> delivery, and with Beignet it carries assets over Lightning channels. The
+> Beignet adapter and isolated regtest examples exercise these operations
+> with real Bitcoin transactions. This is experimental protocol software; do
+> not use it to hold or move real assets. Read the
+> [known limitations](#known-limitations) first, and
+> [those of asset channels](docs/lightning-limits.md).
 >
 > Proofs are built, stored and delivered once the anchor transaction has
 > `minConfirmations` confirmations (1 on regtest, 6 elsewhere). A reorg
@@ -17,12 +21,45 @@ built to be consumed by [beignet](https://github.com/coreyphillips/beignet).
 > adapter trusts its Electrum server for the best chain; see
 > [chain trust](docs/beignet.md#chain-trust).
 
+## Install
+
+Each [release](https://github.com/coreyphillips/ts-tap/releases) is on npm:
+
+```sh
+npm install ts-tap
+```
+
+It needs Node `^22.23.4 || ^24.22.1 || >=26.12.1`. This prints what a proof
+file, as `tapcli proofs export` writes one, says of its asset:
+
+```js
+const fs = require('fs');
+const { asset, proof } = require('ts-tap');
+
+const file = proof.decodeFile(fs.readFileSync('units.proof'));
+const { asset: units } = proof.fileLastProof(file);
+console.log(
+	units.genesis.tag,
+	asset.assetId(units).toString('hex'),
+	units.amount
+);
+```
+
+`decodeFile` finds a damaged file. Only `proof.verifyFile` tells whether what
+it says is true, and there the host checks the block headers.
+
+A [Beignet](https://github.com/coreyphillips/beignet) wallet holds, sends and
+receives assets through the adapter,
+[`@ts-tap/beignet`](packages/beignet/README.md), which is released with
+`ts-tap` under the same version:
+
+```sh
+npm install ts-tap @ts-tap/beignet beignet@0.47
+```
+
 ## Beignet quickstart
 
-The unpublished library and adapter are consumed together through this
-repository's npm workspace, or as [release tarballs](#release-tarballs) by a
-host outside it. Node `^22.23.4 || ^24.22.1 || >=26.12.1` and
-Docker Compose are required for the live examples.
+The live examples run from a checkout of this repository, with Docker Compose:
 
 ```sh
 npm ci
@@ -205,8 +242,8 @@ UTXO list, which is rare.
 - MS-SMT computation remains synchronous. Trees are reconstructed from stored
   assets and proofs, so there is no hidden database I/O in tree traversal.
 - Asset channels, RFQ, channel-only allocations, operating a universe server,
-  federation synchronization, `hashmail` delivery and npm publication are
-  outside this scope ([#57](https://github.com/coreyphillips/ts-tap/issues/57)).
+  federation synchronization and `hashmail` delivery are outside this scope
+  ([#57](https://github.com/coreyphillips/ts-tap/issues/57)).
 
 ### Known limitations
 
@@ -309,39 +346,39 @@ Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
 
 ### Release tarballs
 
-Neither package is published, so a host outside this workspace vendors
-tarballs of both:
-
 ```sh
 npm run pack:release -- <out-dir>
 ```
 
 It installs from the lockfile, builds both packages, and writes
 `ts-tap-<version>.tgz`, `ts-tap-beignet-<version>.tgz` and a `SHA256SUMS`
-file to `<out-dir>`. It refuses a working tree that differs from `HEAD`,
-because each build is stamped with its commit: `buildInfo()`, exported by
-both packages, returns `{ commit, builtAt }` in a packed build and
+file to `<out-dir>`. A release publishes these two files, by the steps in
+[docs/releasing.md](docs/releasing.md), and a host can install them from disk
+to try a commit no release has. It refuses a working tree that differs from
+`HEAD`, because each build is stamped with its commit: `buildInfo()`, exported
+by both packages, returns `{ commit, builtAt }` in a packed build and
 `undefined` in any other. Set `SOURCE_DATE_EPOCH` to fix `builtAt`, so the
 same commit packs to the same bytes and a checksum can be checked by packing
 again.
 
 A tarball carries the compiled files, the declarations and source maps that
-name each source file and line, and none of the TypeScript itself: `src/` is
-private, and a host may publish what it vendors. A local `npm run build`
-still embeds the sources in its maps. `pack:release` builds without them and
-refuses a tarball in which a map holds source text or a `.ts` file that is
-not a declaration.
+name each source file and line, and none of the TypeScript itself. A local
+`npm run build` still embeds the sources in its maps. `pack:release` builds
+without them and refuses a tarball in which a map holds source text, or that
+holds any file but those of a build.
 
 Before it reports success it installs both tarballs with Beignet into an
-empty CommonJS project and checks that every entry point loads, that
-`npm ls` is clean, and that npm resolved one copy of Beignet, `bitcoinjs-lib`
-and every other library the packages share with it. In the host, use
-`npm install --prefer-dedupe` so transitive dependencies can reuse
-compatible pinned versions. `--beignet <version>` selects the engine for
-the smoke test. The default is the adapter's minimum supported version.
-The adapter's peer range is `beignet >=0.45.1 <0.48.0`, and it
-peers on exactly its own version of `ts-tap`, so vendor the two tarballs
-from one run together.
+empty CommonJS project, as a host does, and checks that every entry point
+loads, that `npm ls` is clean, and that npm resolved one copy of each package
+whose objects, classes or state cross between them: Beignet, `ts-tap`, the
+adapter, `bitcoinjs-lib`, `bip32` and `@bitcoinerlab/secp256k1`. A library
+that only turns bytes into bytes, such as `@noble/hashes`, may come in
+several copies and does no harm.
+`--beignet <version>` selects the engine for the smoke test. The default is
+the one the adapter is tested on, its minimum supported version.
+The adapter's peer range is `beignet >=0.47.11 <0.48.0`, and it
+peers on exactly its own version of `ts-tap`, so take the two from one
+release, or the two tarballs from one run.
 
 ## License
 

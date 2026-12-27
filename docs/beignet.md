@@ -1,10 +1,8 @@
 # Using Taproot Assets with Beignet
 
-The private workspace package `@ts-tap/beignet` accepts Beignet
-`>=0.45.1 <0.48.0` and uses the public APIs of `ts-tap`. CI builds and
-tests the adapter on 0.45.1, the minimum supported version. On Node 24 it
-also runs the adapter tests on 0.47.9 to exercise the newer Lightning
-features. The tests have also passed on 0.46.0 and 0.47.0.
+The package `@ts-tap/beignet` accepts Beignet `>=0.47.11 <0.48.0` and uses
+the public APIs of `ts-tap`. Its tests run on 0.47.11, the minimum supported
+version.
 
 Private keys remain in Beignet's process, behind the adapter's signer.
 The core library's `src/` imports no Node built-ins, and the adapter loads
@@ -419,7 +417,7 @@ which is more than 1,000 sats where the output also carries the wallet's
 Bitcoin, as the sweep of a channel closed by force does.
 
 Three chain calls work around Beignet behaviour first met in 0.36.1, pass
-the adapter's tests unchanged on 0.45.1 and 0.46.0, and are marked in
+the adapter's tests unchanged on 0.47.11, and are marked in
 `packages/beignet/src/chain.ts`: the tip height comes from
 `subscribeToHeader()`, which registers a header subscription; script hash
 queries pass placeholder address rows; and the merkle response is accepted in
@@ -1258,11 +1256,10 @@ peer fewer carriers: `receivablePayments` of the channel's entry in
 could take an invoice's units is short of a carrier, `createInvoice`
 refuses with `ERR_BEIGNET_LN_PEER_CARRIER_UNFUNDED`. `maxReceive` of
 `paymentLimits()` counts the peer's units only and does not fall with it.
-This needs Beignet 0.45.1, the first engine of the adapter's range, which
-settles, claims and sweeps an HTLC so taken as on an ordinary channel.
-Only the adapter's peer range holds a host to that engine for this:
-`assetLightningSupport()` checks the engine's surfaces, and no surface
-names it.
+This needs Beignet 0.45.1 or later, which settles, claims and sweeps an
+HTLC so taken as on an ordinary channel. Only the adapter's peer range holds
+a host to that engine for this: `assetLightningSupport()` checks the engine's
+surfaces, and no surface names it.
 
 `createInvoice` asks the engine for an asset invoice (`assetInvoice`)
 whose one routing hint is its quote's: the peer, the quote's alias as the
@@ -3181,15 +3178,13 @@ channel. An app writes a small loader, names it to the daemon
 The module makes the adapter and the Lightning host above, carries on
 after a restart with what was under way, and looks after both at each
 block. It is new and incomplete: it says what a wallet holds, and does not
-switch, receive or send yet. Like the rest of the package it is not
-published.
+switch, receive or send yet.
 
-It needs Beignet 0.47.9 or later, and the host runs on regtest only. An
-engine without asset conversion is refused. 0.47.0 to 0.47.8 are not, but
-there the units of a force closed channel stay in its balance after they are
-back on chain. A daemon can switch a channel only with a wallet made for it
-(see "Converting a channel on regtest"). With any other wallet the module
-runs, and `/info` says `converts: false`.
+The host runs on regtest only. An engine without asset conversion is
+refused, and every engine the package accepts has it. A daemon can switch a
+channel only with a wallet made for it (see "Converting a channel on
+regtest"). With any other wallet the module runs, and `/info` says
+`converts: false`.
 
 A wallet holds its units in one channel with its primary, the node that
 converts for it. A channel gets units by a switch alone: an asset opening or
@@ -3290,8 +3285,8 @@ events tell an app to read a route again, and carry no amounts:
 
 The implementation covers the on-chain lifecycle, and the asset channels
 above on an engine that carries them. Routing other people's payments,
-channel-only allocations, operating a universe server, federation synchronization and npm
-publication are separate projects
+channel-only allocations, operating a universe server and federation
+synchronization are separate projects
 ([#57](https://github.com/coreyphillips/ts-tap/issues/57)). The README lists
 the [known limitations](../README.md#known-limitations) within the on-chain
 scope. This code has not had the independent security review required for
