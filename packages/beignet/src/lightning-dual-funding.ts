@@ -788,8 +788,9 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 					local.owner !== (ctx.isInitiator ? 'initiator' : 'acceptor'))
 			)
 				throw Error('Cannot retire another opening attempt');
-			if (stored(this.store, 'funding-witnesses/' + id))
-				throw Error('Funding witnesses are already committed');
+			// Also an opening this host signed: the engine abandons one only
+			// while no funding witness of this side's has left the node, and it
+			// drops a witness the host gives it late.
 			save(this.store, 'abandoned/' + id, true);
 			await this.wallet.anchor.releaseFunding?.(reservation(id));
 			await this.wallet.stores.assets.releaseAssets?.(reservation(id));

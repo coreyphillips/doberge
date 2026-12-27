@@ -5,6 +5,14 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: a dual-funded opening the peer aborts while this host
+  signs its funding now gives its coins and asset units back (#262). With
+  Beignet 0.47.10 the engine ends such an opening, drops the answer and
+  calls `abandon`; the host refused, because its own copy of the witnesses
+  was on record, and the coins and units stayed reserved for good. The
+  engine calls it only when no funding witness of this side's left the
+  node, so the host now releases them, and a later `signFunding` is
+  refused as before. No stored byte format changes.
 - Asset Lightning: the conversion docs follow Beignet 0.47.9. With 0.47.9
   at both ends, a plain final channel between two nodes that both offer
   conversion opens ready to convert to an asset; a conversion or an asset
