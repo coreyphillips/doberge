@@ -641,7 +641,11 @@ Imports check the final anchor against the chain's current unspent outputs.
 A valid proof for an already-spent anchor is retained as historical evidence
 with `spent: true` and excluded from spendable balances. Sending also checks
 selected anchors before funding. Never clear spent state merely because an
-old proof is imported.
+old proof is imported. With `{ markSpentExternally: true }` as the fourth
+argument the anchor is marked `spentExternally` instead, and `reconcile()`
+brings its units back once the server lists it. A receive and the units of a
+closed channel are imported this way, because the server may only be late to
+list them.
 
 MS-SMT trees remain synchronous because they are deterministic in-memory
 computations rebuilt from stored assets and proofs. Database reads and writes

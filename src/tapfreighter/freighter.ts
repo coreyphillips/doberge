@@ -161,6 +161,7 @@ import {
 	type CreateAddressRequest,
 	type FlowCourier,
 	type FreighterConfig,
+	type ImportProofOptions,
 	type Ownership,
 	type OwnershipProofRequest,
 	type ParcelFilter,
@@ -2182,15 +2183,17 @@ export class Freighter {
 	/**
 	 * Verifies in full before writing anything, outside the wallet lock so
 	 * sends are not held up. Unknown ownership imports as watch-only. A
-	 * record whose anchor is spent on chain is stored spent, unless the
-	 * stored record is reserved: then a parcel or a channel funding is
-	 * spending that anchor and records the spend itself, as reconcile()
-	 * leaves it, and the record stays unspent and reserved.
+	 * record whose anchor is spent on chain is stored spent, or marked
+	 * spentExternally when the options ask for it, unless the stored record
+	 * is reserved: then a parcel or a channel funding is spending that anchor
+	 * and records the spend itself, as reconcile() leaves it, and the record
+	 * stays unspent and reserved.
 	 */
 	async importProof(
 		bytes: Buffer,
 		ownership?: Ownership,
-		groupProofs: readonly Buffer[] = []
+		groupProofs: readonly Buffer[] = [],
+		options: ImportProofOptions = {}
 	): Promise<OwnedAssetRecord> {
 		const file = decodeFile(bytes);
 		const tip = await this.cfg.chain.currentHeight();
@@ -2220,7 +2223,7 @@ export class Freighter {
 		}
 		const unspent = await this.anchorUnspent(p);
 		const record = await this.locked(() =>
-			this.writeImport(bytes, p, ownership, unspent)
+			this.writeImport(bytes, p, ownership, unspent, options)
 		);
 		this.verified.set(this.cacheKey(bytes), {
 			snapshot,
@@ -2232,12 +2235,19 @@ export class Freighter {
 		bytes: Buffer,
 		p: Proof,
 		ownership: Ownership | undefined,
-		unspent: boolean
+		unspent: boolean,
+		{ markSpentExternally }: ImportProofOptions
 	): Promise<OwnedAssetRecord> {
 		const locator = locatorOf(p);
 		const prior = await this.asset(locator);
 		// Whoever reserved it spends the anchor and marks the record spent.
 		const reserved = !prior?.spent && prior?.reservedBy !== undefined;
+		const gone = !unspent && !reserved;
+		const spent =
+			!!prior?.spent ||
+			isBurn(p.asset) ||
+			isUnSpendable(p.asset) ||
+			(gone && !markSpentExternally);
 		const scriptKeyDescriptor = ownership
 			? keyRecord(ownership.scriptKey)
 			: prior?.scriptKeyDescriptor;
@@ -2252,11 +2262,10 @@ export class Freighter {
 			amount: p.asset.amount.toString(),
 			asset: hex(encodeAsset(p.asset)),
 			watchOnly: ownership ? false : (prior?.watchOnly ?? true),
-			spent:
-				!!prior?.spent ||
-				isBurn(p.asset) ||
-				isUnSpendable(p.asset) ||
-				(!unspent && !reserved),
+			spent,
+			...(markSpentExternally && !spent && !reserved
+				? { spentExternally: gone || undefined }
+				: {}),
 			...(ownership
 				? {
 						scriptKeyDescriptor: keyRecord(ownership.scriptKey),
@@ -2281,7 +2290,7 @@ export class Freighter {
 			locator.anchorOutPoint
 		);
 		await this.stores.assets.putAsset({ ...prior, ...record });
-		if (ownership && !record.spent && unspent)
+		if (ownership && !spent && (unspent || !reserved))
 			await this.cfg.wallet.protectAnchor?.(record.anchorOutPoint);
 		return record;
 	}
@@ -2454,6 +2463,7 @@ export class Freighter {
 							r.groupProofs![i] = hex(encodeFile(file));
 					}
 					r.file = r.proofs![0].file;
+					// The server that confirmed the payment may list its coin later.
 					for (const f of r.proofs!)
 						await this.importProof(
 							unhex(f.file),
@@ -2468,7 +2478,8 @@ export class Freighter {
 										}
 									: {})
 							},
-							(r.groupProofs ?? []).map(unhex)
+							(r.groupProofs ?? []).map(unhex),
+							{ markSpentExternally: true }
 						);
 					if (address.version === AddressVersion.V2) {
 						await courier.acknowledgeAddress?.(

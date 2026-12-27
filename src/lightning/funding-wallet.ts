@@ -577,7 +577,16 @@ export class FundingWallet {
 	private async select(flow: Flow): Promise<void> {
 		const { terms } = decode<FundingWalletRequest>(flow.request);
 		const owner = ownerOf(flow.id);
-		const all = await this.cfg.stores.assets.listAssets();
+		// As in a send, records marked spentExternally come last, and count
+		// only if the chain lists their anchor again.
+		const all = [...(await this.cfg.stores.assets.listAssets())].sort(
+			(a, b) => Number(!!a.spentExternally) - Number(!!b.spentExternally)
+		);
+		const unspent = (input: Proof): Promise<boolean> =>
+			this.cfg.chain.isAnchorUnspent(
+				proofOutPoint(input),
+				input.anchorTx.txOut[input.inclusionProof.outputIndex].pkScript
+			);
 		const selected: OwnedAssetRecord[] = [];
 		const files = new Map<OwnedAssetRecord, File>();
 		for (const wanted of terms.assets) {
@@ -599,6 +608,8 @@ export class FundingWallet {
 					stale += BigInt(record.amount);
 					continue;
 				}
+				if (record.spentExternally && !(await unspent(fileLastProof(file))))
+					continue;
 				files.set(record, file);
 				selected.push(record);
 				total += BigInt(record.amount);
@@ -623,12 +634,7 @@ export class FundingWallet {
 					E.AssetMismatch,
 					'funding asset does not belong to the agreed group'
 				);
-			if (
-				!(await this.cfg.chain.isAnchorUnspent(
-					proofOutPoint(input),
-					input.anchorTx.txOut[input.inclusionProof.outputIndex].pkScript
-				))
-			)
+			if (!(await unspent(input)))
 				fail(E.InvalidState, 'selected funding anchor is spent');
 			if (!record.anchorKeyDescriptor)
 				fail(E.InvalidState, 'funding input has no anchor key derivation');

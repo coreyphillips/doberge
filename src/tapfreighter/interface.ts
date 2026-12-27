@@ -474,6 +474,15 @@ export interface Ownership {
 	anchorKey: KeyDescriptor;
 	scriptKeyTweak?: Buffer;
 }
+export interface ImportProofOptions {
+	/**
+	 * Mark an anchor the chain reports spent `spentExternally`, which
+	 * reconcile() clears once the chain lists it, instead of storing `spent`,
+	 * which nothing clears. For units that have just come back to the wallet:
+	 * the chain's server may only be late to list them.
+	 */
+	markSpentExternally?: boolean;
+}
 export interface OwnershipProofRequest {
 	assetId: Buffer;
 	scriptKey: Buffer;
