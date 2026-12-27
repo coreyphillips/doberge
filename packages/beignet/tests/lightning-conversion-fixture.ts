@@ -250,6 +250,8 @@ export interface ConversionSide {
 	errors: unknown[];
 	/** The node's listing, as the giver's price reads it. */
 	rows: Partial<ConversionChannelInfo>[];
+	/** The commitment feerate the node tells of its channels, beside the listing. */
+	feerate?: number;
 	/** The node runs the channels as `Channel`s of its own: they are ordinary ones. */
 	ordinary?: boolean;
 	/** The wallet's asset records; `listAssets` waits for `gate` while it is set. */
@@ -328,7 +330,11 @@ export const conversionSide = async (
 	const node = {
 		listChannels: (): unknown[] => side.rows,
 		getRawChannel: (): unknown => (side.ordinary ? {} : null),
-		getAuxiliaryChannelInfo: (): undefined => undefined
+		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getChannelManager: (): unknown => ({
+			finalUpdateStatus: (): unknown =>
+				side.feerate === undefined ? null : { feeratePerKw: side.feerate }
+		})
 	} as unknown as IAssetNode;
 	if (options.linked !== false)
 		host.link({ quotes: book, node: () => node, now: () => clock.now });

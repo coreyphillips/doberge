@@ -39,6 +39,7 @@ import {
 } from './lightning-conversion-terms';
 import {
 	conversionInProgress,
+	convertingChannel,
 	listedChannel,
 	type ConversionStarting,
 	type DualConversionHost
@@ -300,43 +301,16 @@ const channelIdOf = (value: unknown): Buffer =>
 		? Buffer.from(value)
 		: refuse(Code.Invalid, T.channelId);
 
-/**
- * The commitment feerate of a final channel that holds no asset, which its
- * listing row does not name. Undefined where the node does not tell it.
- */
-const commitmentFeerate = (
-	node: IAssetNode,
-	channelId: Buffer
-): number | undefined => {
-	try {
-		const manager = node.getChannelManager?.() as
-			| {
-					finalUpdateStatus?(id: string): { feeratePerKw?: number } | null;
-			  }
-			| undefined;
-		return manager?.finalUpdateStatus?.(hex(channelId))?.feeratePerKw;
-	} catch {
-		// A channel whose state was lost: the engine refuses its start.
-		return undefined;
-	}
-};
-
-/**
- * The channel's row with its commitment feerate, refused where the node
- * lists none or no start could ever convert it.
- */
+/** The channel's row, refused where the node lists none or no start could ever convert it. */
 const channelOf = (
 	c: ConversionStartContext,
 	channelId: Buffer
 ): { row: ConversionChannelInfo; peer: Buffer; toAsset: boolean } => {
-	const row = listedChannel(c.node, channelId);
+	const row = convertingChannel(c.node, channelId);
 	if (!row) return refuse(Code.UnknownChannel, T.unknownChannel);
 	c.conversions.requireConvertible(channelId);
 	return {
-		row: {
-			...row,
-			feeratePerKw: row.feeratePerKw ?? commitmentFeerate(c.node, channelId)
-		},
+		row,
 		peer: Buffer.from(row.peerPubkey, 'hex'),
 		// The engine converts an asset channel to bitcoin and any other to an asset.
 		toAsset: row.auxiliary !== true

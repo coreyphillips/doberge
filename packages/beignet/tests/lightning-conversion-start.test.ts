@@ -1367,21 +1367,27 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				[10n ** 21n, 1n, 499_999n, 10n ** 18n]
 			])
 				for (const feerate of [253, 1_000, 5_000]) {
-					for (const isOpener of [true, false])
-						for (const local of isOpener
-							? [19_000_001n, 600_000_500n, 989_999_999n]
-							: [15_000_001n, 600_000_500n, 983_000_001n]) {
+					for (const [sats, isOpener, ...balances] of [
+						[1_000_000n, true, 19_000_001n, 600_000_500n, 989_999_999n],
+						[1_000_000n, false, 15_000_001n, 600_000_500n, 983_000_001n],
+						// So small that at the highest feerate either side keeps more
+						// than its reserve, for the recovery of its units.
+						[100_000n, true, 19_000_001n, 60_000_500n, 98_999_999n],
+						[100_000n, false, 15_000_001n, 60_000_500n, 93_000_001n]
+					] as const)
+						for (const local of balances) {
 							const c = track(await converting());
 							Object.assign(c.rows[0], {
 								isOpener,
+								fundingSatoshis: sats,
 								localBalanceMsat: local,
-								remoteBalanceMsat: 1_000_000_000n - local
+								remoteBalanceMsat: 1_000n * sats - local
 							});
 							await tries(
 								c,
 								price,
 								feerate,
-								`to an asset ${price} ${feerate} ${isOpener} ${local}`
+								`to an asset ${price} ${feerate} ${sats} ${isOpener} ${local}`
 							);
 						}
 					for (const local of held) {
@@ -1394,7 +1400,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 						await tries(c, price, feerate, `to bitcoin ${price} ${local}`);
 					}
 				}
-			expect(started).to.be.greaterThan(60);
+			expect(started).to.be.greaterThan(120);
 		});
 	});
 

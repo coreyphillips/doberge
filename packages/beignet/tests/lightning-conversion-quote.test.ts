@@ -21,6 +21,7 @@ import {
 import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
+	IAssetConversionTerms,
 	IAssetNode,
 	IAuxiliaryChannelConfig
 } from '../src/lightning-engine';
@@ -46,6 +47,7 @@ import {
 	TAKER,
 	TAKER_HEX,
 	termsContext,
+	TXID,
 	type ConversionQuoteOptions,
 	type ConversionSide
 } from './lightning-conversion-fixture';
@@ -290,6 +292,66 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				coefficient: (123_456_789n * 990_000n) / 1_000_000n,
 				scale: 3
 			});
+		});
+
+		it("holds its units against the terms of the start, at the channel's own commitment feerate, whichever side opened the channel", async () => {
+			const sales: string[] = [];
+			for (const feerate of [253, 5_000])
+				for (const sats of [1_000_000n, 100_000n])
+					for (const isOpener of [false, true]) {
+						const g = await giving();
+						const own = String(400n * sats);
+						const wallets = String(600n * sats);
+						Object.assign(g.side.rows[0], {
+							isOpener,
+							fundingSatoshis: sats,
+							localBalanceMsat: BigInt(own),
+							remoteBalanceMsat: BigInt(wallets),
+							fundingTxid: TXID,
+							fundingOutputIndex: 1
+						});
+						g.side.feerate = feerate;
+						let quoted: IAssetConversionTerms | undefined;
+						const { host } = g.side;
+						const covers = host.covers.bind(host);
+						host.covers = (records, terms): Promise<void> => {
+							quoted = terms;
+							return covers(records, terms);
+						};
+						await g.serve(g.request());
+						// The wallet starts it, over the channel as its engine reads it.
+						const read = facts({
+							commitmentFeeratePerKw: feerate,
+							parentValueSats: String(sats),
+							balanceMsat: isOpener
+								? { opener: own, acceptor: wallets }
+								: { opener: wallets, acceptor: own }
+						});
+						const context = termsContext({ isOpener: !isOpener, facts: read });
+						context.parent.stateNumber = '0';
+						const started = conversionTermsOf(context, read, {
+							...g.side.book.list()[0],
+							origin: 'peer'
+						});
+						const at = `${feerate} ${sats} ${isOpener}`;
+						expect(
+							{ ...quoted, targetType: read.targetType },
+							at
+						).to.deep.equal(started);
+						const [units] = started.firstCommitment.units!;
+						sales.push(`${at} ${isOpener ? units.acceptor : units.opener}`);
+					}
+			// The feerate moves the sale, in a small channel for either side.
+			expect(sales).to.deep.equal([
+				'253 1000000 false 576676',
+				'253 1000000 true 577615',
+				'253 100000 false 50986',
+				'253 100000 true 51925',
+				'5000 1000000 false 571319',
+				'5000 1000000 true 577615',
+				'5000 100000 false 43263',
+				'5000 100000 true 49559'
+			]);
 		});
 
 		it('to bitcoin at the ask, rounded up, its fill what every unit of the channel fetches', async () => {
@@ -913,6 +975,18 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 							})
 					},
 					{
+						name: "the wallet's side below what its commitment costs at the channel's own feerate",
+						says: RESERVE,
+						word: 'below-reserve',
+						before: (g) => {
+							g.side.feerate = 5_000;
+							Object.assign(g.side.rows[0], {
+								localBalanceMsat: 985_000_000n,
+								remoteBalanceMsat: 15_000_000n
+							});
+						}
+					},
+					{
 						name: 'more units than the operator ever lets it sell',
 						says: PAST_OUT,
 						word: 'primary-short',
@@ -1432,22 +1506,25 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				expect(await another()).to.equal('priced');
 			});
 
-			it("are none on a channel too small for units on both sides, at the feerate its listing names, else the quote's own, and the sale is priced", async () => {
+			it("are none on a channel too small for units on both sides, at the feerate its listing or the node names, else the quote's own, and the sale is priced", async () => {
 				// The smallest of the terms' own table at each feerate.
-				for (const [listed, feeratePerKw, smallest] of [
-					[253, 5_000, 9_320n],
-					[5_000, 253, 20_240n],
-					[undefined, 253, 9_320n],
-					[undefined, 5_000, 20_240n]
+				for (const [listed, told, feeratePerKw, smallest] of [
+					[253, undefined, 5_000, 9_320n],
+					[5_000, undefined, 253, 20_240n],
+					[undefined, 253, 5_000, 9_320n],
+					[undefined, 5_000, 253, 20_240n],
+					[undefined, undefined, 253, 9_320n],
+					[undefined, undefined, 5_000, 20_240n]
 				] as const)
 					for (const short of [0n, 1n]) {
 						const g = await holding(2_000_000n);
 						g.side.rows[0].fundingSatoshis = smallest - short;
 						if (listed !== undefined) g.side.rows[0].feeratePerKw = listed;
+						g.side.feerate = told;
 						const priced = await g.price(
 							g.request({ feeratePerKw, ask: MOST })
 						);
-						const row = `${listed} ${feeratePerKw} short ${short}`;
+						const row = `${listed} ${told} ${feeratePerKw} short ${short}`;
 						const fill = ((smallest - short) * 99n) / 100n;
 						expect(priced.maxInAsset, row).to.equal(fill);
 						expect(priced.unknownOddTypes, row).to.deep.equal(

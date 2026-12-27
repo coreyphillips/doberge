@@ -14,8 +14,10 @@ published yet; both packages are at 0.0.1 and marked private.
   application with a text for every reason needs one for it. Without `gives` a
   start converts the whole balance, as before. The estimate of a quote for an
   asset now counts the channel's own commitment feerate, so it is what a start
-  trades; a wallet that had opened the channel was shown more than that.
-  `canConvert` and the quote find a side below its reserve by that feerate too.
+  trades; at a feerate above the least, a wallet that had opened the channel
+  was shown more than that, and in a small channel the other one too. By that
+  feerate `canConvert` and both sides of the quote also find a side below its
+  reserve, and a primary checks that it holds the units of the sale.
   `docs/beignet.md` says which number to pass (#274).
 - Asset Lightning: `conversionStatus` says what came of a channel that the node
   held for a conversion and that then closed, as it does for one that closed

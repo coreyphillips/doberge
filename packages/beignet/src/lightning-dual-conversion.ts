@@ -228,6 +228,33 @@ export const listedChannel = (
 		: node.listChannels().find((row) => row.channelId.equals(channelId))) as
 		ConversionChannelInfo | undefined;
 
+/**
+ * The listing row of one channel as both sides work out a conversion's trade
+ * over it: with the commitment feerate, which the listing does not name for a
+ * final channel that holds no asset. Left out where the node does not tell it.
+ */
+export const convertingChannel = (
+	node: Pick<IAssetNode, 'getChannel' | 'listChannels' | 'getChannelManager'>,
+	channelId: Buffer
+): ConversionChannelInfo | undefined => {
+	const row = listedChannel(node, channelId);
+	if (!row || row.feeratePerKw !== undefined) return row;
+	try {
+		const manager = node.getChannelManager?.() as
+			| {
+					finalUpdateStatus?(id: string): { feeratePerKw?: number } | null;
+			  }
+			| undefined;
+		const feeratePerKw = manager?.finalUpdateStatus?.(
+			channelId.toString('hex')
+		)?.feeratePerKw;
+		return feeratePerKw === undefined ? row : { ...row, feeratePerKw };
+	} catch {
+		// A channel whose state was lost: the engine refuses its start.
+		return row;
+	}
+};
+
 /** What an abandon keeps of its reason, which may be a peer's text. */
 const MAX_REASON = 256;
 const RELEASES = conversionNamespace + 'release/';
@@ -1756,8 +1783,8 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The node's listing row of `channelId`, as the giver's price reads
-	 * it; `NotReady` before the node is linked.
+	 * The node's row of `channelId`, as the giver's price reads it
+	 * (`convertingChannel`); `NotReady` before the node is linked.
 	 */
 	channelRow(channelId: string): ConversionChannelInfo | undefined {
 		const node = this.linked?.node();
@@ -1766,7 +1793,7 @@ export class DualConversionHost {
 				BeignetLightningErrorCode.NotReady,
 				'asset channels have not started on this wallet'
 			);
-		return listedChannel(node, Buffer.from(channelId, 'hex'));
+		return convertingChannel(node, Buffer.from(channelId, 'hex'));
 	}
 
 	/**

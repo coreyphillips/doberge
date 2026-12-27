@@ -2279,8 +2279,8 @@ to 600. It gives the quote's ID, its rate, the flat fee `feeSats` (the
 taker pays it whatever the funding weighs), `expiresAt` and an `estimate`
 of the units and the msat the trade moves at the balances the node lists
 now. The rate and the fee are firm, and the amounts are what a start trades
-as long as the channel does not change: a payment changes them, and, to an
-asset for a wallet that opened the channel, a new commitment feerate.
+as long as the channel does not change: a payment changes them, and to an
+asset a new commitment feerate can.
 `receiveUnits` is how
 many units the wallet can be paid over the channel right after a conversion
 to an asset: those the primary brings of its own beside the ones it sells.
@@ -3144,8 +3144,8 @@ if (selectedId) {
   conversion request with `ERR_BEIGNET_LN_NO_QUOTE`, and the application's
   price is never asked.
 - Before it gives a conversion quote, a primary checks that it can carry the
-  conversion out, by the rules that fund it later: the units it sells and
-  their proofs, and coins of its own for its part and the fee. The check
+  conversion out, by the rules that fund it later: the units a start would
+  sell now, their proofs, and its own coins for its part and the fee. The check
   reserves nothing, so a start can still be refused when they went elsewhere
   meanwhile. The quote is counted toward the channel's 24 a day first, also
   when it is then refused; a channel that is no final one, and every channel
