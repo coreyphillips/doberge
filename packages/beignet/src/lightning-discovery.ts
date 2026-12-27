@@ -1,9 +1,22 @@
-import { keys, lightning, TapError } from 'ts-tap';
+import {
+	asset as taprootAsset,
+	encoding,
+	isTapError,
+	keys,
+	lightning,
+	proof,
+	rfq,
+	TapError,
+	tapfreighter
+} from 'ts-tap';
 import type { IAssetNode } from './lightning-engine';
 import { BeignetLightningErrorCode as E, refuse } from './lightning-errors';
-import type {
-	AssetForwardingTerms,
-	PrimaryPricePolicy
+import {
+	primaryRates,
+	type AssetDescription,
+	type AssetForwardingTerms,
+	type PrimaryAssetPrice,
+	type PrimaryPricePolicy
 } from './lightning-payments';
 import { BeignetPeerTransport } from './lightning-transport';
 
@@ -26,6 +39,28 @@ const TERMS_TIMEOUT_MS = 2_000;
 const MIN_DELTA = 40;
 const ID_BYTES = 32;
 const ZERO = Buffer.alloc(ID_BYTES);
+/**
+ * Page kind 3: what the primary says of one asset it offers by its ID. The
+ * request is the header, the asset ID and a flag, 1 when the wallet has the
+ * description already. The reply is the header and a TLV stream, each
+ * record of it optional: later ones take odd types and no new kind.
+ */
+const OFFER = 3;
+const OFFER_BYTES = HEADER + ID_BYTES + 1;
+/** The rates are encoded as a quote's accept carries them. */
+const OfferRecord = {
+	Genesis: 1n,
+	/** Empty for metadata over `META_MOST`. */
+	Meta: 3n,
+	Bid: 5n,
+	Ask: 7n
+} as const;
+const OFFER_RECORDS: ReadonlySet<bigint> = new Set(Object.values(OfferRecord));
+/** The most encoded metadata a reply carries, which leaves room for the rest of its frame. */
+const META_MOST = 65_000;
+const TICKER_MOST = 16;
+/** How long after a wallet read that found nothing, or failed, an ask may start another. */
+const READ_AGAIN_MS = 60_000;
 // A Lightning frame has room for 65,533 payload bytes after its type.
 const PAGE_IDS = Math.floor((65_533 - HEADER) / ID_BYTES);
 const MAX_READS = 8;
@@ -37,8 +72,167 @@ interface PendingPage {
 	reject: (error: unknown) => void;
 }
 
+/** One read of the wallet's own proofs, which every ask shares. */
+interface OwnRead {
+	records: Promise<encoding.TlvRecord[]>;
+	/** Set once it found nothing or failed: when an ask may start another, by `performance.now()`. */
+	again?: number;
+}
+
+/**
+ * What a connected peer says of one asset. Of its description only what the
+ * asset ID proves is here. An asset the peer does not offer by its ID comes
+ * back without a description or a price.
+ */
+export interface PeerAssetOffer {
+	assetId: Buffer;
+	/**
+	 * The asset's name, its genesis tag: 1 to 64 bytes of printable
+	 * characters, as every asset's is. The ID proves that the issuer wrote
+	 * it, not that it is true: anyone may issue an asset of any name. It
+	 * comes as it was written, so clean it before you draw it.
+	 */
+	name?: string;
+	/**
+	 * The `ticker` of its JSON metadata, 1 to 16 characters of any kind:
+	 * clean it of line breaks, invisible characters and text that runs the
+	 * other way.
+	 */
+	ticker?: string;
+	/** Decimal places to show amounts with, 0 when the issuer set none. Absent when they are not known. */
+	decimalDisplay?: number;
+	/**
+	 * Base units, not shifted by `decimalDisplay`, that the peer gives for a
+	 * bitcoin: what its quotes start from now, before a payment's size moves
+	 * it. Only a quote holds a price.
+	 */
+	bid?: rfq.FixedPoint;
+	/** Base units the peer takes for a bitcoin, as `bid`. */
+	ask?: rfq.FixedPoint;
+	/** When the answer came, in Unix seconds by this wallet's clock. */
+	receivedAt: bigint;
+}
+
+export interface PeerAssetOfferOptions {
+	/** Asks for the price alone, for an app that has the description: it never changes. */
+	skipDescription?: boolean;
+}
+
+/** What the offer page needs of the wallet around it. */
+interface DiscoveryWallet {
+	/** The description of an asset from the wallet's own proofs. */
+	lookup?: (assetId: Buffer) => Promise<AssetDescription>;
+	/** Unix seconds. */
+	now?: () => bigint;
+	onError?: (error: unknown) => void;
+}
+
 const pageKey = (peer: Buffer, header: Buffer): string =>
 	peer.toString('hex') + ':' + header.subarray(1, HEADER).toString('hex');
+
+const descriptionRecords = ({
+	genesis,
+	meta
+}: AssetDescription): encoding.TlvRecord[] => {
+	const records = [
+		{ type: OfferRecord.Genesis, value: taprootAsset.encodeGenesis(genesis) }
+	];
+	if (!meta) return records;
+	const value = proof.encodeMetaReveal(meta);
+	return [
+		...records,
+		{
+			type: OfferRecord.Meta,
+			value: value.length > META_MOST ? Buffer.alloc(0) : value
+		}
+	];
+};
+
+/** The bid and the ask of `entry` now, or none while its mid cannot be read. */
+const priceRecords = (entry: PrimaryAssetPrice): encoding.TlvRecord[] => {
+	try {
+		const { bid, ask } = primaryRates(entry);
+		return (
+			[
+				[OfferRecord.Bid, bid],
+				[OfferRecord.Ask, ask]
+			] as const
+		)
+			.filter(([, rate]) => rate.coefficient > 0n) // A bid can round down to none.
+			.map(([type, rate]) => ({ type, value: rfq.encodeFixedPoint(rate) }));
+	} catch {
+		return [];
+	}
+};
+
+const readRate = (value: Buffer | undefined): rfq.FixedPoint | undefined => {
+	if (value === undefined) return undefined;
+	const rate = rfq.decodeFixedPoint(value);
+	rfq.requirePositiveRate(rate);
+	return rate;
+};
+
+const readOffer = (
+	page: Buffer
+): {
+	genesis?: Buffer;
+	meta?: Buffer;
+	bid?: rfq.FixedPoint;
+	ask?: rfq.FixedPoint;
+} => {
+	// Replies match their request by peer and token alone: the reply's own
+	// kind is checked here.
+	if (page[0] !== OFFER)
+		return refuse(E.Invalid, 'invalid peer asset offer page');
+	try {
+		const { known } = encoding.partitionTlv(
+			encoding.decodeTlvStream(page.subarray(HEADER)),
+			OFFER_RECORDS
+		);
+		return {
+			genesis: known.get(OfferRecord.Genesis),
+			meta: known.get(OfferRecord.Meta),
+			bid: readRate(known.get(OfferRecord.Bid)),
+			ask: readRate(known.get(OfferRecord.Ask))
+		};
+	} catch (error) {
+		return refuse(E.Invalid, 'invalid peer asset offer page', error);
+	}
+};
+
+/** A genesis of a name a proof can verify with. */
+const readGenesis = (bytes: Buffer): taprootAsset.Genesis => {
+	const genesis = taprootAsset.decodeGenesis(bytes);
+	taprootAsset.validateAssetName(genesis.tag);
+	return genesis;
+};
+
+/** Metadata a proof can verify with: JSON that does not parse is some. */
+const readMeta = (bytes: Buffer): proof.MetaReveal => {
+	const meta = proof.decodeMetaReveal(bytes);
+	try {
+		proof.validateMetaReveal(meta);
+	} catch (error) {
+		if (!isTapError(error, proof.ProofErrorCode.InvalidJson)) throw error;
+	}
+	return meta;
+};
+
+/** What `bytes` decode to, when that hashes to `hash`. */
+const committed = <T>(
+	bytes: Buffer | undefined,
+	decode: (bytes: Buffer) => T,
+	hashOf: (value: T) => Buffer,
+	hash: Buffer
+): T | undefined => {
+	if (!bytes) return undefined;
+	try {
+		const value = decode(bytes);
+		return hashOf(value).equals(hash) ? value : undefined;
+	} catch {
+		return undefined;
+	}
+};
 
 /** Reads the current offer policy over an authenticated peer connection. */
 export class PeerAssetDiscovery {
@@ -51,13 +245,20 @@ export class PeerAssetDiscovery {
 		string,
 		Promise<AssetForwardingTerms | undefined>
 	>();
+	private offerReads = 0;
+	/** The last read of the wallet's own proofs for each asset of `describedList`. */
+	private readonly descriptions = new Map<string, OwnRead>();
+	private describedList?: readonly PrimaryAssetPrice[];
+	/** How many asks of each peer wait for a description. */
+	private readonly waiting = new Map<string, number>();
 
 	constructor(
 		node: IAssetNode,
 		private readonly policy: PrimaryPricePolicy | undefined,
 		private readonly connected: (peer: Buffer) => boolean,
 		/** The host declares the payments version: it answers the terms page. */
-		private readonly profile = false
+		private readonly profile = false,
+		private readonly wallet: DiscoveryWallet = {}
 	) {
 		this.transport = new BeignetPeerTransport(node, [REQUEST, RESPONSE]);
 		this.transport.subscribe(({ peer, type, payload }) => {
@@ -70,6 +271,16 @@ export class PeerAssetDiscovery {
 			if (payload[0] === TERMS) {
 				if (this.profile && payload.length === HEADER && this.connected(peer))
 					this.answerTerms(peer, payload);
+				return;
+			}
+			if (payload[0] === OFFER) {
+				if (
+					payload.length === OFFER_BYTES &&
+					payload[OFFER_BYTES - 1] <= 1 &&
+					this.connected(peer)
+				)
+					// As for the other pages, an answer that cannot be sent is dropped.
+					void this.answerOffer(peer, payload).catch(() => undefined);
 				return;
 			}
 			if (
@@ -115,16 +326,116 @@ export class PeerAssetDiscovery {
 		this.transport.send({ peer, type: RESPONSE, payload: page });
 	}
 
+	/** An offered asset's description, unless the wallet has it, and its price now, or the header alone. */
+	private async answerOffer(peer: Buffer, request: Buffer): Promise<void> {
+		const id = request.subarray(HEADER, HEADER + ID_BYTES);
+		const offered = (): PrimaryAssetPrice | undefined =>
+			id.equals(ZERO)
+				? undefined
+				: this.offers().find(({ asset }) => asset.assetId?.equals(id));
+		let entry = offered();
+		let records: encoding.TlvRecord[] = [];
+		if (entry && request[OFFER_BYTES - 1] === 0) {
+			const key = peer.toString('hex');
+			const waiting = this.waiting.get(key) ?? 0;
+			// A wallet waits for no more answers than this itself.
+			if (waiting >= MAX_READS) return;
+			this.waiting.set(key, waiting + 1);
+			try {
+				records = await this.describe(entry, id);
+			} finally {
+				const left = this.waiting.get(key)! - 1;
+				if (left) this.waiting.set(key, left);
+				else this.waiting.delete(key);
+			}
+			// Withdrawn or priced anew, or the peer gone, while the wallet was read.
+			entry = offered();
+			if (!this.connected(peer)) return;
+		}
+		this.transport.send({
+			peer,
+			type: RESPONSE,
+			payload: Buffer.concat([
+				request.subarray(0, HEADER),
+				encoding.encodeTlvStreamSorted(
+					entry ? [...records, ...priceRecords(entry)] : []
+				)
+			])
+		});
+	}
+
+	/** The policy's list, the descriptions of what has left it forgotten. */
+	private offers(): readonly PrimaryAssetPrice[] {
+		const list = this.policy?.assets ?? [];
+		if (list !== this.describedList && this.descriptions.size) {
+			const ids = new Set(
+				list.map(({ asset }) => asset.assetId?.toString('hex'))
+			);
+			for (const id of this.descriptions.keys())
+				if (!ids.has(id)) this.descriptions.delete(id);
+		}
+		this.describedList = list;
+		return list;
+	}
+
+	/**
+	 * The policy's description, or else the wallet's own: kept once found
+	 * while the asset is offered, and otherwise read at most once a minute,
+	 * however many ask. A primary can take its first units after the first ask.
+	 */
+	private describe(
+		{ description }: PrimaryAssetPrice,
+		assetId: Buffer
+	): encoding.TlvRecord[] | Promise<encoding.TlvRecord[]> {
+		if (description) return descriptionRecords(description);
+		const key = assetId.toString('hex');
+		const last = this.descriptions.get(key);
+		if (last && (last.again === undefined || performance.now() < last.again))
+			return last.records;
+		const read: OwnRead = { records: this.ownDescription(assetId) };
+		this.descriptions.set(key, read);
+		// It never rejects.
+		void read.records.then((records) => {
+			if (!records.length) read.again = performance.now() + READ_AGAIN_MS;
+		});
+		return read.records;
+	}
+
+	private async ownDescription(assetId: Buffer): Promise<encoding.TlvRecord[]> {
+		try {
+			const own = await this.wallet.lookup?.(assetId);
+			return own ? descriptionRecords(own) : [];
+		} catch (error) {
+			// A wallet may well offer an asset it holds no proof of yet.
+			if (
+				!this.closed &&
+				!isTapError(error, tapfreighter.TapfreighterErrorCode.ProofNotFound)
+			)
+				this.report(error);
+			return [];
+		}
+	}
+
+	private report(error: unknown): void {
+		try {
+			this.wallet.onError?.(error);
+		} catch {
+			// A reporter that throws changes no answer.
+		}
+	}
+
 	private async page(
 		peer: Buffer,
 		kind: number,
-		after: Buffer | undefined,
+		body: Buffer | undefined,
 		until: number
 	): Promise<Buffer> {
 		const late =
 			kind === TERMS
 				? "the peer's forwarding terms page timed out"
-				: 'asset discovery timed out';
+				: kind === OFFER
+					? "the peer's asset offer page timed out"
+					: 'asset discovery timed out';
 		if (this.closed) return refuse(E.NotReady, 'asset discovery has closed');
 		if (!this.connected(peer))
 			return refuse(E.PeerOffline, 'the peer is not connected');
@@ -142,7 +453,7 @@ export class PeerAssetDiscovery {
 				this.transport.send({
 					peer,
 					type: REQUEST,
-					payload: after ? Buffer.concat([header, after]) : header
+					payload: body ? Buffer.concat([header, body]) : header
 				});
 			});
 		} finally {
@@ -231,6 +542,85 @@ export class PeerAssetDiscovery {
 			.finally(() => this.termsReads.delete(key));
 		this.termsReads.set(key, read);
 		return read;
+	}
+
+	/** What a connected peer says of one asset. Its reads are counted apart from the list's. */
+	async offer(
+		peer: Buffer,
+		assetId: Buffer,
+		options: PeerAssetOfferOptions = {}
+	): Promise<PeerAssetOffer> {
+		if (!Buffer.isBuffer(peer))
+			return refuse(E.Invalid, 'expected a compressed peer public key');
+		const identity = keys.parseCompressedPubKey(peer, 'asset discovery peer');
+		if (!Buffer.isBuffer(assetId) || assetId.length !== ID_BYTES)
+			return refuse(E.Invalid, 'expected an asset ID of 32 bytes');
+		if (this.offerReads >= MAX_READS)
+			throw new TapError(lightning.LightningErrorCode.TooManyRequests);
+		const id = Buffer.from(assetId);
+		this.offerReads++;
+		try {
+			const payload = await this.page(
+				identity,
+				OFFER,
+				Buffer.concat([id, Buffer.of(options.skipDescription ? 1 : 0)]),
+				performance.now() + TIMEOUT_MS
+			);
+			const receivedAt =
+				this.wallet.now?.() ?? BigInt(Math.floor(Date.now() / 1000));
+			const { genesis, meta, bid, ask } = readOffer(payload);
+			return {
+				assetId: id,
+				...this.proven(identity, id, genesis, meta),
+				...(bid ? { bid } : {}),
+				...(ask ? { ask } : {}),
+				receivedAt
+			};
+		} finally {
+			this.offerReads--;
+		}
+	}
+
+	/** The parts of a description the asset ID proves. The rest is left out, and said. */
+	private proven(
+		peer: Buffer,
+		assetId: Buffer,
+		genesisBytes: Buffer | undefined,
+		metaBytes: Buffer | undefined
+	): Pick<PeerAssetOffer, 'name' | 'ticker' | 'decimalDisplay'> {
+		if (!genesisBytes && !metaBytes) return {};
+		const drop = (part: string): void =>
+			this.report(
+				new TapError(
+					E.Invalid,
+					`the ${part} the peer ${peer.toString('hex')} gave of asset ${assetId.toString('hex')} is not one a proof of it can verify with`
+				)
+			);
+		const genesis = committed(
+			genesisBytes,
+			readGenesis,
+			taprootAsset.genesisId,
+			assetId
+		);
+		if (!genesis) {
+			drop('description');
+			return {};
+		}
+		// Empty: the peer has metadata, too large to send.
+		const sent = metaBytes?.length ? metaBytes : undefined;
+		const meta = committed(sent, readMeta, proof.metaHash, genesis.metaHash);
+		if (sent && !meta) drop('metadata');
+		const ticker = proof.metaJson(meta)?.ticker;
+		return {
+			name: genesis.tag,
+			...(typeof ticker === 'string' && ticker && ticker.length <= TICKER_MOST
+				? { ticker }
+				: {}),
+			// A genesis without metadata commits to a hash of zeros.
+			...(meta || genesis.metaHash.equals(ZERO)
+				? { decimalDisplay: proof.displayDecimals(meta) }
+				: {})
+		};
 	}
 
 	close(): void {
