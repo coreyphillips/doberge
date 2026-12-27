@@ -12,9 +12,9 @@ published yet; both packages are at 0.0.1 and marked private.
   host over the wallet's own database, starts them without holding the
   daemon up, and tries again by itself what was down. This first part
   answers `/x/assets/info`, `/x/assets/state` and `/x/assets/assets`;
-  switching, receiving and sending follow. It needs an engine with asset
-  conversion (Beignet 0.47.0 or later) and says what is missing on an
-  earlier one. No other entry changes, and no stored byte format does.
+  switching, receiving and sending follow. It needs Beignet 0.47.9 or later,
+  and says what is missing on an engine without asset conversion. No other
+  entry changes, and no stored byte format does.
 - Asset Lightning: a wallet can be paid right after it converts a channel
   to an asset. A primary can now bring units of its own to the conversion,
   beside those it sells: `conversionRoom: { sharePpm, maxUnits }` in the
@@ -501,7 +501,7 @@ published yet; both packages are at 0.0.1 and marked private.
 - `pack:release` now prefers compatible copies of shared dependencies when
   installing its tarballs. This lets Beignet and `ts-tap` share the pinned
   `@noble/hashes` even when a transitive dependency accepts a newer patch.
-  CI checks the tarballs and the adapter with Beignet 0.47.1 in addition to
+  CI checks the tarballs and the adapter with Beignet 0.47.9 in addition to
   testing the adapter on 0.45.1.
 - Asset Lightning, conversion splice (beignet#2151): with
   `dualFunding.assetConversion` on, the service has `quoteConversion`,
