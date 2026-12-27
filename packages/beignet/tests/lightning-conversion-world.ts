@@ -65,7 +65,8 @@ import {
 	NOW,
 	TAKER,
 	termsContext,
-	type ConversionSide
+	type ConversionSide,
+	type KeptIn
 } from './lightning-conversion-fixture';
 import { openingFixture } from './lightning-dual-splice-fixture';
 import {
@@ -503,6 +504,8 @@ export interface WorldOptions {
 	facts?: Partial<IAssetConversionParentFacts>;
 	/** The attempt's byte. */
 	attempt?: number;
+	/** The giver's own store, over the one it would have. */
+	giverStore?: KeptIn;
 	/** Leaves the giver's minted coin out of its wallet. */
 	noUnits?: boolean;
 	/** To an asset: the units the giver brings beside the sale, as its quote says. */
@@ -684,14 +687,18 @@ type OpenedDevice = Awaited<
 >;
 
 /** A side over an opened device's own store, wallet and ring, or a converted era's (#2151 T5b4c). */
-const openedSide = (device: ConvertedDevice): ConversionSide => {
+const openedSide = (
+	device: ConvertedDevice,
+	keptIn?: KeptIn
+): ConversionSide => {
 	const clock = { now: NOW };
 	const errors: unknown[] = [];
-	const book = new lightning.QuoteBook(device.store, {
+	const store = keptIn?.(device.store) ?? device.store;
+	const book = new lightning.QuoteBook(store, {
 		now: (): bigint => clock.now
 	});
 	const host = new DualConversionHost(
-		device.store,
+		store,
 		{ feerateMarginPerKw: 250 },
 		(error) => errors.push(error)
 	);
@@ -702,7 +709,7 @@ const openedSide = (device: ConvertedDevice): ConversionSide => {
 	host.link({ quotes: book, node: () => node, now: () => clock.now });
 	return {
 		backend: undefined as never,
-		store: device.store,
+		store,
 		book,
 		host,
 		wallet: device.wallet,
@@ -711,7 +718,7 @@ const openedSide = (device: ConvertedDevice): ConversionSide => {
 		rows: [],
 		records: [],
 		conversionRows: (): Record<string, string> =>
-			device.store.transaction((tx) =>
+			store.transaction((tx) =>
 				Object.fromEntries(
 					tx.keys('dual-conversion/').map((key) => [key, tx.get(key)!])
 				)
@@ -823,11 +830,12 @@ export const conversionWorld = async (o: WorldOptions): Promise<World> => {
 		}
 		// A converted era's device keeps its own keys, chain and verifier.
 		const era = converted?.devices[opener ? 0 : 1];
+		const keptIn = side === 'giver' ? o.giverStore : undefined;
 		const made = era
-			? openedSide(era)
+			? openedSide(era, keptIn)
 			: device
-				? openedSide(device)
-				: await conversionSide({ attached: false });
+				? openedSide(device, keptIn)
+				: await conversionSide({ attached: false, keptIn });
 		const funding = fakeFunding(
 			side === 'giver' ? (o.coins ?? defaultCoins(o.toAsset)) : []
 		);

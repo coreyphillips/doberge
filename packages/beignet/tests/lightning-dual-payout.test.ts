@@ -26,7 +26,7 @@ import { Transaction } from 'bitcoinjs-lib';
 import { lightning } from '../../../src';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
 import { retainSplice, spliceKey } from '../src/lightning-dual-splice-proposal';
-import { PayoutWallet } from '../src/lightning-dual-payout';
+import { claimedOutputs, PayoutWallet } from '../src/lightning-dual-payout';
 import type { IAssetOpeningPayout } from '../src/lightning-engine';
 import type { AssetLightningWallet } from '../src/lightning-service';
 import type { LocalPlan } from '../src/lightning-dual-funding-data';
@@ -366,6 +366,15 @@ describe('recovering the agreed issuance from commitment zero', () => {
 			assert.equal(kept.length, 1);
 			const f = kept[0],
 				suffix = terminal(f);
+			// The claim's row names the output that the wallet's record is of.
+			const outputs = claimedOutputs(store, id);
+			assert.deepEqual(outputs, [
+				{
+					anchorOutPoint: sweep.getId() + ':0',
+					scriptKey: suffix.asset.scriptKey.toString('hex')
+				}
+			]);
+			assert.deepEqual(claimedOutputs(store, '2e'.repeat(32)), []);
 			assert.equal(suffix.asset.amount, 410n);
 			assert(!suffix.asset.scriptKey.equals(ownedScript(local.changeScript)));
 			assert(

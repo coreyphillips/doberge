@@ -104,19 +104,38 @@ describe('@ts-tap/beignet/extension', function () {
 			);
 		});
 
-		it('returns what the engine loads: the routes are reads, the events cues', () => {
-			// Held to the engine's own type by the type check of the tests.
-			const extension: IBeignetExtension = entry.createAssetExtension(wallet());
-			expect(extension.id).to.equal('assets');
-			expect(extension.api).to.equal(1);
-			expect(
-				extension.routes?.map((r) => [r.method, r.path, r.scopes])
-			).to.deep.equal([
+		it("returns what the engine loads: a role's own routes, and events that are cues", () => {
+			const READS = [
 				['GET', '/info', ['readonly']],
 				['GET', '/state', ['readonly']],
 				['GET', '/assets', ['readonly']]
-			]);
-			expect(extension.events).to.deep.equal(['status', 'error', 'state']);
+			];
+			for (const [options, routes, events] of [
+				[wallet(), READS, ['status', 'error', 'state']],
+				[
+					primary(),
+					[
+						['GET', '/primary', ['readonly']],
+						// Without a scope: for the admin alone.
+						['POST', '/primary/offers', undefined],
+						['POST', '/primary/stop', undefined],
+						['POST', '/primary/resume', undefined],
+						['POST', '/primary/address', undefined],
+						...READS
+					],
+					['status', 'error', 'primary', 'state']
+				]
+			] as const) {
+				// Held to the engine's own type by the type check of the tests.
+				const extension: IBeignetExtension =
+					entry.createAssetExtension(options);
+				expect(extension.id).to.equal('assets');
+				expect(extension.api).to.equal(1);
+				expect(
+					extension.routes?.map((r) => [r.method, r.path, r.scopes])
+				).to.deep.equal(routes);
+				expect(extension.events).to.deep.equal(events);
+			}
 		});
 	});
 
@@ -136,6 +155,12 @@ describe('@ts-tap/beignet/extension', function () {
 				wallet({ forwardingTerms: {} }),
 				/"forwardingTerms" is an option of a primary/
 			],
+			[
+				'a price given to a wallet',
+				wallet({ price: () => null }),
+				/"price" is an option of a primary/
+			],
+			['a price that is no function', primary({ price: 5 }), /price must be/],
 			[
 				"a wallet's option of a primary",
 				primary({ primaryPeer: () => PRIMARY }),
@@ -248,6 +273,7 @@ describe('@ts-tap/beignet/extension', function () {
 			entry.createAssetExtension(
 				primary({
 					...every,
+					price: () => null,
 					forwardingTerms: {
 						feeBaseMsat: 0,
 						feeProportionalMillionths: 0,

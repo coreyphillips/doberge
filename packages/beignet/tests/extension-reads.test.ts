@@ -13,27 +13,18 @@ import type { ExtensionCore } from '../src/extension-types';
 import type { IAuxiliaryChannelConfig } from '../src/lightning-engine';
 import { AssetLightningService } from '../src/lightning-service';
 import {
+	asset,
 	boot,
 	engineFits,
-	hostStore,
+	plain,
 	PRIMARY,
 	viewOf,
 	watchFlows,
 	type Booted,
 	type ChannelRow
 } from './extension-harness';
-import {
-	fakeNode,
-	fakeProfileChannel,
-	FUNDED,
-	FUNDED_ASSET,
-	GROUP
-} from './lightning-fakes';
-import {
-	profileStore,
-	relayDiscovery,
-	type ProfileUnits
-} from './lightning-profile-fixture';
+import { fakeNode, FUNDED, FUNDED_ASSET, GROUP } from './lightning-fakes';
+import { relayDiscovery } from './lightning-profile-fixture';
 
 const ASSET = FUNDED_ASSET.toString('hex');
 const OTHER = Buffer.alloc(32, 0xc3);
@@ -72,65 +63,6 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 		running = [];
 	});
 
-	/** A bitcoin channel of the wallet's, as the engine lists it. */
-	const plain = (
-		booted: Booted,
-		seed: number,
-		row: Partial<ChannelRow> = {}
-	): string => {
-		const channelId = Buffer.alloc(32, seed);
-		booted.channels.push({
-			channelId,
-			peerPubkey: PRIMARY,
-			state: 'NORMAL',
-			...row
-		});
-		return channelId.toString('hex');
-	};
-	/** A channel that holds units: the engine's row and info, and the host's ledger. */
-	const asset = (
-		booted: Booted,
-		seed: number,
-		given: {
-			/** This side's units and the other's. Null leaves the ledger out. */
-			units?: [bigint, bigint] | null;
-			more?: ProfileUnits[];
-			group?: Buffer;
-			/** Of the channel's info, `NORMAL` while the channel takes payments. */
-			info?: object;
-			row?: Partial<ChannelRow>;
-			/** The bitcoin of each side. */
-			msat?: [bigint, bigint];
-		} = {}
-	): string => {
-		const { units = [600n, 400n], more = [], group } = given;
-		const channel = fakeProfileChannel(seed, PRIMARY, ...(given.msat ?? []));
-		Object.assign(channel.info, given.info);
-		booted.node.channels.push(channel);
-		if (units)
-			profileStore(hostStore(booted.rows), {
-				channelId: channel.info.channelId,
-				initiator: true,
-				assets: [
-					// The opening gave both sides units: a round has moved them since.
-					{ assetId: FUNDED_ASSET, local: 1n, peer: units[0] + units[1] - 1n },
-					...more
-				],
-				...(group ? { group } : {}),
-				head: {
-					stateNumber: 1n,
-					balances: [
-						{ assetId: FUNDED_ASSET, local: units[0], peer: units[1] },
-						...more
-					]
-				}
-			});
-		return plain(booted, seed, {
-			state: 'CHANNEL_READY',
-			auxiliary: true,
-			...given.row
-		});
-	};
 	const state = (booted: Booted): Promise<AssetExtensionState> =>
 		booted.get<AssetExtensionState>('/state');
 	const balance = (total: string | null, more: object = {}): object => ({

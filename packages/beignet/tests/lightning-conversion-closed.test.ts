@@ -3,6 +3,7 @@ import { Transaction } from 'bitcoinjs-lib';
 import * as native from 'beignet/lightning';
 import { proof, tapgarden, type TapError } from 'ts-tap';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
+import { closedConversionOutputs } from '../src/lightning-conversion-closed';
 import type { ConversionLocalPlan } from '../src/lightning-conversion-propose';
 import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
@@ -502,6 +503,10 @@ describe("a released conversion whose channel closes on its candidate before the
 				expect(t.jointInputs).to.deep.equal(joint);
 				expect(row.spends).to.deep.equal(joint);
 				expect(t.outputs.map((o) => o.record)).to.deep.equal(row.imports);
+				expect(
+					closedConversionOutputs(p.s.store, hex(x.w.attempt)),
+					side
+				).to.deep.equal(row.imports);
 				const now = byKey(await assetsOf(p));
 				for (const r of joint)
 					expect(now.get(key(r)), side).to.deep.equal({
