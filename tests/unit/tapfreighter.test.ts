@@ -3619,6 +3619,299 @@ describe('tapfreighter with units left in the older proof format', () => {
 		expect((await e.receiver.listBalances())[0].balance).equal(100n);
 	});
 
+	describe('and a signed transfer of an earlier version', () => {
+		/** The block after the mint of `env`. */
+		const NEXT = 102;
+		const flow = async (e: Env): Promise<Buffer> =>
+			Buffer.from(
+				(await live(e.cfg)).find((a) => a.name === 'flow asset')!.assetId,
+				'hex'
+			);
+		const kinds: [string, (e: Env) => Promise<SendParcel>][] = [
+			[
+				'a send',
+				async (e): Promise<SendParcel> =>
+					e.freighter.queueSend({
+						addresses: [await address(e, 400n)],
+						feeRate: 1
+					})
+			],
+			[
+				'a burn',
+				async (e): Promise<SendParcel> =>
+					e.freighter.queueBurn({
+						assetId: await flow(e),
+						amount: 400n,
+						feeRate: 1
+					})
+			]
+		];
+		/** What the wallet was asked to send, to hold back and to give free. */
+		const watched = (
+			e: Env
+		): { sent: MsgTx[]; coins: Set<string>; anchors: Set<string> } => {
+			const seen = {
+				sent: [] as MsgTx[],
+				coins: new Set<string>(),
+				anchors: new Set<string>()
+			};
+			const { wallet } = e.cfg;
+			const fund = wallet.fundTransfer.bind(wallet);
+			wallet.fundTransfer = async (
+				template,
+				feeRate,
+				id,
+				limits
+			): ReturnType<TransferWallet['fundTransfer']> => {
+				seen.coins.add(id!);
+				return fund(template, feeRate, id, limits);
+			};
+			wallet.releaseFunding = async (id): Promise<void> => {
+				seen.coins.delete(id);
+			};
+			wallet.protectAnchor = async (at): Promise<void> => {
+				seen.anchors.add(at);
+			};
+			wallet.releaseAnchor = async (at): Promise<void> => {
+				seen.anchors.delete(at);
+			};
+			const send = wallet.broadcast.bind(wallet);
+			wallet.broadcast = async (tx): Promise<void> => {
+				seen.sent.push(tx);
+				await send(tx);
+			};
+			return seen;
+		};
+		/** Leaves `parcel` at Broadcast, its transaction out or not. */
+		const failed = async (
+			e: Env,
+			parcel: SendParcel,
+			out: boolean
+		): Promise<void> => {
+			const { wallet } = e.cfg;
+			const send = wallet.broadcast;
+			wallet.broadcast = async (tx): Promise<void> => {
+				if (out) await send(tx);
+				throw new Error('the server is away');
+			};
+			await failure2(e.freighter.advance(parcel.id));
+			wallet.broadcast = send;
+			expect((await e.freighter.getParcel(parcel.id)).state).equal(
+				SendState.Broadcast
+			);
+		};
+		const failure2 = async (run: Promise<unknown>): Promise<Error> => {
+			try {
+				await run;
+			} catch (error) {
+				return error as Error;
+			}
+			return expect.fail('resolved');
+		};
+		/** Leaves `parcel` at WaitTxConf, its transaction in the mempool or not. */
+		const waiting = async (
+			e: Env,
+			parcel: SendParcel,
+			out: boolean
+		): Promise<void> => {
+			await e.freighter.advance(parcel.id, SendState.WaitTxConf);
+			if (!out) e.wallet.broadcasts.pop();
+		};
+		const stops: [string, typeof failed][] = [
+			['its broadcast failed', failed],
+			['it left the mempool', waiting]
+		];
+		const reservedBy = async (e: Env): Promise<(string | undefined)[]> => [
+			...new Set((await live(e.cfg)).map((a) => a.reservedBy))
+		];
+
+		for (const [kind, queue] of kinds)
+			for (const [why, stop] of stops) {
+				it(`never sends ${kind} that is not out, and cancels it (${why})`, async () => {
+					const e = await env(1, true);
+					const seen = watched(e);
+					const p = await queue(e);
+					await stop(e, p, false);
+					const before = seen.sent.length;
+					const { state } = await e.freighter.getParcel(p.id);
+
+					const freighter = updated(e.cfg, NEXT);
+					const [outcome] = await freighter.resume();
+					expect((outcome.error as TapError).code).equal(
+						VmErrorCode.SplitTreeV1Required
+					);
+					expect(outcome.state).equal(state);
+					expect(
+						(await failure(freighter.waitForConfirmation(p.id))).message
+					).match(/cancel/);
+					expect(seen.sent.length).equal(before);
+					expect(await reservedBy(e)).deep.equal([p.id]);
+					expect([...seen.coins]).deep.equal([`send:${p.id}`]);
+
+					expect((await freighter.cancel(p.id)).state).equal(
+						SendState.Cancelled
+					);
+					expect(await reservedBy(e)).deep.equal([undefined]);
+					expect(seen.coins.size).equal(0);
+					expect(await freighter.resume()).deep.equal([]);
+
+					// The same units go out again, in the newer format.
+					const addr = await address(e, 400n);
+					const again = await freighter.send({ addresses: [addr], feeRate: 1 });
+					await freighter.waitForConfirmation(again.id);
+					await updated(e.receiverCfg, NEXT).receive(addr);
+					expect(await held(e.cfg)).deep.equal({ 600: 'good', 123: 'good' });
+				});
+
+				it(`sends ${kind} below the height, as before (${why})`, async () => {
+					const e = await env(1, true);
+					const seen = watched(e);
+					const p = await queue(e);
+					await stop(e, p, false);
+					const before = seen.sent.length;
+					const freighter = updated(e.cfg, NEXT + 1);
+					expect((await failure(freighter.cancel(p.id))).code).equal(
+						E.NotCancellable
+					);
+					const [outcome] = await freighter.resume();
+					expect(outcome.state).equal(SendState.Complete);
+					expect(seen.sent.length).equal(before + 1);
+					expect(await held(e.cfg)).deep.equal({ 600: 'good', 123: 'good' });
+				});
+
+				it(`follows ${kind} that is out, and never sends it again (${why})`, async () => {
+					const e = await env(1, true);
+					const seen = watched(e);
+					const p = await queue(e);
+					await stop(e, p, true);
+					const before = seen.sent.length;
+					seen.anchors.clear();
+					const freighter = updated(e.cfg, NEXT);
+					expect((await failure(freighter.cancel(p.id))).code).equal(
+						E.NotCancellable
+					);
+					const [outcome] = await freighter.resume();
+					expect(outcome.state).equal(SendState.Complete);
+					expect(seen.sent.length).equal(before);
+					// What it made is kept out of the wallet's own payments.
+					expect(seen.anchors.size).greaterThan(0);
+					expect(await held(e.cfg)).deep.equal({
+						600: 'old-format',
+						123: 'good'
+					});
+				});
+
+				it(`does nothing with ${kind} while the server does not answer (${why})`, async () => {
+					const e = await env(1, true);
+					const seen = watched(e);
+					const p = await queue(e);
+					await stop(e, p, false);
+					const before = seen.sent.length;
+					const { state } = await e.freighter.getParcel(p.id);
+					const server = lateServer(e);
+					server.late = false;
+					server.gone = true;
+					const freighter = updated(e.cfg, NEXT);
+					for (const run of [
+						freighter.waitForConfirmation(p.id),
+						freighter.cancel(p.id)
+					])
+						expect((await failure2(run)).message).equal('the server is gone');
+					expect(seen.sent.length).equal(before);
+					expect((await freighter.getParcel(p.id)).state).equal(state);
+					expect(await reservedBy(e)).deep.equal([p.id]);
+					server.gone = false;
+					expect((await freighter.cancel(p.id)).state).equal(
+						SendState.Cancelled
+					);
+				});
+			}
+
+		it('follows one that has any anchor spent', async () => {
+			const { e } = await left();
+			const seen = watched(e);
+			const p = await e.freighter.queueSend({
+				addresses: [await address(e, 700n)],
+				feeRate: 1
+			});
+			await failed(e, p, false);
+			const { inputs } = await e.freighter.getParcel(p.id);
+			const anchors = [...new Set(inputs!.map((a) => a.anchorOutPoint))];
+			expect(anchors.length).greaterThan(1);
+			const before = seen.sent.length;
+			await spendExternally(e, anchors[anchors.length - 1]);
+			const freighter = updated(e.cfg, LAST + 1);
+			expect((await failure(freighter.cancel(p.id))).code).equal(
+				E.NotCancellable
+			);
+			expect(
+				(await failure2(freighter.waitForConfirmation(p.id))).message
+			).match(/not in the mempool/);
+			expect(seen.sent.length).equal(before + 1);
+			expect((await freighter.getParcel(p.id)).state).equal(
+				SendState.WaitTxConf
+			);
+		});
+
+		it('sends one that divides no units, as before', async () => {
+			const e = await env(1);
+			const seen = watched(e);
+			const p = await e.freighter.queueBurn({
+				assetId: await flow(e),
+				amount: 1000n,
+				feeRate: 1
+			});
+			await failed(e, p, false);
+			const before = seen.sent.length;
+			const freighter = updated(e.cfg, NEXT);
+			expect((await failure(freighter.cancel(p.id))).code).equal(
+				E.NotCancellable
+			);
+			const [outcome] = await freighter.resume();
+			expect(outcome.error).equal(undefined);
+			expect(outcome.state).equal(SendState.Complete);
+			expect(seen.sent.length).equal(before + 1);
+		});
+
+		it('sends its own again once it left the mempool', async () => {
+			const e = await env(1);
+			const seen = watched(e);
+			const freighter = updated(e.cfg, NEXT);
+			const p = await freighter.send({
+				addresses: [await address(e, 400n)],
+				feeRate: 1
+			});
+			e.wallet.broadcasts.pop();
+			const before = seen.sent.length;
+			expect((await failure(freighter.cancel(p.id))).code).equal(
+				E.NotCancellable
+			);
+			const [outcome] = await updated(e.cfg, NEXT).resume();
+			expect(outcome.state).equal(SendState.Complete);
+			expect(seen.sent.length).equal(before + 1);
+			expect(await held(e.cfg)).deep.equal({ 600: 'good' });
+		});
+
+		it('gives an anchor free that one which is not out holds', async () => {
+			const e = await env(1);
+			const p = await e.freighter.queueSend({
+				addresses: [await address(e, 400n)],
+				feeRate: 1
+			});
+			await failed(e, p, false);
+			const [{ anchorOutPoint: at }] = await live(e.cfg);
+			expect(
+				(await failure(updated(e.cfg, NEXT + 1).releaseLease(at))).code
+			).equal(E.NotCancellable);
+			const freighter = updated(e.cfg, NEXT);
+			expect(await freighter.releaseLease(at)).deep.equal([p.id]);
+			expect((await freighter.getParcel(p.id)).state).equal(
+				SendState.Cancelled
+			);
+			expect(await reservedBy(e)).deep.equal([undefined]);
+		});
+	});
+
 	it('imports a refused proof only when asked to keep it', async () => {
 		const { e } = await left();
 		const old = (await live(e.cfg)).find((a) => a.amount === '600')!;

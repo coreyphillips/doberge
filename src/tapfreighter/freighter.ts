@@ -32,6 +32,7 @@ import { TapCommitment } from '../commitment/tap-commitment';
 import { fromPsbtKeyDescriptor, toPsbtKeyDescriptor } from '../keychain';
 import {
 	activationApplies,
+	appliesToNextBlock,
 	networkActivationHeights,
 	proofRefusal,
 	splitTreeToMake,
@@ -67,6 +68,7 @@ import {
 } from '../proof/verify';
 import type { VerifierContext } from '../proof/verifier';
 import { BranchVersion } from '../mssmt/node';
+import { VmErrorCode } from '../vm/errors';
 import { splitTreeVersions } from '../vm/vm';
 import { exportAnchors } from '../tapgarden/anchors';
 import { anchorFee, maxFeeRecord, type AnchorFee } from '../tapgarden/fee';
@@ -695,10 +697,9 @@ export class Freighter {
 	}
 	/**
 	 * Frees the anchor at `anchorOutPoint` from every send that holds it, for
-	 * manual recovery. A parcel short of Broadcast is cancelled. A reservation
+	 * manual recovery. A parcel that cancel() takes is cancelled. A reservation
 	 * naming a parcel that no longer exists is cleared. Refuses, changing
-	 * nothing, when a holder has reached Broadcast. Returns the parcel IDs it
-	 * released.
+	 * nothing, when a holder is past that. Returns the parcel IDs it released.
 	 */
 	async releaseLease(anchorOutPoint: string): Promise<string[]> {
 		const holders = new Set<string>();
@@ -721,7 +722,8 @@ export class Freighter {
 			if (
 				x &&
 				x.state !== SendState.Cancelled &&
-				x.state >= SendState.Broadcast
+				x.state >= SendState.Broadcast &&
+				(await this.outdated(x)) !== 'unsent'
 			)
 				fail(E.NotCancellable, `${id} state ${x.state}`);
 			parcels.set(id, x);
@@ -755,6 +757,10 @@ export class Freighter {
 	 * Abandons a parcel that has not reached Broadcast. resume() skips it,
 	 * and its assets and fee inputs are released for other sends. Cancelling
 	 * a cancelled parcel repeats only the idempotent releases.
+	 *
+	 * A parcel past that is taken only if advancing it fails with
+	 * ERR_VM_SPLIT_TREE_V1_REQUIRED: one of an earlier version whose
+	 * transaction is not out, and is not sent any more.
 	 */
 	cancel(id: string): Promise<SendParcel> {
 		return this.locked(() => this.abandon(id, true), `send:${id}`);
@@ -922,8 +928,11 @@ export class Freighter {
 	): Promise<SendParcel> {
 		const p = await this.getParcel(id);
 		if (p.state !== SendState.Cancelled) {
-			if (p.state >= SendState.Broadcast)
-				return strict ? fail(E.NotCancellable, `${id} state ${p.state}`) : p;
+			if (p.state >= SendState.Broadcast) {
+				if (!strict) return p;
+				if ((await this.outdated(p)) !== 'unsent')
+					fail(E.NotCancellable, `${id} state ${p.state}`);
+			}
 			// Cancelled is stored before anything is released. A crash in
 			// between leaves a cancelled parcel whose releases cancel() can
 			// repeat, never a live parcel whose coins another send could take.
@@ -1559,21 +1568,49 @@ export class Freighter {
 			splitTreeVersions(this.splitTree === BranchVersion.V1)
 		);
 	}
-	private async reserve(p: SendParcel): Promise<void> {
+	/**
+	 * How far a signed transfer of an earlier version is, if its split tree
+	 * is of the older version and the next block takes the newer one alone.
+	 * Its units and their change are lost once it confirms. `unsent` while
+	 * every anchor it spends is unspent, so that its transaction is in no
+	 * block and not in the mempool, and `out` once one is spent. Undefined
+	 * for any other transfer.
+	 */
+	private async outdated(p: SendParcel): Promise<'unsent' | 'out' | undefined> {
+		if (p.state > SendState.WaitTxConf) return undefined;
+		const packets = this.packets(p);
+		try {
+			this.checkSplitTrees(packets);
+			return undefined;
+		} catch (error) {
+			if (!isTapError(error, VmErrorCode.SplitTreeV1Required)) return undefined;
+		}
+		const { splitTreeActivationHeight, chainLookup } = this.verifierContext();
+		if (!(await appliesToNextBlock(splitTreeActivationHeight, chainLookup!)))
+			return undefined;
+		return (await this.spentAnchor(packets)) ? 'out' : 'unsent';
+	}
+	/** The first anchor that `packets` spend and the chain lists as spent. */
+	private async spentAnchor(packets: VPacket[]): Promise<string | undefined> {
 		const checked = new Set<string>();
-		for (const packet of this.packets(p))
-			for (const input of packet.inputs) {
-				const key = formatOutPoint(input.prevId.outPoint);
+		for (const { inputs } of packets)
+			for (const { prevId, anchor } of inputs) {
+				const key = formatOutPoint(prevId.outPoint);
 				if (checked.has(key)) continue;
+				checked.add(key);
 				if (
 					!(await this.cfg.chain.isAnchorUnspent(
-						input.prevId.outPoint,
-						input.anchor.pkScript
+						prevId.outPoint,
+						anchor.pkScript
 					))
 				)
-					fail(E.AnchorSpent, key);
-				checked.add(key);
+					return key;
 			}
+		return undefined;
+	}
+	private async reserve(p: SendParcel): Promise<void> {
+		const spent = await this.spentAnchor(this.packets(p));
+		if (spent) fail(E.AnchorSpent, spent);
 		const inputs = (p.inputs ?? []).filter(
 			(a) => !isPrunable(decodeAsset(unhex(a.asset)))
 		);
@@ -1756,21 +1793,32 @@ export class Freighter {
 	 * its anchor key (change, passive, tombstone and burn) and those paying
 	 * its own receive addresses. A wallet that sees them could otherwise
 	 * spend one before the proofs are stored. Only a parcel stored at
-	 * Broadcast or later gets here, and cancel() refuses those, so there is
-	 * no abandon that would need to release them.
+	 * Broadcast or later gets here, and cancel() takes one of those only
+	 * while its transaction, and so every such anchor, does not exist. No
+	 * abandon needs to release them.
 	 *
 	 * A rejected broadcast may still have reached the network, so the
 	 * anchors are protected then too. That attempt can fail for a wallet that
 	 * never saw the transaction, and the broadcast error is the one reported.
+	 *
+	 * One that is outdated is not sent, and once it is out not again: a
+	 * second time could only help it confirm.
 	 */
 	private async broadcast(p: SendParcel): Promise<void> {
 		const tx = decodeTx(unhex(p.signedTx ?? fail(E.InvalidState)));
-		try {
-			await this.cfg.wallet.broadcast(tx);
-		} catch (err) {
-			await this.protect(p, tx).catch(() => undefined);
-			throw err;
-		}
+		const outdated = await this.outdated(p);
+		if (outdated === 'unsent')
+			throw new TapError(
+				VmErrorCode.SplitTreeV1Required,
+				`transfer ${p.id} was made by an earlier version and is not out, and its units would be lost with it now: cancel it and make it again`
+			);
+		if (!outdated)
+			try {
+				await this.cfg.wallet.broadcast(tx);
+			} catch (err) {
+				await this.protect(p, tx).catch(() => undefined);
+				throw err;
+			}
 		await this.protect(p, tx);
 	}
 	private async protect(p: SendParcel, tx: MsgTx): Promise<void> {

@@ -136,6 +136,13 @@ export const checkActivationEvidence = (
 	return undefined;
 };
 
+/** Whether the block after the chain tip is at or past `height`, if it is set. */
+export const appliesToNextBlock = async (
+	height: number | undefined,
+	chain: Pick<ChainLookup, 'currentHeight'>
+): Promise<boolean> =>
+	height !== undefined && (await chain.currentHeight()) + 1 >= height;
+
 /**
  * Whether the proof must satisfy the activation rules. A confirmed proof is
  * exempt only below the activation height, and a zero height is never
@@ -159,8 +166,7 @@ export const activationRequired = async (
 			'no chain lookup to resolve the activation height of an unconfirmed proof'
 		);
 	}
-	const tip = await chainLookup.currentHeight();
-	return tip + 1 >= activationHeight;
+	return appliesToNextBlock(activationHeight, chainLookup);
 };
 
 /**
