@@ -439,12 +439,12 @@ may offer it on regtest
   once a payment puts the primary at its reserve, the channel converts.
   `canConvert` says beforehand which side lacks how much, and
   `quoteConversion` refuses such a channel (`below-reserve`) before the
-  primary is asked. Both count the opener's commitment fee at the least
-  feerate, since the node does not list the channel's own, so a side
-  barely at its reserve can pass them and still be refused by the engine at
-  the start. Its quote then stays unused, and starts the conversion once a
-  payment has settled, while it lives. On a channel under 54,600 sats it can
-  be the primary's node alone that refuses: the start then resolves and
+  primary is asked. To bitcoin both count the opener's commitment fee at the
+  least feerate, since the node does not tell that of an asset channel, so a
+  side barely at its reserve can pass them and still be refused by the engine
+  at the start. Its quote then stays unused, and starts the conversion once a
+  payment has settled, while it lives. On such a channel under 54,600 sats it
+  can be the primary's node alone that refuses: the start then resolves and
   ends, and its quote is used.
   The same rule holds an asset splice: one whose result would
   leave either side below its reserve at the new capacity, as a splice
@@ -484,15 +484,17 @@ may offer it on regtest
     channel parameters that fit the asset type").
   - A converted channel converts back, and again.
 - **What it says.** A refusal, a conversion that ended and a held channel each
-  name their reason in one word an app can act on, and `onEvent` tells each
-  change
+  name their reason in one word an app can act on, a channel that closed
+  before its conversion was done or while it was held says which side came
+  back, and `onEvent` tells each change
   ([the words, and what a person can do](./beignet.md#why-a-conversion-is-refused-and-what-became-of-one)).
 - **The quote.** Its rate and its fee hold until it expires, two minutes
   after it is given unless the wallet asks for another time, from half a
-  minute to ten. The units shown with it are an estimate: the conversion
-  moves the whole balance as it stands at the start. The estimate can be a
-  few units high, above all for a wallet that opened the channel. A
-  primary gives one live quote for a channel at a time, and 24 a day.
+  minute to ten. The amounts shown with it are an estimate: the conversion
+  moves the whole balance as it stands at the start, and a payment in between
+  changes that. A start that names the amount a person confirmed (`gives`)
+  converts for that amount or not at all. A primary gives one live quote for
+  a channel at a time, and 24 a day.
 - **While it runs.** From the start until the conversion's transaction is 3
   blocks deep and both sides have taken it, the channel takes no payment,
   splice or cooperative close. The wallet cannot cancel a conversion, and

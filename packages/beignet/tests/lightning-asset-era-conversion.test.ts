@@ -1983,6 +1983,8 @@ describe('a channel conversion era, read by the profile view through one reader 
 					what
 				).to.equal(true);
 				expect(row.recovery, what).to.equal('pending');
+				// Its way out is taken: nothing asks for a close any more.
+				expect(row, what).to.not.have.any.keys('held', 'hold');
 				expect(made.service.forgetChannel(id), what).to.equal(false);
 			}
 		});

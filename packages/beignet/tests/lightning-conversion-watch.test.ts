@@ -303,7 +303,7 @@ describe('the watch over conversions', () => {
 	it('says a hold when it begins and when it ends', () => {
 		const w = world();
 		const look = (
-			conversion: Partial<IConversionStatus>,
+			conversion: Partial<IConversionStatus> & { close?: string },
 			state?: string
 		): string[] => {
 			w.set(id(0xc1), conversion, state);
@@ -323,7 +323,50 @@ describe('the watch over conversions', () => {
 		expect(look({ state: 'stuck', held: true }, 'ERRORED')).to.deep.equal([
 			'c1 a1 stuck held'
 		]);
-		expect(w.store.transaction((tx) => tx.keys(''))).to.deep.equal([]);
+		// Its channel is still to be closed.
+		expect(look({ state: 'stuck', held: true }, 'ERRORED')).to.deep.equal([]);
+		expect(
+			look({ state: 'stuck', close: 'bitcoin' }, 'FORCE_CLOSED')
+		).to.deep.equal(['c1 a1 stuck bitcoin']);
+	});
+
+	it('says how a channel closed that was held, and each word of it once, however often the node starts', () => {
+		for (const [state, ...closes] of [
+			['adopted', 'open', 'asset'],
+			['reverted', 'open', 'asset'],
+			['stuck', 'bitcoin'],
+			// Held for an earlier one, of which its status says no more.
+			['withdrawn', undefined]
+		] as const) {
+			const w = world();
+			const look = (
+				conversion: Partial<IConversionStatus> & { close?: string },
+				listed = 'FORCE_CLOSED'
+			): string[] => {
+				w.set(id(0xc1), { state, ...conversion }, listed);
+				w.watch.listed([...w.rows.values()]);
+				return taken(w.told);
+			};
+			expect(look({ held: true }, 'ERRORED')).to.deep.equal([
+				`c1 a1 ${state} held`
+			]);
+			for (const close of closes) {
+				expect(look({ close })).to.deep.equal([
+					`c1 a1 ${state}${close ? ` ${close}` : ''}`
+				]);
+				// A node that started again has not read the peer's close yet.
+				expect(look({ held: true }, 'ERRORED'), state).to.deep.equal([]);
+				expect(look({ close }), state).to.deep.equal([]);
+			}
+			// There is no more to look for between blocks.
+			w.watch.moved();
+			clock.next();
+			expect(w.reads, state).to.deep.equal([]);
+			// A block that leaves the chain too opens the close again.
+			if (closes.length < 2) continue;
+			for (const close of closes)
+				expect(look({ close })).to.deep.equal([`c1 a1 ${state} ${close}`]);
+		}
 	});
 
 	it('says what became of a channel that closed on the way', () => {
@@ -336,11 +379,48 @@ describe('the watch over conversions', () => {
 			w.watch.moved();
 			clock.next();
 		}
+		// A node that started again has not read the peer's close yet.
+		for (const [conversion, state] of [
+			[{ state: 'released' }, 'NORMAL'],
+			[{ state: 'funded' }, 'NORMAL'],
+			[{ state: 'released', close: 'bitcoin' }, 'FORCE_CLOSED']
+		] as const) {
+			w.set(id(0xc1), conversion, state);
+			w.watch.listed([...w.rows.values()]);
+		}
 		expect(w.told).to.deep.equal([
 			'c1 a1 released',
 			'c1 a1 released open',
 			'c1 a1 released bitcoin'
 		]);
+	});
+
+	it('says no close twice after a restart, before which the node reads it again', () => {
+		const first = world();
+		first.agree(id(0xc1));
+		first.set(id(0xc1), { state: 'released', close: 'open' }, 'FORCE_CLOSED');
+		first.watch.listed([...first.rows.values()]);
+		expect(first.told).to.deep.equal(['c1 a1 released open']);
+
+		const w = world(first.store);
+		const look = (
+			conversion: Partial<IConversionStatus> & { close?: string },
+			state?: string
+		): string[] => {
+			w.set(id(0xc1), conversion, state);
+			w.watch.listed([...w.rows.values()]);
+			return taken(w.told);
+		};
+		expect(look({ state: 'released' })).to.deep.equal([]);
+		expect(
+			look({ state: 'released', close: 'open' }, 'FORCE_CLOSED')
+		).to.deep.equal([]);
+		// The close is gone from the chain, and the conversion goes on.
+		expect(look({ state: 'funded' })).to.deep.equal(['c1 a1 funded']);
+		expect(
+			look({ state: 'funded', close: 'open' }, 'FORCE_CLOSED')
+		).to.deep.equal(['c1 a1 funded open']);
+		expect(look({ state: 'adopted' })).to.deep.equal(['c1 a1 adopted']);
 		expect(w.store.transaction((tx) => tx.keys(''))).to.deep.equal([]);
 	});
 

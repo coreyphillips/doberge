@@ -14,6 +14,7 @@ import {
 } from '../src/lightning-dual-conversion-store';
 import type {
 	IAssetConversionContext,
+	IAssetConversionParentFacts,
 	IConversionStartResult,
 	IConversionStatus
 } from '../src/lightning-engine';
@@ -74,6 +75,8 @@ interface World {
 	engine: {
 		/** Why it starts nothing. */
 		refuses?: Error;
+		/** What it reads of the channel at a start, where that has changed since the quote. */
+		reads?: Partial<IAssetConversionParentFacts>;
 		/** Tells the host that the one it started is over. */
 		ends?(): Promise<void>;
 	};
@@ -149,7 +152,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 						type: holds === 'bitcoin' ? 'plain' : 'asset',
 						channelType: '00'
 					},
-					facts: facts()
+					facts: facts(engine.reads)
 				});
 				const { attempt, ...start } = context;
 				const host = booted.supply()!.auxiliaryChannels
@@ -449,6 +452,33 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 		});
 		expect(phases(wallet)).to.deep.equal(WHOLE);
 		expect(wallet.starts).to.deep.equal([quoteId]);
+	});
+
+	it('did not begin when the engine reads another amount than the quote said, and begins with a quote for that one', async () => {
+		const wallet = await world('bitcoin');
+		const { booted, clock, engine } = wallet;
+		const [channel] = booted.channels;
+		const { quoteId, gives, expiresAt } = await wallet.quote(ASSET_HEX);
+		expect(gives).to.deep.equal({ sats: 585_502 });
+		// Its fee round came after the module had looked.
+		engine.reads = { commitmentFeeratePerKw: 1_000 };
+		expect(await booted.refused('/switch/start', { quoteId })).to.deep.include({
+			code: 'SWITCH_CHANGED',
+			details: { retryAt: expiresAt, now: clock.ms, started: false }
+		});
+		expect(await wallet.status(quoteId)).to.include({
+			phase: 'returned',
+			reason: 'SWITCH_CHANGED'
+		});
+		expect(channel.conversion).to.equal(undefined);
+		clock.ms = expiresAt;
+		Object.assign(channel, { feeratePerKw: 1_000 });
+		const next = await wallet.quote(ASSET_HEX);
+		expect(next.gives).to.deep.equal({ sats: 584_650 });
+		expect(await wallet.start(next.quoteId)).to.deep.include({
+			phase: 'agreeing',
+			gives: next.gives
+		});
 	});
 
 	it('did not begin when the engine takes no start, and begins with the next quote', async () => {

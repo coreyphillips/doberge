@@ -278,10 +278,10 @@ export type AssetLightningEvent =
 	/**
 	 * A conversion this wallet agreed to moved, at either side of it: one
 	 * event for each new state, for a hold that begins or ends, and for the
-	 * close of a channel that closed before it was done. One that came while
-	 * the wallet was not running is sent at the next start. A state that
-	 * lasts a second or two may be passed over, and the one after it is
-	 * sent. `conversionStatus` has the reason and the rest.
+	 * close of a channel that closed before it was done or while it was held.
+	 * One that came while the wallet was not running is sent at the next
+	 * start. A state that lasts a second or two may be passed over, and the
+	 * one after it is sent. `conversionStatus` has the reason and the rest.
 	 */
 	| ({ type: 'conversion' } & AssetConversionChange);
 
@@ -548,9 +548,9 @@ export interface AssetChannelView {
 	/**
 	 * A channel of the profile the engine holds, on its current era's funding
 	 * (`AssetProfileChannelView`'s `held`) or for a conversion in a block that
-	 * it refused to take the channel up on: its payment balances are 0. Not
-	 * `engine: 'held'`, which says only that the engine node holds the
-	 * channel at all.
+	 * it refused to take the channel up on, until it is closed: its payment
+	 * balances are 0. Not `engine: 'held'`, which says only that the engine
+	 * node holds the channel at all.
 	 */
 	held?: true;
 	/** Why, exactly while `held` is set. */
@@ -3975,8 +3975,9 @@ export class AssetLightningService {
 	 * whose ledger cannot be read shows no assets and no units. Its decimal
 	 * display is the issuance's meta's where the current era's proposals
 	 * hold it, else 0. A converted channel's row is its current era's, with
-	 * the view's `converted` and `held`; a held one's payment balances are
-	 * 0, as are those of a channel the engine holds for a conversion.
+	 * the view's `converted` and, until it is closed, `held`; a held one's
+	 * payment balances are 0, as are those of a channel the engine holds for
+	 * a conversion.
 	 */
 	private profileRow(
 		info: PaymentProfileInfo,
@@ -4042,7 +4043,9 @@ export class AssetLightningService {
 			// held era's units are listed, and its payment balances are 0
 			// (`payableView`).
 			...(read?.view.converted ? { converted: true as const } : {}),
-			...(hold ? { held: true as const, hold } : {}),
+			...(hold && info.state !== CLOSED && info.state !== FORCE_CLOSED
+				? { held: true as const, hold }
+				: {}),
 			localAssetBalance: hold ? 0n : info.localAssetBalance,
 			remoteAssetBalance: hold ? 0n : info.remoteAssetBalance,
 			reserved: view && info.state === NORMAL ? this.reserved(info) : 0n,
@@ -5471,15 +5474,23 @@ export class AssetLightningService {
 	 * names its reason as `details.reason`. One refused before the terms were
 	 * agreed leaves the quote unused: it starts once the channel can.
 	 *
-	 * A side below the channel's reserve is refused early at the least
-	 * feerate its commitment can have, since the listing may not name it. The
-	 * engine refuses what that leaves, and on a channel under 54,600 sats
-	 * sometimes only the peer's does, which ends the conversion after this
-	 * resolved, with its quote used.
+	 * `gives` is what a person confirmed that the wallet gives: whole sats to
+	 * an asset, units to bitcoin (`AssetConversionQuoteView.estimate` says how
+	 * to get it). When the balance has changed since, a start that would give
+	 * another amount is refused as `changed` before anything is sent, signed
+	 * or spent, `details.gives` is what it would give now, and the quote stays
+	 * unused. Without it a start converts whatever the channel then holds.
+	 *
+	 * A side below the channel's reserve is refused early, at the least
+	 * commitment feerate where the node does not tell the channel's, as of one
+	 * that holds an asset. The engine refuses what that leaves, and on a
+	 * channel under 54,600 sats sometimes only the peer's does, which ends the
+	 * conversion after this resolved, with its quote used.
 	 */
 	async startConversion(params: {
 		channelId: Buffer;
 		quoteId: Buffer;
+		gives?: bigint;
 	}): Promise<AssetConversionStart> {
 		return withReason(async () => startConversion(this.converting(), params));
 	}
@@ -5510,7 +5521,8 @@ export class AssetLightningService {
 	 * it, and the trade only while both its terms and its quote are kept,
 	 * which is one to three minutes after the start. Of one that ended,
 	 * `reasonCode` says why and `traded` whether anything was converted, also
-	 * after a restart, when the engine names it no more.
+	 * after a restart, when the engine names it no more. `held` ends with the
+	 * close of the channel, and `close` then says what came back.
 	 */
 	conversionStatus(channelId: Buffer): AssetConversionStatusView | undefined {
 		return conversionStatus(this.converting(), channelId);

@@ -374,6 +374,8 @@ export interface ConversionToldRow {
 	state?: string;
 	held?: true;
 	close?: string;
+	/** The channel has closed, and there is no more to say of the attempt. */
+	over?: true;
 }
 
 /** A channel's `told/` row; one that does not read counts as nothing told yet. */

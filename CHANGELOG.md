@@ -5,6 +5,33 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: a conversion can be started for the amount a person
+  confirmed. `startConversion` takes `gives`, what the wallet gives: sats to
+  an asset, units to bitcoin. When the channel has changed since the quote, a
+  start that would give another amount is refused before anything is sent,
+  signed or spent, with the new amount in `details.gives`, and the quote stays
+  unused. Its reason is `changed`, a new word of `ASSET_CONVERSION_REASONS`: an
+  application with a text for every reason needs one for it. The extension an
+  app loads starts each switch for the amount of its quote, and answers
+  `SWITCH_CHANGED`. Without `gives` a start converts the whole balance, as
+  before. The estimate of a quote for an asset now counts the channel's own
+  commitment feerate, so it is what a start trades; at a feerate above the
+  least, a wallet that had opened the channel was shown more than that, and in
+  a small channel the other one too. By that feerate `canConvert`, both sides
+  of the quote and a start, with `gives` or without, also find a side below
+  its reserve, and a primary checks that it holds the units of the sale.
+  `docs/beignet.md` says which number to pass (#274).
+- Asset Lightning: `conversionStatus` says what came of a channel that the node
+  held for a conversion and that then closed, as it does for one that closed
+  during a conversion. `held` and `hold` end with the close, in `channels()`
+  too, `close` reads `open` and then the side that came back, and `traded`
+  follows; until now it said `held` for good. The `conversion` event tells it
+  too, and no longer tells a peer's close again after a restart.
+  `/x/assets/state` drops such a channel once it is certain what came back.
+  Such a channel keeps a row of what the last event told and, after a
+  reorganization, one with the block its conversion is in. An earlier version
+  passes over the second. It removes the first, and may tell `held` once more.
+  No other stored byte format changes (#275).
 - Asset Lightning: `@ts-tap/beignet/extension` now runs a primary, the node
   that sells, buys and forwards an asset for its wallets. Its app gives it
   `price(assetId)`, and its operator says with
@@ -34,8 +61,8 @@ published yet; both packages are at 0.0.1 and marked private.
   now, `POST /x/assets/switch/quote` what a switch gives, gets and costs,
   `POST /x/assets/switch/start` starts it, and `GET /x/assets/switch/status`
   says how it stands. A switch has the ID of its quote, and starts once
-  however often it is asked for, also after a stop. It never trades more
-  than its quote said: a payment in between ends the quote.
+  however often it is asked for, also after a stop. It gives what its quote
+  said, or nothing: a payment in between ends the quote.
   `/x/assets/state` tells the whole of the switch that is under way, and shows
   a channel that closed during its switch until it is certain which side of it
   comes back. The event `assets:switch` tells each phase and confirmation once.

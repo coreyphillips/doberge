@@ -855,4 +855,14 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 			expect(source.includes(`'${text}'`), key).to.equal(true);
 		}
 	});
+
+	it("E4: the engine's node has what an estimate asks for a final channel's commitment feerate, without which a wallet that opened the channel is shown more than it gives (#274)", function () {
+		if (!named('assetConversion:v1')) return this.skip();
+		const { node, channel } = native as unknown as {
+			node: { LightningNode: { prototype: object } };
+			channel: { ChannelManager: { prototype: object } };
+		};
+		expect(node.LightningNode.prototype).to.respondTo('getChannelManager');
+		expect(channel.ChannelManager.prototype).to.respondTo('finalUpdateStatus');
+	});
 });

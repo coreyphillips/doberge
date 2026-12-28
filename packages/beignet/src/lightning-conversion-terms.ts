@@ -50,7 +50,9 @@ export const CONVERSION_TERMS_TEXTS = {
 		'Asset conversion quote and its room to be paid pass the most units an amount holds',
 	several: 'Asset conversion of several issuances needs a later version',
 	another: 'Asset conversion quote names another asset',
-	ledger: "Asset conversion host ledger is not at the parent's state"
+	ledger: "Asset conversion host ledger is not at the parent's state",
+	/** Of the terms of a start whose caller named what it gives. */
+	confirmed: 'Asset conversion would give another amount than was confirmed'
 } as const;
 
 const refuse = (text: string): never => {

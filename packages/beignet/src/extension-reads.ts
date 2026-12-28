@@ -432,8 +432,8 @@ export const stateOf = async (
 		(each) =>
 			!live(each) &&
 			each !== shown &&
-			// The host says when a switch that was cut off is over, and never of
-			// one that was held.
+			// The host says when the switch of a closed channel is over, but for
+			// a channel that was held for an earlier one.
 			(each.row.auxiliary ||
 				service.conversionStatus(each.row.channelId)?.close === 'open')
 	).length;

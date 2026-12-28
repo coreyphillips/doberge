@@ -30,6 +30,9 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  *   does not trade that way now, or no answer came.
  * - `feerate`: the feerate is not known, out of range, or below the node's
  *   floor.
+ * - `changed`: the wallet would give another amount than was confirmed, since
+ *   the channel changed after the quote. `details.gives` is what it would give
+ *   now.
  * - `failed`: a step on this side failed, or the conversion's transaction was
  *   replaced or never confirmed.
  * - `declined`: it was refused, or ended before both sides had agreed, and
@@ -62,6 +65,7 @@ export const ASSET_CONVERSION_REASONS = Object.freeze([
 	'expired',
 	'no-price',
 	'feerate',
+	'changed',
 	'failed',
 	'declined',
 	'unfit',
@@ -217,6 +221,7 @@ const REASON_OF_TEXT: ReadonlyMap<string, AssetConversionReason> = new Map(
 		'Asset conversion of several issuances needs a later version': 'unfit',
 		'Asset conversion quote names another asset': 'unfit',
 		"Asset conversion host ledger is not at the parent's state": 'records',
+		'Asset conversion would give another amount than was confirmed': 'changed',
 		'Funding reorganization is awaiting reconciliation': 'held',
 		// The quote a start names, as the terms members read it.
 		'Asset conversion names no conversion quote of this peer': 'expired',

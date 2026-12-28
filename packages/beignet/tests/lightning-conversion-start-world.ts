@@ -161,16 +161,32 @@ export const converting = async (
 	return c;
 };
 
-/** The terms context the fake engine gives this side, the opener and initiator. */
+/** The parent's facts as the engine reads them from the channel the listing shows. */
+export const parentOf = (
+	c: Converting
+): Pick<IAssetConversionParentFacts, 'parentValueSats' | 'balanceMsat'> => {
+	const listed = c.rows[0] as ConversionChannelInfo;
+	const local = String(listed.localBalanceMsat);
+	const remote = String(listed.remoteBalanceMsat);
+	return {
+		parentValueSats: String(listed.fundingSatoshis),
+		balanceMsat: listed.isOpener
+			? { opener: local, acceptor: remote }
+			: { opener: remote, acceptor: local }
+	};
+};
+
+/** The terms context the fake engine gives this side, the initiator and, unless `opener` says otherwise, the opener. */
 export const engineContext = (
 	toAsset: boolean,
-	over: Partial<IAssetConversionParentFacts> = {}
+	over: Partial<IAssetConversionParentFacts> = {},
+	opener = true
 ): IAssetConversionTermsContext =>
 	termsContext({
 		channelId: CHANNEL,
 		peer: PEER_HEX,
 		attempt: Buffer.from(ATTEMPT_HEX, 'hex'),
-		isOpener: true,
+		isOpener: opener,
 		isInitiator: true,
 		direction: toAsset ? 'to-asset' : 'to-plain',
 		parent: {
@@ -186,7 +202,8 @@ export const engineContext = (
 /**
  * The engine's start as the fake gives it: the initiator's terms, then
  * its verify, each declining the start with the engine's text, and, with
- * `abandon`, the attempt's end told before the start resolves.
+ * `abandon`, the attempt's end told before the start resolves. `between`
+ * the two something settles, and gives the facts the verify then has.
  */
 export const engineStarts =
 	(
@@ -195,13 +212,15 @@ export const engineStarts =
 		options: {
 			facts?: Partial<IAssetConversionParentFacts>;
 			abandon?: string;
+			opener?: boolean;
+			between?: () => Partial<IAssetConversionParentFacts>;
 		} = {}
 	) =>
 	async (
 		_channelId: Buffer,
 		request: { reference: Buffer }
 	): Promise<IConversionStartResult> => {
-		const ctx = engineContext(toAsset, options.facts);
+		const ctx = engineContext(toAsset, options.facts, options.opener);
 		const { attempt: _attempt, ...start } = ctx;
 		let bytes: string;
 		try {
@@ -214,7 +233,10 @@ export const engineStarts =
 			throw Error(DECLINED);
 		}
 		const digest = conversionTermsDigest(bytes);
-		if (!(await c.host.verifyConversionTerms(ctx, JSON.parse(bytes), digest)))
+		const read = options.between
+			? engineContext(toAsset, options.between(), options.opener)
+			: ctx;
+		if (!(await c.host.verifyConversionTerms(read, JSON.parse(bytes), digest)))
 			throw Error(DECLINED);
 		if (options.abandon) await c.host.abandonConversion(ctx, options.abandon);
 		return {

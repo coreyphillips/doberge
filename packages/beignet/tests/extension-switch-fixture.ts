@@ -4,6 +4,7 @@ import type {
 	AssetExtensionSwitch,
 	AssetExtensionSwitchQuote
 } from '../src/extension';
+import { OVER } from '../src/extension-standing';
 import {
 	BeignetLightningErrorCode,
 	type AssetConversionCheck,
@@ -51,11 +52,14 @@ export const DAY = 86_400_000;
 const hex = (bytes: Buffer): string => bytes.toString('hex');
 const bytes = (id: string): Buffer => Buffer.from(id, 'hex');
 
-/** What a switch trades: by the quote, and in the end. The bitcoin is no whole number of sats. */
+/**
+ * What a switch trades: by the quote, and in the end. What the wallet gives is
+ * the same in both. The bitcoin is no whole number of sats.
+ */
 export const TRADES = {
 	asset: {
 		about: { units: 5_890_000n, bitcoinMsat: 589_500_900n },
-		exact: { units: 5_885_000n, bitcoinMsat: 589_000_123n },
+		exact: { units: 5_889_992n, bitcoinMsat: 589_500_123n },
 		receiveUnits: 2_000_000n
 	},
 	bitcoin: {
@@ -202,6 +206,10 @@ export class StandIn {
 	readonly asks: { to: string; feeRate: number }[] = [];
 	/** The quotes it was called to start. */
 	readonly starts: string[] = [];
+	/** What the wallet was to give, for each of them. */
+	readonly amounts: (bigint | undefined)[] = [];
+	/** What a start gives by now, where the channel is not as it was at the quote. */
+	gives?: bigint;
 	/** What it sees in the way of a switch, besides one that runs. */
 	no?: { reason: AssetConversionReason; needs?: AssetConversionNeeds };
 	/** Why there is no quote, by the code of the host's error where that matters. */
@@ -233,12 +241,15 @@ export class StandIn {
 		used: boolean;
 	};
 	private made = 0;
+	private readonly channelId: Buffer;
 
 	constructor(
 		private readonly life: Life,
 		private readonly clock: { ms: number },
-		private readonly channelId: Buffer
-	) {}
+		private readonly channel: ChannelRow
+	) {
+		this.channelId = channel.channelId;
+	}
 
 	runs(service: unknown): this {
 		this.service = service as StandIn['service'];
@@ -343,13 +354,16 @@ export class StandIn {
 
 	async startConversion({
 		channelId,
-		quoteId
+		quoteId,
+		gives
 	}: {
 		channelId: Buffer;
 		quoteId: Buffer;
+		gives?: bigint;
 	}): Promise<AssetConversionStart> {
 		const id = hex(quoteId);
 		this.starts.push(id);
+		this.amounts.push(gives);
 		await this.waits.start;
 		this.alive();
 		const no = this.inTheWay(channelId);
@@ -358,6 +372,14 @@ export class StandIn {
 		if (given?.id !== id || given.used || given.ends <= this.clock.ms)
 			throw refusal(BeignetLightningErrorCode.QuoteExpired, {
 				reason: 'expired'
+			});
+		const { units, bitcoinMsat } = tradeOf(given.to).exact;
+		const now =
+			this.gives ??
+			(given.to === 'bitcoin' ? units : (bitcoinMsat + 999n) / 1000n);
+		if (gives !== undefined && gives !== now)
+			throw refusal(BeignetLightningErrorCode.ConversionRefused, {
+				reason: 'changed'
 			});
 		const failed = refusal(BeignetLightningErrorCode.ConversionRefused, {
 			reason: goes === 'ended' ? 'offline' : 'failed'
@@ -414,7 +436,9 @@ export class StandIn {
 				engine: { state: 'unreadable' }
 			};
 		if (!newest || !engine) return undefined;
-		const { state, to, txid, held, traded, close, reasonCode } = newest;
+		const { state, to, txid, traded, close, reasonCode } = newest;
+		// The engine holds a channel for good, the host until it is closed.
+		const held = OVER.includes(this.channel.state) ? undefined : newest.held;
 		return {
 			channelId,
 			state,
@@ -564,7 +588,7 @@ export const openWallet = async (
 		else plain(booted, 2, row);
 	}
 	const channel = booted.channels[0];
-	const standIn = after?.standIn ?? new StandIn(life, clock, channel.channelId);
+	const standIn = after?.standIn ?? new StandIn(life, clock, channel);
 	if (!after) {
 		STAND_INS.set(booted.node, standIn);
 		Object.defineProperty(channel, 'conversion', {
