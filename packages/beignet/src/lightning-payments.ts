@@ -6082,13 +6082,14 @@ export interface PrimaryAssetPrice {
 	/**
 	 * The units of its own the node brings to a wallet's conversion to the
 	 * asset beside those it sells, so that the wallet can be paid right after
-	 * it; left out, none. For one channel at most `sharePpm` millionths of the
-	 * units its whole capacity buys at the quote's rate, and at most
-	 * `maxUnits`; fewer when the wallet asks for fewer, when this node's
-	 * wallet holds fewer beyond what its live conversion quotes may take, or
-	 * when the channel's units would pass `maxUnitsIn`, under which it converts
-	 * back; none on a channel too small for units on both sides. They stay the
-	 * node's, so they count toward no `maxUnitsOut`.
+	 * it; left out, none. For one channel at most `maxUnits`, and as many as
+	 * the wallet asks for. The channel then holds no more than the units its
+	 * whole capacity buys at the quote's rate and `sharePpm` millionths of
+	 * those, nor more than `maxUnitsIn` as a day begins, under which it
+	 * converts back: a wallet that buys few units can be brought more than that
+	 * share. They are the rest of one coin where one fits, so that the same
+	 * coin comes back; none on a channel too small for units on both sides.
+	 * They stay the node's, so they count toward no `maxUnitsOut`.
 	 */
 	conversionRoom?: { sharePpm: number; maxUnits: bigint };
 }
