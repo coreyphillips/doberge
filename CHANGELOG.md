@@ -24,9 +24,15 @@ published yet; both packages are at 0.0.1 and marked private.
   channel in the older format fails with `ERR_VM_SPLIT_TREE_V1_REQUIRED`
   instead, as long as its inputs are unspent. `cancel(id)` then takes the
   transfer past `Broadcast` too, and `reclaimFundingInputs()` the funding, and
-  the units can be sent again. An app must not broadcast a parcel's `signedTx`
-  itself, which passes over this
-  ([what an app shows](docs/beignet.md#units-in-the-older-proof-format)).
+  the units can be sent again. Such a cancel is not final: should the
+  transaction come out after all, `reconcile()` takes the transfer up again.
+  If its units were sent again before that, the one of the two that can no
+  longer confirm fails with `ERR_TAPFREIGHTER_PARCEL_OVERTAKEN`, and
+  `cancel(id)` takes it. An app must not broadcast a parcel's `signedTx`
+  itself, which passes over all this
+  ([what an app shows](docs/beignet.md#units-in-the-older-proof-format)). A
+  store of your own can ignore the new `mayBeOutOnly` filter of
+  `listParcels()`.
 - Units that an earlier version left in the older format after that block no
   longer stop a wallet. `reconcile()` threw at the first such record; now it
   marks each with `refused: 'old-format'` and goes on. Balances, sends and

@@ -481,7 +481,7 @@ holding the same transaction now, verified, stored, and published or
 delivered again. `freighter.repairProof(locator)` and
 `minter.repairBatch(id)` check one file or batch at any depth, for a host
 that was offline during a reorg. A transaction that does not confirm again
-is not handled.
+is not handled, unless another send of the same units confirms in its place.
 
 An asset channel's funding keeps copies of its inputs' proofs with its
 flow, on both sides, where the repair does not look. When the funding
@@ -593,9 +593,11 @@ it, and `cancel(id)` abandons it instead, as long as it has not reached the
 `Broadcast` stage. A cancelled parcel keeps its record with the `Cancelled`
 state, and `advance` on it throws `ERR_TAPFREIGHTER_PARCEL_CANCELLED`. Cancelling
 at or after `Broadcast` throws `ERR_TAPFREIGHTER_NOT_CANCELLABLE`, except for
-[a send of an earlier version that is not out](#units-in-the-older-proof-format).
-Cancelling twice is harmless, and repeats the releases if a crash interrupted
-the first call.
+[a send of an earlier version that is not
+out](#units-in-the-older-proof-format), and for the one of two sends of the
+same units that such a cancel leaves without a chance to confirm. Cancelling
+twice is harmless, and repeats the releases if a crash interrupted the first
+call.
 
 `freighter.resume()` and `minter.resume()` advance every unfinished parcel or
 batch at the same time, so one confirmation wait does not hold up another.
@@ -656,7 +658,18 @@ change among it.
   sent any more once it would lose units. That holds for one never broadcast,
   and for one that left the mempool, which the wallet sees by its inputs being
   unspent. It fails with `ERR_VM_SPLIT_TREE_V1_REQUIRED`. `cancel(id)` takes it
-  past `Broadcast` too and frees its units, and they can be sent again.
+  past `Broadcast` too and frees its units, and they can be sent again. Wait
+  some blocks before you cancel: a chain server that has just started, or is a
+  block behind, shows the inputs of a transaction that is out as unspent.
+- Such a cancel is not final. If the transaction comes out after all,
+  `reconcile()` puts the parcel back to `WaitTxConf`, and `resume()` follows it
+  to its end. So an app that keeps a row of its own for each transfer keeps
+  that of a cancelled one, and goes on with it when its state changes.
+- If its units were sent again in the meantime, only one of the two can
+  confirm. Once it has, the other fails with
+  `ERR_TAPFREIGHTER_PARCEL_OVERTAKEN`, with the id of the one that confirmed in
+  `details.by`. `cancel(id)` takes it and frees what else it held, and an app
+  can do that without asking.
 - One whose transaction is out is followed to its end, not broadcast again, and
   what it left is marked. While the chain server does not answer, nothing is
   sent and nothing is cancelled.
@@ -3368,7 +3381,8 @@ too, stays claimable. But a commitment that splits its units leaves proofs
 that no upgraded wallet takes, so:
 
 - **It carries no more payments.** Quotes, payments and invoices use another
-  channel, or fail with `ERR_BEIGNET_LN_OLD_CHANNEL`.
+  channel, or fail with `ERR_BEIGNET_LN_OLD_CHANNEL`. A payment that still
+  arrives for an invoice of before the update is taken.
 - **Update both sides, then close it together.** The close is made in the
   newer format, and every unit comes back good. Until the other side is
   updated, `closeChannel()` refuses with `ERR_BEIGNET_LN_CLOSE`, reason
@@ -3399,7 +3413,9 @@ at or after the height in the older format. Its units are lost however it
 closes. Close it together for its bitcoin.
 
 Do not go back to an earlier version while a channel opened with this one is
-open on such a network: it cannot read it, and could not defend it.
+open on such a network: it cannot read it, and could not defend it. Nor while
+a close of an older one is under way: the two sides would sign different
+closes, and the channel would be closed by force.
 
 ### Channels with the upstream implementation
 

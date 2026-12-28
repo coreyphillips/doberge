@@ -722,12 +722,13 @@ export const storeConformanceChecks = (
 			}
 		),
 		c(
-			'parcels round-trip exactly and list by activeOnly and unburiedOnly',
+			'parcels round-trip exactly and list by activeOnly, unburiedOnly and mayBeOutOnly',
 			async ({ stores }) => {
 				const all = [
 					...Object.values(SendState).map((s) => fullParcel(`p${s}`, s)),
 					fullParcel('pb10', SendState.TransferProofs, { buried: true }),
-					fullParcel('pb11', SendState.Complete, { buried: true })
+					fullParcel('pb11', SendState.Complete, { buried: true }),
+					fullParcel('po11', SendState.Cancelled, { mayBeOut: true })
 				];
 				for (const p of all) await stores.parcels.putParcel(p);
 				same(await stores.parcels.getParcel(all[0].id), all[0], 'getParcel');
@@ -762,6 +763,7 @@ export const storeConformanceChecks = (
 					want((p) => active(p) && unburied(p)),
 					'both'
 				);
+				same(await ids({ mayBeOutOnly: true }), ['po11'], 'mayBeOutOnly');
 				// A parcel moving on leaves the listings it no longer matches.
 				await stores.parcels.putParcel({
 					...all[SendState.TransferProofs],
@@ -779,6 +781,14 @@ export const storeConformanceChecks = (
 					),
 					false,
 					'activeOnly after completion'
+				);
+				await stores.parcels.putParcel(
+					fullParcel('po11', SendState.WaitTxConf)
+				);
+				same(
+					await ids({ mayBeOutOnly: true }),
+					[],
+					'mayBeOutOnly once it is out'
 				);
 			}
 		),

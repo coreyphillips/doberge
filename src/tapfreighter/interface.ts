@@ -30,7 +30,10 @@ export const SendState = {
 	StorePostAnchorTxConf: 8,
 	TransferProofs: 9,
 	Complete: 10,
-	/** Abandoned before Broadcast. Terminal, and ordered after Complete like it. */
+	/**
+	 * Abandoned before Broadcast, or once it could not go on past it. Ordered
+	 * after Complete, and terminal like it unless `mayBeOut` is set.
+	 */
 	Cancelled: 11
 } as const;
 export type SendState = (typeof SendState)[keyof typeof SendState];
@@ -194,6 +197,11 @@ export interface SendParcel {
 	}[];
 	/** Why send() or burn() failed and cancelled the parcel. */
 	error?: string;
+	/**
+	 * Set on a parcel cancelled at or past Broadcast. Its transaction may come
+	 * out all the same, and reconcile() takes the parcel up again then.
+	 */
+	mayBeOut?: boolean;
 	/** Milliseconds since the Unix epoch, set by the Freighter on each write. */
 	createdAt?: number;
 	updatedAt?: number;
@@ -267,6 +275,8 @@ export interface ParcelFilter {
 	activeOnly?: boolean;
 	/** Only parcels at TransferProofs or Complete that are not yet buried. */
 	unburiedOnly?: boolean;
+	/** Only cancelled parcels whose transaction may still come out. */
+	mayBeOutOnly?: boolean;
 }
 export interface SendParcelStore {
 	putParcel(parcel: SendParcel): Promise<void>;
