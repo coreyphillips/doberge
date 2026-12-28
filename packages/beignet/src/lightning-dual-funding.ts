@@ -1357,7 +1357,8 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 					channelId,
 					roundDigest,
 					stateNumber,
-					fundingPoint
+					fundingPoint,
+					ctx.fundingProofs
 				)
 			: undefined;
 		const peer = mine
@@ -1367,7 +1368,8 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 					channelId,
 					roundDigest,
 					stateNumber,
-					fundingPoint
+					fundingPoint,
+					ctx.fundingProofs
 				);
 		const exitProofs = m ? m.localProofs : peer!.remoteProofs,
 			commitment = m ? m.localCommitment : peer!.remoteCommitment,

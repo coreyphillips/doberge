@@ -19,6 +19,7 @@ import {
 import {
 	retainSplice,
 	spliceEvidence,
+	spliceNamespace,
 	readSpliceRecord
 } from './lightning-dual-splice-store';
 import {
@@ -102,11 +103,18 @@ export type SeedUpdateReceipt = Omit<
 			| 'remoteHtlcSignatures'
 		>
 	>;
-interface Retained {
+/**
+ * A funding's proof bundle as a round's row keeps it (#247): the SHA-256 that
+ * names the bundle's own row (`bundleKey`), or the bundle itself in base64, as
+ * a splice's own receipt and the rows of an earlier build do.
+ */
+type KeptBundle = string | { bundle: string };
+/** A round's row of `T` receipts. */
+interface Retained<T extends PeerUpdateReceipt> {
 	channelId: string;
 	digest: string;
 	stateNumber: string;
-	members: UpdateReceipt[];
+	members: (Omit<T, 'fundingProofs'> & { fundingProofs: KeptBundle })[];
 }
 
 export function copyUpdateData<T>(input: T): T {
@@ -153,6 +161,88 @@ const agreementKey = (r: UpdateRound, scope?: SpliceUpdateScope) =>
 	scope
 		? scope.prefix + 'agreement'
 		: 'update/' + r.channelId + '/' + r.stateNumber + '/agreement';
+/** The row that holds the funding proof bundle `name` for a channel, once. */
+const bundleKey = (channelId: string, name: string): string =>
+	spliceNamespace + 'bundle/' + channelId + '/' + name;
+const BUNDLE_DIFFERS =
+	'Funding proof bundle of an asset update does not match its hash';
+/**
+ * The bundle a round's row keeps, in base64, refused unless its bytes hash to
+ * their name: `held`, the copy a claim carries, when they do, so that no claim
+ * needs the bundle's own row, else that row.
+ */
+function keptBundle(
+	store: lightning.LightningStore,
+	channelId: string,
+	kept: KeptBundle,
+	held?: Buffer
+): string {
+	if (typeof kept !== 'object') return kept;
+	if (held && hex(encoding.sha256(held)) === kept.bundle) return bytes(held);
+	const row = store.transaction((tx) =>
+		tx.get(bundleKey(channelId, kept.bundle))
+	);
+	if (row === undefined)
+		throw Error('Missing funding proof bundle of an asset update');
+	try {
+		const text = JSON.parse(row) as string;
+		if (hex(encoding.sha256(unbytes(text))) === kept.bundle) return text;
+	} catch {
+		// Refused below.
+	}
+	throw Error(BUNDLE_DIFFERS);
+}
+/**
+ * Keeps a round's receipts in its row `name`, and in the same transaction
+ * each bundle they name that the channel does not hold yet, which no later
+ * round writes again. A splice keeps its own receipt (`scope`) once, with
+ * the bundle in it.
+ */
+function retainReceipts(
+	store: lightning.LightningStore,
+	r: UpdateRound,
+	name: 'retained' | 'peer-retained',
+	members: PeerUpdateReceipt[],
+	scope?: SpliceUpdateScope
+): void {
+	const key = scopeKey(r, scope) + name;
+	const row = {
+		channelId: r.channelId,
+		digest: hex(r.digest),
+		stateNumber: String(r.stateNumber),
+		members
+	} satisfies Retained<PeerUpdateReceipt>;
+	if (scope) return retainSplice(store, key, pack(row));
+	const bundles = new Map<string, string>();
+	const named = members.map((m) => {
+		const bundle = hex(encoding.sha256(unbytes(m.fundingProofs)));
+		bundles.set(
+			bundleKey(r.channelId, bundle),
+			JSON.stringify(m.fundingProofs)
+		);
+		return { ...m, fundingProofs: { bundle } };
+	});
+	const value = JSON.stringify(
+		bytes(
+			pack({ ...row, members: named } satisfies Retained<PeerUpdateReceipt>)
+		)
+	);
+	store.transaction((tx) => {
+		const kept = tx.get(spliceNamespace + key);
+		if (kept !== undefined && kept !== value) {
+			// A round that an earlier build began keeps that build's row.
+			const old = bytes(Buffer.from(JSON.stringify(row)));
+			if (kept === JSON.stringify(old)) return;
+			throw Error('Previously approved opening transcript changed');
+		}
+		for (const [at, bundle] of bundles) {
+			const held = tx.get(at);
+			if (held === undefined) tx.put(at, bundle);
+			else if (held !== bundle) throw Error(BUNDLE_DIFFERS);
+		}
+		tx.put(spliceNamespace + key, value);
+	});
+}
 /** A prior digest a round can bind: 32 bytes. */
 const isDigest = (d: unknown): d is Buffer =>
 	Buffer.isBuffer(d) && d.length === 32;
@@ -716,7 +806,7 @@ export async function retainWalletUpdate(
 	);
 	if (signed.length !== group.length)
 		throw Error('Missing cross-signed funding member');
-	const members = group.map((g) => {
+	const members = group.map((g): UpdateReceipt => {
 		const selected = signed.filter((s) => s.outpoint === g.m.outpoint);
 		if (selected.length !== 1) throw Error('Unexpected cross-signed member');
 		const member = selected[0],
@@ -772,16 +862,7 @@ export async function retainWalletUpdate(
 			ledger: g.ledger
 		};
 	});
-	retainSplice(
-		store,
-		scopeKey(r, scope) + 'retained',
-		pack({
-			channelId: r.channelId,
-			digest: hex(r.digest),
-			stateNumber: String(r.stateNumber),
-			members
-		} satisfies Retained)
-	);
+	retainReceipts(store, r, 'retained', members, scope);
 }
 /** The peer's side of a round this device signed but has not secured. */
 export type PeerUpdateReceipt = Pick<
@@ -798,12 +879,6 @@ export type PeerUpdateReceipt = Pick<
 	| 'remoteHtlcSignatures'
 	| 'ledger'
 >;
-interface PeerRetained {
-	channelId: string;
-	digest: string;
-	stateNumber: string;
-	members: PeerUpdateReceipt[];
-}
 /**
  * Keep the peer's exact commitment on every member before this device signs
  * it. The peer can publish it before it returns its own signatures.
@@ -865,24 +940,19 @@ export async function retainWalletPeerUpdate(
 			ledger: g.ledger
 		};
 	});
-	retainSplice(
-		store,
-		scopeKey(r, scope) + 'peer-retained',
-		pack({
-			channelId: r.channelId,
-			digest: hex(r.digest),
-			stateNumber: String(r.stateNumber),
-			members
-		} satisfies PeerRetained)
-	);
+	retainReceipts(store, r, 'peer-retained', members, scope);
 }
-/** A secured receipt, or for the peer's side only, the commitment kept before signing it. */
+/**
+ * A secured receipt, or for the peer's side only, the commitment kept before
+ * signing it. `held` is the funding proof bundle a claim carries (`keptBundle`).
+ */
 export function loadWalletPeerUpdateReceipt(
 	store: lightning.LightningStore,
 	channelId: string,
 	digest: string,
 	stateNumber: string,
-	outpoint: string
+	outpoint: string,
+	held?: Buffer
 ): PeerUpdateReceipt {
 	unhex(channelId, 32);
 	const key = updateKey({
@@ -899,9 +969,13 @@ export function loadWalletPeerUpdateReceipt(
 			channelId,
 			digest,
 			stateNumber,
-			outpoint
+			outpoint,
+			held
 		);
-	const r = readSpliceRecord<PeerRetained>(store, key + 'peer-retained');
+	const r = readSpliceRecord<Retained<PeerUpdateReceipt>>(
+		store,
+		key + 'peer-retained'
+	);
 	const m = r.members.find((member) => member.outpoint === outpoint);
 	if (
 		!m ||
@@ -910,14 +984,19 @@ export function loadWalletPeerUpdateReceipt(
 		r.stateNumber !== stateNumber
 	)
 		throw Error('Missing updated holder recovery evidence');
-	return m;
+	return {
+		...m,
+		fundingProofs: keptBundle(store, channelId, m.fundingProofs, held)
+	};
 }
+/** The receipt this device secured. `held` is the funding proof bundle a claim carries (`keptBundle`). */
 export function loadWalletUpdateReceipt(
 	store: lightning.LightningStore,
 	channelId: string,
 	digest: string,
 	stateNumber: string,
-	outpoint: string
+	outpoint: string,
+	held?: Buffer
 ): UpdateReceipt {
 	unhex(channelId, 32);
 	const key = updateKey({
@@ -932,7 +1011,7 @@ export function loadWalletUpdateReceipt(
 			throw Error('Wrong replacement update funding');
 		return m;
 	}
-	const r = readSpliceRecord<Retained>(store, key + 'retained');
+	const r = readSpliceRecord<Retained<UpdateReceipt>>(store, key + 'retained');
 	const m = r.members.find((member) => member.outpoint === outpoint);
 	if (
 		!m ||
@@ -941,5 +1020,8 @@ export function loadWalletUpdateReceipt(
 		r.stateNumber !== stateNumber
 	)
 		throw Error('Missing updated holder recovery evidence');
-	return m;
+	return {
+		...m,
+		fundingProofs: keptBundle(store, channelId, m.fundingProofs, held)
+	};
 }

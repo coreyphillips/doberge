@@ -547,10 +547,11 @@ may offer it on regtest
 - **Going back, and moving to 0.47.9 or later.** While a channel of the private
   splice profile, converted or not, is open and has taken a payment or a
   splice, do not go back to an earlier build of this library or of
-  Beignet: close the channel first. An earlier build of this library
-  cannot read a splice this one finalized, nor claim a converted channel's
-  outputs above its seed, and an earlier Beignet cannot read an update
-  round that 0.47.8 or later ran. A channel held by a refused adoption
+  Beignet: close the channel first, and wait until its units are home. An
+  earlier build of this library cannot read a payment this one took or a
+  splice it finalized, nor claim a converted channel's outputs above its
+  seed, and an earlier Beignet cannot read an update round that 0.47.8 or
+  later ran. A channel held by a refused adoption
   must be force closed, or leave the hold, before going back from Beignet
   0.47.9: an
   earlier Beignet cannot read the hold's rows, and refuses every wallet
@@ -721,11 +722,14 @@ For any wallet:
   conversion is refused (for a conversion, "Asset conversion proofs would
   exceed the 4 MiB limit"), and the channel stays as it was; force close it
   and open a new one to start again from small proofs.
-- **The wallet's store grows with payments**
-  ([#247](https://github.com/coreyphillips/ts-tap/issues/247)). Each
-  payment over a channel of the profile keeps copies of each live
-  funding's proofs in the wallet's own store, so a channel whose proofs
-  have grown adds that much again to the store at each payment.
+- **The wallet's stores grow with payments.** Each payment over a channel of
+  the profile adds about 140 KB to the wallet's own store, as measured for
+  one payment of one asset: the commitments it makes and their proofs, which
+  a claim on an old commitment needs and nothing removes. It is the same
+  however large the proofs of the channel's funding have grown: a payment
+  names them and copies none. The node keeps its own records of the same
+  payment in its two databases beside that, about 1.5 MB with Beignet
+  0.47.11, which it does not remove either (coreyphillips/beignet#2420).
 - **A splice that adds units after a force close**
   ([#246](https://github.com/coreyphillips/ts-tap/issues/246)). A splice
   that needs units can pick units whose output holds much bitcoin, as a

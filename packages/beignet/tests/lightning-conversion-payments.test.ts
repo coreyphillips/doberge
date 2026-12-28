@@ -56,12 +56,10 @@ import {
 	type WalletSpliceContext,
 	type WalletSpliceParentView
 } from '../src/lightning-dual-splice-proposal';
-import {
-	readSpliceRecord,
-	retainSplice
-} from '../src/lightning-dual-splice-store';
+import { retainSplice } from '../src/lightning-dual-splice-store';
 import {
 	CHECK_TEXTS,
+	loadWalletPeerUpdateReceipt,
 	loadWalletUpdateReceipt,
 	type PeerUpdateReceipt,
 	type UpdateReceipt
@@ -1097,12 +1095,16 @@ const securedOf = (s: Seat, round: UpdateRound): UpdateReceipt =>
 		String(round.stateNumber),
 		round.members[0].outpoint
 	);
-/** The peer's copy of `s`'s round `round` kept before it signed, read as its row holds it. */
+/** The peer's copy of `s`'s round `round` kept before it signed, as its reader gives it while the round is not secured. */
 const peerCopyOf = (s: Seat, round: UpdateRound): PeerUpdateReceipt =>
-	readSpliceRecord<{ members: PeerUpdateReceipt[] }>(
-		s.store,
-		updateKey(round) + 'peer-retained'
-	).members[0];
+	loadWalletPeerUpdateReceipt(
+		storeOf(without(rowsOf(s.store), SPLICE + updateKey(round) + 'retained'))
+			.store,
+		s.channelId,
+		hex(round.digest),
+		String(round.stateNumber),
+		round.members[0].outpoint
+	);
 
 /** A plain opening transaction this host never saw: a channel opened plain's. */
 const PLAIN_OPENING = ((): string => {
