@@ -18,10 +18,12 @@ import {
 	hostStore,
 	newRows,
 	plain,
+	unnamed,
 	viewOf,
 	type Booted,
 	type ChannelRow
 } from './extension-harness';
+import { issued } from './extension-payments-fixture';
 import {
 	ASSET,
 	catchLooks,
@@ -562,6 +564,7 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 			expect(view.assets).to.deep.equal([
 				{
 					assetId: ASSET,
+					unit: unnamed(ASSET),
 					offer: offerOf(),
 					price: {
 						rate: null,
@@ -964,6 +967,61 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 			}
 			Object.assign(p.charged, TERMS);
 			expect(await kinds()).to.deep.equal(Array(4).fill(true));
+		});
+	});
+
+	describe('what an asset is called', () => {
+		it('is what the proofs of its units say, and is known from then on', async () => {
+			let p = await up();
+			const dollar = issued('Test dollar', { ticker: 'TUSD' }, 2);
+			const { genesis, meta } = dollar;
+			const assetId = dollar.assetId.toString('hex');
+			const unit = async (): Promise<object> =>
+				(await assetOf(p, assetId)).unit;
+			await p.offer(offerOf({ assetId }));
+			expect(await unit()).to.deep.equal(unnamed(assetId));
+			const { file } = await mintedCoin();
+			const first = proof.fileProofAt(proof.decodeFile(file), 0);
+			const dollars: Coin = {
+				...(await coinOf(1, 50n)),
+				file: proof.encodeFile(
+					proof.newFile(0, [
+						{ ...first, asset: { ...first.asset, genesis }, metaReveal: meta }
+					])
+				)
+			};
+			await put(p, dollars, { assetId });
+			p.node.emit('block:processed', ++p.chain.height);
+			const named = {
+				...unnamed(assetId),
+				name: 'Test dollar',
+				ticker: 'TUSD',
+				decimals: 2,
+				source: 'issuer'
+			};
+			await p.until(
+				async () => JSON.stringify(await unit()) === JSON.stringify(named),
+				'its name'
+			);
+			expect(await p.get('/assets')).to.deep.equal([
+				{ ...named, bid: null, ask: null, priceAt: null, now: NOON }
+			]);
+			// All of them sold, and the daemon started again.
+			await put(p, dollars, { assetId, spent: true });
+			await p.stop();
+			p = await up({ rows: p.rows });
+			expect(await unit()).to.deep.equal(named);
+		});
+
+		it('is known with the first address, before any unit is there', async () => {
+			const p = await stocking();
+			const { assetId } = p;
+			await p.offer(offerOf({ assetId }));
+			await p.post('/primary/address', { assetId, units: '1' });
+			expect((await assetOf(p, assetId)).unit).to.include({
+				name: (await mintedCoin()).record.name,
+				source: 'issuer'
+			});
 		});
 	});
 

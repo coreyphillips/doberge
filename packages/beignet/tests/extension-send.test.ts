@@ -82,6 +82,8 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 		wallet.get('/history');
 	/** Ends each payment as soon as it is out. */
 	const endsAtOnce = (wallet: Wallet, preimage?: Buffer): void => {
+		// The answer waits for that end, however busy the machine is.
+		slow();
 		const node = wallet.node as unknown as {
 			sendPaymentToRoute(...args: unknown[]): unknown;
 		};
@@ -397,6 +399,27 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 			expect(await refused(FACE)).to.include({ code: 'PEER_GAVE_NO_PRICE' });
 			expect(await unanswered(wallet, () => refused(FACE))).to.include({
 				code: 'PEER_UNREACHABLE'
+			});
+		});
+
+		it('says when the primary takes in no more of so many units today, and when never so many', async () => {
+			const wallet = await up();
+			const refused = (): ReturnType<Wallet['refused']> =>
+				wallet.refused('/send/quote', {
+					request: invoiceFor(wallet, FACE, 0x41).bolt11
+				});
+			wallet.primary.refuses = 'primary-short';
+			const never = await refused();
+			expect(never).to.include({ code: 'PRIMARY_LIMIT', status: 409 });
+			expect(never.details).to.equal(undefined);
+			wallet.primary.refuses = 'daily-limit';
+			const today = await refused();
+			expect(today).to.include({ code: 'PRIMARY_DAILY_LIMIT', status: 409 });
+			// START is 08:00 of a day by UTC.
+			const { ms: now } = wallet.clock;
+			expect(today.details).to.deep.equal({
+				retryAt: START + 16 * 3_600_000,
+				now
 			});
 		});
 

@@ -31,6 +31,7 @@ import {
 import { GROUP } from './lightning-fakes';
 
 const MINUTES = 60_000;
+const HOURS = 60 * MINUTES;
 const HEX = /^[0-9a-f]{64}$/;
 
 describe('receiving units, in @ts-tap/beignet/extension', function () {
@@ -223,15 +224,53 @@ describe('receiving units, in @ts-tap/beignet/extension', function () {
 			}
 		});
 
-		it('heeds two words of a refusal, and says none of what a primary writes', async () => {
+		it('says when the primary pays out no more of so many units today, and when never so many', async () => {
+			const wallet = await up();
+			const primary = realPrimary(wallet, 4_000n, {
+				maxUnitsOut: 100n,
+				startOfDay: { out: 300n, in: 0n }
+			});
+			try {
+				const refused = (amountUnits: string): ReturnType<Wallet['refused']> =>
+					wallet.refused('/receive/quote', { assetId: HELD, amountUnits });
+				const never = await refused('301');
+				expect(never).to.include({ code: 'PRIMARY_LIMIT', status: 409 });
+				expect(never.details).to.equal(undefined);
+				for (const [now, retryAt] of [
+					// START is 08:00 of a day by UTC.
+					[START, START + 16 * HOURS],
+					// The day of a primary may last a little longer.
+					[START + 16 * HOURS + 59_999, START + 16 * HOURS],
+					[START + 16 * HOURS + 60_000, START + 40 * HOURS]
+				]) {
+					wallet.clock.ms = now;
+					const today = await refused('300');
+					expect(today).to.include({
+						code: 'PRIMARY_DAILY_LIMIT',
+						status: 409
+					});
+					expect(today.details).to.deep.equal({ retryAt, now });
+				}
+				expect(await quote(wallet, '100')).to.include({ amountUnits: '100' });
+				// That one is in the way, for minutes.
+				expect(await refused('100')).to.include({ code: 'PEER_GAVE_NO_PRICE' });
+			} finally {
+				primary.close();
+			}
+		});
+
+		it('heeds four words of a refusal, and says none of what a primary writes', async () => {
 			const wallet = await up();
 			for (const [says, code] of [
 				['rate-too-coarse', 'RATE_TOO_COARSE'],
 				['channel-short', 'INSUFFICIENT_INBOUND'],
+				['primary-short', 'PRIMARY_LIMIT'],
+				['daily-limit', 'PRIMARY_DAILY_LIMIT'],
 				...[
 					'Quote is unavailable',
 					'no-price',
-					'primary-short',
+					'live-quote',
+					'below-reserve',
 					'channel-short: 5 units',
 					'Rate-too-coarse',
 					'constructor',
