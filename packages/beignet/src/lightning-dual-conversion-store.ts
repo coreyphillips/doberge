@@ -261,6 +261,27 @@ export function readConversionAttempt(
 	return raw === undefined ? undefined : attemptOf(raw, attempt);
 }
 
+/**
+ * This side's record of the attempt a quote started, or undefined when it has
+ * none. It writes one before it signs anything, and the prune removes only
+ * one that was abandoned: without a record, nothing was converted under the
+ * quote. One that does not read throws, since it may be the one.
+ */
+export function readConversionOfQuote(
+	tx: lightning.LightningStoreTransaction,
+	quoteId: string
+): ConversionAttemptRecord | undefined {
+	const start = conversionAttemptKey('');
+	for (const key of tx.keys(start)) {
+		const attempt = key.slice(start.length);
+		// Its parts live under the same key and a slash.
+		if (attempt.includes('/')) continue;
+		const record = readConversionAttempt(tx, attempt);
+		if (record?.reference === quoteId) return record;
+	}
+	return undefined;
+}
+
 /** `conversionLastKey`'s record, or undefined when there is none; one that does not read throws. */
 export function readLastConversion(
 	tx: lightning.LightningStoreTransaction,

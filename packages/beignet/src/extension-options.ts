@@ -35,6 +35,13 @@ export interface AssetWalletOptions extends SharedOptions {
 	 * `NO_PRIMARY`; a channel that is there runs all the same.
 	 */
 	primaryPeer?: () => string | undefined | Promise<string | undefined>;
+	/**
+	 * Connects the node to `peer`, for an app whose node does not dial its
+	 * peers again by itself. Asked while a switch needs the connection, and
+	 * for ten minutes after its end: each side ends the connection as it
+	 * takes the switch over.
+	 */
+	reconnect?: (peer: string) => unknown;
 }
 
 /** The options of a primary, the node that converts for the wallets behind it. */
@@ -59,6 +66,7 @@ export interface ExtensionSettings {
 	courier?: (address: string) => courier.UniverseRpcCourier;
 	backup: 'app' | undefined;
 	primaryPeer?: AssetWalletOptions['primaryPeer'];
+	reconnect?: AssetWalletOptions['reconnect'];
 	forwardingTerms: AssetForwardingTerms;
 }
 
@@ -71,6 +79,7 @@ const OPTIONS = new Map<string, AssetExtensionRole | 'both'>([
 	['fetch', 'both'],
 	['backup', 'both'],
 	['primaryPeer', 'wallet'],
+	['reconnect', 'wallet'],
 	['forwardingTerms', 'primary']
 ]);
 /** The bounds BOLT 7 gives a node's forwarding terms. */
@@ -200,6 +209,7 @@ export const checkOptions = (given: unknown): ExtensionSettings => {
 		courier: checkedCourier(options.courier, callable('fetch', options.fetch)),
 		backup,
 		primaryPeer: callable('primaryPeer', options.primaryPeer),
+		reconnect: callable('reconnect', options.reconnect),
 		forwardingTerms: checkedTerms(options.forwardingTerms)
 	};
 };

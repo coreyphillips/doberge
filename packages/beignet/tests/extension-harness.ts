@@ -12,7 +12,7 @@ import { createRequire } from 'module';
 import net from 'net';
 import path from 'path';
 import tls from 'tls';
-import { tapfreighter, type lightning } from 'ts-tap';
+import { proof, tapfreighter, type lightning } from 'ts-tap';
 import { unwrap } from '../src';
 import {
 	createAssetExtension,
@@ -25,6 +25,7 @@ import { AssetLightningService } from '../src/lightning-service';
 import {
 	fakeNode,
 	fakeProfileChannel,
+	FUNDED,
 	FUNDED_ASSET,
 	KEY,
 	type FakeNode
@@ -136,11 +137,15 @@ export const hostStore = (rows: Rows): lightning.LightningStore =>
 export interface FakeChain {
 	height: number;
 	down: boolean;
+	/** The block of each transaction it has, by its ID as it is shown: 0 for one without. */
+	blocks?: Record<string, number>;
 }
 
 const MNEMONIC =
 	'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-/** A wallet of Beignet's that has no server; the tip is the test's. */
+/** Any transaction: only who asks for it by its ID reads what it is. */
+const SOME_TX = proof.encodeTx(FUNDED.anchorTx).toString('hex');
+/** A wallet of Beignet's that has no server; what is on chain is the test's. */
 const offlineWallet = async (
 	chain: FakeChain,
 	network: string
@@ -155,11 +160,30 @@ const offlineWallet = async (
 			remainOffline: true
 		})
 	);
-	(wallet.electrum as { subscribeToHeader: unknown }).subscribeToHeader =
-		async (): Promise<unknown> =>
-			chain.down
-				? err('the chain server does not answer')
-				: ok({ height: chain.height, hash: '', hex: '' });
+	const answers =
+		(answer: (...args: string[]) => unknown) =>
+		async (...args: string[]): Promise<unknown> =>
+			chain.down ? err('the chain server does not answer') : answer(...args);
+	Object.assign(wallet.electrum, {
+		subscribeToHeader: answers(() =>
+			ok({ height: chain.height, hash: '', hex: '' })
+		),
+		getAddressHistory: answers(() =>
+			ok(
+				Object.entries(chain.blocks ?? {}).map(([tx_hash, height]) => ({
+					tx_hash,
+					height
+				}))
+			)
+		)
+	});
+	Object.assign(wallet, {
+		fetchTransactionDetails: answers((txid) =>
+			chain.blocks?.[txid] === undefined
+				? err('the chain server has no such transaction')
+				: ok({ hex: SOME_TX })
+		)
+	});
 	return wallet;
 };
 
@@ -171,6 +195,7 @@ export interface ChannelRow {
 	state: `${native.channel.ChannelState}` | 'CHANNEL_READY';
 	auxiliary?: true;
 	conversion?: IConversionStatus;
+	localBalanceMsat?: bigint;
 }
 export interface LogLine {
 	level: string;
@@ -182,6 +207,7 @@ export interface Booted {
 	/** What the engine gives the node it builds, read when it does. */
 	supply(): ReturnType<EngineHost['auxiliarySupply']>;
 	node: FakeNode;
+	wallet: Wallet;
 	channels: ChannelRow[];
 	rows: Rows;
 	chain: FakeChain;
@@ -226,6 +252,18 @@ const noted = (error: unknown): unknown => unhandled.push(error);
  * server and a fake node, and started. `attachOnly` leaves out the bind and
  * the start. Its `stop` throws what nobody handled until then.
  */
+/** Fails for a time in an answer that has not the wallet's own time beside it, or further out. */
+const timed = (answer: unknown, beside = false): void => {
+	if (typeof answer !== 'object' || answer === null) return;
+	const { now } = answer as { now?: unknown };
+	const has = beside || typeof now === 'number';
+	for (const [name, value] of Object.entries(answer)) {
+		if (typeof value === 'number' && !has && /^(at|since)$|At$/.test(name))
+			throw new Error(`\`${name}\` has no \`now\` beside it`);
+		timed(value, has);
+	}
+};
+
 export const boot = async (
 	options: AssetExtensionOptions,
 	given: {
@@ -300,12 +338,16 @@ export const boot = async (
 			...(idempotencyKey === undefined ? {} : { idempotencyKey })
 		});
 	};
-	const json = <T>(answer: unknown): T =>
-		JSON.parse(JSON.stringify(answer)) as T;
+	const json = <T>(answer: unknown): T => {
+		const read = JSON.parse(JSON.stringify(answer)) as T;
+		timed(read);
+		return read;
+	};
 	return {
 		host,
 		supply: () => supply,
 		node,
+		wallet,
 		channels,
 		rows,
 		chain,
@@ -323,8 +365,9 @@ export const boot = async (
 				answer = await call(route, body);
 			} catch (error) {
 				const refusal = extensionRefusal(error);
-				if (refusal) return refusal;
-				throw error;
+				if (!refusal) throw error;
+				timed(refusal);
+				return refusal;
 			}
 			throw new Error(`${route} answered ${JSON.stringify(answer)}`);
 		},
@@ -382,6 +425,8 @@ export const asset = (
 		row?: Partial<ChannelRow>;
 		/** The bitcoin of each side. */
 		msat?: [bigint, bigint];
+		/** The round that left the units so: a payment is one of its own. */
+		round?: bigint;
 	} = {}
 ): string => {
 	const {
@@ -404,7 +449,7 @@ export const asset = (
 			],
 			...(group ? { group } : {}),
 			head: {
-				stateNumber: 1n,
+				stateNumber: given.round ?? 1n,
 				balances: [{ assetId, local: units[0], peer: units[1] }, ...more]
 			}
 		});

@@ -5,6 +5,20 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: the extension an app loads switches the wallet's channel
+  between bitcoin and an asset. `GET /x/assets/switch` says whether it can
+  now, `POST /x/assets/switch/quote` what a switch gives, gets and costs,
+  `POST /x/assets/switch/start` starts it, and `GET /x/assets/switch/status`
+  says how it stands. A switch has the ID of its quote, and starts once
+  however often it is asked for, also after a stop. It never trades more
+  than its quote said: a payment in between ends the quote.
+  `/x/assets/state` tells the whole of the switch that is under way, and shows
+  a channel that closed during its switch until it is certain which side of it
+  comes back. The event `assets:switch` tells each phase and confirmation once.
+  Every time in an answer of the extension has the wallet's own time beside it,
+  as `now`. The new option `reconnect` is for an app whose node does not dial
+  its peers by itself. An ordinary wait for a confirmation is no warning in the
+  daemon's log any more. `docs/beignet.md` has the phases and the codes.
 - Asset Lightning: the extension an app loads receives and sends units.
   `/x/assets/receive/quote` and `/receive` make an invoice for exactly the
   units asked for, `/send/quote` and `/send` pay a Lightning invoice once and

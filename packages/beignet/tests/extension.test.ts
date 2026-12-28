@@ -9,7 +9,10 @@ import os from 'os';
 import path from 'path';
 import { proof, rfq, store } from 'ts-tap';
 import * as entry from '../src/extension';
-import type { AssetExtensionOptions } from '../src/extension';
+import type {
+	AssetExtensionInfo,
+	AssetExtensionOptions
+} from '../src/extension';
 import { assetBackend } from '../src/extension-rows';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
@@ -129,16 +132,21 @@ describe('@ts-tap/beignet/extension', function () {
 				['POST', '/send/quote', 'admin alone'],
 				['POST', '/send', 'admin alone', 'once'],
 				['GET', '/send', 'readonly'],
-				['GET', '/history', 'readonly']
+				['GET', '/history', 'readonly'],
+				['GET', '/switch', 'readonly'],
+				['POST', '/switch/quote', 'admin alone'],
+				['POST', '/switch/start', 'admin alone', 'once'],
+				['GET', '/switch/status', 'readonly']
 			]);
 			expect(extension.events).to.have.members([
 				'status',
 				'error',
 				'state',
 				'receive',
-				'payment'
+				'payment',
+				'switch'
 			]);
-			// A primary holds no units of its own to pay with.
+			// A primary holds no units of its own to pay with, and switches no channel.
 			const other: IBeignetExtension = entry.createAssetExtension(primary());
 			expect(shown(other)).to.have.deep.members(reads);
 			expect(other.events).to.have.members(['status', 'error', 'state']);
@@ -170,6 +178,16 @@ describe('@ts-tap/beignet/extension', function () {
 				'a peer that is no function',
 				wallet({ primaryPeer: PRIMARY }),
 				/primaryPeer must be a function/
+			],
+			[
+				'a way to its peer that is no function',
+				wallet({ reconnect: PRIMARY }),
+				/reconnect must be a function/
+			],
+			[
+				"a wallet's way to its peer of a primary",
+				primary({ reconnect: () => undefined }),
+				/"reconnect" is an option of a wallet/
 			],
 			['a lock that is no function', wallet({ lock: {} }), /lock must be/],
 			['a fetch that is no function', wallet({ fetch: 'tor' }), /fetch must/],
@@ -268,7 +286,11 @@ describe('@ts-tap/beignet/extension', function () {
 				backup: 'app'
 			};
 			entry.createAssetExtension(
-				wallet({ ...every, primaryPeer: () => PRIMARY })
+				wallet({
+					...every,
+					primaryPeer: () => PRIMARY,
+					reconnect: () => undefined
+				})
 			);
 			entry.createAssetExtension(
 				primary({
@@ -653,7 +675,7 @@ describe('@ts-tap/beignet/extension', function () {
 			).to.equal(true);
 		});
 
-		it("the host's events, as a cue to read the state again and no more", async () => {
+		it("the host's events, as a cue to read the state again", async () => {
 			const { booted, service } = await withService(wallet());
 			const cues = (): unknown[] =>
 				booted.events
@@ -673,6 +695,33 @@ describe('@ts-tap/beignet/extension', function () {
 				channelId: Buffer.alloc(32, 6)
 			});
 			expect(cues()).to.deep.equal([{}, {}]);
+		});
+
+		it("the host's faults to the log, but for a confirmation that is not there yet", async () => {
+			const { booted, service } = await withService(wallet());
+			const { options, recoveryService } = service as {
+				options: { onError(error: unknown): void };
+				recoveryService: {
+					options: {
+						chain: { waitForConfirmation(tx: proof.MsgTx): Promise<unknown> };
+					};
+				};
+			};
+			const { chain } = recoveryService.options;
+			const said = async (): Promise<string[]> => {
+				await chain
+					.waitForConfirmation(FUNDED.anchorTx)
+					.then(() => expect.fail('it is there'), options.onError);
+				return booted.log
+					.filter(({ level }) => level === 'warn')
+					.map(({ message }) => message);
+			};
+			// The server has not seen the transaction.
+			expect(await said()).to.deep.equal([]);
+			booted.chain.down = true;
+			const [line, ...more] = await said();
+			expect(line).to.include('confirmation wait timed out, last error');
+			expect(more).to.deep.equal([]);
 		});
 
 		it('a wallet that gives nobody a price, which is no fault', async () => {
@@ -853,6 +902,32 @@ describe('@ts-tap/beignet/extension', function () {
 			} finally {
 				globalThis.setTimeout = real;
 			}
+		});
+
+		it('goes by the primary that was named last while the app is slow, or fails, to name it', async () => {
+			let answer = (): unknown => PRIMARY;
+			const booted = await up(wallet({ primaryPeer: () => answer() }));
+			const peer = async (): Promise<unknown> =>
+				(await booted.get<AssetExtensionInfo>('/info')).primary?.peer;
+			await until(async () => (await peer()) === PRIMARY);
+			answer = (): Promise<never> => new Promise(() => undefined);
+			for (const read of [peer, (): Promise<unknown> => booted.get('/state')]) {
+				const asked = Date.now();
+				expect(await read()).to.not.equal(null);
+				expect(Date.now() - asked).to.be.within(1_400, 2_000);
+			}
+			expect(await peer()).to.equal(PRIMARY);
+			answer = (): never => {
+				throw new Error('no settings now');
+			};
+			expect(await peer()).to.equal(PRIMARY);
+			// That there is none any more is an answer as well.
+			answer = (): undefined => undefined;
+			expect(await peer()).to.equal(null);
+			answer = (): never => {
+				throw new Error('no settings now');
+			};
+			expect(await peer()).to.equal(null);
 		});
 	});
 

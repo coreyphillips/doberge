@@ -1,7 +1,8 @@
-import { AssetRefusal } from './extension-codes';
+import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import type { AssetExtensionUnit } from './extension-names';
 import { numberOf } from './extension-params';
 import { ROWS } from './extension-rows';
+import type { SwitchPhase } from './extension-standing';
 import type { ExtensionCore, ExtensionRequest } from './extension-types';
 import type { LightningStoreBackend } from './lightning-store';
 
@@ -42,7 +43,7 @@ type Side = { sats: number } | { assetId: string; units: string };
 /** A switch of the channel between bitcoin and an asset. What is not known yet is null. */
 export interface SwitchAct extends Act {
 	kind: 'switch';
-	phase: string;
+	phase: SwitchPhase;
 	/** The asset it trades, and the two amounts. */
 	assetId: string | null;
 	units: string | null;
@@ -50,6 +51,16 @@ export interface SwitchAct extends Act {
 	gives: Side | null;
 	gets: Side | null;
 	feeSats: number | null;
+	/** An asset's ID, or `'bitcoin'`. */
+	to: string;
+	/** What the wallet can be paid right after a switch to an asset. */
+	receiveUnits: string | null;
+	/** The blocks its transaction has, up to `needed`. */
+	confirmations: number | null;
+	needed: number;
+	held: boolean;
+	/** Why nothing was traded, of one that was returned. */
+	reason: AssetExtensionCode | null;
 }
 export type AssetAct = SendAct | ReceiveAct | SwitchAct;
 
@@ -61,6 +72,8 @@ export interface AssetExtensionHistory {
 	})[];
 	/** What the next page is asked with, as `before`. Null at the end. */
 	next: string | null;
+	/** The wallet's own time when it answered: the clock of an app may be off. */
+	now: number;
 }
 
 /** An act as it is kept. */
@@ -96,7 +109,7 @@ const read = ({ key, value }: { key: string; value: string }): KeptAct => {
 /**
  * One row for each act of the wallet, from its start, changed in place. A
  * row that cannot be read refuses every call: without it nobody could say
- * that an invoice was never paid.
+ * that an invoice was never paid, or that a switch never began.
  */
 export class ActHistory {
 	/** The newest first. What is in here is on disk. */
@@ -131,7 +144,12 @@ export class ActHistory {
 			own,
 			open
 		};
-		const old = new Set(acts.slice(KEPT - 1).filter((each) => !each.open));
+		// A switch stays: that there is none of an ID says that none began.
+		const old = new Set(
+			acts
+				.slice(KEPT - 1)
+				.filter((each) => !each.open && each.row.kind !== 'switch')
+		);
 		this.storage.transaction(() => {
 			this.write(act);
 			for (const { number } of old) this.storage.delete(keyOf(number));
@@ -189,7 +207,7 @@ export class ActHistory {
 
 /** `GET /history?before=&limit=` */
 export const historyOf = (
-	{ history, names }: ExtensionCore,
+	{ history, names, settings }: ExtensionCore,
 	{ query }: ExtensionRequest
 ): AssetExtensionHistory => {
 	const { rows, next } = history.page(
@@ -201,6 +219,7 @@ export const historyOf = (
 			...row,
 			unit: row.assetId === null ? null : names.of(row.assetId)
 		})),
-		next
+		next,
+		now: settings.now()
 	};
 };

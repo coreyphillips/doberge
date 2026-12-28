@@ -79,6 +79,8 @@ export interface ExtensionCore {
 	settings: ExtensionSettings;
 	/** The daemon's name of its network, with the module's numbers for it. */
 	network: AssetNetwork & { name: string };
+	/** The app's bitcoin wallet, for the feerates it knows. */
+	wallet: Wallet;
 	storage: LightningStoreBackend;
 	adapter: BeignetAdapter;
 	host: Host;
@@ -86,6 +88,8 @@ export interface ExtensionCore {
 	names: AssetNames;
 	/** The wallet's acts: each part writes its own through it. */
 	history: ActHistory;
+	/** The switches that begin, by their quote's ID: the host may have none of them yet. */
+	starting: Set<string>;
 	/** Of a primary: the host reads `assets` again at every quote. */
 	policy?: PrimaryPricePolicy;
 	/** Undefined until the engine has given the node. */
