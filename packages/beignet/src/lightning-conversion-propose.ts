@@ -147,7 +147,7 @@ export const mostInOneConversion = (coins: readonly UnitCoin[]): bigint => {
  * what the giver brings beside it, from `least` to `most` in all. It names an
  * amount for which `coinsFor` finds the coin meant here, at the quote as at
  * the start. In this order:
- * - all of one coin, so that it comes back as it went, one proof older;
+ * - all of one coin, so that it comes back as it went, two proofs older;
  * - a piece of a larger one, halfway between the two, so that it still fits
  *   once the price has moved;
  * - all of one with less beside the sale;

@@ -1461,6 +1461,12 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				const passed = 1_000_000n - SALE;
 				for (const [name, records, second_, room] of [
 					['the younger', [first, second], 1_000, 1_100_000n - SALE],
+					[
+						'the younger of two that leave little room, and not the larger',
+						ownedCoins([SALE + 9n, SALE + 5n]),
+						1_000,
+						5n
+					],
 					['held', [first, { ...second, reservedBy: 'x' }], 1_000, passed],
 					['spent', [first, { ...second, spent: true }], 1_000, passed],
 					[
