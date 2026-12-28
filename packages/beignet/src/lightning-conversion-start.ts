@@ -944,7 +944,7 @@ export async function startConversion(
 			details: {
 				reason: reason === 'unfit' ? (listedReason(row) ?? reason) : reason,
 				...(reason === 'changed' && { gives: start.exact }),
-				...(reason === 'fee-short' && start.needs && { needs: start.needs })
+				...(start.needs && { needs: start.needs })
 			}
 		});
 	}

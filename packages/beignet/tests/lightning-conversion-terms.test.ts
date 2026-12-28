@@ -900,6 +900,45 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 				}
 			});
 
+			it('leave the taker the reserve of the channel that the giver has made larger', () => {
+				// At 100,000 sat/kw the giver, which opened it, needs more than the
+				// 110,000 sats for the commitment's cost, and brings the rest.
+				const at = (missing: bigint): (() => IAssetConversionTerms)[] =>
+					(['taker', 'giver'] as const).map((side) => () => {
+						const msat = 1_169_000n + 3_000_000n - missing;
+						return conversionTermsOf(
+							sideContext('acceptor', side, { direction: 'to-plain' }),
+							facts({
+								commitmentFeeratePerKw: 100_000,
+								parentValueSats: '110000',
+								balanceMsat: {
+									opener: String(110_000_000n - msat),
+									acceptor: String(msat)
+								}
+							}),
+							storedQuote(side === 'taker' ? 'peer' : 'local', {
+								toAsset: false
+							}),
+							sideLedger(side, 0n, 100_000n)
+						);
+					});
+				for (const build of at(0n)) {
+					const terms = build();
+					expect(terms.contributions).to.deep.equal({
+						opener: '6998',
+						acceptor: '0'
+					});
+					// A hundredth of 116,998 sats.
+					expect(terms.firstCommitment.balanceMsat.acceptor).to.equal(
+						'1169000'
+					);
+				}
+				for (const build of at(1n))
+					expect(refusalOf(build)).to.equal(
+						'Asset conversion has too little to pay its fee'
+					);
+			});
+
 			it('fit a quote that is good for nothing but them: one good for a msat takes no unit, and the least unit passes it', () => {
 				for (const [takerRole] of keeps)
 					for (const [taken, text] of [

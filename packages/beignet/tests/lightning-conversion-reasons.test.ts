@@ -396,30 +396,31 @@ describe('the reasons of a conversion', () => {
 				}
 			},
 			// It has spent its units, and keeps 10,948 sats on a bitcoin channel.
+			// A msat that is missing counts as a sat.
 			'fee-short': {
 				toAsset: false,
 				ledger: false,
 				when: (c) => {
 					ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }]);
 					Object.assign(c.rows[0], {
-						localBalanceMsat: 11_000_000n,
-						remoteBalanceMsat: 989_000_000n
+						localBalanceMsat: 10_999_999n,
+						remoteBalanceMsat: 989_000_001n
 					});
 				},
-				check: no('fee-short', { side: 'local', satoshis: 707n }),
+				check: no('fee-short', { side: 'local', satoshis: 708n }),
 				quote: {
 					...refused(
 						'fee-short',
 						'Asset conversion has too little to pay its fee'
 					),
-					needs: { side: 'local', satoshis: 2_948n }
+					needs: { side: 'local', satoshis: 2_949n }
 				},
 				start: {
 					...refused(
 						'fee-short',
 						'Asset conversion has too little to pay its fee'
 					),
-					needs: { side: 'local', satoshis: 707n }
+					needs: { side: 'local', satoshis: 708n }
 				}
 			},
 			busy: {
@@ -897,6 +898,15 @@ describe('the reasons of a conversion', () => {
 				}
 			},
 			{
+				name: 'no units on this side, which is below its reserve',
+				toAsset: false,
+				ledger: false,
+				change: (c) => {
+					ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }]);
+					balances(10_903_999n, 989_096_001n)(c);
+				}
+			},
+			{
 				name: 'several issuances',
 				toAsset: false,
 				ledger: false,
@@ -1000,6 +1010,11 @@ describe('the reasons of a conversion', () => {
 			'{"roundInProgress":true}': { reason: 'busy' },
 			'no units on this side, and too little bitcoin for the fee': {
 				reason: 'fee-short',
+				needs: { side: 'local', satoshis: 1n }
+			},
+			// The engine asks for the reserve first.
+			'no units on this side, which is below its reserve': {
+				reason: 'below-reserve',
 				needs: { side: 'local', satoshis: 1n }
 			},
 			'several issuances': { reason: 'unfit' },
