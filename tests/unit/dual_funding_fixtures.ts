@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { assetId, AssetType, type OutPoint } from '../../src/asset';
 import { ecc } from '../../src/crypto';
 import { toPsbtKeyDescriptor } from '../../src/keychain';
@@ -7,7 +8,8 @@ import * as proof from '../../src/proof';
 import { keyFromRecord } from '../../src/tapgarden';
 import * as psbt from '../../src/tappsbt';
 import * as send from '../../src/tapsend';
-import { TestKeys, newEnv } from './tapgarden_fixtures';
+import { FORMAT_HEIGHT, SPLIT_TREE } from './joint_format';
+import { TestKeys, newEnv, type Env } from './tapgarden_fixtures';
 
 export const secret = (byte: number): Buffer => Buffer.alloc(32, byte);
 export const pub = (byte: number): Buffer =>
@@ -66,7 +68,7 @@ export async function fixture() {
 		rawKey: toPsbtKeyDescriptor(keyFromRecord(record.scriptKeyDescriptor!)),
 		tweak: Buffer.alloc(0)
 	});
-	send.prepareOutputAssets(packet, BranchVersion.V0);
+	send.prepareOutputAssets(packet, SPLIT_TREE);
 	await send.signVirtualTransaction(packet, env.keys);
 	const commits = send.createOutputCommitments([packet], {
 		noSTXOProofs: false,
@@ -81,6 +83,7 @@ export async function fixture() {
 	const block = await env.chain.waitForConfirmation(template.tx);
 	const context: proof.VerifierContext = {
 		activationHeight: 1,
+		...FORMAT_HEIGHT,
 		chainLookup: env.chain,
 		headerVerifier: env.chain.verifyHeader.bind(env.chain),
 		groupVerifier: async () => {
@@ -126,6 +129,7 @@ export async function fixture() {
 		lockTime: 0,
 		stxo: true,
 		spender: true,
+		splitTree: SPLIT_TREE,
 		balances: [
 			{ assetId: assetId(genesis.asset), initiator: 410n, acceptor: 250n }
 		],
@@ -170,3 +174,46 @@ export const acknowledge = (digest: Buffer) => ({
 	initiator: sign(digest, 1),
 	acceptor: sign(digest, 2)
 });
+
+/** What a joint transfer's preparation and completion give, whatever its kind. */
+export interface MadeTransfer {
+	layoutDigest: Buffer;
+	transaction: proof.MsgTx;
+	prove(block?: proof.AnchorBlock): { provenance: proof.File }[];
+}
+
+/**
+ * Makes a transfer that divides units with each version of the split tree. The
+ * two have different consents, both verify, and from the split tree activation
+ * height the newer alone.
+ */
+export async function checkSplitTrees(
+	{ env, context }: { env: Env; context: proof.VerifierContext },
+	make: (splitTree: BranchVersion) => Promise<MadeTransfer>
+): Promise<void> {
+	const digests: Buffer[] = [];
+	for (const splitTree of [BranchVersion.V0, BranchVersion.V1]) {
+		const { layoutDigest, transaction, prove } = await make(splitTree);
+		digests.push(layoutDigest);
+		await env.wallet.broadcast(transaction);
+		const block = await env.chain.waitForConfirmation(transaction);
+		const refused = new Set<proof.ProofRefusal | undefined>();
+		for (const { provenance } of prove(block)) {
+			await proof.verifyFile(provenance, context);
+			if (!proof.fileLastProof(provenance).asset.splitCommitmentRoot) continue;
+			refused.add(
+				await proof
+					.verifyFile(provenance, {
+						...context,
+						splitTreeActivationHeight: block.height
+					})
+					.then(() => undefined, proof.proofRefusal)
+			);
+		}
+		assert.deepEqual(
+			[...refused],
+			[splitTree === BranchVersion.V0 ? 'old-format' : undefined]
+		);
+	}
+	assert(!digests[0].equals(digests[1]));
+}

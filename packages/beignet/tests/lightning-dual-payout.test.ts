@@ -134,7 +134,7 @@ describe('recovering the agreed issuance from commitment zero', () => {
 			],
 			stxo: true,
 			spender: true,
-			splitTree: tapchannel.JOINT_SPLIT_TREE
+			splitTree: request.splitTree
 		};
 		const built = tapchannel.completeJointCommitment(
 			joint,
@@ -164,7 +164,8 @@ describe('recovering the agreed issuance from commitment zero', () => {
 			feeRate: 1,
 			fundingProofs: encodeFundingEvidence(
 				id,
-				receipts.map((r) => r.provenance)
+				receipts.map((r) => r.provenance),
+				request.splitTree
 			),
 			exitProofs: tapchannelmsg.encodeCommitment(built.commitment),
 			signSweep(tx, prevs) {

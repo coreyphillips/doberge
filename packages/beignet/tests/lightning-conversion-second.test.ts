@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import * as native from 'beignet/lightning';
 import { encoding, lightning, proof, tapchannelmsg, type rfq } from 'ts-tap';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import * as eras from '../src/lightning-asset-era';
 import { assetLightningBackup } from '../src/lightning-backup';
 import { loadConversionParent } from '../src/lightning-conversion-plan';
@@ -439,6 +440,7 @@ const hostOver = async (
 		],
 		getRawChannel: (): null => null,
 		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getPeerCustomRecords: peerFormat,
 		startConversion: async (): Promise<unknown> => ({
 			attempt: 'aa'.repeat(32),
 			termsDigest: '00'.repeat(32),
@@ -720,8 +722,10 @@ describe('the second conversion (#2151 T5b4c)', function () {
 				| 'converted'
 				| 'held'
 			> = true;
-			const read: Same<keyof ProfileChannelRead, 'view' | 'rootSatoshis'> =
-				true;
+			const read: Same<
+				keyof ProfileChannelRead,
+				'view' | 'rootSatoshis' | 'older'
+			> = true;
 			const ledger: Same<keyof ConversionLedger, 'view' | 'seed'> = true;
 			expect([view, read, ledger]).to.deep.equal([true, true, true]);
 		});

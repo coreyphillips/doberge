@@ -11,6 +11,7 @@ import {
 	tapgarden,
 	type TapError
 } from 'ts-tap';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import { readConversionFinal } from '../src/lightning-conversion-plan';
 import type { ConversionParentPart } from '../src/lightning-conversion-plan';
 import type { ConversionLocalPlan } from '../src/lightning-conversion-propose';
@@ -1411,7 +1412,8 @@ describe('retainConversionExits of the wallet host (#2151 T3b)', function () {
 			const host = new DualConversionHost(s.store, { feerateMarginPerKw: 250 });
 			const node = {
 				listChannels: (): unknown[] => [],
-				getAuxiliaryChannelInfo: (): undefined => undefined
+				getAuxiliaryChannelInfo: (): undefined => undefined,
+				getPeerCustomRecords: peerFormat
 			} as unknown as IAssetNode;
 			host.link({ quotes: s.book, node: () => node, now: () => s.clock.now });
 			return host;

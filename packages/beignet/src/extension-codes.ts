@@ -200,6 +200,14 @@ export const ASSET_EXTENSION_CODES = {
 		status: 409,
 		message: 'This wallet or its primary does not offer the switch.'
 	},
+	PRIMARY_OUTDATED: {
+		status: 409,
+		message: 'The primary has to be updated before this channel can switch.'
+	},
+	WALLET_OUTDATED: {
+		status: 409,
+		message: 'This wallet has to be updated before its channel can switch.'
+	},
 	SWITCH_FEERATE: {
 		status: 409,
 		message: 'There is no usable fee rate for the switch.'
@@ -399,6 +407,8 @@ export const SWITCH_CODES: Readonly<
 	unfit: 'SWITCH_UNFIT',
 	'not-offered': 'SWITCH_NOT_OFFERED',
 	'proofs-too-big': 'SWITCH_PROOFS_TOO_BIG',
+	'peer-outdated': 'PRIMARY_OUTDATED',
+	outdated: 'WALLET_OUTDATED',
 	'primary-short': 'PRIMARY_SHORT',
 	held: 'CHANNEL_HELD',
 	records: 'SWITCH_RECORDS'

@@ -19,6 +19,7 @@ import {
 	pub
 } from '../../../tests/unit/dual_funding_fixtures';
 import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
+import { peerFormat, SPLIT_TREE } from '../../../tests/unit/joint_format';
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
 import {
 	conversionDirection,
@@ -704,7 +705,8 @@ const openedSide = (
 	);
 	const node = {
 		listChannels: (): unknown[] => [],
-		getAuxiliaryChannelInfo: (): undefined => undefined
+		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getPeerCustomRecords: peerFormat
 	} as unknown as IAssetNode;
 	host.link({ quotes: book, node: () => node, now: () => clock.now });
 	return {
@@ -877,6 +879,7 @@ export const conversionWorld = async (o: WorldOptions): Promise<World> => {
 			wallet.chain = chain;
 			if (!device && !era)
 				wallet.freighter = {
+					splitTree: SPLIT_TREE,
 					verifierContext: (): lightning.DualFundingVerification['context'] =>
 						coin.verification.context
 				};

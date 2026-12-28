@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
 	asset,
+	mssmt,
 	proof,
 	tapchannel,
 	tapchannelmsg,
@@ -558,7 +559,7 @@ describe('two original wallets preparing asset splice proofs', function () {
 			}
 		);
 
-	it("reads a version 2 bundle only as a splice's, with one to three files, and version 1 as before (#245)", () => {
+	it("reads a version 2 bundle only as a splice's, with one to three files, version 1 as before (#245), and version 3 as either of the two", () => {
 		const file = bytes(proof.encodeFile(opened.receipts[0].provenance)),
 			attempt = hex(Buffer.alloc(32, 7));
 		const read = (o: object): ReturnType<typeof fundingFiles> =>
@@ -571,6 +572,22 @@ describe('two original wallets preparing asset splice proofs', function () {
 		});
 		assert.equal(v2.version, 2);
 		assert.equal(v2.files.length, 3);
+		assert.equal(v2.splitTree, mssmt.BranchVersion.V0);
+		// Version 3 says that its split trees are of the newer version.
+		for (const [purpose, most, alone] of [
+			['splice', 3, true],
+			[undefined, 9, false]
+		] as const) {
+			const o = { version: 3, purpose, attempt, files: Array(most).fill(file) };
+			const v3 = read(o);
+			assert.equal(v3.splitTree, mssmt.BranchVersion.V1);
+			assert.equal(v3.alone, alone);
+			assert.equal(v3.files.length, most);
+			assert.throws(
+				() => read({ ...o, files: Array(most + 1).fill(file) }),
+				/^Error: Invalid funding proof bundle$/
+			);
+		}
 		assert.equal(
 			read({
 				version: 1,
@@ -594,7 +611,8 @@ describe('two original wallets preparing asset splice proofs', function () {
 				files: [file, file, file, file]
 			},
 			{ version: 2, purpose: 'splice', attempt, files: [] },
-			{ version: 3, purpose: 'splice', attempt, files: [file] },
+			{ version: 4, purpose: 'splice', attempt, files: [file] },
+			{ version: 3, purpose: 'opening', attempt, files: [file] },
 			{ version: 1, purpose: 'splice', attempt, files: Array(16).fill(file) },
 			{ version: 1, attempt, files: Array(10).fill(file) }
 		])

@@ -153,6 +153,7 @@ export async function groupedFundingFixture(
 		lockTime: 0,
 		stxo: true,
 		spender: true,
+		splitTree: BranchVersion.V0,
 		balances,
 		inputs,
 		outputs: [

@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import * as native from 'beignet/lightning';
 import { proof, tapgarden, type TapError } from 'ts-tap';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import { conversionNamespace } from '../src/lightning-dual-conversion-store';
 import { hex } from '../src/lightning-dual-funding-data';
@@ -163,7 +164,8 @@ const nextProcess = async (
 	);
 	const node = {
 		listChannels: (): unknown[] => [],
-		getAuxiliaryChannelInfo: (): undefined => undefined
+		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getPeerCustomRecords: peerFormat
 	} as unknown as IAssetNode;
 	host.link({ quotes: p.s.book, node: () => node, now: () => p.s.clock.now });
 	await host.attach(p.s.wallet);

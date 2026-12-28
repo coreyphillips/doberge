@@ -2,15 +2,8 @@ import { parseXOnlyPubKey } from '../crypto/keys';
 import { TAPROOT_NUMS_KEY } from '../crypto/pedersen';
 import { expectLength } from '../encoding';
 import { TapError } from '../errors';
-import { BranchVersion } from '../mssmt/node';
 import { TapchannelErrorCode } from './errors';
 import { createScriptTree } from './scripts';
-
-/**
- * The version of the split trees of a jointly funded channel: those of its
- * fundings, splices, commitments and close.
- */
-export const JOINT_SPLIT_TREE: BranchVersion = BranchVersion.V0;
 
 /** The virtual funding input of a jointly funded channel requires both keys. */
 export function jointFundingScript(

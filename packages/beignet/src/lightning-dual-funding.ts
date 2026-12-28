@@ -52,6 +52,11 @@ import {
 	type AssetEra,
 	type ConversionEra
 } from './lightning-asset-era';
+import {
+	requireMadeFormat,
+	requirePeerFormat,
+	type PeerTree
+} from './lightning-dual-format';
 import { createProposal } from './lightning-dual-proposal';
 import {
 	openingExitEvidence,
@@ -182,7 +187,9 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		private readonly store: lightning.LightningStore,
 		private readonly policy: DualFundingPolicy,
 		private readonly options: AssetLightningStartOptions,
-		declared?: boolean
+		declared?: boolean,
+		/** Without it only the two sides' proposals tell a difference of format. */
+		private readonly peerTree?: PeerTree
 	) {
 		this.payouts = new PayoutWallet(wallet, store, options);
 		this.sponsored = declared ?? policy.assetSplicePayments === true;
@@ -284,9 +291,18 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		initiator: boolean,
 		sats: bigint
 	): bigint | undefined {
-		return this.recoveryOnly()
-			? undefined
-			: this.policy.contribution(peer, initiator, sats);
+		if (this.recoveryOnly()) return undefined;
+		const own = this.policy.contribution(peer, initiator, sats);
+		// Before the engine sends or answers an offer. A plain channel, for
+		// which the policy gives nothing, needs no agreement.
+		if (own !== undefined)
+			this.requirePeer(peer, 'no asset channel opens with the peer');
+		return own;
+	}
+	/** Refuses `what` with a peer whose split trees differ from this wallet's. */
+	private requirePeer(peer: string, what: string): void {
+		if (this.peerTree)
+			requirePeerFormat(this.wallet, this.peerTree(peer), what);
 	}
 	async propose(ctx: IAssetOpenContext): Promise<Buffer> {
 		if (this.recoveryOnly())
@@ -410,7 +426,8 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 			this.wallet,
 			this.store,
 			this.policy.selectSplice,
-			ctx
+			ctx,
+			(peer) => this.requirePeer(peer, 'no splice with the peer')
 		);
 	}
 	describeSplice(
@@ -464,8 +481,11 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		req: lightning.DualFundingRequest;
 	} {
 		const id = hex(ctx.attempt),
-			local = this.local(id),
-			pair = checkedPair(ctx, raws, local);
+			local = this.local(id);
+		// Signed, it is finished as it was begun.
+		if (stored(this.store, 'auth/' + id) === undefined)
+			requireMadeFormat(this.wallet, local.proposal.version);
+		const pair = checkedPair(ctx, raws, local);
 		if (local.walletGeneration !== ctx.walletGeneration)
 			throw Error('Opening profile differs from its original admission');
 		const key = normalized(
@@ -589,7 +609,8 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 					),
 					fundingProofs = encodeFundingEvidence(
 						id,
-						result.prove().map((r) => r.provenance)
+						result.prove().map((r) => r.provenance),
+						req.splitTree
 					);
 				const tx = proof.encodeTx(result.transaction),
 					out = {

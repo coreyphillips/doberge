@@ -21,6 +21,7 @@ import {
 	type TapError
 } from 'ts-tap';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
+import { NEWER_FORMAT } from '../../../tests/unit/joint_format';
 import { lightningStore } from '../src/lightning';
 import * as eras from '../src/lightning-asset-era';
 import type { ConversionProposal } from '../src/lightning-conversion-propose';
@@ -110,6 +111,7 @@ import {
 import { htlcSigner } from './lightning-dual-update-world';
 import { internals } from './lightning-engine-internals';
 import { fakeBackend } from './lightning-fakes';
+import { wholeRead } from './lightning-profile-fixture';
 
 // The views and claims build taproot outputs: this bitcoinjs-lib needs its
 // curve when the file runs alone.
@@ -645,7 +647,7 @@ const entryOf = (
  * `entries` (the era's funding first, by default its seed's units alone):
  * the giver's group, this side's opener role, `converted`, the least units
  * across the entries, and the first entry's funding output value as
- * `rootSatoshis`.
+ * `rootSatoshis`, and whether any has split trees of the older version.
  */
 const seedView = (
 	rows: Rows,
@@ -653,7 +655,7 @@ const seedView = (
 	channelId: string,
 	entries?: ViewEntry[],
 	rootSatoshis?: bigint
-): { view: unknown; rootSatoshis: bigint } => {
+): { view: unknown; rootSatoshis: bigint; older: boolean } => {
 	const x = partsOf(rows, attempt);
 	const fundings = entries ?? [
 		entryOf(x.outpoint, [
@@ -674,6 +676,7 @@ const seedView = (
 			.reduce((low, units) => (units < low ? units : low));
 	return {
 		rootSatoshis: rootSatoshis ?? BigInt(x.tx.outs[x.final.fundingIndex].value),
+		older: !NEWER_FORMAT,
 		view: {
 			channelId: Buffer.from(channelId, 'hex'),
 			initiator: x.record.isOpener,
@@ -1748,12 +1751,8 @@ describe("the readers of a converted era's splice children (#2151 T5b4a)", funct
 		const viewOf = (
 			rows: Rows,
 			channelId: string
-		): { view: unknown; rootSatoshis?: bigint } | undefined =>
-			readProfileChannel(
-				storeOf(rows).store,
-				Buffer.from(channelId, 'hex'),
-				[]
-			);
+		): ReturnType<typeof wholeRead> =>
+			wholeRead(storeOf(rows).store, Buffer.from(channelId, 'hex'), []);
 
 		it('a pending child gives the root and the child, in both role worlds and both splice roles, each field from its own rows: its own joint keys and local.joint, the era pair payouts by opener role, its balances by splice role', () => {
 			let checked = 0;

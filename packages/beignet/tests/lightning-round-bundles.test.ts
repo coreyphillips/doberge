@@ -97,7 +97,7 @@ const bundleOf = (
  */
 const grow = (store: Store, attempt: string, size: number): void => {
 	const final = finalOf(store, attempt);
-	const { id, files } = fundingFiles(unbytes(final.proofs));
+	const { id, files, splitTree } = fundingFiles(unbytes(final.proofs));
 	const own = files.map((f) => f.proofs.map((p) => p.proofBytes));
 	// Base64 in the bundle: three of its bytes in four.
 	const more = Math.ceil((size * 3) / 4 / files.length / own[0][0].length);
@@ -107,7 +107,7 @@ const grow = (store: Store, attempt: string, size: number): void => {
 			...own[i]
 		])
 	);
-	const proofs = bytes(encodeFundingEvidence(id, grown));
+	const proofs = bytes(encodeFundingEvidence(id, grown, splitTree));
 	assert.ok(unbytes(proofs).length >= size);
 	setRow(store, finalKey(attempt), rowOf({ ...final, proofs }));
 };

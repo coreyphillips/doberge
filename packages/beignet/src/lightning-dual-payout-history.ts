@@ -194,10 +194,31 @@ export async function fundingDescendsFrom(
 }
 
 /**
+ * Verifies the history of an output that a commitment on the chain pays, or
+ * of its sweep. The units of one that only an activation height refuses can
+ * be given to nobody, but its bitcoin, and what a penalty takes, are this
+ * wallet's: it is followed to its end, and its record then says so
+ * (`refused`).
+ */
+export const verifyClaim = async (
+	wallet: Pick<AssetLightningWallet, 'freighter'>,
+	file: proof.File
+): Promise<proof.AssetSnapshot> =>
+	(
+		await proof.verifyKept(wallet.freighter.verifierContext(), (context) =>
+			proof.verifyFile(file, context)
+		)
+	).result;
+
+/**
  * Authenticate the winning carrier against its chain inclusion and all
  * selected issuance histories. `conversion` is `fundingDescendsFrom`'s,
  * passed by a conversion era's HTLC claims (#2151 T5b4a) and by a
  * restored balance claim of a conversion era's row (#2151 T7a).
+ *
+ * The commitment is on the chain, so what it pays is claimed whatever its
+ * format: one that only an activation height refuses still holds bitcoin of
+ * this wallet's, and its units come home marked (`verifyClaim`).
  */
 export async function confirmedPayoutHistories(
 	wallet: AssetLightningWallet,
@@ -232,10 +253,7 @@ export async function confirmedPayoutHistories(
 		)
 			throw Error('Missing or ambiguous funding history for payout');
 		proof.appendProof(history, out.proof);
-		const verified = await proof.verifyFile(
-			history,
-			wallet.freighter.verifierContext()
-		);
+		const verified = await verifyClaim(wallet, history);
 		if (requireComplete && verified.scriptRoot.rootNode().nodeSum() !== units)
 			throw Error('Incomplete payout or funding history for this opening');
 		histories.set(id, history);

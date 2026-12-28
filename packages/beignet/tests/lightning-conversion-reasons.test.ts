@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { readdirSync, readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
-import { TapError, WalletErrorCode } from 'ts-tap';
+import { lightning, mssmt, TapError, WalletErrorCode } from 'ts-tap';
 import {
 	ASSET_CONVERSION_REASONS,
 	BeignetLightningErrorCode,
@@ -40,6 +40,7 @@ import {
 	conversionRevertKey
 } from '../src/lightning-dual-conversion-store';
 import type { IConversionStatus } from '../src/lightning-engine';
+import type { AssetLightningWallet } from '../src/lightning-service';
 import {
 	ASSET,
 	CHANNEL,
@@ -111,6 +112,11 @@ const engineRefuses = (c: Converting, text: string): void => {
 	c.engine = async (): Promise<never> => {
 		throw Error(text);
 	};
+};
+/** The wallet makes the newer transition proof format. */
+const makesNewer = (wallet: AssetLightningWallet): void => {
+	wallet.freighter.verifierContext = (): never =>
+		({ splitTreeActivationHeight: 1 }) as never;
 };
 /** A store's proof file of `bytes` for the units at the channel's funding. */
 const historyOf = async (c: Converting, bytes: number): Promise<void> => {
@@ -300,6 +306,8 @@ describe('the reasons of a conversion', () => {
 			'unfit',
 			'not-offered',
 			'proofs-too-big',
+			'peer-outdated',
+			'outdated',
 			'primary-short',
 			'held',
 			'records'
@@ -475,6 +483,23 @@ describe('the reasons of a conversion', () => {
 				...same(
 					'proofs-too-big',
 					'Asset conversion proofs would exceed the 4 MiB limit'
+				)
+			},
+			'peer-outdated': {
+				when: (c) => makesNewer(c.made.wallet),
+				...same(
+					'peer-outdated',
+					'Asset conversion requires a peer that makes the newer transition proof format: update the other side'
+				)
+			},
+			outdated: {
+				when: (c) =>
+					(c.made.node.peers[0].records = lightning.nativeAssetFeatures(
+						mssmt.BranchVersion.V1
+					)),
+				...same(
+					'outdated',
+					'Asset conversion requires the newer transition proof format, which the peer makes and this wallet was not made to (splitTreeActivationHeight)'
 				)
 			},
 			'primary-short': {

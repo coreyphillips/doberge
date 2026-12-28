@@ -1,6 +1,7 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { lightning, mssmt, rfq, TapError } from 'ts-tap';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import {
 	conversionTermsDigest,
 	conversionTermsOf
@@ -130,7 +131,8 @@ const giver = async (
 	const node = {
 		listChannels: (): unknown[] => side.rows,
 		getRawChannel: (): null => null,
-		getAuxiliaryChannelInfo: (): undefined => undefined
+		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getPeerCustomRecords: peerFormat
 	} as unknown as IAssetNode;
 	side.host.link({ quotes: book, node: () => node, now: () => side.clock.now });
 	// The peer's channels hold 200 units each way for payments.
@@ -662,7 +664,8 @@ describe('a conversion quote a start used (#251)', () => {
 		const side = await conversionSide({ linked: false });
 		const node = {
 			listChannels: (): unknown[] => [],
-			getAuxiliaryChannelInfo: (): undefined => undefined
+			getAuxiliaryChannelInfo: (): undefined => undefined,
+			getPeerCustomRecords: peerFormat
 		} as unknown as IAssetNode;
 		expect(() =>
 			side.host.link({

@@ -9,7 +9,7 @@ import {
 	tapgarden,
 	tappsbt
 } from '../../src';
-import { pub, secret, sign } from './dual_funding_fixtures';
+import { checkSplitTrees, pub, secret, sign } from './dual_funding_fixtures';
 import { fund, groupedFundingFixture } from './dual_grouped_funding_fixture';
 import { spendWithdrawal } from './dual_conversion_fixture';
 
@@ -268,6 +268,26 @@ describe('splicing a joint anchor with two independently issued group assets', f
 			}
 		});
 	}
+
+	it('divides the units in the split tree that the request names, which both consents bind', async function () {
+		const { env, context, request, verification } =
+			await groupedSplice('asset out');
+		await checkSplitTrees({ env, context }, async (splitTree) => {
+			const plan = await lightning.prepareDualFunding(
+				{ ...request, splitTree },
+				verification
+			);
+			const consent = spliceConsent(plan.layoutDigest);
+			const shares = lightning.authorizeDualFunding(plan, consent).map((s) => ({
+				...s,
+				signature: sign(s.sigHash, s.owner === 'initiator' ? 1 : 2)
+			}));
+			return {
+				...plan,
+				...lightning.completeDualFunding(plan, consent, shares)
+			};
+		});
+	});
 
 	it('retires an entire unencumbered issuance while the other issuance keeps its joint funding history', async function () {
 		const { env, context, request, idA, idB, splice, verification } =

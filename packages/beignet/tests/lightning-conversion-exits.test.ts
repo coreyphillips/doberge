@@ -3,7 +3,14 @@ import * as ecc from '@bitcoinerlab/secp256k1';
 import * as native from 'beignet/lightning';
 import { initEccLib, Transaction } from 'bitcoinjs-lib';
 import { createHash } from 'crypto';
-import { proof, rfq, tapchannel, tapchannelmsg, type TapError } from 'ts-tap';
+import {
+	mssmt,
+	proof,
+	rfq,
+	tapchannel,
+	tapchannelmsg,
+	type TapError
+} from 'ts-tap';
 import { pub } from '../../../tests/unit/dual_funding_fixtures';
 import {
 	enrolledParent,
@@ -1412,9 +1419,11 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 		it("T1b's terms at 253, 1,000 and 2,500 sat/kw over capacities from 20,000 to 200,000 sats, each opening role taking, with and without units of the giver's: each side that holds units keeps its carrier, and updateRequest accepts both commitments at both hosts", async function () {
 			if (!revocable()) return this.skip();
 			const coin = await mintedCoin();
-			const bundle = encodeFundingEvidence('ab'.repeat(32), [
-				proof.decodeFile(coin.file)
-			]);
+			const bundle = encodeFundingEvidence(
+				'ab'.repeat(32),
+				[proof.decodeFile(coin.file)],
+				mssmt.BranchVersion.V0
+			);
 			const fundingScript = scripts().createTaprootFundingScript(
 				pub(63),
 				pub(64),

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { asset, lightning, proof, tapchannel } from '../../src';
+import { BranchVersion } from '../../src/mssmt';
 import {
 	acknowledge,
+	checkSplitTrees,
 	fixture,
 	pub,
 	secret,
@@ -473,6 +475,7 @@ describe('a conversion trade: the funding transfer to bitcoin', function () {
 			initiatorKey: pub(3).subarray(1),
 			acceptorKey: pub(4).subarray(1),
 			lockTime: 0,
+			splitTree: BranchVersion.V0,
 			parent: {
 				serialId: 0n,
 				outpoint,
@@ -609,6 +612,34 @@ describe('a conversion trade: determinism', function () {
 			assert.deepEqual(encoded(a, block), encoded(b, block));
 		});
 
+	for (const [name, make] of [
+		[
+			'to an asset',
+			() => toAsset({ seller: 'initiator', units: [[410n, 150n]] })
+		],
+		[
+			'to bitcoin',
+			() =>
+				toBitcoin({
+					buyer: 'initiator',
+					withdrawals: [
+						{ A: 300n, B: 250n, key: 17 },
+						{ A: 110n, key: 18 }
+					]
+				})
+		]
+	] as const)
+		it(`${name}: divides the units in the split tree that the request names`, async () => {
+			const fx = await make();
+			await checkSplitTrees(fx, async (splitTree) => {
+				const { plan, completed } = await convert(fx, {
+					...fx.request,
+					splitTree
+				});
+				return { ...plan, ...completed };
+			});
+		});
+
 	it('D2: every field of the plan digest, changed alone, changes it', async () => {
 		const fa = await toAsset({ seller: 'initiator', units: [[410n, 150n]] });
 		const fb = await toBitcoin({ buyer: 'acceptor' });
@@ -631,6 +662,7 @@ describe('a conversion trade: determinism', function () {
 			['terms', { ...a, termsDigest: secret(73) }],
 			['attempt', { ...a, attemptId: secret(74) }],
 			['lock time', { ...a, lockTime: 7 }],
+			['split trees', { ...a, splitTree: BranchVersion.V1 }],
 			['initiator key', { ...a, initiatorKey: pub(11).subarray(1) }],
 			['parent serial', { ...a, parent: { ...a.parent, serialId: 10n } }],
 			[
@@ -705,6 +737,10 @@ describe('a conversion trade: determinism', function () {
 			['parent serial', { ...b, parent: { ...b.parent, serialId: 4n } }],
 			['parent sequence', { ...b, parent: { ...b.parent, sequence: 1 } }],
 			['lock time', { ...b, lockTime: 9 }],
+			[
+				'split trees, though it divides nothing',
+				{ ...b, splitTree: BranchVersion.V1 }
+			],
 			[
 				'the funding key',
 				{ ...b, outputs: [{ ...bFunding, internalKey: pub(14) }, withdrawal] }
@@ -1044,6 +1080,16 @@ const p2pkh = Buffer.concat([
 const REFUSALS: Refusal[] = [
 	// Stage 1: the snapshot.
 	...refusals(1, 'unsupported conversion terms', [
+		[
+			'fa',
+			'no version of the split trees',
+			({ a }): unknown => ({ ...a, splitTree: undefined })
+		],
+		[
+			'fb',
+			'a version of the split trees that there is not',
+			({ b }): unknown => ({ ...b, splitTree: 2 })
+		],
 		[
 			'fa',
 			'an unknown direction',

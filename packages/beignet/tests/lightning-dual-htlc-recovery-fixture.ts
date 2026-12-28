@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import * as ecc from '@bitcoinerlab/secp256k1';
 import * as native from 'beignet/lightning';
-import { payments, script, Transaction } from 'bitcoinjs-lib';
+import { initEccLib, payments, script, Transaction } from 'bitcoinjs-lib';
 import {
 	asset,
 	encoding,
@@ -30,6 +30,10 @@ import type {
 } from '../src/lightning-engine';
 import type { AssetLightningWallet } from '../src/lightning-service';
 import type { openingFixture } from './lightning-dual-splice-fixture';
+
+// This bitcoinjs-lib needs its curve when a file that uses this runs alone.
+initEccLib(ecc);
+
 type Opening = Awaited<ReturnType<typeof openingFixture>>;
 type Device = Awaited<ReturnType<Opening['device']>>;
 

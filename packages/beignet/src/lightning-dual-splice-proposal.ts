@@ -27,6 +27,12 @@ import {
 	type Proposal,
 	type Side
 } from './lightning-dual-funding-data';
+import {
+	madeTree,
+	requireMadeFormat,
+	versionOfTree,
+	type FormatVersion
+} from './lightning-dual-format';
 import type { AssetLightningWallet } from './lightning-service';
 import {
 	loadWalletUpdateReceipt,
@@ -92,7 +98,8 @@ type AssetOutput = {
 export interface SpliceProposal {
 	priorDigest?: string;
 	stateNumber?: string;
-	version: 1;
+	/** The version of its split trees (`versionOfTree`). */
+	version: FormatVersion;
 	channelId: string;
 	attempt: string;
 	oldOutpoint: string;
@@ -117,9 +124,10 @@ export interface LocalSplice {
 	bitcoinPsbt?: string;
 	/**
 	 * The funding bundle this attempt finalizes (#245), fixed when this plan
-	 * is written: 2, its funding output's files alone, this side's own change
-	 * and withdrawal files kept beside it. A plan without it, as a build
-	 * before wrote it, finalizes version 1.
+	 * is written: 2 for its funding output's files alone, this side's own
+	 * change and withdrawal files kept beside it, whichever split trees the
+	 * proposal names. A plan without it, as a build before wrote it,
+	 * finalizes version 1.
 	 */
 	bundleVersion?: 2;
 	proposal: SpliceProposal;
@@ -521,11 +529,23 @@ export async function abandonWalletSplice(
 			await wallet.stores.assets.releaseAssets?.(prefix);
 	});
 }
+/** Signed, a splice is finished in the format it was begun in; else this wallet has to make that one. */
+export const requireSpliceFormat = (
+	wallet: AssetLightningWallet,
+	store: lightning.LightningStore,
+	ctx: WalletSpliceContext,
+	local: LocalSplice
+): void => {
+	if (spliceEvidence(store, spliceKey(ctx.attempt) + 'auth') === undefined)
+		requireMadeFormat(wallet, local.proposal.version);
+};
 export async function proposeWalletSplice(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
 	select: SelectWalletSplice | undefined,
-	source: WalletSpliceContext
+	source: WalletSpliceContext,
+	/** Throws for a peer no splice can be begun with now. */
+	requirePeer?: (peer: string) => void
 ): Promise<Buffer> {
 	const ctx = spliceContext(source);
 	if (!select || wallet.network !== 'regtest')
@@ -537,8 +557,10 @@ export async function proposeWalletSplice(
 		if (previous) {
 			if (previous.proposal.owner !== owner)
 				throw Error('Splice initiator changed');
+			requireSpliceFormat(wallet, store, ctx, previous);
 			return pack(previous.proposal);
 		}
+		requirePeer?.(ctx.peer);
 		const origin = await loadWalletSpliceParent(wallet, store, ctx);
 		const policyCtx = spliceContext(ctx);
 		const terms = await select({
@@ -701,7 +723,7 @@ export async function proposeWalletSplice(
 				amounts
 			});
 		const proposal: SpliceProposal = {
-			version: 1,
+			version: versionOfTree(madeTree(wallet)),
 			channelId: ctx.channelId,
 			attempt: hex(ctx.attempt),
 			...(ctx.priorDigest && {

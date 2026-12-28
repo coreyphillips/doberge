@@ -3,7 +3,14 @@ import { createHash } from 'node:crypto';
 import { asset, lightning, proof } from '../../src';
 import { NUMS_KEY } from '../../src/asset/burn';
 import { assemble, consent } from '../../src/lightning/dual-funding-plan';
-import { acknowledge, pub, secret, sign } from './dual_funding_fixtures';
+import { BranchVersion } from '../../src/mssmt';
+import {
+	acknowledge,
+	checkSplitTrees,
+	pub,
+	secret,
+	sign
+} from './dual_funding_fixtures';
 import { groupedFundingFixture } from './dual_grouped_funding_fixture';
 import {
 	convert,
@@ -572,6 +579,17 @@ describe('a cooperative close: determinism', function () {
 			);
 		});
 
+	it('divides the units in the split tree that the request names', async () => {
+		const fx = await close();
+		await checkSplitTrees(fx, async (splitTree) => {
+			const { plan, completed } = await runClose(fx, {
+				...fx.request,
+				splitTree
+			});
+			return { ...plan, ...completed };
+		});
+	});
+
 	it('D2: every field of the plan digest that can change alone changes it', async () => {
 		const fx = await close();
 		const r = fx.request;
@@ -593,6 +611,7 @@ describe('a cooperative close: determinism', function () {
 		});
 		const variants: [string, Req][] = [
 			['the terms', { ...r, termsDigest: secret(83) }],
+			['the split trees', { ...r, splitTree: BranchVersion.V1 }],
 			['the attempt', { ...r, attemptId: secret(84) }],
 			['the initiator key', { ...r, initiatorKey: xonly(pub(52)) }],
 			['the acceptor key', { ...r, acceptorKey: xonly(pub(52)) }],
@@ -818,6 +837,11 @@ describe('a cooperative close: refusals', function () {
 		const script = 'invalid close script key';
 		const differ = "close withdrawals differ from the holders' units";
 		const cases: [string, Req, string][] = [
+			...[undefined, 2].map((splitTree): [string, Req, string] => [
+				`split trees of version ${splitTree}`,
+				{ ...r, splitTree: splitTree as BranchVersion },
+				'unsupported close terms'
+			]),
 			['no output', outputs(), size],
 			['33 outputs', outputs(...Array(33).fill(bitcoin)), size],
 			['no row', withParent({ units: [], histories: [] }), size],

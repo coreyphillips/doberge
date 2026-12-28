@@ -12,7 +12,8 @@ import type { PendingPayout } from './lightning-dual-payout';
 import {
 	descendsFrom,
 	canonicalFundingPath,
-	fundingDescendsFrom
+	fundingDescendsFrom,
+	verifyClaim
 } from './lightning-dual-payout-history';
 import type { AssetLightningWallet } from './lightning-service';
 
@@ -205,10 +206,7 @@ export async function verifyPayoutReceipt(
 		throw Error('Terminal payout is absent from the accepted chain');
 	await tapgarden.refreshChainInclusion(wallet.chain, { files }, 1);
 	for (const f of files) {
-		const result = await proof.verifyFile(
-			f,
-			wallet.freighter.verifierContext()
-		);
+		const result = await verifyClaim(wallet, f);
 		if (result.scriptRoot.rootNode().nodeSum() !== total)
 			throw Error('Incomplete terminal payout proof set');
 	}

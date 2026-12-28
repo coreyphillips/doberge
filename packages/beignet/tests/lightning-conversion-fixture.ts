@@ -1,4 +1,5 @@
 import { lightning, rfq, type tapgarden } from 'ts-tap';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import { conversionMarkerRecord } from '../src/lightning-conversion-quote';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
@@ -343,6 +344,7 @@ export const conversionSide = async (
 		listChannels: (): unknown[] => side.rows,
 		getRawChannel: (): unknown => (side.ordinary ? {} : null),
 		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getPeerCustomRecords: peerFormat,
 		getChannelManager: (): unknown => ({
 			finalUpdateStatus: (): unknown =>
 				side.feerate === undefined ? null : { feeratePerKw: side.feerate }

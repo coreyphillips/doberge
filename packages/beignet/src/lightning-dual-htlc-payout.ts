@@ -3,6 +3,7 @@ import {
 	asset,
 	encoding,
 	lightning,
+	mssmt,
 	proof,
 	tapchannel,
 	tapchannelmsg,
@@ -22,8 +23,10 @@ import {
 } from './lightning-dual-funding-data';
 import {
 	confirmedPayoutHistories,
-	lineageFunding
+	lineageFunding,
+	verifyClaim
 } from './lightning-dual-payout-history';
+import { treeOfCommitment } from './lightning-dual-format';
 import { type DualRecoveryLocator } from './lightning-dual-backup';
 import { type AssetLightningWallet } from './lightning-service';
 import { type PendingPayout } from './lightning-dual-payout';
@@ -281,7 +284,8 @@ function secondLevel(
 	childTree: tapchannel.ScriptTree,
 	offered: boolean,
 	second: Transaction,
-	pairedIndex: number
+	pairedIndex: number,
+	splitTree: mssmt.BranchVersion
 ): tapchannel.PreparedSecondLevel {
 	const { keys, htlc, kind } = ctx,
 		prepared = tapchannel.prepareSecondLevelHtlc({
@@ -295,7 +299,7 @@ function secondLevel(
 			chainParamsHrp: 'taprt',
 			stxo: true,
 			spender: true,
-			splitTree: tapchannel.JOINT_SPLIT_TREE
+			splitTree
 		});
 	if (
 		!tapsend
@@ -400,6 +404,7 @@ export async function recoverHtlcPayout(
 		observed,
 		block
 	);
+	const splitTree = treeOfCommitment(verified);
 	const selected = (
 		c.offered ? verified.outgoingHtlcAssets : verified.incomingHtlcAssets
 	).get(htlc.id);
@@ -489,7 +494,8 @@ export async function recoverHtlcPayout(
 			childTree,
 			c.offered,
 			c.second,
-			c.pairedIndex
+			c.pairedIndex,
+			splitTree
 		);
 		const actual = coreTx(c.second),
 			actualBlock = c.spendingChild
@@ -508,8 +514,7 @@ export async function recoverHtlcPayout(
 		for (const source of sources) {
 			const history = histories.get(hex(asset.assetId(source.asset)))!;
 			proof.appendProof(history, source);
-			if (c.spendingChild)
-				await proof.verifyFile(history, wallet.freighter.verifierContext());
+			if (c.spendingChild) await verifyClaim(wallet, history);
 		}
 		if (c.child) {
 			if (!active()) throw Error('HTLC recovery wallet stopped');
@@ -543,7 +548,7 @@ export async function recoverHtlcPayout(
 		relativeLockTime: BigInt(seq < 0x80000000 ? seq : 0),
 		stxo: true,
 		spender: true,
-		splitTree: tapchannel.JOINT_SPLIT_TREE
+		splitTree
 	});
 	const stage = c.spendingChild ? 'second-level' : 'commitment',
 		spendTree = c.spendingChild

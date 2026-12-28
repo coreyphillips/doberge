@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { Transaction } from 'bitcoinjs-lib';
 import { asset, lightning, proof, rfq, tapgarden, type TapError } from 'ts-tap';
+import { NEWER_FORMAT } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -113,7 +114,8 @@ import {
 import {
 	agreedDigest,
 	profileInfo,
-	profileStore
+	profileStore,
+	wholeRead
 } from './lightning-profile-fixture';
 
 /*
@@ -399,14 +401,15 @@ const decimalsOf = (
  * The view a conversion era's device reads at the era's seed, from its
  * parts: one funding, the era's, at its seed's units, this side's first;
  * the giver's group; this side's opener role; `converted`, with `held`
- * when `held`; and the era's funding output value as `rootSatoshis`.
+ * when `held`; the era's funding output value as `rootSatoshis`; and
+ * whether its split trees are of the older version.
  */
 const seedView = (
 	rows: Rows,
 	attempt: string,
 	channelId: string,
 	held = false
-): { view: unknown; rootSatoshis: bigint } => {
+): { view: unknown; rootSatoshis: bigint; older: boolean } => {
 	const x = partsOf(rows, attempt);
 	const units = x.terms.firstCommitment.units!;
 	const mine = x.record.isOpener ? 'opener' : 'acceptor';
@@ -416,6 +419,7 @@ const seedView = (
 		units.find((u) => u.assetId === id)!;
 	return {
 		rootSatoshis: x.value,
+		older: !NEWER_FORMAT,
 		view: {
 			channelId: Buffer.from(channelId, 'hex'),
 			initiator: x.record.isOpener,
@@ -448,11 +452,8 @@ const seedView = (
 		}
 	};
 };
-const readOf = (
-	rows: Rows,
-	channelId: string
-): { view: unknown; rootSatoshis?: bigint } | undefined =>
-	readProfileChannel(storeOf(rows).store, Buffer.from(channelId, 'hex'), []);
+const readOf = (rows: Rows, channelId: string): ReturnType<typeof wholeRead> =>
+	wholeRead(storeOf(rows).store, Buffer.from(channelId, 'hex'), []);
 
 /** One device of a staged world. */
 interface Device {
@@ -1383,7 +1384,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 					)
 				).to.equal(true);
 				const counted = storeOf(rows);
-				const read = readProfileChannel(
+				const read = wholeRead(
 					counted.store,
 					Buffer.from(d.channelId, 'hex'),
 					[]

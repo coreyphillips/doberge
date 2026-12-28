@@ -9,6 +9,7 @@ import {
 	commitment,
 	encoding,
 	keys,
+	mssmt,
 	proof,
 	tapchannel,
 	tapsend,
@@ -156,7 +157,7 @@ async function advance(
 		relativeLockTime: 0n,
 		stxo: true,
 		spender: true,
-		splitTree: tapchannel.JOINT_SPLIT_TREE
+		splitTree: mssmt.BranchVersion.V0
 	});
 	if (leaves) {
 		prepare.allocation.nonAssetLeaves = leaves;

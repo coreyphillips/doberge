@@ -138,7 +138,8 @@ export async function openingFixture(
 	const result = lightning.completeDualFunding(plan, ack, shares);
 	const raw = encodeFundingEvidence(
 		attempt,
-		result.prove().map((r) => r.provenance)
+		result.prove().map((r) => r.provenance),
+		request.splitTree
 	);
 	await env.wallet.broadcast(result.transaction);
 	const receipts = result.prove(
@@ -190,7 +191,7 @@ export async function openingFixture(
 				chainParamsHrp: 'taprt',
 				stxo: true,
 				spender: true,
-				splitTree: tapchannel.JOINT_SPLIT_TREE,
+				splitTree: request.splitTree,
 				fundingProofs: result
 					.prove()
 					.filter((r) => r.outputIndex === 0)
@@ -310,7 +311,10 @@ export async function openingFixture(
 							Buffer.alloc(0)
 					)
 			}),
-			freighter: { verifierContext: () => verification.context }
+			freighter: {
+				splitTree: request.splitTree,
+				verifierContext: () => verification.context
+			}
 		} as unknown as AssetLightningWallet;
 		async function importConfirmed(includeLocalChange = false) {
 			for (const r of receipts) {

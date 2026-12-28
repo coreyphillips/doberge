@@ -53,7 +53,7 @@ describe('replaying a dual-funded opening confirmation', () => {
 		await env.wallet.broadcast(final.transaction);
 		const block = await env.chain.waitForConfirmation(final.transaction);
 		const files = final.prove(block).map((r) => r.provenance),
-			raw = encodeFundingEvidence(id, files),
+			raw = encodeFundingEvidence(id, files, request.splitTree),
 			tx = proof.encodeTx(final.transaction);
 		const store = new lightning.MemoryLightningStore();
 		save(store, 'local/' + id, {

@@ -210,7 +210,7 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 		).to.equal(true);
 	});
 
-	it('is made with the activation height of its wallet, which a network of its own gives, and without jointly funded channels', async () => {
+	it('is made with the activation height of its wallet, which a network of its own gives, jointly funded channels included', async () => {
 		const host = (
 			more: Partial<entry.AssetLightningHostOptions> = {}
 		): entry.AssetLightningHost =>
@@ -254,9 +254,10 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 					throw new Error('not reached in this test');
 				}
 			} as never;
-			const joint = await refused(() => host({ ...NEWER, dualFunding }));
-			expect(joint?.code).to.equal(E.Unsupported);
-			expect(joint?.text).to.contain('splitTreeActivationHeight');
+			const joint = host({ ...NEWER, dualFunding });
+			joint.attachment.bind(fakeNode([peer()]));
+			expect(await coded(() => start(joint, V0))).to.equal(E.Invalid);
+			start(joint, V1).close();
 		} finally {
 			if (!named)
 				ENGINE_API.surfaces.splice(ENGINE_API.surfaces.indexOf(surface), 1);

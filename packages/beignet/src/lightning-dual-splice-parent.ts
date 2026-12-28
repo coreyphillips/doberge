@@ -3,6 +3,7 @@ import { delayedAssetPayout } from './lightning-dual-revocation';
 import {
 	asset,
 	lightning,
+	mssmt,
 	proof,
 	tapchannel,
 	tapchannelmsg,
@@ -111,16 +112,28 @@ export function checkDelayedExit(
  * leaves the holder's own outputs' delayed script keys to the exit members
  * (`checkDelayedExit`), for a conversion's seed, which keeps no revocation
  * key; every other check runs as for the opening.
+ *
+ * The exit's split trees are its funding's (`splitTree`). Those of the older
+ * version are checked without the heights from which the network asks for
+ * the newer one: the two sides signed this exit when it was good, and it is
+ * the funding's next transfer that has to be.
  */
 export async function verifyExitShares(
 	exit: IAssetOpenExit,
 	participants: readonly Pick<Proposal, 'assets' | 'payoutKey'>[],
 	snapshots: ReadonlyMap<string, proof.AssetSnapshot>,
-	context: proof.VerifierContext,
+	verifier: proof.VerifierContext,
+	splitTree: mssmt.BranchVersion,
 	channelId?: string,
 	ownKeys: 'checked' | 'deferred' = 'checked'
 ): Promise<proof.MsgTx> {
 	const commitment = tapchannelmsg.decodeCommitment(unhex(exit.proofs));
+	const newer = splitTree === mssmt.BranchVersion.V1;
+	if ((commitment.splitTreeV1 === true) !== newer)
+		throw Error(
+			"Signed opening exit has other split trees than its funding's transfer"
+		);
+	const context = newer ? verifier : proof.withoutActivation(verifier);
 	if (
 		!commitment.stxo ||
 		!commitment.spender ||
@@ -351,6 +364,7 @@ export async function loadOpeningSpliceParent(
 		localOrder,
 		snapshots,
 		context,
+		committed.splitTree,
 		local.walletGeneration === 5 ? query.channelId : undefined
 	);
 	tapsend.validateAnchorInputs(
@@ -366,6 +380,7 @@ export async function loadOpeningSpliceParent(
 		[...localOrder].reverse(),
 		snapshots,
 		context,
+		committed.splitTree,
 		local.walletGeneration === 5 ? query.channelId : undefined
 	);
 	const confirmed = proof.fileLastProof(histories[0]);
@@ -600,6 +615,7 @@ export async function loadConversionSpliceParent(
 		localOrder,
 		snapshots,
 		context,
+		committed.splitTree,
 		query.channelId,
 		'deferred'
 	);
@@ -608,6 +624,7 @@ export async function loadConversionSpliceParent(
 		[...localOrder].reverse(),
 		snapshots,
 		context,
+		committed.splitTree,
 		query.channelId,
 		'deferred'
 	);

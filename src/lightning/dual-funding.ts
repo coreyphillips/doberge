@@ -8,6 +8,7 @@ import {
 	U64_MAX
 } from '../encoding';
 import { TapError } from '../errors';
+import type { BranchVersion } from '../mssmt/node';
 import * as proof from '../proof';
 import * as psbt from '../tappsbt';
 import { FundingErrorCode, type FundingVerification } from './funding-types';
@@ -23,6 +24,7 @@ import {
 	buildPackets,
 	checkPlainScript,
 	consent,
+	isSplitTree,
 	MAX_MONEY,
 	MAX_OBJECT_BYTES,
 	outpointOf,
@@ -33,6 +35,7 @@ import {
 	spendsFor,
 	verifyCoins,
 	writeInputsOutputs,
+	writeSplitTree,
 	type Owner
 } from './dual-funding-plan';
 export type { DualFundingSplice, SpliceBalance } from './dual-funding-splice';
@@ -75,6 +78,8 @@ export interface DualFundingRequest {
 	lockTime: number;
 	stxo: boolean;
 	spender: boolean;
+	/** The version of the transfer's split trees, the same on both sides. */
+	splitTree: BranchVersion;
 	balances: readonly { assetId: Buffer; initiator: bigint; acceptor: bigint }[];
 	inputs: readonly DualFundingInput[];
 	outputs: readonly DualFundingOutput[];
@@ -121,7 +126,8 @@ function snapshot(source: DualFundingRequest): DualFundingRequest {
 		source.version !== 2 ||
 		typeof source.stxo !== 'boolean' ||
 		typeof source.spender !== 'boolean' ||
-		(source.spender && !source.stxo)
+		(source.spender && !source.stxo) ||
+		!isSplitTree(source.splitTree)
 	)
 		fail('unsupported dual funding terms');
 	if (
@@ -277,6 +283,7 @@ function digestLayout(r: DualFundingRequest, packets: Buffer[]): Buffer {
 	writeInputsOutputs(w, r.inputs, r.outputs);
 	if (r.splice) writeSplice(w, r.splice);
 	for (const p of packets) w.writeBytes(sha256(p));
+	writeSplitTree(w, r.splitTree);
 	return taggedHash(
 		r.splice
 			? 'TaprootAssets/Splice/Regtest/Layout/v1'

@@ -344,6 +344,7 @@ export async function toAsset(opts: {
 		acceptorKey: pub(2).subarray(1),
 		...(groupKey ? { groupKey } : {}),
 		lockTime: 0,
+		splitTree: BranchVersion.V0,
 		parent,
 		units,
 		inputs: held,
@@ -490,6 +491,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 			initiatorKey: pub(1).subarray(1),
 			acceptorKey: pub(2).subarray(1),
 			lockTime: 0,
+			splitTree: BranchVersion.V0,
 			parent,
 			units: [{ assetId: id, initiator: 800n, acceptor: 150n }],
 			inputs,
@@ -581,6 +583,7 @@ export async function toBitcoin(opts: {
 		acceptorKey: pub(4).subarray(1),
 		groupKey: gfx.group,
 		lockTime: 0,
+		splitTree: BranchVersion.V0,
 		parent: {
 			serialId: 0n,
 			outpoint,
@@ -737,6 +740,7 @@ export function mirror(
 		acceptorKey: copy(r.acceptorKey),
 		...(r.groupKey ? { groupKey: copy(r.groupKey) } : {}),
 		lockTime: r.lockTime,
+		splitTree: r.splitTree,
 		inputs,
 		outputs
 	};

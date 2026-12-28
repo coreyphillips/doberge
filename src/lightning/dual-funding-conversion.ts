@@ -17,6 +17,7 @@ import {
 	U64_MAX
 } from '../encoding';
 import { TapError } from '../errors';
+import type { BranchVersion } from '../mssmt/node';
 import * as proof from '../proof';
 import * as psbt from '../tappsbt';
 import type {
@@ -38,6 +39,7 @@ import {
 	checkPlainScript,
 	compareSerial,
 	consent,
+	isSplitTree,
 	MAX_MONEY,
 	MAX_OBJECT_BYTES,
 	registerPlan,
@@ -46,6 +48,7 @@ import {
 	snapshotOutputs,
 	verifyCoins,
 	writeInputsOutputs,
+	writeSplitTree,
 	type Allocate,
 	type Coin,
 	type ConversionFacts,
@@ -97,6 +100,8 @@ interface ConversionBase {
 	acceptorKey: Buffer;
 	groupKey?: Buffer;
 	lockTime: number;
+	/** The version of the transfer's split trees, the same on both sides. */
+	splitTree: BranchVersion;
 	/** External inputs only: wallet coins and the seller's asset coins. */
 	inputs: readonly DualFundingInput[];
 	/** One 'funding', with 'asset-change' to an asset or 'withdrawal' to bitcoin, and 'bitcoin'. */
@@ -147,6 +152,7 @@ interface Conversion {
 	acceptorKey: Buffer;
 	groupKey?: Buffer;
 	lockTime: number;
+	splitTree: BranchVersion;
 	shared: ConversionFacts['shared'];
 	plain?: { internalKey: Buffer; value: bigint };
 	joint?: {
@@ -198,6 +204,7 @@ function snapshot(source: ConversionRequest): Conversion {
 		!Number.isInteger(source.lockTime) ||
 		source.lockTime < 0 ||
 		source.lockTime > 0xffffffff ||
+		!isSplitTree(source.splitTree) ||
 		(toAsset &&
 			!(
 				typeof source.parent.valueSats === 'bigint' &&
@@ -260,6 +267,7 @@ function snapshot(source: ConversionRequest): Conversion {
 		acceptorKey: parseXOnlyPubKey(source.acceptorKey),
 		groupKey: source.groupKey && parseCompressedPubKey(source.groupKey),
 		lockTime: source.lockTime,
+		splitTree: source.splitTree,
 		shared,
 		plain: toAsset
 			? {
@@ -420,6 +428,7 @@ function checkLayout(c: Conversion): Layout {
 			lockTime: c.lockTime,
 			stxo: true,
 			spender: true,
+			splitTree: c.splitTree,
 			balances: c.rows,
 			inputs: c.inputs,
 			outputs: c.outputs,
@@ -579,6 +588,7 @@ function digestConversion(
 		w.writeBytes(u.assetId).writeU64(u.initiator).writeU64(u.acceptor);
 	writeInputsOutputs(w, c.inputs, c.outputs);
 	for (const p of packets) w.writeBytes(sha256(p));
+	writeSplitTree(w, c.splitTree);
 	return taggedHash('TaprootAssets/Conversion/Regtest/Layout/v1', w.toBuffer());
 }
 

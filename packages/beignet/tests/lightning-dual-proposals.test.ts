@@ -150,6 +150,7 @@ describe('the coins an opening, a splice or a conversion takes its units from', 
 			keys: new TestKeys(Buffer.alloc(32, 5)),
 			chain: { getTransaction: (): void => undefined },
 			anchor: { signTransferInputs: (): void => undefined },
+			freighter: { verifierContext: () => ({}) },
 			stores: {
 				commitAssetTransition: (): void => undefined,
 				assets: {

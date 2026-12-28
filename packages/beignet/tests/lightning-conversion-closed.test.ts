@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
 import * as native from 'beignet/lightning';
 import { proof, tapgarden, type TapError } from 'ts-tap';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import {
 	closedConversionCue,
@@ -212,7 +213,8 @@ const nextProcess = async (
 	);
 	const node = {
 		listChannels: (): unknown[] => [],
-		getAuxiliaryChannelInfo: (): undefined => undefined
+		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getPeerCustomRecords: peerFormat
 	} as unknown as IAssetNode;
 	host.link({ quotes: p.s.book, node: () => node, now: () => p.s.clock.now });
 	await host.attach(p.s.wallet);

@@ -1,5 +1,12 @@
 import * as ecc from '@bitcoinerlab/secp256k1';
-import { lightning, proof, tapchannel, TapError, tapgarden } from 'ts-tap';
+import {
+	lightning,
+	proof,
+	tapchannel,
+	TapError,
+	tapgarden,
+	type mssmt
+} from 'ts-tap';
 import { SEED_MISMATCH, spliceEra } from './lightning-asset-era';
 import type { AssetCloseRefusal } from './lightning-channel';
 import {
@@ -42,6 +49,12 @@ import {
 import { restoredStore } from './lightning-dual-backup';
 import type { ConversionVerification } from './lightning-dual-conversion';
 import {
+	formatRefusal,
+	madeTree,
+	versionOfTree,
+	type PeerTree
+} from './lightning-dual-format';
+import {
 	bytes,
 	hex,
 	normalized,
@@ -83,10 +96,13 @@ interface CloseCall {
 interface Attached {
 	wallet: AssetLightningWallet;
 	verification: ConversionVerification;
+	/** Without it only the two sides' proposals tell a difference of format. */
+	peerTree?: PeerTree;
 }
 interface PreparedClose extends CloseLayout {
 	keys: CloseKeys;
 	parent: CloseParent;
+	splitTree: mssmt.BranchVersion;
 	consentKeys: AssetOpenPair<Buffer>;
 	/** The internal key of this side's own taproot output, when it has one. */
 	plainKey?: Buffer;
@@ -271,9 +287,10 @@ export class DualCloseHost {
 
 	attach(
 		wallet: AssetLightningWallet,
-		verification: ConversionVerification
+		verification: ConversionVerification,
+		peerTree?: PeerTree
 	): void {
-		this.attached = { wallet, verification };
+		this.attached = { wallet, verification, ...(peerTree && { peerTree }) };
 	}
 	detach(): void {
 		this.attached = undefined;
@@ -315,12 +332,33 @@ export class DualCloseHost {
 		});
 	}
 
+	/**
+	 * Refuses a close with a connected peer that makes the other transition
+	 * proof format: the service asks before the engine does, as `canClose`,
+	 * and this host once more before it proposes. It can pass: once both make
+	 * the same one they close the channel together, whichever it was opened
+	 * with.
+	 */
+	requirePeer(channelId: string, peer: string): void {
+		const { attached } = this;
+		if (!attached?.peerTree) return;
+		const refusal = formatRefusal(attached.wallet, attached.peerTree(peer));
+		if (refusal)
+			throw closeRefusal(
+				channelId,
+				refusal.reason === 'peer-outdated' ? 'peer-outdated' : 'state',
+				false,
+				refusal.text
+			);
+	}
+
 	/** This side's keys for its asset output. A repeat of an attempt gives the same bytes. */
 	async proposeClose(source: IAssetCloseContext): Promise<Buffer> {
 		const { store } = this;
 		const { wallet } = this.ready();
 		const call = closeCall(source);
 		checkClose(store, call);
+		this.requirePeer(call.at.channelId, call.at.peer);
 		return wallet.lock('wallet', async () => {
 			const keys =
 				store.transaction((tx) => readCloseKeys(tx, call.at.channelId)) ??
@@ -336,7 +374,12 @@ export class DualCloseHost {
 				sameAttempt(kept, call);
 				if (kept.retained) throw Error('This asset close is already retained');
 			});
-			return closeProposal(call.at, call.owner, keys);
+			return closeProposal(
+				call.at,
+				call.owner,
+				versionOfTree(madeTree(wallet)),
+				keys
+			);
 		});
 	}
 
@@ -374,6 +417,7 @@ export class DualCloseHost {
 			{
 				attemptId: call.ctx.attempt,
 				termsDigest,
+				splitTree: prepared.splitTree,
 				initiatorKey: prepared.consentKeys[0],
 				acceptorKey: prepared.consentKeys[1],
 				...(parent.groupKey && { groupKey: parent.groupKey }),
@@ -547,7 +591,14 @@ export class DualCloseHost {
 			readCloseKeys(tx, call.at.channelId)
 		);
 		if (!keys) throw Error('Missing asset close keys');
-		const pair = closePair(proposals, call.at, call.owner, keys);
+		const splitTree = madeTree(wallet);
+		const pair = closePair(
+			proposals,
+			call.at,
+			call.owner,
+			versionOfTree(splitTree),
+			keys
+		);
 		const parent = closeParent(
 			await loadWalletSpliceParent(wallet, this.store, call.ctx),
 			call.owner
@@ -566,6 +617,7 @@ export class DualCloseHost {
 			...layout,
 			keys,
 			parent,
+			splitTree,
 			consentKeys: [
 				unhex(pair[0].consentKey, 32),
 				unhex(pair[1].consentKey, 32)

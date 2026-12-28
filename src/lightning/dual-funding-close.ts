@@ -20,6 +20,7 @@ import {
 	U64_MAX
 } from '../encoding';
 import { TapError } from '../errors';
+import type { BranchVersion } from '../mssmt/node';
 import * as proof from '../proof';
 import * as psbt from '../tappsbt';
 import type {
@@ -43,10 +44,12 @@ import {
 	bip86Script,
 	buildPackets,
 	consent,
+	isSplitTree,
 	registerPlan,
 	roleByte,
 	snapshotOutputs,
 	writeInputsOutputs,
+	writeSplitTree,
 	type Allocate,
 	type Coin,
 	type Owner
@@ -78,6 +81,8 @@ export interface ChannelCloseRequest {
 	initiatorKey: Buffer;
 	acceptorKey: Buffer;
 	groupKey?: Buffer;
+	/** The version of the transfer's split trees, the same on both sides. */
+	splitTree: BranchVersion;
 	parent: {
 		outpoint: OutPoint;
 		/** The parent's funding root (32). */
@@ -120,6 +125,7 @@ interface Close {
 	initiatorKey: Buffer;
 	acceptorKey: Buffer;
 	groupKey?: Buffer;
+	splitTree: BranchVersion;
 	/** The parent, as the shared verification reads a splice's old funding. */
 	parent: Omit<DualFundingSplice, 'balances'>;
 	rows: ConversionUnits[];
@@ -151,6 +157,7 @@ const paid = (o: DualFundingOutput, id: Buffer): bigint =>
 /** Copy peer-controlled data before the first asynchronous verification. */
 function snapshot(source: ChannelCloseRequest): Close {
 	const { parent } = source;
+	if (!isSplitTree(source.splitTree)) fail('unsupported close terms');
 	if (
 		!source.outputs.length ||
 		source.outputs.length > 32 ||
@@ -171,6 +178,7 @@ function snapshot(source: ChannelCloseRequest): Close {
 		initiatorKey: parseXOnlyPubKey(source.initiatorKey),
 		acceptorKey: parseXOnlyPubKey(source.acceptorKey),
 		groupKey: source.groupKey && parseCompressedPubKey(source.groupKey),
+		splitTree: source.splitTree,
 		parent: {
 			oldOutpoint: {
 				hash: Buffer.from(
@@ -281,6 +289,7 @@ function checkLayout(c: Close): Layout {
 			lockTime: 0,
 			stxo: true,
 			spender: true,
+			splitTree: c.splitTree,
 			balances: c.rows,
 			inputs: [],
 			outputs: c.outputs,
@@ -358,6 +367,7 @@ function digestClose(c: Close, value: bigint, packets: Buffer[]): Buffer {
 	for (const o of c.outputs)
 		if (o.role !== 'funding') w.writeU8(roleByte(o.owner));
 	for (const packet of packets) w.writeBytes(sha256(packet));
+	writeSplitTree(w, c.splitTree);
 	return taggedHash(
 		'TaprootAssets/ChannelClose/Regtest/Layout/v1',
 		w.toBuffer()

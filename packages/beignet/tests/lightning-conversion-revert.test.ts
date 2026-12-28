@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import * as native from 'beignet/lightning';
 import { Transaction } from 'bitcoinjs-lib';
 import { proof, tapgarden, type TapError } from 'ts-tap';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import {
@@ -231,7 +232,8 @@ const nextHost = (s: WorldSide, errors: unknown[] = []): DualConversionHost => {
 	);
 	const node = {
 		listChannels: (): unknown[] => [],
-		getAuxiliaryChannelInfo: (): undefined => undefined
+		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getPeerCustomRecords: peerFormat
 	} as unknown as IAssetNode;
 	host.link({ quotes: s.book, node: () => node, now: () => s.clock.now });
 	return host;

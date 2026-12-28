@@ -1,4 +1,5 @@
 import { asset, keychain, lightning, proof, tapgarden } from '../../src';
+import { BranchVersion } from '../../src/mssmt';
 import {
 	acknowledge,
 	fixture,
@@ -361,6 +362,7 @@ export async function close(
 			initiatorKey: xonly(50),
 			acceptorKey: xonly(51),
 			...(parent.groupKey ? { groupKey: parent.groupKey } : {}),
+			splitTree: BranchVersion.V0,
 			parent: {
 				outpoint,
 				root: parent.root,
@@ -451,6 +453,7 @@ export function mirrorClose(
 		initiatorKey: copy(r.initiatorKey),
 		acceptorKey: copy(r.acceptorKey),
 		...(r.groupKey ? { groupKey: copy(r.groupKey) } : {}),
+		splitTree: r.splitTree,
 		parent: {
 			outpoint: {
 				hash: copy(parent.outpoint.hash),

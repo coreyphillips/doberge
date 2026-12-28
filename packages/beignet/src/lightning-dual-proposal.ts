@@ -26,6 +26,11 @@ import {
 	type Proposal
 } from './lightning-dual-funding-data';
 import {
+	madeTree,
+	requireMadeFormat,
+	versionOfTree
+} from './lightning-dual-format';
+import {
 	coinsFor,
 	freeCoins,
 	historyLengths,
@@ -95,6 +100,8 @@ export async function createProposal(
 				previous.channelId !== hex(ctx.channelId)
 			)
 				throw Error('Opening attempt changed');
+			if (stored(store, 'auth/' + id) === undefined)
+				requireMadeFormat(wallet, previous.proposal.version);
 			return pack(previous.proposal);
 		}
 		const sats = (ctx.isInitiator ? ctx.open : ctx.accept).fundingSatoshis;
@@ -138,7 +145,7 @@ export async function createProposal(
 			changeScript = await next(),
 			changeAnchor = await next();
 		const proposal: Proposal = {
-			version: 1,
+			version: versionOfTree(madeTree(wallet)),
 			attempt: id,
 			owner: side,
 			jointKey: hex(ownedScript(joint).subarray(1)),

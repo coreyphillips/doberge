@@ -5,6 +5,7 @@ import { createRequire } from 'module';
 import path from 'path';
 import { proof, type tapgarden } from '../../../src';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
+import { FORMAT_HEIGHT } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost } from '../src/lightning';
 import { importedChannels } from '../src/lightning-close-store';
 import { hex, ownedScript } from '../src/lightning-dual-funding-data';
@@ -276,6 +277,7 @@ const engineClose = async (
 		const host = createAssetLightningHost<unknown>({
 			store: s.stores[i],
 			hrp: 'taprt',
+			...FORMAT_HEIGHT,
 			dualFunding: closePolicy({ assetClose: true })
 		});
 		host.attachment.bind(fakeNode());

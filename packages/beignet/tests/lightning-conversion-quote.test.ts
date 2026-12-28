@@ -2425,7 +2425,8 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						({
 							listChannels: () => rows,
 							getRawChannel: () => null,
-							getAuxiliaryChannelInfo: () => undefined
+							getAuxiliaryChannelInfo: () => undefined,
+							getPeerCustomRecords: () => new Map()
 						}) as unknown as IAssetNode,
 					now: () => p.clock.now
 				});

@@ -11,6 +11,7 @@ import {
 	courier,
 	encoding,
 	lightning,
+	mssmt,
 	proof,
 	tapchannelmsg,
 	tapfreighter,
@@ -312,7 +313,11 @@ export async function observeProtectivePayout(
 							feeRate,
 							parent: observed,
 							exitProofs: outputProof,
-							fundingProofs: encodeFundingEvidence(id, [f.fundingProof]),
+							fundingProofs: encodeFundingEvidence(
+								id,
+								[f.fundingProof],
+								mssmt.BranchVersion.V0
+							),
 							splice: {
 								finalDigest: encoding
 									.sha256(f.funding.toBuffer())

@@ -47,6 +47,7 @@ import {
 	unpack,
 	type Side
 } from './lightning-dual-funding-data';
+import { treeOfVersion } from './lightning-dual-format';
 import { htlcRecordLimits } from './lightning-dual-splice';
 import {
 	loadWalletSpliceExits,
@@ -582,7 +583,7 @@ type DecodedInput = {
 };
 
 /**
- * Each proposal unpacks canonically, of version 1, this attempt, channel
+ * Each proposal unpacks canonically, of our version, this attempt, channel
  * and terms digest, owners initiator then acceptor, roles as the terms
  * say; ours byte-equal to the local proposal; the joint keys valid and
  * distinct, the payout keys 33 bytes, even, distinct and present exactly
@@ -606,7 +607,7 @@ function checkedPair(
 			if (
 				!p ||
 				typeof p !== 'object' ||
-				p.version !== 1 ||
+				p.version !== local.proposal.version ||
 				p.attempt !== record.attempt ||
 				p.channelId !== record.channelId ||
 				p.termsDigest !== record.termsDigest ||
@@ -971,7 +972,8 @@ export async function conversionLayout(
 		acceptorKey: unhex(pair[1].jointKey, 32),
 		lockTime: bitcoin.lockTime,
 		inputs: funded.sort(bySerial),
-		outputs
+		outputs,
+		splitTree: treeOfVersion(pair[0].version)
 	};
 	const request: lightning.ConversionRequest = toAsset
 		? {
@@ -1106,6 +1108,7 @@ export const conversionUnitsHeld = async (
 			!now ||
 			now.spent ||
 			now.spentExternally ||
+			now.refused ||
 			now.watchOnly ||
 			now.asset !== r.asset ||
 			now.reservedBy !== tag
@@ -1284,7 +1287,8 @@ export function conversionPlan(
 						// The opening's bundle, without the splice's purpose.
 						const proofs = encodeFundingEvidence(
 							attempt,
-							complete.prove().map((r) => r.provenance)
+							complete.prove().map((r) => r.provenance),
+							treeOfVersion(local.proposal.version)
 						);
 						return {
 							...common,

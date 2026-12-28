@@ -14,6 +14,7 @@ import {
 	type Proposal
 } from '../src/lightning-dual-funding-data';
 import { retainSplice } from '../src/lightning-dual-splice-store';
+import { readProfileChannel } from '../src/lightning-profile-view';
 import type { StoredHtlc } from '../src/lightning-dual-update-state';
 import {
 	createAssetLightningHost,
@@ -53,6 +54,16 @@ import {
 	type FakeNode,
 	type Started
 } from './lightning-fakes';
+
+/** `readProfileChannel`, with `older` answered: what two reads are compared by. */
+export const wholeRead = (
+	...of: Parameters<typeof readProfileChannel>
+): { view: unknown; rootSatoshis?: bigint; older?: boolean } | undefined => {
+	const read = readProfileChannel(...of);
+	if (!read) return undefined;
+	const { older, ...rest } = read;
+	return { ...rest, ...(older && { older: older() }) };
+};
 
 /** A channel of the private splice profile beside the overlay's: no raw `Channel`. */
 export const PROFILE = Buffer.alloc(32, 0x77);
