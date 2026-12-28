@@ -3650,6 +3650,50 @@ describe('tapfreighter with units left in the older proof format', () => {
 		expect((await e.receiver.listBalances())[0].balance).equal(100n);
 	});
 
+	it('marks refused units in the output that an earlier version moved them to whole', async () => {
+		const { e, at } = await left();
+		const burnt = (await live(e.cfg)).find((a) => a.amount === '123')!;
+		// It divides nothing itself: all of one asset is burnt, and the 100 of
+		// the other move along.
+		const p = await e.freighter.queueBurn({
+			assetId: Buffer.from(burnt.assetId, 'hex'),
+			amount: 123n,
+			feeRate: 1
+		});
+		await e.freighter.advance(p.id, SendState.WaitTxConf);
+		const freighter = updated(e.cfg);
+		const [outcome] = await freighter.resume();
+		expect(outcome.error).equal(undefined);
+		expect(outcome.state).equal(SendState.Complete);
+		const moved = (await live(e.cfg)).find((a) => a.amount === '100')!;
+		expect(moved.anchorOutPoint).not.equal(at['100']);
+		expect(moved.refused).equal('old-format');
+		await freighter.reconcile();
+		expect(await balances(freighter)).deep.equal({ 'flow asset': 300n });
+	});
+
+	for (const [height, refused] of [
+		[LAST, 'old-format'],
+		[LAST + 1, 'good']
+	] as const)
+		it(`finishes a merge of all its units that an earlier version has broadcast (${refused})`, async () => {
+			const { e } = await left();
+			const part = (await live(e.cfg)).find((a) => a.amount === '600')!;
+			const p = await e.freighter.queueConsolidate({
+				assetId: Buffer.from(part.assetId, 'hex'),
+				feeRate: 1
+			});
+			await e.freighter.advance(p.id, SendState.WaitTxConf);
+			const freighter = updated(e.cfg, height);
+			const [outcome] = await freighter.resume();
+			expect(outcome.error).equal(undefined);
+			expect(outcome.state).equal(SendState.Complete);
+			const marks = { 1000: refused, 123: 'good' };
+			expect(await held(e.cfg)).deep.equal(marks);
+			await freighter.reconcile();
+			expect(await held(e.cfg)).deep.equal(marks);
+		});
+
 	describe('and a signed transfer of an earlier version', () => {
 		/** The block after the mint of `env`. */
 		const NEXT = 102;

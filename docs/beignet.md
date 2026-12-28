@@ -3389,11 +3389,12 @@ that no upgraded wallet takes, so:
   updated, `closeChannel()` refuses with `ERR_BEIGNET_LN_CLOSE`, reason
   `peer-outdated`. A close which that side asks for is not joined either:
   `onError` hears the same, and the channel stays as it is.
-- **No close may be under way when either side is updated, and the outdated
-  side must not ask for one.** A Beignet node closes by force on its own when a
+- **Ask for no close before both sides are updated**, from either side: one
+  that the earlier version finishes loses the units of both. If one is under
+  way and not finished, update both sides right after each other and keep both
+  running until it is done. A Beignet node closes by force on its own when a
   close is not finished after ten blocks, whichever side asked for it. This
-  wallet's own node does too, and asks nobody. If a close is under way, update
-  the other side at once, and keep both running until it is done.
+  wallet's own node does too, and asks nobody.
 - **Do not leave such a channel lying.** A Beignet node also closes by force
   when its peer has been away for 2,016 blocks, about two weeks.
 - **A force close loses the units of both sides**, unless one side holds them

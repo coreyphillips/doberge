@@ -51,11 +51,13 @@ published yet; both packages are at 0.0.1 and marked private.
   back good. Before that a close which would lose units is refused
   (`ERR_BEIGNET_LN_CLOSE`, reason `peer-outdated`) or not joined. A force
   close gives back its bitcoin and loses the units while both sides hold some.
-  Either side's node makes one on its own when a close is not finished after
-  ten blocks, so have no close under way when you update. An earlier version
-  cannot read a channel that this one opened on those networks, so do not go
-  back to one until it is closed ([channels of the older proof
-  format](docs/beignet.md#channels-of-the-older-proof-format)).
+  Ask for no close before both sides are updated: one that the earlier version
+  finishes loses the units of both. If one is under way and not finished,
+  update both sides right after each other and keep both running until it is
+  done, since either side's node closes by force on its own after ten blocks.
+  An earlier version cannot read a channel that this one opened on those
+  networks, so do not go back to one until it is closed ([channels of the
+  older proof format](docs/beignet.md#channels-of-the-older-proof-format)).
 - Asset Lightning: channels with tapd v0.8.9 or later are refused at their
   opening until they have been run with this library, and `dualFunding` is
   refused together with `splitTreeActivationHeight` until its channels make the

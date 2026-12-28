@@ -1654,7 +1654,6 @@ export class Freighter {
 	 * the chain, so the block is looked at again.
 	 */
 	private async overtakenBy(p: SendParcel): Promise<string | undefined> {
-		if (p.state > SendState.WaitTxConf) return undefined;
 		const spent = new Set<string>();
 		for (const a of p.inputs ?? [])
 			if (!a.spent && (await this.asset(a))?.spent) spent.add(a.anchorOutPoint);
