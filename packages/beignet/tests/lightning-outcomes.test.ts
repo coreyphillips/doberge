@@ -89,7 +89,8 @@ describe('the end of an asset HTLC, as the engine reports it', () => {
 			made.node.payments.set(made.key, {
 				paymentHash: made.paymentHash,
 				direction: OUTGOING,
-				status: PENDING
+				status: PENDING,
+				auxiliary: true
 			});
 			throw new Error('the process stopped');
 		};

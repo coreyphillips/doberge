@@ -289,7 +289,14 @@ export const openProfilePair = async (
 			getInvoice: (): null => null,
 			getPayment: (hash: Buffer): unknown => {
 				const record = sent.get(hash.toString('hex'));
-				return record && { paymentHash: hash, direction: OUTGOING, ...record };
+				return (
+					record && {
+						paymentHash: hash,
+						direction: OUTGOING,
+						auxiliary: true,
+						...record
+					}
+				);
 			},
 			queryAuxiliaryRoute: (
 				_id: Buffer,

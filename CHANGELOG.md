@@ -41,6 +41,13 @@ published yet; both packages are at 0.0.1 and marked private.
   units beside the wallet's live quotes: `quoteInvoice` then refuses with
   `ERR_BEIGNET_LN_RATE_TOO_COARSE` or `ERR_BEIGNET_LN_INSUFFICIENT_INBOUND`, no
   longer `ERR_BEIGNET_LN_NO_QUOTE`. No stored byte format changes.
+- Asset Lightning: a payment in bitcoin no longer ends an open payment in units
+  of the same invoice as paid. Where the engine had no record of a try, as after
+  a stop right before the try was handed over, and a route of the daemon's own
+  then paid the invoice, the wallet's record turned `complete`, with units that
+  had never left. Only a record the engine marks as a payment in units is one of
+  the try now. While the payment in bitcoin is out the try stays open, and once
+  it has completed the try is `failed`.
 - Asset Lightning: a conversion says why it cannot start, what became of it
   and when it changes. A refused `quoteConversion` or `startConversion`
   names its reason in `details.reason`, one word of the new
