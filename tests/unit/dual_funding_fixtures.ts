@@ -168,7 +168,7 @@ export async function fixture() {
 			p.hash.equals(proof.txid(template.tx)) &&
 			template.tx.txOut[p.index]?.pkScript.equals(script) === true
 	};
-	return { env, owners, keys, request, verification };
+	return { env, owners, keys, anchors, request, verification };
 }
 export const acknowledge = (digest: Buffer) => ({
 	initiator: sign(digest, 1),

@@ -648,6 +648,30 @@ describe('splice commitment proof retention', function () {
 							}
 						)
 					);
+					// Units that were chosen, and are none to sign for any more.
+					const { assets } = devices[i].stores;
+					const list = assets.listAssets.bind(assets);
+					if (i === 0 && mode === 'deposit')
+						for (const gone of [
+							{ spentExternally: true },
+							{ refused: 'old-format' }
+						] as const) {
+							assets.listAssets = async (filter): ReturnType<typeof list> =>
+								(await list(filter)).map((r) =>
+									r.reservedBy ? { ...r, ...gone } : r
+								);
+							await assert.rejects(
+								wallet[i].signSpliceFunding(
+									ctx[i],
+									finalDigest,
+									candidate,
+									indices,
+									prevouts
+								),
+								/Lost asset anchor reservation/
+							);
+						}
+					assets.listAssets = list;
 					const fundingSigs = await wallet[i].signSpliceFunding(
 						ctx[i],
 						finalDigest,

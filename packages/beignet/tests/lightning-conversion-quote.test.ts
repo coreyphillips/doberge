@@ -1531,6 +1531,12 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					],
 					['watched', [first, { ...second, watchOnly: true }], 1_000, passed],
 					[
+						'with a proof that the network takes no more',
+						[first, { ...second, refused: 'old-format' }],
+						1_000,
+						passed
+					],
+					[
 						'with another asset on it',
 						[first, second, beside({ assetId: OTHER_ASSET.toString('hex') })],
 						1_000,

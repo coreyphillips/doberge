@@ -67,6 +67,29 @@ export const formatHeight = (): Pick<
 		? {}
 		: { splitTreeActivationHeight };
 };
+/**
+ * `wallet` once it makes the other format, as after an update, or without
+ * it: what it knows of its network is all that differs.
+ */
+export const remade = <
+	W extends {
+		freighter: { verifierContext(): { splitTreeActivationHeight?: number } };
+	}
+>(
+	wallet: W
+): W => {
+	const { freighter } = wallet;
+	const splitTreeActivationHeight = madeTree() === V1 ? undefined : 1_000_000;
+	return Object.assign(Object.create(wallet) as W, {
+		freighter: Object.assign(Object.create(freighter), {
+			splitTree: otherTree(),
+			verifierContext: () => ({
+				...freighter.verifierContext(),
+				splitTreeActivationHeight
+			})
+		})
+	});
+};
 /** What a peer of the tests says of itself in its `init`. */
 export const peerFormat = (): Map<bigint, Buffer> =>
 	height() === undefined ? new Map() : nativeAssetFeatures(madeTree());

@@ -28,7 +28,6 @@ import {
 import { confirmAssetFunding } from '../src/lightning-funding-proof';
 import { AssetRecoveryService } from '../src/lightning-recovery-service';
 import {
-	ENGINE_API,
 	fakeBackend,
 	fakeChannel,
 	fakeNode,
@@ -47,6 +46,8 @@ import {
 	type FakePeer,
 	type Started
 } from './lightning-fakes';
+import { profileChannelWith } from './lightning-profile-fixture';
+import { statesClose } from './lightning-close-service-fixture';
 
 const { V0, V1 } = mssmt.BranchVersion;
 const E = entry.BeignetLightningErrorCode;
@@ -244,9 +245,8 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 			expect(made.service()).to.equal(undefined);
 			start(made, tree).close();
 		}
-		const surface = 'dualFunding:v1';
-		const named = ENGINE_API.surfaces.includes(surface);
-		if (!named) ENGINE_API.surfaces.push(surface);
+		// The engine that the package is pinned to has no such channels.
+		const undo = statesClose();
 		try {
 			const dualFunding = {
 				contribution: (): bigint => 50_000n,
@@ -259,8 +259,7 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 			expect(await coded(() => start(joint, V0))).to.equal(E.Invalid);
 			start(joint, V1).close();
 		} finally {
-			if (!named)
-				ENGINE_API.surfaces.splice(ENGINE_API.surfaces.indexOf(surface), 1);
+			undo();
 		}
 	});
 
@@ -526,6 +525,66 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 			);
 			await invoiced();
 			expect(asked).to.have.length(2);
+		});
+
+		it('is the same for a jointly funded one: it is listed as such, and carries no payment', async () => {
+			const jointly = (
+				made: Started,
+				splitTree: mssmt.BranchVersion,
+				seed = 0x77
+			): FakeChannel =>
+				profileChannelWith(made, {
+					seed,
+					assets: [{ assetId: FUNDED_ASSET, local: 40n, peer: 60n }],
+					splitTree
+				});
+			const made = started();
+			const asked = quotingPeer(made);
+			const old = jointly(made, V0);
+			const paying = payable(made);
+			expect(made.service.channels()).to.have.length(1);
+			expect(made.service.channels()[0]).to.include({
+				kind: 'profile',
+				oldFormat: true,
+				localAssetBalance: 40n,
+				remoteAssetBalance: 60n
+			});
+			expect(made.service.paymentLimits()).to.deep.equal([]);
+			const quoted = (channelId?: Buffer): Promise<unknown> =>
+				made.service.quotePayment({
+					invoice: paying.invoice,
+					asset: ASSET,
+					...(channelId ? { channelId } : {})
+				});
+			const invoiced = (): Promise<unknown> =>
+				made.service.quoteInvoice({ asset: ASSET, amount: 10n });
+			for (const run of [
+				(): Promise<unknown> => quoted(),
+				(): Promise<unknown> => quoted(old.info.channelId),
+				invoiced
+			])
+				expect(await coded(run), run.toString()).to.equal(E.OldChannel);
+			expect(asked).to.deep.equal([]);
+			expect(made.node.sends).to.deep.equal([]);
+
+			// One of the newer format beside it is used, and named by itself.
+			const fresh = jointly(made, V1, 0x78);
+			const [view] = made.service.channels();
+			expect(view.channelId).to.deep.equal(fresh.info.channelId);
+			expect(view).to.not.have.property('oldFormat');
+			expect(made.service.paymentLimits()[0]).to.include({ maxSend: 40n });
+			await quoted();
+			await invoiced();
+			expect(asked).to.have.length(2);
+			expect(await coded(() => quoted(old.info.channelId))).to.equal(
+				E.OldChannel
+			);
+
+			// The same channel, for a wallet that makes the older format.
+			const before = started(undefined, {});
+			jointly(before, V0);
+			expect(before.service.channels()[0]).to.not.have.property('oldFormat');
+			expect(before.service.paymentLimits()[0]).to.include({ maxSend: 40n });
 		});
 
 		it('sends no part of a payment that was quoted over it before', async () => {
