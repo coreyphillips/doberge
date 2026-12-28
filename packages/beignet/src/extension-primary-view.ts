@@ -7,7 +7,11 @@ import type { Prices } from './extension-price';
 import { channelsOf, type Channel, type ChannelRow } from './extension-reads';
 import type { Direction, Trades } from './extension-trades';
 import type { ExtensionCore } from './extension-types';
-import { conversionStock } from './lightning-conversion-propose';
+import {
+	CONVERSION_HISTORY_CUT,
+	conversionHistoryPercent,
+	mostInOneConversion
+} from './lightning-conversion-propose';
 import { listingFacts } from './lightning-conversion-start';
 import {
 	conversionFeeSats,
@@ -24,6 +28,12 @@ import {
 	type PrimaryAssetPrice
 } from './lightning-payments';
 import type { AssetLightningService } from './lightning-service';
+import {
+	historyLengths,
+	unitCoins,
+	unitsOn,
+	type UnitCoin
+} from './lightning-unit-coins';
 
 /*
  * What `GET /primary` answers, by the rules of the reads: a value that is not
@@ -84,6 +94,13 @@ export interface AssetExtensionPrimary {
 			free: string | null;
 			/** The free units by coin, the largest first. */
 			pieces: string[] | null;
+			/**
+			 * Of each of them, how much of what a switch can carry its history takes,
+			 * in percent. From 50 on it goes only whole, at 100 not at all.
+			 */
+			histories: number[] | null;
+			/** How many of them live quotes count on: no other quote does. */
+			quotedPieces: number | null;
 			/** What one switch can take of them. */
 			switchable: string | null;
 			reason: Reason;
@@ -173,7 +190,8 @@ export const limitsOf = (
 class Held {
 	inChannels = 0n;
 	onChain = 0n;
-	pieces: bigint[] = [];
+	/** The free coins of units, the largest first. */
+	pieces: UnitCoin[] = [];
 	switchable = 0n;
 	coming = 0n;
 	/** Whether a channel that does not close holds it. */
@@ -200,43 +218,15 @@ const readOnChain = async (
 	const receives = await freighter.listReceives();
 	const coins = await freighter.listUtxos();
 	const records = await stores.assets.listAssets({ unspentOnly: true });
-	// A switch takes a coin whole or not at all, and by the same rules.
-	const barred = new Set(
-		records
-			.filter(
-				(record) =>
-					record.reservedBy ||
-					record.spentExternally ||
-					record.watchOnly ||
-					!record.anchorKeyDescriptor ||
-					!record.scriptKeyDescriptor
-			)
-			.map(({ anchorOutPoint }) => anchorOutPoint)
-	);
-	for (const { outPoint, assets } of coins) {
-		const [{ assetId }] = assets;
+	for (const { assets } of coins)
 		for (const each of assets) held(each.assetId).onChain += each.amount;
-		if (
-			!barred.has(outPoint) &&
-			assets.every((each) => each.assetId === assetId)
-		)
-			held(assetId).pieces.push(total(assets.map(({ amount }) => amount)));
-	}
 	for (const assetId of new Set(records.map((record) => record.assetId))) {
 		const here = held(assetId);
-		here.pieces = largestFirst(here.pieces);
-		here.switchable = await conversionStock(
-			records,
-			Buffer.from(assetId, 'hex'),
-			async (record) =>
-				(
-					await stores.proofs.getProofFile(
-						record.assetId,
-						record.scriptKey,
-						record.anchorOutPoint
-					)
-				)?.length
+		const history = await historyLengths(stores.proofs, records, [assetId]);
+		here.pieces = unitCoins(records, assetId, '', { history }).sort((a, b) =>
+			a.units < b.units ? 1 : a.units > b.units ? -1 : a.history - b.history
 		);
+		here.switchable = mostInOneConversion(here.pieces);
 	}
 	for (const { address: paid, state, outputs } of receives) {
 		if (state === tapfreighter.ReceiveState.Complete) continue;
@@ -427,6 +417,7 @@ export const primaryView = async (
 	const today = await read(() => trades.today());
 	for (const assetId of today?.keys() ?? []) held(assetId);
 	const quoted = await read(() => trades.quoted());
+	const quotedCoins = await read(() => trades.quotedCoins());
 	for (const { assetId, direction, units } of quoted ?? [])
 		if (units) held(assetId).quoted[direction] += units;
 	const sponsor = await read(() => core.host.sponsorStatus());
@@ -472,6 +463,18 @@ export const primaryView = async (
 				direction: 'out',
 				has: String(here.switchable),
 				needs: String(filled)
+			});
+		// What the largest channel buys comes from a coin that holds it, else from several.
+		const large = here.pieces.filter(({ units }) => units >= bought);
+		const [youngest] = (large.length ? large : here.pieces)
+			.map(({ history }) => conversionHistoryPercent(history))
+			.sort((a, b) => a - b);
+		if (bought && youngest >= CONVERSION_HISTORY_CUT)
+			warn('HISTORY_LONG', {
+				assetId,
+				direction: 'out',
+				has: youngest,
+				needs: CONVERSION_HISTORY_CUT
 			});
 		// The quote for a way back counts every unit in the channel.
 		const needs = { out: bought, in: larger(here.fullest, filled) };
@@ -561,8 +564,20 @@ export const primaryView = async (
 					inChannels: channels ? String(here.inChannels) : null,
 					coming: channels ? onChain(here.coming) : null,
 					onChain: onChain(here.onChain),
-					free: onChain(total(here.pieces)),
-					pieces: anchors ? here.pieces.map(String) : null,
+					free: onChain(unitsOn(here.pieces)),
+					pieces: anchors
+						? here.pieces.map(({ units }) => String(units))
+						: null,
+					histories: anchors
+						? here.pieces.map(({ history }) =>
+								conversionHistoryPercent(history)
+							)
+						: null,
+					quotedPieces:
+						anchors && quotedCoins
+							? here.pieces.filter(({ outpoint }) => quotedCoins.has(outpoint))
+									.length
+							: null,
 					switchable: onChain(here.switchable),
 					reason: !service
 						? 'ASSETS_STARTING'

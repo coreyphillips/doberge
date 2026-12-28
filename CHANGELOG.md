@@ -5,6 +5,26 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: a primary gives a wallet that converts to an asset one
+  output of its units whole where one fits, and gets the same output back. It
+  sells a part of it and brings the rest, so no change is left and nothing has
+  to be joined later. Until now the history that each of its proofs carries
+  about doubled with every conversion there and back, until none could be sent
+  any more. Openings and splices take their units by the same rule: an output
+  of exactly the amount, else the one with the shortest history that holds it,
+  else as few as possible. Two live quotes never count on the same output, so
+  a primary needs one for each wallet that asks at the same time. Where only
+  the quotes of others are in the way, its reject says `live-quote` and costs
+  the wallet none of its quotes of the day. `maxUnitsIn` now caps all that a
+  channel holds after the conversion, and no longer the units that the primary
+  brings beside the channel's whole capacity. A start that would pass it,
+  since the wallet was paid after its quote, is declined, and a conversion's
+  quote lives ten minutes at most. `GET /x/assets/primary` shows with
+  `histories` how far each output is from the most that a conversion can send,
+  with `quotedPieces` how many of them quotes count on, and warns with
+  `HISTORY_LONG` at half of it. A quote, and what both sides sign, has the
+  same bytes as before for the same units, and an earlier version at either
+  end goes on as it did.
 - Asset Lightning: a payment no longer stores copies of the funding's proofs
   (#247). Each round of a payment kept the whole proof bundle of each live
   funding twice in the wallet's own store: a payment took 418 KB there with a

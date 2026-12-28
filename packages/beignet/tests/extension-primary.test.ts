@@ -60,10 +60,12 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 	before(function () {
 		if (!engineFits()) this.skip();
 	});
-	/** What a switch takes of the primary's: units, and a coin that pays for it. */
-	let stock: Coin;
+	/** What switches take of the primary's: units, a coin for each quote, and one that pays for it. */
+	let stock: Coin[];
 	before(async () => {
-		stock = await coinOf(1, 9_000_000n);
+		stock = await Promise.all(
+			Array.from({ length: 12 }, (_, n) => coinOf(n + 1, 9_000_000n))
+		);
 	});
 	let undo: () => void;
 	let running: Primary[];
@@ -80,7 +82,7 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 	): Promise<Primary> => {
 		const primary = await primaryUp(given);
 		running.push(primary);
-		await put(primary, stock);
+		for (const coin of stock) await put(primary, coin);
 		await coins(primary, [9_000_000]);
 		return primary;
 	};
@@ -314,7 +316,9 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			for (const [room, expected] of [
 				[{ sharePpm: 0, maxUnits: '100000' }, undefined],
 				[{ sharePpm: 500_000, maxUnits: '100000' }, 100_000n],
-				[{ sharePpm: 200_000, maxUnits: '1000000' }, 200_000n]
+				// It sells 482,501, and brings 250,000 to 717,499 beside them: of a
+				// coin that is larger, the middle.
+				[{ sharePpm: 200_000, maxUnits: '1000000' }, 483_749n]
 			] as [AssetExtensionOffer['room'], bigint?][]) {
 				await p.offer(offerOf({ room }));
 				const request = p.toAsset(bitcoin(p));

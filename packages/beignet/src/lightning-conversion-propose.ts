@@ -27,6 +27,16 @@ import { selectAssets } from './lightning-dual-proposal';
 import type { IAssetConversionTerms } from './lightning-engine';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 import type { AssetLightningWallet } from './lightning-service';
+import {
+	byHistory,
+	fewestCoins,
+	historyLengths,
+	unitCoins,
+	unitsOn,
+	type CoinChoice,
+	type HistoryFits,
+	type UnitCoin
+} from './lightning-unit-coins';
 
 /*
  * A conversion's proposal (#2151 T2a): what each side's host gives the
@@ -106,50 +116,74 @@ export const conversionProofsFit = (
  */
 export const CONVERSION_STOCK_ANCHORS = 6;
 
-/**
- * The units of `assetId` one conversion could bring from `records`: what
- * `selectAssets` takes anchor by anchor, up to the first it refuses, to six,
- * and while their histories, whose raw lengths `historyBytes` gives, read and
- * with an asset change fit the engine's 4 MiB. A giver offers units beside a
- * sale only out of these, so that the sale it quotes with them finds its units.
- */
-export const conversionStock = async (
-	records: tapgarden.OwnedAssetRecord[],
-	assetId: Buffer,
-	historyBytes: (
-		record: tapgarden.OwnedAssetRecord
-	) => Promise<number | undefined>
-): Promise<bigint> => {
-	const group = records.find((r) => r.assetId === hex(assetId))?.groupKey;
-	const anchors = new Set<string>();
-	const histories: number[] = [];
-	let stock = 0n;
-	for (;;) {
-		let picked: tapgarden.OwnedAssetRecord[];
-		try {
-			picked = selectAssets(
-				records,
-				[{ assetId, amount: stock + 1n }],
-				group === undefined ? undefined : Buffer.from(group, 'hex'),
-				''
-			);
-		} catch {
-			return stock;
-		}
-		const added = picked.filter((r) => !anchors.has(r.anchorOutPoint));
-		for (const record of added) {
-			const size = await historyBytes(record).catch(() => undefined);
-			if (size === undefined) return stock;
-			anchors.add(record.anchorOutPoint);
-			histories.push(size);
-		}
-		if (
-			anchors.size > CONVERSION_STOCK_ANCHORS ||
-			!conversionProofsFit('to-asset', histories, true)
-		)
-			return stock;
-		stock = picked.reduce((n, r) => n + BigInt(r.amount), 0n);
+/** Whether the histories of a giver's coins fit the engine's 4 MiB, to an asset. */
+export const conversionHistoryFits: HistoryFits = (history, change) =>
+	conversionProofsFit('to-asset', [history], change);
+
+/** How much of the engine's 4 MiB a coin's history takes when all of it goes to an asset, in percent. */
+export const conversionHistoryPercent = (history: number): number =>
+	Math.floor(
+		(100 * conversionProofsEstimate('to-asset', [history])) /
+			MAX_CONVERSION_PROOFS
+	);
+/** From about this many percent on no change fits beside it: its coin goes only whole. */
+export const CONVERSION_HISTORY_CUT = 50;
+
+/** The most units of `coins` that one conversion takes: of six, as far as their histories go together. */
+export const mostInOneConversion = (coins: readonly UnitCoin[]): bigint => {
+	const taken: UnitCoin[] = [];
+	let history = 0;
+	for (const coin of [...coins].sort((a, b) => (a.units < b.units ? 1 : -1))) {
+		if (taken.length === CONVERSION_STOCK_ANCHORS) break;
+		if (!conversionHistoryFits(history + coin.history, false)) continue;
+		taken.push(coin);
+		history += coin.history;
 	}
+	return unitsOn(taken);
+};
+
+/**
+ * How many units a conversion to an asset takes from `coins`: the `sale`, and
+ * what the giver brings beside it, from `least` to `most` in all. It names an
+ * amount for which `coinsFor` finds the coin meant here, at the quote as at
+ * the start. In this order:
+ * - all of one coin, so that it comes back as it went, two proofs older;
+ * - a piece of a larger one, halfway between the two, so that it still fits
+ *   once the price has moved;
+ * - all of one with less beside the sale;
+ * - all of the fewest that hold the sale. Of more than six, the sale alone.
+ *
+ * Undefined where the coins do not hold the sale.
+ */
+export const conversionAmount = (
+	coins: readonly UnitCoin[],
+	{ sale, least, most }: { sale: bigint; least: bigint; most: bigint }
+): bigint | undefined => {
+	const sorted = [...coins].sort(byHistory);
+	const piece = (least + most) / 2n;
+	const whole = (from: bigint): UnitCoin | undefined =>
+		sorted.find(
+			({ units, history }) =>
+				units >= from && units <= most && conversionHistoryFits(history, false)
+		);
+	const fitting = whole(least);
+	if (fitting) return fitting.units;
+	if (
+		sorted.some(
+			({ units, history }) =>
+				units > most && conversionHistoryFits(history, true)
+		)
+	)
+		return piece;
+	const small = whole(sale);
+	if (small) return small.units;
+	const joined = fewestCoins(coins, sale, (history, units) =>
+		conversionHistoryFits(history, units > most)
+	);
+	if (!joined) return undefined;
+	if (joined.length > CONVERSION_STOCK_ANCHORS) return sale;
+	const units = unitsOn(joined);
+	return units > most ? piece : units;
 };
 
 const varint = (n: number): number => (n < 0xfd ? 1 : n <= 0xffff ? 3 : 5);
@@ -301,6 +335,8 @@ export interface GiverCoinRequest {
 	/** The attempt's reservation tag. */
 	tag: string;
 	terms: IAssetConversionTerms;
+	/** The coins of units that other live quotes count on: left alone while others do. */
+	quoted: ReadonlySet<string>;
 	/** The asset change's keys to an asset, the withdrawal's to bitcoin. */
 	script: tapgarden.KeyRecord;
 	anchor: tapgarden.KeyRecord;
@@ -320,14 +356,16 @@ export interface GiverCoin {
 }
 
 /**
- * To an asset, the units the giver sells and their raw histories, chosen and
- * estimated (N1) before any history is decoded or any unit reserved.
+ * To an asset, the units the giver sells and brings, and their raw histories:
+ * chosen by `selectAssets`, but never from the coins `except`, and estimated
+ * (N1) before any history is decoded or any unit reserved.
  */
 const giverUnits = async (
 	wallet: AssetLightningWallet,
 	records: tapgarden.OwnedAssetRecord[],
 	terms: IAssetConversionTerms,
-	tag: string
+	tag: string,
+	except: ReadonlySet<string>
 ): Promise<{
 	group: string | undefined;
 	selected: tapgarden.OwnedAssetRecord[];
@@ -340,16 +378,23 @@ const giverUnits = async (
 	const group = records.find(
 		(rec) => rec.assetId === issuance.assetId
 	)?.groupKey;
+	const free = (choice: CoinChoice): bigint =>
+		unitsOn(unitCoins(records, issuance.assetId, tag, { except, ...choice }));
+	if (free({}) < units) no(P.tooFew);
+	const history = await historyLengths(wallet.stores.proofs, records, [
+		issuance.assetId
+	]);
 	let selected: tapgarden.OwnedAssetRecord[] = [];
 	try {
 		selected = selectAssets(
 			records,
 			[{ assetId: Buffer.from(issuance.assetId, 'hex'), amount: units }],
 			group === undefined ? undefined : Buffer.from(group, 'hex'),
-			tag
+			tag,
+			{ history, fits: conversionHistoryFits, except }
 		);
 	} catch {
-		no(P.tooFew);
+		no(free({ history }) < units ? P.history : P.proofs);
 	}
 	const histories: Buffer[] = [];
 	for (const rec of selected) {
@@ -362,14 +407,6 @@ const giverUnits = async (
 	}
 	const change =
 		selected.reduce((n, rec) => n + BigInt(rec.amount), 0n) > units;
-	if (
-		!conversionProofsFit(
-			'to-asset',
-			histories.map((h) => h.length),
-			change
-		)
-	)
-		no(P.proofs);
 	return { group, selected, histories, change };
 };
 
@@ -453,19 +490,21 @@ const giverChange = (
 };
 
 /**
- * Refuses when the giver could not fund the conversion of `terms` now, by
- * what `giverCoin` would choose: its units and their histories, then, where
- * the wallet can say what it would spend, its coins and the fee. Nothing is
- * reserved, signed or written, so the conversion can still be refused later.
+ * Refuses when the giver could not fund the conversion of `terms` now without
+ * the coins of units `except`, by what `giverCoin` would choose: its units and
+ * their histories, then, where the wallet can say what it would spend, its
+ * coins and the fee. Nothing is reserved, signed or written, so the conversion
+ * can still be refused later.
  */
 export async function giverCovers(
 	wallet: AssetLightningWallet,
 	records: tapgarden.OwnedAssetRecord[],
-	terms: IAssetConversionTerms
+	terms: IAssetConversionTerms,
+	except: ReadonlySet<string>
 ): Promise<void> {
 	const units =
 		terms.direction === 'to-asset'
-			? await giverUnits(wallet, records, terms, '')
+			? await giverUnits(wallet, records, terms, '', except)
 			: undefined;
 	const { anchor } = wallet;
 	if (typeof anchor.previewFunding !== 'function') return;
@@ -574,7 +613,10 @@ export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
 		});
 	};
 	if (toAsset) {
-		const units = await giverUnits(wallet, records, terms, tag);
+		const units = await giverUnits(wallet, records, terms, tag, r.quoted).catch(
+			// This one was agreed, and those are only quoted.
+			() => giverUnits(wallet, records, terms, tag, new Set())
+		);
 		const { histories } = units;
 		({ group, selected } = units);
 		const anchors = new Map<string, Proposal['inputs'][number]>();

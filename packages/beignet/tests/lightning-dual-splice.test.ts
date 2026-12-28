@@ -601,6 +601,29 @@ describe('two original wallets preparing asset splice proofs', function () {
 			assert.throws(() => read(wrong), /^Error: Invalid funding proof bundle$/);
 	});
 
+	it('adds units from the coin with the shortest history, past one that comes first by its outpoint', async () => {
+		const f = await fixture(opened, 'units in');
+		const { assets, proofs } = f.devices[0].stores;
+		const [own] = (await assets.listAssets()).filter(
+			(r) => !r.watchOnly && r.assetId === hex(opened.idA)
+		);
+		const other = { ...own, anchorOutPoint: '00'.repeat(32) + ':0' };
+		await assets.putAsset(other);
+		await proofs.putProofFile(
+			other.assetId,
+			other.scriptKey,
+			Buffer.alloc(1_000_000),
+			other.anchorOutPoint
+		);
+		await f.propose();
+		assert.deepEqual(
+			(await assets.listAssets())
+				.filter((r) => r.reservedBy)
+				.map((r) => r.anchorOutPoint),
+			[own.anchorOutPoint]
+		);
+	});
+
 	it('replays its retained offer after a disconnect without querying the parent chain', async () => {
 		const f = await fixture(opened, 'Bitcoin only');
 		const offers = await f.propose();

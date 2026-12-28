@@ -3027,7 +3027,8 @@ if (selectedId) {
   to pay out and to take in, and 0 means that it does not trade that way. An
   application that lowers them by what a UTC day traded gives what they are
   as a day begins as `startOfDay: { out, in }`, so that a wallet is told when
-  the next day helps. `lifetimeSeconds` is at most and by default 3600.
+  the next day helps. `lifetimeSeconds` is at most and by default 3600, and a
+  quote for a conversion lives 600 at most.
   `start` refuses `forwarding` without `primary`, `primary` without
   `forwarding`, and both with `price`. `forwardingTerms` (whole
   fees from 0 to 4,294,967,295 and a CLTV delta from 1 to 65,535, else
@@ -3154,14 +3155,18 @@ if (selectedId) {
   conversion out, by the rules that fund it later: the units a start would
   sell now, their proofs, and its own coins for its part and the fee. The check
   reserves nothing, so a start can still be refused when they went elsewhere
-  meanwhile. The quote is counted toward the channel's 24 a day first, also
-  when it is then refused; a channel that is no final one, and every channel
-  of a primary restored with asset channels, is refused before that. The
+  meanwhile. To an asset the quote counts on outputs of units that no other
+  live quote counts on, and the start finds the same ones. The quote is
+  counted toward the channel's 24 a day first, also when it is then refused;
+  a channel that only has to wait for the quotes of others, one that is no
+  final one, and every channel of a primary restored with asset channels, is
+  refused before that. The
   reject of a conversion request says why in one word, its whole message:
   `primary-short` (too few units, too little bitcoin, or more than it ever
   trades at once), `no-price` (also for a limit of 0), `live-quote` (the
-  channel's own, the eight of one wallet, or those that fill `maxUnitsOut` or
-  `maxUnitsIn`), `daily-limit` (the channel had its quotes, or only the next
+  channel's own, the eight of one wallet, those that fill `maxUnitsOut` or
+  `maxUnitsIn`, or those that count on the units), `daily-limit` (the channel
+  had its quotes, or only the next
   day has room for so many units) or `below-reserve`. The asking wallet reads
   these five and no other text; without one the reason is `declined`. The
   refusal itself, which says what is short, goes to the primary's `onError`.
@@ -3175,11 +3180,14 @@ if (selectedId) {
 - `conversionRoom: { sharePpm, maxUnits }` in an asset's entry lets a
   wallet be paid right after its conversion to the asset; left out, as by
   default, it can only send at first. The primary then brings units of its
-  own to the conversion beside those it sells: for one channel at most
-  `sharePpm` millionths of what the channel's whole capacity buys at the
-  quote's rate and at most `maxUnits`, and fewer when its wallet holds
-  fewer beyond what its live conversion quotes may take or when the
-  channel's units would pass `maxUnitsIn`. A request asks for them in the
+  own to the conversion beside those it sells, `maxUnits` at most. With
+  them the channel holds no more than what its whole capacity buys at the
+  quote's rate and `sharePpm` millionths of that, nor more than `maxUnitsIn`
+  as a day begins, under which it converts back. So where the wallet buys
+  little they can be more than that share. They are what is left of one
+  output of units where one fits, and that output comes back whole with the
+  conversion to bitcoin: the history that every proof carries then grows by
+  one proof a conversion and does not double. A request asks for them in the
   odd TLV 65,539 and the accept names them in the same one, so with an
   earlier version at either end the conversion runs without them.
   They stay the primary's: the wallet pays nothing for them, they count
@@ -3824,19 +3832,31 @@ after an asset is put on the list, is told by `assets:primary`.
 
 **Units of its own in a switch.** A wallet that has just switched to an asset
 can be paid at once only with units that the primary leaves in the channel.
-`room` is their share of what the channel's whole capacity buys, with a most
-for each channel. They are not sold. The units sold go first, counted by the
-whole capacity however little the wallet holds. The way back counts every
-unit in the channel, so `maxUnitsIn` and `dailyUnits.in` have to hold both:
-with half a channel of room, one and a half times what the largest channel
-buys. With less, the primary brings fewer. When a wallet switches back with
+They are not sold. With them the channel holds at most what its whole capacity
+buys and `room`'s share of that, and `maxUnits` is the most that the primary
+leaves in one channel. The way back counts every unit in the channel, so
+`maxUnitsIn` and `dailyUnits.in` have to hold both: with half a channel of
+room, one and a half times what the largest channel buys. With less, the
+primary brings fewer. When a wallet switches back with
 more units than the channel's bitcoin buys, the primary pays the rest from
 its coins on chain
 ([what it must hold](./lightning-limits.md#limits-still-open)).
 
+**How to stock it.** A switch takes one coin of units whole where one fits, and
+the switch back returns the same coin. So the units belong on several coins,
+each as large as the most that the largest channel holds: with half a channel
+of room, one and a half times what it buys. Keep one for each wallet that
+should hold the asset, and one or more to spare. While a quote for a switch
+lives, ten minutes at most, no other wallet gets its coin, however large it is,
+so as many wallets can ask for a switch at the same time as there are coins
+that fit. The others are told to wait. A coin that is cut comes back smaller,
+and coins that are joined come back with both histories, which is what ends a
+primary's switches in the long run
+([why](./lightning-limits.md#limits-still-open)).
+
 `POST /primary/address` takes `{ assetId, units }` and answers `{ address }`,
-a version 1 address on the `courier` of the options, for exactly those units.
-The asset need not be offered yet.
+a version 1 address on the `courier` of the options, for exactly those units:
+one address for each coin. The asset need not be offered yet.
 
 `GET /primary` says:
 
@@ -3852,10 +3872,12 @@ The asset need not be offered yet.
 - `units`: each unit is in one place. `inChannels` are this side's in channels
   that do not close. `coming` are sent here, or on their way back from a
   channel that closes, until they are in a block. `onChain` is the rest, and
-  `free` the part of it that a switch can take, by coin in `pieces`. One
-  switch takes at most six coins, whole, in the order of their outpoints. A
-  coin with a second asset, or one whose history is missing, ends what it
-  can take there. `switchable` is what the next one can take.
+  `free` the part of it that a switch can take, by coin in `pieces`, the
+  largest first. A coin with a second asset, or one whose history is missing,
+  is not among them. `histories` says of each piece how much of what a switch
+  can carry its history takes, in percent: from 50 on the coin goes only whole,
+  and at 100 not at all. `quotedPieces` is how many of them live quotes count
+  on. `switchable` is what one switch can take of them all, six at most.
 - `coins`: the bitcoin that is `free`; that is `kept` by a payment, a claim or
   a switch, or is of a kind they do not take; that is `unconfirmed`; and that
   lies `withUnits`, which no balance shows. `forSwitch` counts the free coins
@@ -3870,6 +3892,7 @@ The asset need not be offered yet.
 |---|---|
 |`PRICE_MISSING`, `PRICE_STALE`|nothing is quoted, since when|
 |`UNITS_SHORT`|the next switch can take fewer units than the largest bitcoin channel buys and `room` brings beside them, so that its wallet can be paid less at first, or cannot switch|
+|`HISTORY_LONG`|each coin that holds what the largest bitcoin channel buys has a history of 50 percent or more, so before long no wallet can switch to the asset: put newly issued units beside them|
 |`LIMIT_LOW`|a limit or the cap is below what the largest channel needs, in or out. In is its way back, with the units that `room` brings|
 |`CAP_NEAR`|four fifths of the cap are used, or less is left than the largest channel needs|
 |`BITCOIN_SHORT`|the free coins do not buy back what the wallets hold: add bitcoin. Or the eight largest, which is what one switch can take, do not buy back what one wallet holds: put small coins together|

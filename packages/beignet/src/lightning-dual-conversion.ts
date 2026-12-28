@@ -75,7 +75,6 @@ import {
 import {
 	CONVERSION_PROPOSE_TEXTS,
 	conversionProofsFit,
-	conversionStock,
 	giverCoin,
 	giverCovers,
 	storedConversionLocal,
@@ -98,6 +97,12 @@ import {
 	type ConversionLedger
 } from './lightning-conversion-terms';
 import {
+	historyLengths,
+	knownHistory,
+	unitCoins,
+	type UnitCoin
+} from './lightning-unit-coins';
+import {
 	bytes as base64,
 	hex,
 	ownedScript,
@@ -116,6 +121,7 @@ import {
 	conversionLocalKey,
 	conversionNamespace,
 	conversionPartKey,
+	conversionCoinsKey,
 	conversionQuotaKey,
 	conversionQuoteUseKey,
 	conversionReleaseKey,
@@ -128,9 +134,12 @@ import {
 	readConversionAttempt,
 	readConversionJson,
 	readConversionQuota,
+	quotedConversionCoins,
+	quotedConversionMost,
 	readConversionQuoteUse,
 	requireLiveConversion,
-	type ConversionAttemptRecord
+	type ConversionAttemptRecord,
+	type ConversionCoinsRow
 } from './lightning-dual-conversion-store';
 import { selectAssets } from './lightning-dual-proposal';
 import type {
@@ -725,8 +734,9 @@ export class DualConversionHost {
 	 * conversion quote of `ctx.peer` for this channel and direction, unused,
 	 * unexpired, and, where this side took it, only while this side starts;
 	 * the terms are the ones the quote, the facts and this side's ledger
-	 * build; and a giver to an asset holds the units it sells (a snapshot:
-	 * a later step reserves them).
+	 * build; and a giver to an asset brings units of its own no further than
+	 * the most its quote noted for the channel, and holds all the units it
+	 * gives (a snapshot: a later step reserves them).
 	 */
 	async verifyConversionTerms(
 		ctx: IAssetConversionTermsContext,
@@ -804,6 +814,20 @@ export class DualConversionHost {
 			check = 6;
 			if (giver && ctx.direction === 'to-asset') {
 				const issuance = terms.units.issuances[0];
+				// Its own come on top of all that the start sells, which is more
+				// than at the quote where the wallet was paid since.
+				const own = BigInt(terms.firstCommitment.units![0][terms.giver]);
+				const most = quotedConversionMost(
+					this.store,
+					ctx.channelId,
+					ctx.peer,
+					named.stored.id
+				);
+				if (own && most !== undefined && BigInt(issuance.amount) > most)
+					refuse(
+						BeignetLightningErrorCode.ConversionRefused,
+						CONVERSION_TERMS_TEXTS.exceeds
+					);
 				const records = await this.readAssets(wallet);
 				const group = records.find(
 					(r) => r.assetId === issuance.assetId
@@ -906,7 +930,7 @@ export class DualConversionHost {
 	): Promise<Buffer> {
 		if (!validContext(ctx))
 			return this.refused(Error('Invalid asset conversion context'));
-		const { wallet } = this.ready();
+		const { quotes, wallet } = this.ready();
 		const x = CONVERSION_PROPOSE_TEXTS;
 		const code = BeignetLightningErrorCode.ConversionRefused;
 		const attempt = ctx.attempt.toString('hex');
@@ -1039,6 +1063,7 @@ export class DualConversionHost {
 						owner,
 						tag,
 						terms,
+						quoted: this.quotedCoins(quotes.list(), this.now(), ctx.channelId),
 						script: script!,
 						anchor: anchor!,
 						held
@@ -1840,27 +1865,74 @@ export class DualConversionHost {
 		return this.readAssets(this.ready().wallet);
 	}
 
-	/** Refuses when this wallet could not fund the conversion of `terms` now (`giverCovers`). */
+	/**
+	 * Refuses when this wallet could not fund the conversion of `terms` now
+	 * without the coins of units `except` (`giverCovers`).
+	 */
 	covers(
 		records: tapgarden.OwnedAssetRecord[],
-		terms: IAssetConversionTerms
+		terms: IAssetConversionTerms,
+		except: ReadonlySet<string> = new Set()
 	): Promise<void> {
-		return giverCovers(this.ready().wallet, records, terms);
+		return giverCovers(this.ready().wallet, records, terms, except);
 	}
 
-	/** The units of `assetId` one conversion could bring from `records` (`conversionStock`). */
-	conversionStock(
+	/**
+	 * The coins in `records` that a conversion to `assetId` could take, their
+	 * histories as far as they were read: one that was not counts as short.
+	 */
+	unitCoins(
 		records: tapgarden.OwnedAssetRecord[],
 		assetId: Buffer
-	): Promise<bigint> {
-		const { proofs } = this.ready().wallet.stores;
-		return conversionStock(
-			records,
-			assetId,
-			async (r) =>
-				(await proofs.getProofFile(r.assetId, r.scriptKey, r.anchorOutPoint))
-					?.length
+	): UnitCoin[] {
+		const length = knownHistory(this.ready().wallet.stores.proofs);
+		return unitCoins(records, assetId.toString('hex'), '', {
+			history: (record) => length(record) ?? 0
+		});
+	}
+
+	/** The wallet's records and, with their histories, the coins that a conversion to `assetId` could take: both as they are when this answers. */
+	async unitStock(
+		assetId: Buffer
+	): Promise<{ records: tapgarden.OwnedAssetRecord[]; coins: UnitCoin[] }> {
+		const { wallet } = this.ready();
+		const id = assetId.toString('hex');
+		const history = await historyLengths(
+			wallet.stores.proofs,
+			await this.readAssets(wallet),
+			[id]
 		);
+		const records = await this.readAssets(wallet);
+		return { records, coins: unitCoins(records, id, '', { history }) };
+	}
+
+	/** Keeps the coins of units that the conversion quote `quote` of `channelId` counts on, and the `most` its channel may hold. */
+	noteCoins(
+		channelId: string,
+		peer: string,
+		quote: string,
+		coins: string[],
+		most?: bigint
+	): void {
+		const row: ConversionCoinsRow = {
+			version: 1,
+			peer,
+			quote,
+			coins,
+			...(most !== undefined && { most: String(most) })
+		};
+		this.store.transaction((tx) =>
+			tx.put(conversionCoinsKey(channelId), JSON.stringify(row))
+		);
+	}
+
+	/** The coins of units that live quotes of `book` count on, but for a quote of `channelId`. */
+	quotedCoins(
+		book: readonly lightning.StoredQuote[],
+		now: bigint,
+		channelId: string
+	): Set<string> {
+		return quotedConversionCoins(this.store, book, now, channelId);
 	}
 
 	/**
