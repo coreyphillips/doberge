@@ -1719,7 +1719,12 @@ describe('a funding an earlier version published, confirmed where V1 split trees
 		const controller = new FundingController({
 			store: env.cfg.stateStore,
 			now: (): bigint => now,
-			verification: { context },
+			verification: {
+				context,
+				fetchProvenance: async (): Promise<File> => {
+					throw new Error('nothing is received here');
+				}
+			},
 			transport: {
 				subscribe: (): (() => void) => (): void => undefined,
 				send: async (): Promise<void> => undefined
