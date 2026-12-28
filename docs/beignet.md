@@ -67,7 +67,8 @@ which takes no other from block 1 on
 ([`compose.activation.yml`](../docker/compose.activation.yml)). The stack has a
 Compose project of its own, `ts-tap-regtest-activation` or
 `ts-tap-regtest-ln-activation`. That image has no fix for the defect below, so
-the receipt to a V2 address is left out.
+the receipt to a V2 address is left out. So is a V2 delivery made twice, which
+its mailbox refuses once the recipient has read the first.
 
 tapd has a WebSocket routing defect, at the pinned commit and on upstream
 `main`. Its REST proxy is not told that mailbox receipt is bidirectional, so

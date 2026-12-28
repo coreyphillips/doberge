@@ -210,7 +210,10 @@ async function runInterop() {
 			const completed = await adapter.freighter.advance(outgoing.id);
 			assert.equal(completed.state, tapfreighter.SendState.Complete);
 			await tapReceived(target.encoded);
-			if (version === 2) {
+			// The mailbox of the released v0.8.9 takes no second message for an
+			// output once the first was read, and closes the receive stream.
+			const mailbox = version === 2 && !process.env.TAP_ACTIVATION_HEIGHT;
+			if (mailbox) {
 				const delivered = completed.proofs.filter(
 					(item) => item.address === target.encoded
 				);
@@ -228,9 +231,9 @@ async function runInterop() {
 			console.log(
 				`Interop: Beignet/ts-tap sent to tapd V${version}, receive completed.`
 			);
-			if (version === 2 && process.env.TAP_ACTIVATION_HEIGHT) {
+			if (version === 2 && !mailbox) {
 				console.log(
-					'Interop: V2 receive left out, the released tapd closes the mailbox stream (docs/beignet.md).'
+					'Interop: V2 receive and a repeated V2 delivery left out, the mailbox of tapd v0.8.9 has neither (docs/beignet.md).'
 				);
 				continue;
 			}
