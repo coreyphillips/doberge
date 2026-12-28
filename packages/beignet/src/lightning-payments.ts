@@ -51,12 +51,15 @@ import {
 	conversionMarkerOf,
 	conversionMarkerRecord,
 	conversionRoomAsked,
-	conversionRoomOf,
 	conversionRoomRecord,
 	isConversionQuote,
 	isConversionRequest,
 	NO_CONVERSION_QUOTE
 } from './lightning-conversion-quote';
+import {
+	conversionAmount,
+	conversionHistoryFits
+} from './lightning-conversion-propose';
 import {
 	CODE_OF_PAY_WORD,
 	CODE_OF_RECEIVE_WORD,
@@ -70,12 +73,10 @@ import {
 import {
 	belowReserve,
 	CONVERSION_ENGINE_TEXTS,
-	listingFacts,
 	listingTerms
 } from './lightning-conversion-start';
 import {
 	CONVERSION_TERMS_TEXTS,
-	conversionKeepMsat,
 	mostUnitsWithin,
 	unitsWorthMsat,
 	type ConversionLedger
@@ -84,6 +85,7 @@ import {
 	conversionInProgress,
 	type DualConversionHost
 } from './lightning-dual-conversion';
+import { coinsFor, type UnitCoin } from './lightning-unit-coins';
 
 type Config = IAuxiliaryChannelConfig;
 /**
@@ -6316,9 +6318,12 @@ interface PricedQuote {
 	expiry: bigint;
 	/** A conversion quote's channel: no payment of its peer counts it. */
 	conversion?: string;
-	/** A conversion quote's to an asset: what it may take from the node's wallet. */
-	takes?: { assetId: Buffer; units: bigint };
+	/** A conversion quote's to an asset: the coins of units it counts on. */
+	coins?: readonly string[];
 }
+
+/** How often a quote looks for coins of units before it gives up, where sends keep taking them. */
+const QUOTE_LOOKS = 3;
 
 /**
  * The units a quote this node gave commits it to at `now`: its full fill
@@ -6599,32 +6604,6 @@ export const primaryNodePrice = (
 		);
 	};
 	/**
-	 * What the node's unexpired quotes of conversions to `assetId` may take
-	 * from its wallet: the fill of each and the units it brings beside it. One
-	 * a start used still counts, as in `committed`.
-	 */
-	const promised = (
-		book: readonly lightning.StoredQuote[],
-		now: bigint,
-		assetId: Buffer
-	): bigint => {
-		let total = 0n;
-		for (const quote of book) {
-			const terms = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
-			const accept = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
-			if (
-				quote.origin === 'local' &&
-				accept.expiry > now &&
-				isConversionRequest(terms) &&
-				terms.inAsset.assetId?.equals(assetId)
-			)
-				total += (accept.maxInAsset ?? 0n) + conversionRoomOf(terms, accept);
-		}
-		for (const { takes } of priced.values())
-			if (takes?.assetId.equals(assetId)) total += takes.units;
-		return total;
-	};
-	/**
 	 * A conversion quote (#2151 T1b) for the channel its request names,
 	 * with `conversions`: refused before any await for what the request and
 	 * the channel's row show, then priced by the policy's entry for the
@@ -6633,11 +6612,13 @@ export const primaryNodePrice = (
 	 * at the ask, without the payments' carrier adjustment, since no HTLC
 	 * carries a conversion; its fill the cap no payment of the channel
 	 * passes. One live, unused conversion quote per channel, and
-	 * `CONVERSION_QUOTES_PER_DAY` a UTC day. To an asset, a request that asks
-	 * for units beside the sale is told how many the node brings, by the
-	 * entry's `conversionRoom`. Last, and so at most as often as the day has
-	 * quotes, the node's own units and coins are held against the conversion:
-	 * one it could not fund now is not quoted, and frees the channel's slot.
+	 * `CONVERSION_QUOTES_PER_DAY` a UTC day. Last, and so at most as often as
+	 * the day has quotes, the node's own units and coins are held against the
+	 * conversion: one it could not fund now is not quoted, and frees the
+	 * channel's slot. To an asset the quote counts on coins of units that no
+	 * other live quote does (`noteCoins`), and a request that asks for units
+	 * beside the sale is told how many the node brings, by the entry's
+	 * `conversionRoom`: the rest of a whole coin, where one fits.
 	 *
 	 * What a peer can act on travels in the reject as one word
 	 * (`CONVERSION_REJECT_WORDS`); the refusal itself is for the node's log.
@@ -6813,12 +6794,67 @@ export const primaryNodePrice = (
 			);
 		requireLimit(book, now, entry, toAsset, units);
 		payments.quotes.requirePlace(peer);
-		// Counted in its own transaction before the quote is priced: a
-		// store fault leaves no quote in the map, only a count.
-		host.countQuote(marker.channelId, now);
 		const limit =
 			now + BigInt(entry.lifetimeSeconds ?? PRIMARY_QUOTE_MAX_LIFETIME_SECONDS);
 		const expiry = request.expiry < limit ? request.expiry : limit;
+		const price = (room = 0n): lightning.AssetQuotePrice => ({
+			assetRate: rate,
+			expiry,
+			maxInAsset: fill,
+			...(room > 0n && { unknownOddTypes: [conversionRoomRecord(room)] })
+		});
+		const termsWith = (room?: bigint): IAssetConversionTerms | undefined =>
+			quotedTerms(row, peerHex, request, price(room), ledger);
+		const soldWith = (room?: bigint): bigint =>
+			BigInt(termsWith(room)?.units.issuances[0].amount ?? 0n);
+		/** To an asset, what the start sells now. None where its terms do not build. */
+		const sale = toAsset ? soldWith() : 0n;
+		/** What it may take in all with units of the node's own, if it brings any. */
+		let most = sale;
+		const setting = entry.conversionRoom;
+		if (sale && asked && setting?.sharePpm && soldWith(1n) > sale)
+			most = [
+				// A quote back to bitcoin counts every unit in the channel.
+				entry.startOfDay?.in ?? entry.maxUnitsIn,
+				sale + setting.maxUnits,
+				sale + asked
+			].reduce(
+				(least, each) => (each < least ? each : least),
+				fill + (fill * BigInt(setting.sharePpm)) / PPM
+			);
+		if (most < sale) most = sale;
+		const enough = sale + fill / 4n;
+		const range = { sale, least: enough < most ? enough : most, most };
+		/** The coins that other live quotes count on, those that are being priced among them. */
+		const elsewhere = (): Set<string> => {
+			const coins = host.quotedCoins(current(now), now, marker.channelId);
+			for (const quote of priced.values())
+				if (quote.conversion !== marker.channelId)
+					for (const coin of quote.coins ?? []) coins.add(coin);
+			return coins;
+		};
+		/** What the start would take of `coins` beside the other quotes, refused where only those are in the way. */
+		const take = (
+			coins: readonly UnitCoin[],
+			others = elsewhere()
+		): { coins: UnitCoin[]; amount: bigint } | undefined => {
+			const left = coins.filter(({ outpoint }) => !others.has(outpoint));
+			const amount = conversionAmount(left, range);
+			if (amount === undefined && conversionAmount(coins, range) !== undefined)
+				told(
+					'live-quote',
+					BeignetLightningErrorCode.PriceBound,
+					'live quotes hold the units that this conversion would take'
+				);
+			const taken = amount && coinsFor(left, amount, conversionHistoryFits);
+			return taken ? { coins: taken, amount } : undefined;
+		};
+		// Before it is counted, so that a wallet that waits for another's quote
+		// spends none of its own of the day.
+		const found = sale > 0n && take(host.unitCoins(records, assetId));
+		// Counted in its own transaction before the quote is priced: a
+		// store fault leaves no quote in the map, only a count.
+		host.countQuote(marker.channelId, now);
 		const quoted: PricedQuote = {
 			peer: peerHex,
 			scid,
@@ -6828,51 +6864,51 @@ export const primaryNodePrice = (
 			expiry,
 			conversion: marker.channelId
 		};
-		if (toAsset) quoted.takes = { assetId, units: fill };
 		const slot = `${peerHex}:${request.id.toString('hex')}`;
 		priced.set(slot, quoted);
-		let room = 0n;
-		if (asked && quoted.takes && entry.conversionRoom) {
-			const { sharePpm, maxUnits } = entry.conversionRoom;
-			// Both sides of the channel keep what a side with units keeps, or
-			// the terms leave these units out.
-			const facts = listingFacts(row, marker.feeratePerKw);
-			const keeps = [true, false].reduce(
-				(sum, opener) =>
-					sum + conversionKeepMsat(opener, row.fundingSatoshis, facts, true),
-				0n
-			);
-			if (1000n * row.fundingSatoshis >= keeps) {
-				// The quote holds the channel's slot and its fill by now, so the
-				// requests this read lets in count both.
-				const stock = await host.conversionStock(records, assetId);
-				room = [
-					(fill * BigInt(sharePpm)) / PPM,
-					maxUnits,
-					asked,
-					// A quote back to bitcoin counts every unit in the channel.
-					entry.maxUnitsIn - fill,
-					stock - promised(current(now), now, assetId)
-				].reduce((least, most) => (most < least ? most : least));
-				if (room < 0n) room = 0n;
-				quoted.takes.units += room;
-			}
-		}
-		const price = {
-			assetRate: rate,
-			expiry,
-			maxInAsset: fill,
-			...(room > 0n && { unknownOddTypes: [conversionRoomRecord(room)] })
-		};
-		const terms = quotedTerms(row, peerHex, request, price, ledger);
-		if (terms)
-			try {
-				await host.covers(records, terms);
-			} catch (error) {
-				priced.delete(slot);
+		const covers = (...of: Parameters<typeof host.covers>): Promise<void> =>
+			host.covers(...of).catch((error: unknown) => {
 				throw rejecting('primary-short', error);
+			});
+		try {
+			// To bitcoin, without terms, or with too few units: no coin to choose.
+			if (!found) {
+				const terms = termsWith();
+				if (terms) await covers(records, terms);
+				return price();
 			}
-		return price;
+			for (let look = 0; look < QUOTE_LOOKS; look++) {
+				const stock = await host.unitStock(assetId);
+				const others = elsewhere();
+				const taken = take(stock.coins, others);
+				const room = taken ? taken.amount - sale : 0n;
+				const coins = (taken?.coins ?? []).map(({ outpoint }) => outpoint);
+				// From here on no other quote counts on them.
+				quoted.coins = coins;
+				await covers(stock.records, termsWith(room)!, others);
+				// It waited for the wallet's sends: one may have spent them.
+				const left = (await host.unitStock(assetId)).coins;
+				if (
+					coins.every((coin) => left.some((each) => each.outpoint === coin))
+				) {
+					host.noteCoins(
+						marker.channelId,
+						peerHex,
+						request.id.toString('hex'),
+						coins
+					);
+					return price(room);
+				}
+			}
+			return told(
+				'live-quote',
+				BeignetLightningErrorCode.PriceBound,
+				'the units that this conversion would take were spent while it was priced'
+			);
+		} catch (error) {
+			priced.delete(slot);
+			throw error;
+		}
 	};
 	return (peer, request) => {
 		const peerHex = peer.toString('hex');

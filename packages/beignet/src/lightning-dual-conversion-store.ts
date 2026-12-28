@@ -1,4 +1,4 @@
-import type { lightning, tapgarden } from 'ts-tap';
+import { rfq, type lightning, type tapgarden } from 'ts-tap';
 import type { AssetConversionReason } from './lightning-conversion-reasons';
 import { unbytes, unpack } from './lightning-dual-funding-data';
 import type { IAssetConversionContext } from './lightning-engine';
@@ -171,6 +171,14 @@ export const conversionQuoteUseKey = (peer: string, quoteId: string): string =>
 /** How many conversion quotes a giver gave for a channel on one UTC day. */
 export const conversionQuotaKey = (channelId: string): string =>
 	conversionNamespace + 'quota/' + channelId;
+/**
+ * The coins of units that a channel's newest conversion quote counts on, while
+ * the core book holds that quote and its time lasts: the next quote of another
+ * channel leaves them alone. Never under `quota/`, whose write says when a
+ * quote was priced.
+ */
+export const conversionCoinsKey = (channelId: string): string =>
+	conversionNamespace + 'coins/' + channelId;
 /**
  * A channel's newest attempt that ended after this side agreed to its terms,
  * as its abandoned record: the engine names such an attempt only while it
@@ -425,6 +433,55 @@ export function readConversionQuota(
 			(row.count as number) >= 0
 	);
 }
+
+/** A `coins/<channel>` row: the quote it is of, and the outpoints of its coins. */
+export interface ConversionCoinsRow {
+	version: 1;
+	peer: string;
+	quote: string;
+	coins: string[];
+}
+/**
+ * The coins that the quotes this node gave count on, of those in `quotes` whose
+ * time lasts at `now`, but for the quote of the channel `besides`. A row that
+ * does not read holds nothing: a start looks for its coins anew.
+ */
+export const quotedConversionCoins = (
+	store: lightning.LightningStore,
+	quotes: readonly lightning.StoredQuote[],
+	now: bigint,
+	besides?: string
+): Set<string> => {
+	const live = new Set(
+		quotes
+			.filter(
+				({ origin, accept }) =>
+					origin === 'local' &&
+					rfq.decodeAccept(Buffer.from(accept, 'hex')).expiry > now
+			)
+			.map(({ peer, id }) => `${peer}/${id}`)
+	);
+	return store.transaction((tx) => {
+		const coins = new Set<string>();
+		for (const key of tx.keys(conversionCoinsKey(''))) {
+			if (besides !== undefined && key === conversionCoinsKey(besides))
+				continue;
+			let row: Partial<ConversionCoinsRow> | null;
+			try {
+				row = JSON.parse(tx.get(key)!) as Partial<ConversionCoinsRow> | null;
+			} catch {
+				continue;
+			}
+			if (
+				row?.version === 1 &&
+				live.has(`${row.peer}/${row.quote}`) &&
+				Array.isArray(row.coins)
+			)
+				for (const coin of row.coins) coins.add(coin);
+		}
+		return coins;
+	});
+};
 
 /**
  * The `digest/<finalDigest>` row (#2151 T4a2), in plain JSON with the

@@ -75,7 +75,6 @@ import {
 import {
 	CONVERSION_PROPOSE_TEXTS,
 	conversionProofsFit,
-	conversionStock,
 	giverCoin,
 	giverCovers,
 	storedConversionLocal,
@@ -98,6 +97,12 @@ import {
 	type ConversionLedger
 } from './lightning-conversion-terms';
 import {
+	historyLengths,
+	knownHistory,
+	unitCoins,
+	type UnitCoin
+} from './lightning-unit-coins';
+import {
 	bytes as base64,
 	hex,
 	ownedScript,
@@ -116,6 +121,7 @@ import {
 	conversionLocalKey,
 	conversionNamespace,
 	conversionPartKey,
+	conversionCoinsKey,
 	conversionQuotaKey,
 	conversionQuoteUseKey,
 	conversionReleaseKey,
@@ -128,6 +134,7 @@ import {
 	readConversionAttempt,
 	readConversionJson,
 	readConversionQuota,
+	quotedConversionCoins,
 	readConversionQuoteUse,
 	requireLiveConversion,
 	type ConversionAttemptRecord
@@ -906,7 +913,7 @@ export class DualConversionHost {
 	): Promise<Buffer> {
 		if (!validContext(ctx))
 			return this.refused(Error('Invalid asset conversion context'));
-		const { wallet } = this.ready();
+		const { quotes, wallet } = this.ready();
 		const x = CONVERSION_PROPOSE_TEXTS;
 		const code = BeignetLightningErrorCode.ConversionRefused;
 		const attempt = ctx.attempt.toString('hex');
@@ -1039,6 +1046,7 @@ export class DualConversionHost {
 						owner,
 						tag,
 						terms,
+						quoted: this.quotedCoins(quotes.list(), this.now(), ctx.channelId),
 						script: script!,
 						anchor: anchor!,
 						held
@@ -1840,27 +1848,69 @@ export class DualConversionHost {
 		return this.readAssets(this.ready().wallet);
 	}
 
-	/** Refuses when this wallet could not fund the conversion of `terms` now (`giverCovers`). */
+	/**
+	 * Refuses when this wallet could not fund the conversion of `terms` now
+	 * without the coins of units `except` (`giverCovers`).
+	 */
 	covers(
 		records: tapgarden.OwnedAssetRecord[],
-		terms: IAssetConversionTerms
+		terms: IAssetConversionTerms,
+		except: ReadonlySet<string> = new Set()
 	): Promise<void> {
-		return giverCovers(this.ready().wallet, records, terms);
+		return giverCovers(this.ready().wallet, records, terms, except);
 	}
 
-	/** The units of `assetId` one conversion could bring from `records` (`conversionStock`). */
-	conversionStock(
+	/**
+	 * The coins in `records` that a conversion to `assetId` could take, their
+	 * histories as far as they were read: one that was not counts as short.
+	 */
+	unitCoins(
 		records: tapgarden.OwnedAssetRecord[],
 		assetId: Buffer
-	): Promise<bigint> {
-		const { proofs } = this.ready().wallet.stores;
-		return conversionStock(
-			records,
-			assetId,
-			async (r) =>
-				(await proofs.getProofFile(r.assetId, r.scriptKey, r.anchorOutPoint))
-					?.length
+	): UnitCoin[] {
+		const length = knownHistory(this.ready().wallet.stores.proofs);
+		return unitCoins(records, assetId.toString('hex'), '', {
+			history: (record) => length(record) ?? 0
+		});
+	}
+
+	/** The wallet's records and, with their histories, the coins that a conversion to `assetId` could take: both as they are when this answers. */
+	async unitStock(
+		assetId: Buffer
+	): Promise<{ records: tapgarden.OwnedAssetRecord[]; coins: UnitCoin[] }> {
+		const { wallet } = this.ready();
+		const id = assetId.toString('hex');
+		const history = await historyLengths(
+			wallet.stores.proofs,
+			await this.readAssets(wallet),
+			[id]
 		);
+		const records = await this.readAssets(wallet);
+		return { records, coins: unitCoins(records, id, '', { history }) };
+	}
+
+	/** Keeps the coins of units that the conversion quote `quote` of `channelId` counts on. */
+	noteCoins(
+		channelId: string,
+		peer: string,
+		quote: string,
+		coins: string[]
+	): void {
+		this.store.transaction((tx) =>
+			tx.put(
+				conversionCoinsKey(channelId),
+				JSON.stringify({ version: 1, peer, quote, coins })
+			)
+		);
+	}
+
+	/** The coins of units that live quotes of `book` count on, but for a quote of `channelId`. */
+	quotedCoins(
+		book: readonly lightning.StoredQuote[],
+		now: bigint,
+		channelId: string
+	): Set<string> {
+		return quotedConversionCoins(this.store, book, now, channelId);
 	}
 
 	/**

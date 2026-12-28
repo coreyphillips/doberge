@@ -6,11 +6,12 @@ import {
 } from './lightning-conversion-quote';
 import {
 	conversionAttemptKey,
+	type ConversionAttemptRecord,
 	conversionNamespace,
 	conversionQuotaKey,
+	type ConversionRevertRow,
 	conversionTermsKey,
-	type ConversionAttemptRecord,
-	type ConversionRevertRow
+	quotedConversionCoins
 } from './lightning-dual-conversion-store';
 import type { IAssetConversionTerms } from './lightning-engine';
 import { quotedUnits } from './lightning-payments';
@@ -141,6 +142,14 @@ export class Trades {
 			...tradeOf(quote),
 			units: quotedUnits(quote, now)
 		}));
+	}
+	/** The coins of units that live quotes count on. */
+	quotedCoins(): Set<string> {
+		return quotedConversionCoins(
+			this.store,
+			this.given(),
+			BigInt(Math.floor(this.clock() / 1000))
+		);
 	}
 
 	/** When the operator stopped the primary, in milliseconds. Null while it runs. */

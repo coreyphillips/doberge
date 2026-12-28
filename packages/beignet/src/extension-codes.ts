@@ -261,6 +261,11 @@ export const ASSET_EXTENSION_CODES = {
 		status: 409,
 		message: 'One switch can take fewer units than the largest channel needs.'
 	},
+	HISTORY_LONG: {
+		status: 409,
+		message:
+			'The history of these units is long, so before long no wallet can switch to the asset.'
+	},
 	BITCOIN_SHORT: {
 		status: 409,
 		message:
