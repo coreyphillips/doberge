@@ -4239,6 +4239,32 @@ describe('tapfreighter with units left in the older proof format', () => {
 				expect(await state(e, second)).equal(SendState.Cancelled);
 			});
 
+			it('gives nothing free by an anchor that another of its holders has to keep', async () => {
+				const { e, freighter, first, second, swap } = await both();
+				const { broadcasts } = e.wallet;
+				const { anchorOutPoint: at } = (await live(e.cfg)).find(
+					(a) => a.amount === '300'
+				)!;
+				const kept = async (): Promise<void> => {
+					expect((await failure(freighter.releaseLease(at))).code).equal(
+						E.NotCancellable
+					);
+				};
+				swap('first');
+				await freighter.reconcile();
+				// Neither is out: the second alone is sent again.
+				const [tx] = broadcasts.splice(broadcasts.length - 1, 1);
+				await kept();
+				expect(await state(e, first)).equal(SendState.WaitTxConf);
+				// The first has confirmed and is not through: the second alone can go.
+				broadcasts.push(tx);
+				await freighter.advance(first, SendState.TransferProofs);
+				await kept();
+				expect(await state(e, second)).equal(SendState.WaitTxConf);
+				await freighter.advance(first);
+				expect(await freighter.releaseLease(at)).deep.equal([second]);
+			});
+
 			it('changes nothing while the server does not answer', async () => {
 				const e = await env(1, true);
 				const { id, tx, freighter } = await cancelled(e, kinds[0][1]);

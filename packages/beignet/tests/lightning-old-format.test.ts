@@ -263,10 +263,12 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 		}
 	});
 
-	it('ends an open the peer accepted before this wallet made it, and says that it can be opened again', async () => {
-		for (const [tree, ends] of [
-			[V0, true],
-			[V1, false]
+	it('ends an open that was accepted before this wallet made it, on either side, and says that it can be opened again', async () => {
+		for (const [tree, ends, initiator] of [
+			[V0, true, true],
+			[V0, true, false],
+			[V1, false, true],
+			[V1, false, false]
 		] as const) {
 			const made = started();
 			const failed: string[] = [];
@@ -275,7 +277,7 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 			const root = Buffer.alloc(32, 5);
 			const flow = {
 				terms: { peer: KEY, pendingChannelId: ID, splitTree: tree, assets: [] },
-				initiator: true,
+				initiator,
 				phase: 'accepted',
 				fundingRoot: root
 			};
