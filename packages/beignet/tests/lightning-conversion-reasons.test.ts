@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { readdirSync, readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
-import { TapError, WalletErrorCode } from 'ts-tap';
+import { lightning, mssmt, TapError, WalletErrorCode } from 'ts-tap';
 import {
 	ASSET_CONVERSION_REASONS,
 	BeignetLightningErrorCode,
@@ -60,7 +60,12 @@ import {
 	type Converting
 } from './lightning-conversion-start-world';
 import { internals } from './lightning-engine-internals';
-import { quotingPeer, withAssetEngine, type Started } from './lightning-fakes';
+import {
+	fakeWallet,
+	quotingPeer,
+	withAssetEngine,
+	type Started
+} from './lightning-fakes';
 
 /*
  * Why a conversion cannot start, and why one ended, over fakes on every
@@ -93,6 +98,7 @@ const refusal = async (
 	return 'answered';
 };
 
+const { V0, V1 } = mssmt.BranchVersion;
 const Code = BeignetLightningErrorCode;
 const R = Code.ConversionRefused;
 /** `canConvert`'s refusal. */
@@ -111,6 +117,15 @@ const engineRefuses = (c: Converting, text: string): void => {
 	c.engine = async (): Promise<never> => {
 		throw Error(text);
 	};
+};
+/** The transition proof format of the wallet, and what its peer says of its own. */
+const formats = (
+	c: Converting,
+	own: mssmt.BranchVersion,
+	peers: mssmt.BranchVersion
+): void => {
+	c.made.wallet.freighter = fakeWallet(own).freighter;
+	c.made.node.peers[0].records = lightning.nativeAssetFeatures(peers);
 };
 /** A store's proof file of `bytes` for the units at the channel's funding. */
 const historyOf = async (c: Converting, bytes: number): Promise<void> => {
@@ -300,6 +315,8 @@ describe('the reasons of a conversion', () => {
 			'unfit',
 			'not-offered',
 			'proofs-too-big',
+			'peer-outdated',
+			'outdated',
 			'primary-short',
 			'held',
 			'records'
@@ -477,6 +494,20 @@ describe('the reasons of a conversion', () => {
 					'Asset conversion proofs would exceed the 4 MiB limit'
 				)
 			},
+			'peer-outdated': {
+				when: (c) => formats(c, V1, V0),
+				...same(
+					'peer-outdated',
+					'Asset conversion requires a peer that makes the newer transition proof format: update the other side'
+				)
+			},
+			outdated: {
+				when: (c) => formats(c, V0, V1),
+				...same(
+					'outdated',
+					'Asset conversion requires the newer transition proof format, which the peer makes and this wallet was not made to (splitTreeActivationHeight)'
+				)
+			},
 			'primary-short': {
 				when: (c) => rejects(c, 'primary-short'),
 				check: { ok: true },
@@ -594,6 +625,10 @@ describe('the reasons of a conversion', () => {
 			).to.deep.equal([]);
 			// A proof in the primary's wallet, which says nothing of the channel.
 			expect(reasonOfText(CONVERSION_PROPOSE_TEXTS.history)).to.equal('failed');
+			// Which of the two has to be updated.
+			const { peerOutdated, outdated } = CONVERSION_VERIFY_TEXTS;
+			expect(reasonOfText(peerOutdated)).to.equal('peer-outdated');
+			expect(reasonOfText(outdated)).to.equal('outdated');
 			// Those of the call's own arguments are the app's to get right.
 			const own = CONVERSION_START_TEXTS;
 			for (const [code, text, reason] of [
@@ -661,6 +696,9 @@ describe('the reasons of a conversion', () => {
 				// Busy for the rest of the day, not for a moment.
 				['daily-limit', 'busy', { wait: 'day' }],
 				['below-reserve', 'below-reserve'],
+				// Of the wallet that asks, and of the primary itself.
+				['outdated', 'outdated'],
+				['peer-outdated', 'peer-outdated'],
 				// An earlier version's, a later version's, and what is no word.
 				['Quote is unavailable', 'declined'],
 				['no-units', 'declined'],

@@ -9,6 +9,7 @@ import {
 	unpack,
 	type Side
 } from './lightning-dual-funding-data';
+import type { FormatVersion } from './lightning-dual-format';
 import type { loadWalletSpliceParent } from './lightning-dual-splice-generation';
 import {
 	scripts,
@@ -136,7 +137,8 @@ export function closeOutputs(
 
 /** What a side offers for its asset output. Keys are lowercase hex. */
 export interface CloseProposal {
-	version: 1;
+	/** The version of the split trees of the close (`versionOfTree`). */
+	version: FormatVersion;
 	channelId: string;
 	attempt: string;
 	owner: Side;
@@ -154,10 +156,11 @@ export interface CloseTarget {
 const encodeProposal = (
 	at: CloseTarget,
 	owner: Side,
+	version: FormatVersion,
 	p: Pick<CloseProposal, 'consentKey' | 'anchorKey' | 'scriptKey'>
 ): Buffer =>
 	pack({
-		version: 1,
+		version,
 		channelId: at.channelId,
 		attempt: at.attempt,
 		owner,
@@ -169,9 +172,10 @@ const encodeProposal = (
 export const closeProposal = (
 	at: CloseTarget,
 	owner: Side,
+	version: FormatVersion,
 	keys: CloseKeys
 ): Buffer =>
-	encodeProposal(at, owner, {
+	encodeProposal(at, owner, version, {
 		consentKey: hex(ownedScript(keys.consent).subarray(1)),
 		anchorKey: hex(tapgarden.keyFromRecord(keys.anchor).pubKey),
 		scriptKey: hex(ownedScript(keys.script))
@@ -180,7 +184,8 @@ export const closeProposal = (
 function peerProposal(
 	raw: Buffer,
 	at: CloseTarget,
-	owner: Side
+	owner: Side,
+	version: FormatVersion
 ): CloseProposal {
 	let p: CloseProposal | undefined;
 	try {
@@ -188,7 +193,7 @@ function peerProposal(
 		const script = unhex(read.scriptKey, 33);
 		// The seven fields alone, each as this attempt has it.
 		if (
-			encodeProposal(at, owner, read).equals(raw) &&
+			encodeProposal(at, owner, version, read).equals(raw) &&
 			ecc.isXOnlyPoint(unhex(read.consentKey, 32)) &&
 			ecc.isPoint(unhex(read.anchorKey, 33)) &&
 			script[0] === 2 &&
@@ -200,14 +205,15 @@ function peerProposal(
 	}
 	return p ?? fail('Unexpected asset close proposal');
 }
-/** Both proposals: this side's own to the byte, and the peer's in form and with keys of its own. */
+/** Both proposals, of one `version`: this side's own to the byte, and the peer's in form and with keys of its own. */
 export function closePair(
 	raws: AssetOpenPair<Buffer>,
 	at: CloseTarget,
 	owner: Side,
+	version: FormatVersion,
 	keys: CloseKeys
 ): AssetOpenPair<CloseProposal> {
-	const own = closeProposal(at, owner, keys);
+	const own = closeProposal(at, owner, version, keys);
 	const mine = owner === 'initiator' ? 0 : 1;
 	if (raws.length !== 2 || !own.equals(raws[mine]))
 		fail("Asset close proposals differ from this side's own");
@@ -215,7 +221,8 @@ export function closePair(
 	const peer = peerProposal(
 		raws[1 - mine],
 		at,
-		mine ? 'initiator' : 'acceptor'
+		mine ? 'initiator' : 'acceptor',
+		version
 	);
 	if (
 		(['consentKey', 'anchorKey', 'scriptKey'] as const).some(

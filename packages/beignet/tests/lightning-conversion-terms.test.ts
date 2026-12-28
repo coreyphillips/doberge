@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { rfq, TapError } from 'ts-tap';
+import { mssmt, rfq, TapError } from 'ts-tap';
 import {
 	CONVERSION_QUOTE_TLV,
 	conversionMarkerOf,
@@ -54,6 +54,18 @@ import {
 	type ConversionSide
 } from './lightning-conversion-fixture';
 
+const { V0, V1 } = mssmt.BranchVersion;
+/** What a conversion is refused with where one of the two has to be updated first, by what this side and its peer make. */
+const DIFFERENT = [
+	[
+		[V1, V0],
+		'Asset conversion requires a peer that makes the newer transition proof format: update the other side'
+	],
+	[
+		[V0, V1],
+		'Asset conversion requires the newer transition proof format, which the peer makes and this wallet was not made to (splitTreeActivationHeight)'
+	]
+] as const;
 /** An error's text, without the code a TapError puts before it. */
 const textOf = (error: unknown): string =>
 	(error as Error).message.replace(/^ERR_[A-Z_]+: /, '');
@@ -1288,6 +1300,16 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 					side: () => giver(),
 					ctx: { ...giverContext(), facts: undefined as never }
 				},
+				// Said before anything of the terms is.
+				...DIFFERENT.map(([[own, peers], text]) => ({
+					text,
+					side: async (): Promise<ConversionSide> => {
+						const side = await giver();
+						side.format(own, peers);
+						return side;
+					},
+					digest: null
+				})),
 				{ text: x.digest, side: () => giver(), digest: Buffer.alloc(32) },
 				{ text: x.digest, side: () => giver(), digest: null },
 				// Terms changed after their digest was taken.
@@ -1840,6 +1862,19 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 			);
 			taker.host.clearKept(CHANNEL);
 			expect(taker.host.takeKept(CHANNEL)).to.equal(undefined);
+			// Nor does one where one of the two has to be updated first.
+			for (const [[own, peers], text] of DIFFERENT) {
+				const { taker: differs } = await pair(true, 'opener');
+				differs.format(own, peers);
+				expect(
+					await failure(
+						differs.host.conversionTerms(startOf(ctx.taker), {
+							reference: REFERENCE
+						})
+					)
+				).to.equal(text);
+				expect(differs.host.takeKept(CHANNEL)).to.equal(text);
+			}
 			// A used quote, and one whose time is over, start nothing.
 			taker.store.transaction((tx) =>
 				tx.put(

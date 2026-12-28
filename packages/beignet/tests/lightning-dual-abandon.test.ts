@@ -47,7 +47,8 @@ async function atSigning() {
 	const block = await env.chain.waitForConfirmation(final.transaction);
 	const raw = encodeFundingEvidence(
 		id,
-		final.prove(block).map((r) => r.provenance)
+		final.prove(block).map((r) => r.provenance),
+		request.splitTree
 	);
 	const tx = Transaction.fromBuffer(proof.encodeTx(final.transaction));
 

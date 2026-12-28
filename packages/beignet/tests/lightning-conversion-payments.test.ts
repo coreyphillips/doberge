@@ -99,7 +99,8 @@ import {
 } from '../src/lightning-payments';
 import {
 	profileUpdateHead,
-	readProfileChannel
+	readProfileChannel,
+	type AssetProfileChannelView
 } from '../src/lightning-profile-view';
 import type {
 	AssetLightningStartOptions,
@@ -152,6 +153,7 @@ import {
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
+import { wholeRead } from './lightning-profile-fixture';
 
 // The views and claims build taproot outputs: this bitcoinjs-lib needs its
 // curve when the file runs alone.
@@ -1571,7 +1573,7 @@ describe('payments over a converted channel (#2151 T5b3)', function () {
 						name
 					).to.deep.equal(throws(T.held));
 					// The view: the opening's, held.
-					const live = readProfileChannel(
+					const live = wholeRead(
 						storeOf(
 							without(
 								rows,
@@ -1582,12 +1584,13 @@ describe('payments over a converted channel (#2151 T5b3)', function () {
 						Buffer.from(d.channelId, 'hex'),
 						[]
 					)!;
-					expect(live.view.held, name).to.equal(undefined);
-					expect(live.view.unreadable, name).to.equal(undefined);
+					const seen = live.view as AssetProfileChannelView;
+					expect(seen.held, name).to.equal(undefined);
+					expect(seen.unreadable, name).to.equal(undefined);
 					expect(
-						readProfileChannel(store, Buffer.from(d.channelId, 'hex'), []),
+						wholeRead(store, Buffer.from(d.channelId, 'hex'), []),
 						name
-					).to.deep.equal({ ...live, view: { ...live.view, held: true } });
+					).to.deep.equal({ ...live, view: { ...seen, held: true } });
 				}
 		});
 
@@ -3701,8 +3704,8 @@ describe('payments over a converted channel (#2151 T5b3)', function () {
 				).to.deep.equal(undefined);
 				// The view of the held opening: as with no round planted.
 				const id = Buffer.from(d.channelId, 'hex');
-				expect(readProfileChannel(above.store, id, []), d.name).to.deep.equal(
-					readProfileChannel(storeOf(rows).store, id, [])
+				expect(wholeRead(above.store, id, []), d.name).to.deep.equal(
+					wholeRead(storeOf(rows).store, id, [])
 				);
 			}
 		});

@@ -1,6 +1,6 @@
 import { Transaction } from 'bitcoinjs-lib';
-import { asset, type lightning, proof, tapgarden } from 'ts-tap';
-import { hex, unbytes } from './lightning-dual-funding-data';
+import { asset, type lightning, mssmt, proof, tapgarden } from 'ts-tap';
+import { hex, storedFundingTree, unbytes } from './lightning-dual-funding-data';
 import {
 	headlessHold,
 	readAssetEra,
@@ -212,12 +212,15 @@ const unitsOf = (
 export interface ProfileChannelRead {
 	view: AssetProfileChannelView;
 	rootSatoshis?: bigint;
+	/** Whether a funding of the view has split trees of the older version, as every commitment on it. */
+	older?(): boolean;
 }
 
-/** A funding the view reads, root first: its outpoint, its balances at the era's first state, and its satoshis. */
+/** A funding the view reads, root first: its outpoint, its balances at the era's first state, its proof bundle, and its satoshis. */
 interface ViewFunding {
 	outpoint: string;
 	balances: Balance[];
+	proofs(): string | undefined;
 	satoshis(): bigint;
 }
 
@@ -247,6 +250,7 @@ const openingFundings = (
 		return {
 			outpoint,
 			balances: funding.balances,
+			proofs: () => funding.final.proofs,
 			satoshis: (): bigint => {
 				const tx = Transaction.fromBuffer(unbytes(funding.final.transaction));
 				return BigInt(tx.outs[funding.final.fundingIndex].value);
@@ -292,6 +296,7 @@ const conversionFundings = (
 	const base: ViewFunding = {
 		outpoint: funding.outpoint,
 		balances: participantBalances([pair[mine], pair[1 - mine]]),
+		proofs: () => era.finalProofs()?.proofs,
 		satoshis: (): bigint => funding.valueSats
 	};
 	const { root, children, pending } = conversionChildren(
@@ -308,6 +313,7 @@ const conversionFundings = (
 		return {
 			outpoint,
 			balances: child.balances,
+			proofs: () => child.final.proofs,
 			satoshis: (): bigint => {
 				const tx = Transaction.fromBuffer(unbytes(child.final.transaction));
 				return BigInt(tx.outs[child.final.fundingIndex].value);
@@ -439,7 +445,18 @@ export const profileRead = (
 		);
 		Object.assign(view, profileLeast(view.fundings, pending));
 		return {
-			read: { view, ...(rootSatoshis === undefined ? {} : { rootSatoshis }) },
+			read: {
+				view,
+				...(rootSatoshis === undefined ? {} : { rootSatoshis }),
+				older: () =>
+					fundings.some((funding) => {
+						const proofs = funding.proofs();
+						return (
+							proofs !== undefined &&
+							storedFundingTree(proofs) === mssmt.BranchVersion.V0
+						);
+					})
+			},
 			era
 		};
 	} catch (error) {

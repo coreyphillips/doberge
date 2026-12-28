@@ -1488,7 +1488,8 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 							exitProofs: unhex(exits[0].proofs),
 							fundingProofs: encodeFundingEvidence(
 								channelOf.attempt,
-								channelOf.result.prove().map((r) => r.provenance)
+								channelOf.result.prove().map((r) => r.provenance),
+								channelOf.request.splitTree
 							),
 							signSweep: () => [Buffer.alloc(64)]
 						} as unknown as IAssetOpeningPayout);

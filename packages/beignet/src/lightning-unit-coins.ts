@@ -90,6 +90,7 @@ export interface FreeCoin {
 /**
  * The coins that a spend tagged `owner` can take whole: those with nothing
  * on them but units of `assets` that are here, unspent and nobody else's.
+ * One with units whose proof the network takes no more (`refused`) is none.
  */
 export const freeCoins = (
 	records: readonly AssetRecord[],
@@ -105,6 +106,7 @@ export const freeCoins = (
 		const length =
 			!record.spent &&
 			!record.spentExternally &&
+			!record.refused &&
 			!record.watchOnly &&
 			record.anchorKeyDescriptor &&
 			record.scriptKeyDescriptor &&

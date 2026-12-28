@@ -10,9 +10,11 @@ import {
 	tapchannelmsg,
 	type TapError
 } from 'ts-tap';
+import { otherTree } from '../../../tests/unit/joint_format';
 import { readConversionFinal } from '../src/lightning-conversion-plan';
 import type { ConversionProposal } from '../src/lightning-conversion-propose';
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
+import { versionOfTree } from '../src/lightning-dual-format';
 import {
 	conversionAttemptKey,
 	conversionEraKey,
@@ -429,7 +431,7 @@ describe('describeConversion, prepareConversion and the plan of the wallet host 
 				const peer = proposalOf(pair[index]);
 				const mine = proposalOf(pair[1 - index]);
 				const changes: [string, (p: ConversionProposal) => void][] = [
-					['version', edit((p) => ((p as { version: number }).version = 2))],
+					['version', edit((p) => (p.version = versionOfTree(otherTree())))],
 					['attempt', edit((p) => (p.attempt = 'ee'.repeat(32)))],
 					['channel', edit((p) => (p.channelId = 'ee'.repeat(32)))],
 					['terms digest', edit((p) => (p.termsDigest = 'ee'.repeat(32)))],
@@ -1269,8 +1271,8 @@ describe('describeConversion, prepareConversion and the plan of the wallet host 
 				await plans[1].consent()
 			] as const;
 			// Each way a selected record stops being the giver's own, though
-			// still reserved by the tag: spent, spent elsewhere, watched only,
-			// or another asset.
+			// still reserved by the tag: spent, spent elsewhere, with a proof that
+			// the network takes no more, watched only, or another asset.
 			const assets = w.giver.wallet.stores.assets;
 			const list = assets.listAssets.bind(assets);
 			type Row = Awaited<ReturnType<typeof list>>[number];
@@ -1280,6 +1282,7 @@ describe('describeConversion, prepareConversion and the plan of the wallet host 
 					'spent externally',
 					(r: Row): Row => ({ ...r, spentExternally: true })
 				],
+				['refused', (r: Row): Row => ({ ...r, refused: 'old-format' })],
 				['watch only', (r: Row): Row => ({ ...r, watchOnly: true })],
 				['another asset', (r: Row): Row => ({ ...r, asset: r.asset + '00' })]
 			] as const) {

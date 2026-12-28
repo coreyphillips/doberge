@@ -12,6 +12,11 @@ import {
 	tapgarden
 } from 'ts-tap';
 import {
+	formatHeight,
+	madeTree,
+	peerFormat
+} from '../../../tests/unit/joint_format';
+import {
 	createAssetLightningHost,
 	lightningStore,
 	type AssetLightningEvent,
@@ -393,7 +398,7 @@ const fakeChannelParts = (
 				},
 				stxo: true,
 				spender: true,
-				splitTree: funded.splitTree ?? mssmt.BranchVersion.V0
+				splitTree: funded.splitTree ?? madeTree()
 			}),
 			localAssetBalance: local,
 			remoteAssetBalance: FUNDED_AMOUNT - local,
@@ -1581,8 +1586,10 @@ export const fakeNode = (
 					}
 				: null;
 		},
-		getPeerCustomRecords: (peer: string): Map<bigint, Buffer> =>
-			node.peers.find((item) => item.pubkey === peer)?.records ?? new Map(),
+		getPeerCustomRecords: (peer: string): Map<bigint, Buffer> => {
+			const here = node.peers.find((item) => item.pubkey === peer);
+			return here ? (here.records ?? peerFormat()) : new Map();
+		},
 		// As the engine: no asset view of an ordinary channel.
 		getAuxiliaryChannelInfo: (id: Buffer): unknown => {
 			node.infoReads?.push(id.toString('hex'));
@@ -1876,7 +1883,7 @@ export const fakeNode = (
 
 /** The parts of an on-chain adapter the service is built over, with no chain. */
 export const fakeWallet = (
-	splitTree: mssmt.BranchVersion = mssmt.BranchVersion.V0
+	splitTree: mssmt.BranchVersion = madeTree()
 ): AssetLightningWallet => {
 	const stores = tapfreighter.memoryFreighterStores();
 	let index = 0;
@@ -1896,7 +1903,10 @@ export const fakeWallet = (
 		stores,
 		freighter: {
 			splitTree,
-			verifierContext: () => ({})
+			verifierContext: () =>
+				splitTree === mssmt.BranchVersion.V1
+					? { splitTreeActivationHeight: 1 }
+					: {}
 		},
 		lock: tapgarden.storesLock(stores)
 	} as unknown as AssetLightningWallet;
@@ -2004,7 +2014,7 @@ export const startedService = (
 			AssetLightningHostOptions,
 			'splitTreeActivationHeight' | 'assumeNegotiatedChannelConfig' | 'onError'
 		>
-	> = {}
+	> = formatHeight()
 ): Started => {
 	const backend = fakeBackend();
 	const store = lightningStore(backend, 'tap/ln/');

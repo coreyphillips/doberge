@@ -2,7 +2,8 @@ import * as native from 'beignet/lightning';
 import { readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
-import type { proof } from '../../../src';
+import { lightning, mssmt, type proof } from 'ts-tap';
+import { madeTree } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -40,6 +41,7 @@ export const PROFILE_SURFACES = [
 	'assetSplicePayments:v1'
 ];
 export const CLOSE = 'assetClose:v1';
+const { nativeAssetFeatures } = lightning;
 
 /**
  * Makes the engine under test state `change` of its own contract, until the
@@ -149,8 +151,11 @@ export const closeService = (
 		peer?: string;
 		/** What the engine holds when the service starts. */
 		channels?: FakeChannel[];
+		/** The version of the split trees this side makes, and the one its peer says it makes. */
+		formats?: readonly [own: mssmt.BranchVersion, peers: mssmt.BranchVersion];
 	} = {}
 ): CloseService => {
+	const [own, peers] = o.formats ?? [madeTree(), madeTree()];
 	const backend = o.backend ?? fakeBackend();
 	const store = lightningStore(backend, 'tap/ln/');
 	const clock = { now: 1_000n };
@@ -159,17 +164,24 @@ export const closeService = (
 		hrp: 'taprt',
 		allowLegacyHtlcSignatures: (): boolean => true,
 		now: (): bigint => clock.now,
+		...(own === mssmt.BranchVersion.V1 && { splitTreeActivationHeight: 1 }),
 		dualFunding: closePolicy({ assetClose: true, ...o.policy })
 	});
 	const node = fakeNode(
-		[{ pubkey: o.peer ?? KEY.toString('hex'), remoteInit: {} }],
+		[
+			{
+				pubkey: o.peer ?? KEY.toString('hex'),
+				remoteInit: {},
+				records: nativeAssetFeatures(peers)
+			}
+		],
 		() => clock.now
 	);
 	node.channels.push(...(o.channels ?? []));
 	host.attachment.bind(node);
 	const events: AssetLightningEvent[] = [];
 	const errors: unknown[] = [];
-	const wallet = fakeWallet();
+	const wallet = fakeWallet(own);
 	Object.assign(wallet.anchor, {
 		noAssetAllocations: (tx: proof.MsgTx): { internalKey: Buffer }[] =>
 			tx.txOut

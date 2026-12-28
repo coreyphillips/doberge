@@ -219,7 +219,8 @@ const readOnChain = async (
 	const coins = await freighter.listUtxos();
 	const records = await stores.assets.listAssets({ unspentOnly: true });
 	for (const { assets } of coins)
-		for (const each of assets) held(each.assetId).onChain += each.amount;
+		for (const each of assets)
+			if (!each.refused) held(each.assetId).onChain += each.amount;
 	for (const assetId of new Set(records.map((record) => record.assetId))) {
 		const here = held(assetId);
 		const history = await historyLengths(stores.proofs, records, [assetId]);

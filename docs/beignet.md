@@ -201,8 +201,9 @@ On regtest a wallet makes the older format and takes both.
 make and require the newer one, for the minter and the freighter alike. An
 asset Lightning host needs the same option
 (`createAssetLightningHost({ store, hrp, splitTreeActivationHeight })`), and
-`start` refuses a wallet and a host that differ. Two nodes open a channel
-only when both have it or neither has.
+`start` refuses a wallet and a host that differ. Two nodes open a channel,
+and splice, convert or close together one of the private splice profile, only
+when both have it or neither has.
 
 A host that builds `Minter` and `Freighter` itself must give each a
 `network`: one of `mainnet`, `testnet3`, `testnet4`, `signet`, `regtest` or
@@ -1599,6 +1600,30 @@ and the original signing wallet are required for this flow.
 The two-wallet example runs each holder's unilateral close and spends the
 resulting wallet assets. Set `LIGHTNING_REGTEST_DUAL_FUNDING=1` when running
 the private Lightning regtest suite with the matching engine tarball.
+`REGTEST_ACTIVATION=1` beside it runs the example in the newer proof format,
+against tapd v0.8.9. The same holds for `LIGHTNING_REGTEST_ASSET_SPLICE=1` and
+`LIGHTNING_REGTEST_ASSET_CLOSE=1`.
+
+With [`splitTreeActivationHeight`](#networks) on the wallet and its host, such
+a channel is made in the newer transition proof format: its opening, each
+splice and conversion, and the close together. Both sides need the option and
+this version of the library. Each reads in the other's `init` whether it makes
+the newer format, before anything is chosen, reserved or signed. An opening or
+a splice with a side that does not is refused with
+`ERR_BEIGNET_LN_PEER_UNSUPPORTED`, whose `details.reasonCode` is
+`peer-outdated`, or, when this wallet is the one without the option, with
+`ERR_BEIGNET_LN_MODE_UNAVAILABLE`.
+[A conversion](#why-a-conversion-is-refused-and-what-became-of-one) and
+[a close together](#a-cooperative-close-on-regtest) name both cases in their
+own `details.reason`. The channel stays as it is and can still be closed by
+force, which can cost one [of the older format](#channels-of-the-older-proof-format)
+its units.
+
+An attempt that was begun before the option was turned on, and that nobody has
+signed, ends and gives its coins back. One that both sides signed is finished
+as it is, and is good when it confirms below that height. Change the option
+only while no splice is under way: one that a single side has signed can then
+be neither finished nor begun anew, and only a close by force is left.
 
 ### Converting a channel on regtest
 
@@ -2493,6 +2518,8 @@ application does not know as `failed`.
 | `unfit` | The channel can never convert so: it is closed, too small or no final channel, its parameters do not fit, or it holds another asset or several issuances. | Use another channel. |
 | `not-offered` | This node or its peer converts no channels. Nor does a wallet that was restored from a backup with asset channels in it. | Use a version or a peer that does. After such a restore, use a new wallet. |
 | `proofs-too-big` | The proof files of the units pass the 4 MiB limit. | Close the channel, and open a new one with small proofs. |
+| `peer-outdated` | The peer does not make the [newer transition proof format](#networks). | Ask the primary's operator to update. The channel stays as it is until then. |
+| `outdated` | The peer makes the newer transition proof format, and this wallet does not. | Update this wallet. |
 | `primary-short` | The primary holds too few units or too little bitcoin, or never trades so many units at once. | Ask its operator. |
 | `held` | The node holds the channel (`hold` below). | Close it by force. After a `reorganization`, wait a few blocks first. |
 | `records` | This wallet's records of the channel do not read, or do not fit it. | Ask again, and close it by force when it stays. |
@@ -2636,6 +2663,10 @@ the engine, and the channel stays open:
   would pay.
 - `anchor-unfunded`: the channel's opener cannot pay for a close even at the
   lowest feerate.
+- `peer-outdated`: the peer does not make the [newer transition proof
+  format](#networks), and this wallet does. It passes once the peer is
+  updated. The other way round, a wallet that has to be updated itself, reads
+  `state`.
 - `ERR_BEIGNET_LN_RECOVERY`: the wallet was restored from a backup.
 - `ERR_BEIGNET_KEY`: the Bitcoin wallet does not watch taproot addresses.
 
@@ -3389,11 +3420,12 @@ that no upgraded wallet takes, so:
   updated, `closeChannel()` refuses with `ERR_BEIGNET_LN_CLOSE`, reason
   `peer-outdated`. A close which that side asks for is not joined either:
   `onError` hears the same, and the channel stays as it is.
-- **No close may be under way when either side is updated, and the outdated
-  side must not ask for one.** A Beignet node closes by force on its own when a
+- **Ask for no close before both sides are updated**, from either side: one
+  that the earlier version finishes loses the units of both. If one is under
+  way and not finished, update both sides right after each other and keep both
+  running until it is done. A Beignet node closes by force on its own when a
   close is not finished after ten blocks, whichever side asked for it. This
-  wallet's own node does too, and asks nobody. If a close is under way, update
-  the other side at once, and keep both running until it is done.
+  wallet's own node does too, and asks nobody.
 - **Do not leave such a channel lying.** A Beignet node also closes by force
   when its peer has been away for 2,016 blocks, about two weeks.
 - **A force close loses the units of both sides**, unless one side holds them
@@ -3403,6 +3435,14 @@ that no upgraded wallet takes, so:
   say so before it.
 - A channel with all its units on one side closes together with a peer of any
   version: nothing is split.
+
+On regtest, a channel of the private splice profile that was made without
+`splitTreeActivationHeight` reads `oldFormat` too once the option is on. When
+its funding confirmed below that height, its next splice or conversion makes it
+one of the newer format, and it carries payments again. It then closes together
+only with a peer that makes the newer format, also with all its units on one
+side. When its funding confirmed at or past that height, only a close by force
+is left.
 
 A close that both sides signed before the update, or a commitment that was
 published before it, is not covered by any of this. The node sends such a

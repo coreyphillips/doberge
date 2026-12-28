@@ -1,20 +1,33 @@
 import assert from 'node:assert/strict';
 import {
 	asset,
+	mssmt,
 	proof,
 	tapchannel,
 	tapchannelmsg,
 	tapgarden
 } from '../../../src';
 import { pub } from '../../../tests/unit/dual_funding_fixtures';
+import {
+	madeTree,
+	otherTree,
+	remade,
+	spliceBundle
+} from '../../../tests/unit/joint_format';
+import { FORMAT_CHANGED, versionOfTree } from '../src/lightning-dual-format';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
 import type { WalletSplicePlan } from '../src/lightning-dual-splice';
 import {
 	bytes,
+	encodeFundingEvidence,
+	encodeSpliceFundingEvidence,
+	encodeWholeSpliceEvidence,
 	fundingFiles,
+	fundingTree,
 	hex,
 	pack,
 	point,
+	storedFundingTree,
 	unpack
 } from '../src/lightning-dual-funding-data';
 import {
@@ -308,7 +321,7 @@ describe('two original wallets preparing asset splice proofs', function () {
 				// The bundle holds the funding output's files alone (#245), and
 				// each other output's file is its own side's row beside the attempt.
 				const bundle = fundingFiles(a.fundingProofs);
-				assert.equal(bundle.version, 2);
+				assert.equal(bundle.version, spliceBundle());
 				const own = f.devices.map((d) =>
 					[...ownSpliceRows(d.store, f.attempt).values()].map((file) =>
 						proof.decodeFile(file)
@@ -465,7 +478,7 @@ describe('two original wallets preparing asset splice proofs', function () {
 				assert.deepEqual(a.proofDigest, v1.proofDigest);
 				assert.deepEqual(a.fundingRoot, v1.fundingRoot);
 				assert.equal(fundingFiles(v1.fundingProofs).version, 1);
-				assert.equal(fundingFiles(a.fundingProofs).version, 2);
+				assert.equal(fundingFiles(a.fundingProofs).version, spliceBundle());
 				// Mixed builds: each device finalizes its own plan's form, and both
 				// answer the one transaction, funding root and final digest, so the
 				// engines' final_acks agree whatever each host keeps.
@@ -493,7 +506,7 @@ describe('two original wallets preparing asset splice proofs', function () {
 					a.fundingProofs,
 					Buffer.from(
 						JSON.stringify({
-							version: 2,
+							version: spliceBundle(),
 							purpose: 'splice',
 							attempt: hex(attempt),
 							files: funding
@@ -558,7 +571,7 @@ describe('two original wallets preparing asset splice proofs', function () {
 			}
 		);
 
-	it("reads a version 2 bundle only as a splice's, with one to three files, and version 1 as before (#245)", () => {
+	it("reads a version 2 bundle only as a splice's, with one to three files, version 1 as before (#245), and version 3 as either of the two", () => {
 		const file = bytes(proof.encodeFile(opened.receipts[0].provenance)),
 			attempt = hex(Buffer.alloc(32, 7));
 		const read = (o: object): ReturnType<typeof fundingFiles> =>
@@ -571,6 +584,22 @@ describe('two original wallets preparing asset splice proofs', function () {
 		});
 		assert.equal(v2.version, 2);
 		assert.equal(v2.files.length, 3);
+		assert.equal(v2.splitTree, mssmt.BranchVersion.V0);
+		// Version 3 says that its split trees are of the newer version.
+		for (const [purpose, most, alone] of [
+			['splice', 3, true],
+			[undefined, 9, false]
+		] as const) {
+			const o = { version: 3, purpose, attempt, files: Array(most).fill(file) };
+			const v3 = read(o);
+			assert.equal(v3.splitTree, mssmt.BranchVersion.V1);
+			assert.equal(v3.alone, alone);
+			assert.equal(v3.files.length, most);
+			assert.throws(
+				() => read({ ...o, files: Array(most + 1).fill(file) }),
+				/^Error: Invalid funding proof bundle$/
+			);
+		}
 		assert.equal(
 			read({
 				version: 1,
@@ -594,11 +623,31 @@ describe('two original wallets preparing asset splice proofs', function () {
 				files: [file, file, file, file]
 			},
 			{ version: 2, purpose: 'splice', attempt, files: [] },
-			{ version: 3, purpose: 'splice', attempt, files: [file] },
+			{ version: 4, purpose: 'splice', attempt, files: [file] },
+			{ version: 3, purpose: 'opening', attempt, files: [file] },
 			{ version: 1, purpose: 'splice', attempt, files: Array(16).fill(file) },
 			{ version: 1, attempt, files: Array(10).fill(file) }
 		])
 			assert.throws(() => read(wrong), /^Error: Invalid funding proof bundle$/);
+	});
+
+	it('tells the format of a stored bundle by how each of its writers begins it', () => {
+		const { V0, V1 } = mssmt.BranchVersion;
+		const files = [opened.receipts[0].provenance],
+			attempt = hex(Buffer.alloc(32, 7));
+		const written = [V0, V1].flatMap((tree) =>
+			[encodeFundingEvidence, encodeSpliceFundingEvidence].map(
+				(write) => [write(attempt, files, tree), tree] as const
+			)
+		);
+		for (const [raw, tree] of [
+			...written,
+			[encodeWholeSpliceEvidence(attempt, files), V0] as const
+		]) {
+			assert.equal(fundingFiles(raw).splitTree, tree);
+			assert.equal(fundingTree(raw), tree);
+			assert.equal(storedFundingTree(bytes(raw)), tree);
+		}
 	});
 
 	it('adds units from the coin with the shortest history, past one that comes first by its outpoint', async () => {
@@ -659,6 +708,102 @@ describe('two original wallets preparing asset splice proofs', function () {
 		await plans[0].authorize(consents);
 		await assert.rejects(f.pair[0].abandonSplice(f.ctx[0]));
 		await f.pair[1].abandonSplice(f.ctx[1]);
+	});
+
+	for (const [name, gone] of [
+		['spent elsewhere', { spentExternally: true }],
+		['with a proof that the network takes no more', { refused: 'old-format' }]
+	] as const)
+		it(`withholds its authorization for units that are ${name} since they were chosen`, async () => {
+			const f = await fixture(opened, 'units in');
+			const plans = await f.prepare(await f.propose());
+			const consents = paired(await Promise.all(plans.map((p) => p.consent())));
+			const { assets } = f.devices[0].stores;
+			const list = assets.listAssets.bind(assets);
+			assets.listAssets = async (filter): ReturnType<typeof list> =>
+				(await list(filter)).map((r) => (r.reservedBy ? { ...r, ...gone } : r));
+			await assert.rejects(
+				plans[0].authorize(consents),
+				/Reserved splice input is no longer available/
+			);
+			assets.listAssets = list;
+			await plans[0].authorize(consents);
+		});
+
+	it('begins anew where its wallets make another transition proof format before either has signed an input, and is finished in its own after that', async () => {
+		const f = await fixture(opened, 'units in');
+		const versions = (raw: AssetOpenPair<Buffer>): number[] =>
+			raw.map((data) => unpack<{ version: number }>(data).version);
+		const first = await f.propose();
+		assert.deepEqual(
+			versions(first),
+			[madeTree(), madeTree()].map(versionOfTree)
+		);
+		await Promise.all((await f.prepare(first)).map((p) => p.consent()));
+		const made = f.devices.map((d) => d.wallet);
+		for (const d of f.devices) d.wallet = remade(d.wallet);
+		let changed = f.providers();
+		for (const i of [0, 1]) {
+			for (const run of [
+				(): Promise<unknown> => changed[i].proposeSplice(f.ctx[i]),
+				(): Promise<unknown> =>
+					changed[i].describeSplice(f.ctx[i], first, bitcoin),
+				(): Promise<unknown> =>
+					changed[i].prepareSplice(f.ctx[i], first, bitcoin, layout)
+			])
+				await assert.rejects(run, { message: FORMAT_CHANGED });
+			await changed[i].abandonSplice(f.ctx[i]);
+			const left = await f.devices[i].stores.assets.listAssets();
+			assert(left.every((r) => !r.reservedBy));
+			f.ctx[i].attempt = Buffer.alloc(32, 93);
+		}
+		const raw = await f.propose(changed);
+		assert.deepEqual(
+			versions(raw),
+			[otherTree(), otherTree()].map(versionOfTree)
+		);
+		// Both have signed: back in the format of before, it goes on in its own.
+		const plans = await f.prepare(raw, changed);
+		const consents = paired(await Promise.all(plans.map((p) => p.consent())));
+		const auths = paired(
+			await Promise.all(plans.map((p) => p.authorize(consents)))
+		);
+		f.devices.forEach((d, i) => {
+			d.wallet = made[i];
+		});
+		changed = f.providers();
+		assert.deepEqual(await f.propose(changed), raw);
+		const replay = await f.prepare(raw, changed);
+		assert.deepEqual(replay[0].digest, plans[0].digest);
+		assert.deepEqual(
+			await Promise.all(replay.map((p) => p.authorize(consents))),
+			[...auths]
+		);
+		const [a, b] = await Promise.all(
+			replay.map((p) => p.finalize(consents, auths))
+		);
+		assert.deepEqual(a, b);
+		assert.equal(fundingFiles(a.fundingProofs).splitTree, otherTree());
+	});
+
+	it('refuses what a peer of the other transition proof format proposes', async () => {
+		const f = await fixture(opened, 'units in');
+		const raw = await f.propose();
+		for (const i of [0, 1]) {
+			const theirs = {
+				...unpack<object>(raw[1 - i]),
+				version: versionOfTree(otherTree())
+			};
+			await assert.rejects(
+				f.pair[i].prepareSplice(
+					f.ctx[i],
+					i ? [pack(theirs), raw[1]] : [raw[0], pack(theirs)],
+					bitcoin,
+					layout
+				),
+				/Unexpected splice proposal/
+			);
+		}
 	});
 
 	it('withholds authorizations after the confirmed parent block is replaced with its outpoint still unspent', async () => {

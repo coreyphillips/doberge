@@ -1,4 +1,4 @@
-import { mssmt, proof, tapchannel, TapError } from 'ts-tap';
+import { lightning, mssmt, proof, TapError } from 'ts-tap';
 import {
 	isConversionRequest,
 	NO_CONVERSION_QUOTE
@@ -9,13 +9,13 @@ import {
 	DualConversionHost
 } from './lightning-dual-conversion';
 import { DualCloseHost } from './lightning-dual-close';
+import type { PeerTree } from './lightning-dual-format';
 import { DualFundingWallet } from './lightning-dual-funding';
 import type {
 	AssetConversionPolicy,
 	DualFundingPolicy
 } from './lightning-dual-funding-data';
 import type { IAuxiliaryDualFunding } from './lightning-engine';
-import type { lightning } from 'ts-tap';
 import {
 	engineApi,
 	openingScripts,
@@ -63,8 +63,9 @@ export interface AssetLightningHostOptions<F = unknown> {
 	 * regtest only: there alone the network names none. With it the wallet
 	 * makes the transition proof format mainnet needs from block 978,493 on,
 	 * says so to its peers, and opens a channel only with a peer that makes
-	 * it too. `start` refuses an adapter made without it, or the other way
-	 * round. Not together with `dualFunding`.
+	 * it too. A splice, a conversion and a cooperative close of a channel of
+	 * `dualFunding` need such a peer as well. `start` refuses an adapter made
+	 * without it, or the other way round.
 	 */
 	splitTreeActivationHeight?: number;
 	/** Seconds a paid or expired invoice is kept. A day by default. */
@@ -241,11 +242,6 @@ export const createAssetLightningHost = <F = unknown>(
 			? proof.splitTreeToMake(options.splitTreeActivationHeight)
 			: mssmt.BranchVersion.V1;
 	const dualPolicy = options.dualFunding;
-	if (dualPolicy && splitTree !== tapchannel.JOINT_SPLIT_TREE)
-		refuse(
-			BeignetLightningErrorCode.Unsupported,
-			'Dual funding does not make the transition proof format of splitTreeActivationHeight yet'
-		);
 	if (
 		dualPolicy &&
 		(!engineApi()?.surfaces.includes('dualFunding:v1') ||
@@ -612,6 +608,9 @@ export const createAssetLightningHost = <F = unknown>(
 			BeignetLightningErrorCode.NotReady,
 			'asset channels have not started on this wallet'
 		);
+	/** What a connected peer says of the split trees it makes. */
+	const peerTree: PeerTree = (peer) =>
+		lightning.peerSplitTree((node ?? waiting()).getPeerCustomRecords(peer));
 	const payments = new AssetPayments({
 		store: options.store,
 		chainParamsHrp: options.hrp,
@@ -741,6 +740,11 @@ export const createAssetLightningHost = <F = unknown>(
 					BeignetLightningErrorCode.Invalid,
 					'the wallet and its Lightning host must be made with the same splitTreeActivationHeight'
 				);
+			if (dualPolicy && adapter.network !== 'regtest')
+				return refuse(
+					BeignetLightningErrorCode.Unsupported,
+					'Dual funding requires the dualFunding:v1 engine surface on regtest'
+				);
 			if (startOptions.forwarding || startOptions.primary !== undefined) {
 				if (!forwards)
 					return refuse(
@@ -807,7 +811,8 @@ export const createAssetLightningHost = <F = unknown>(
 					options.store,
 					dualPolicy,
 					startOptions,
-					declared
+					declared,
+					peerTree
 				);
 			// The releases abandons owed before this start. start() stays
 			// synchronous: the pass says a failure to onError and never
@@ -821,12 +826,16 @@ export const createAssetLightningHost = <F = unknown>(
 				});
 			// After the service: it noted where recovery stands, and an import
 			// can write from here on.
-			closes?.attach(adapter, {
-				fetchProvenance: startOptions.fetchProvenance,
-				...(startOptions.groupProofResolver && {
-					groupProofResolver: startOptions.groupProofResolver
-				})
-			});
+			closes?.attach(
+				adapter,
+				{
+					fetchProvenance: startOptions.fetchProvenance,
+					...(startOptions.groupProofResolver && {
+						groupProofResolver: startOptions.groupProofResolver
+					})
+				},
+				peerTree
+			);
 			price = pricing;
 			primary = startOptions.forwarding === true;
 			primaryPolicy = policy;

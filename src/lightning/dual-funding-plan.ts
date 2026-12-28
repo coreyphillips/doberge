@@ -10,9 +10,9 @@ import { TapscriptPreimageType } from '../commitment/tapscript';
 import { ecc, parseCompressedPubKey } from '../crypto/keys';
 import { type ByteWriter, expectLength, sha256, U64_MAX } from '../encoding';
 import { TapError } from '../errors';
+import { BranchVersion } from '../mssmt/node';
 import * as proof from '../proof';
 import {
-	JOINT_SPLIT_TREE,
 	jointFundingScript,
 	jointFundingWitness
 } from '../tapchannel/joint-funding';
@@ -386,7 +386,7 @@ export function buildPackets(
 			true,
 			psbt.VPacketVersion.V1
 		);
-		send.prepareOutputAssets(p, JOINT_SPLIT_TREE);
+		send.prepareOutputAssets(p, r.splitTree);
 		return p;
 	});
 	if (
@@ -446,6 +446,19 @@ export function writeInputsOutputs(
 				break;
 		}
 	}
+}
+
+/** Whether a request names a version there is: one from plain JavaScript may name none. */
+export const isSplitTree = (version: unknown): version is BranchVersion =>
+	version === BranchVersion.V0 || version === BranchVersion.V1;
+
+/**
+ * The split trees in a plan digest, which binds them also where the transfer
+ * divides nothing: the commitments on its funding follow them. V0 writes
+ * nothing, as before there was another.
+ */
+export function writeSplitTree(w: ByteWriter, version: BranchVersion): void {
+	if (version !== BranchVersion.V0) w.writeU8(version);
 }
 
 /** The caller's handle on a prepared plan, which stays in this module. */
@@ -573,7 +586,7 @@ export function assemble(
 		noSTXOProofs: !r.stxo,
 		spenderLeaves: r.spender
 	});
-	send.validateSplitRootLocators(packets, [JOINT_SPLIT_TREE]);
+	send.validateSplitRootLocators(packets, [r.splitTree]);
 	const template = send.prepareAnchoringTemplate(packets);
 	for (const p of packets)
 		send.updateTaprootOutputKeys(template, p, commitments);

@@ -2,6 +2,7 @@ import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { mock } from 'node:test';
 import { rfq } from 'ts-tap';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import { PeerAssetDiscovery } from '../src/lightning-discovery';
 import type { IAssetNode } from '../src/lightning-engine';
@@ -614,6 +615,7 @@ describe('the forwarding terms page of the discovery message', () => {
 		const host = createAssetLightningHost({
 			store: lightningStore(fakeBackend()),
 			hrp: 'taprt',
+			...formatHeight(),
 			fixedOutputFees: {},
 			forwards: true,
 			onError: (error): number => errors.push(error)

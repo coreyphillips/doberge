@@ -126,9 +126,10 @@ export const BeignetLightningErrorCode = {
 	/**
 	 * This node opens no asset channel with the peer for a reason of its
 	 * own, while the peer's asset features are in order: its engine and the
-	 * peer agree no HTLC mode, or its own advertisement is off. Never the
-	 * peer's refusal. The engine's reason is in the message and in
-	 * `details.reason`.
+	 * peer agree no HTLC mode, its own advertisement is off, or, for a jointly
+	 * funded channel and its splices, this wallet was made without the
+	 * `splitTreeActivationHeight` that the peer has. Never the peer's refusal.
+	 * The engine's reason is in the message and in `details.reason`.
 	 */
 	ModeUnavailable: 'ERR_BEIGNET_LN_MODE_UNAVAILABLE',
 	/**
@@ -231,8 +232,9 @@ export const BeignetLightningErrorCode = {
 	/**
 	 * The asset channel was opened with the older transition proof format,
 	 * and carries no more payments (`AssetChannelView.oldFormat`): update
-	 * both sides, close it together and open a new one. Nothing was
-	 * reserved, made or sent.
+	 * both sides, close it together and open a new one. A channel of the
+	 * private splice profile carries them again after its next splice or
+	 * conversion. Nothing was reserved, made or sent.
 	 */
 	OldChannel: 'ERR_BEIGNET_LN_OLD_CHANNEL',
 	/** The invoice cannot be read, or cannot be paid with an asset. */
@@ -275,7 +277,8 @@ export const BeignetLightningErrorCode = {
 	 * `details.permanent` is false only for `pending-htlcs` and
 	 * `peer-outdated`, and for a
 	 * `state` of a channel of the private splice profile that can end: a
-	 * funding held by a reorganisation, or a ledger that does not read. The
+	 * funding held by a reorganisation, a ledger that does not read, or a
+	 * peer that makes the newer proof format where this wallet does not. The
 	 * others read the same however often the engine asks, `anchor-unfunded`
 	 * for as long as the fee and the balances stay. `details.channelId`
 	 * names the channel. A close that is refused for good ends by force.

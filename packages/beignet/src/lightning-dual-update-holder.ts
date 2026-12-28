@@ -382,15 +382,18 @@ export function updateRequest(
 			return [{ outputIndex: i, amount: BigInt(a.units) }];
 		})
 	}));
+	// The funding's own split trees, whatever this wallet makes now: both
+	// sides build the commitments on it alike for as long as it lives.
+	const { files, splitTree } = fundingFiles(m.fundingProofs);
 	const req: tapchannel.JointCommitmentRequest = {
 		firstKey: unhex(f.keys[0], 32),
 		secondKey: unhex(f.keys[1], 32),
 		chainParamsHrp: 'taprt',
 		stxo: true,
 		spender: true,
-		splitTree: tapchannel.JOINT_SPLIT_TREE,
-		fundingProofs: fundingFiles(m.fundingProofs)
-			.files.map(proof.fileLastProof)
+		splitTree,
+		fundingProofs: files
+			.map(proof.fileLastProof)
 			.filter(
 				(p) => p.inclusionProof.outputIndex === m.funding.fundingOutputIndex
 			),
@@ -486,7 +489,7 @@ export function updateOutputs(
 			chainParamsHrp: 'taprt',
 			stxo: true,
 			spender: true,
-			splitTree: tapchannel.JOINT_SPLIT_TREE
+			splitTree: c.req.splitTree
 		});
 		const sl = tapsend.allocationAuxLeaf(second.allocation);
 		edge.secondLevelLeaf = {

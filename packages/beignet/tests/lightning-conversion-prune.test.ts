@@ -3,6 +3,7 @@ import { expect } from 'chai';
 import * as native from 'beignet/lightning';
 import { initEccLib } from 'bitcoinjs-lib';
 import { lightning, rfq, type TapError } from 'ts-tap';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import {
 	assetLightningBackup,
 	lightningStore,
@@ -542,7 +543,8 @@ describe('the conversion host prune (#2151 T7c)', () => {
 				listChannels: (): never => {
 					throw Error('the listing is down');
 				},
-				getAuxiliaryChannelInfo: (): undefined => undefined
+				getAuxiliaryChannelInfo: (): undefined => undefined,
+				getPeerCustomRecords: peerFormat
 			} as unknown as IAssetNode;
 			s.host.link({ quotes: s.book, node: () => node, now: () => s.clock.now });
 			const pass = rebind(s);
@@ -1265,7 +1267,8 @@ describe('the conversion host prune (#2151 T7c)', () => {
 					);
 					return [];
 				},
-				getAuxiliaryChannelInfo: (): undefined => undefined
+				getAuxiliaryChannelInfo: (): undefined => undefined,
+				getPeerCustomRecords: peerFormat
 			} as unknown as IAssetNode;
 			s.host.link({ quotes: s.book, node: () => node, now: () => s.clock.now });
 			await s.host.prunePass();

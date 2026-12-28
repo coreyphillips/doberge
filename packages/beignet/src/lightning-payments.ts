@@ -3464,20 +3464,20 @@ export class AssetPayments {
 	}
 
 	/**
-	 * Whether an overlay channel was opened with V0 split trees and this
-	 * wallet makes V1 ones, which the network's proofs need from its split
-	 * tree activation height on. Such a channel keeps its trees until it
-	 * closes: what a force close splits cannot be proved, so it carries no
-	 * more payments.
+	 * Whether a channel has V0 split trees and this wallet makes V1 ones,
+	 * which the network's proofs need from its split tree activation height
+	 * on. An overlay channel keeps its trees until it closes, one of the
+	 * profile until none of its fundings has them, after a splice or a
+	 * conversion: what a force close splits cannot be proved, so it carries
+	 * no more payments.
 	 */
 	oldFormat(info: Info): boolean {
-		return (
-			this.options.splitTree === V1 &&
-			info.kind !== 'profile' &&
-			this.outdated(decodeAssetFunding(info.channelData).splitTree)
-		);
+		if (this.options.splitTree !== V1) return false;
+		return info.kind === 'profile'
+			? this.profileReadOf(info)?.older?.() === true
+			: this.outdated(decodeAssetFunding(info.channelData).splitTree);
 	}
-	/** As `oldFormat`, from the split trees the channel was opened with. */
+	/** As `oldFormat`, from the split trees an overlay channel was opened with. */
 	outdated(splitTree: mssmt.BranchVersion): boolean {
 		return this.options.splitTree === V1 && splitTree !== V1;
 	}
@@ -3489,16 +3489,18 @@ export class AssetPayments {
 	 */
 	refuseOldFormat(
 		specifier: rfq.AssetSpecifier,
-		of: (info: IAuxiliaryChannelInfo) => boolean = (): boolean => true
+		of: (info: Info) => boolean = (): boolean => true
 	): void {
 		const open = ['NORMAL', 'AWAITING_REESTABLISH'];
 		if (
 			this.options.splitTree === V1 &&
-			this.listChannels().some((info) => {
-				if (!open.includes(String(info.state)) || !of(info)) return false;
-				const { channel, splitTree } = decodeAssetFunding(info.channelData);
-				return this.outdated(splitTree) && holdsAsset(channel, specifier);
-			})
+			this.paymentChannels().some(
+				(info) =>
+					open.includes(String(info.state)) &&
+					of(info) &&
+					this.oldFormat(info) &&
+					this.holds(info, specifier)
+			)
 		)
 			refuse(BeignetLightningErrorCode.OldChannel, OLD_CHANNEL);
 	}
@@ -3508,6 +3510,9 @@ export class AssetPayments {
 	 * names, and the channel carries payments (`oldFormat`).
 	 */
 	matches(info: Info, specifier: rfq.AssetSpecifier): boolean {
+		return this.holds(info, specifier) && !this.oldFormat(info);
+	}
+	private holds(info: Info, specifier: rfq.AssetSpecifier): boolean {
 		// A channel of the profile carries an asset ID when that is its one
 		// issuance, and a group when its proposals named it: as the overlay
 		// reads its funded assets. One whose ledger cannot be read has no
@@ -3522,8 +3527,7 @@ export class AssetPayments {
 				: !!specifier.groupKey &&
 						view.groupKey?.equals(specifier.groupKey) === true;
 		}
-		const { channel, splitTree } = decodeAssetFunding(info.channelData);
-		return holdsAsset(channel, specifier) && !this.outdated(splitTree);
+		return holdsAsset(decodeAssetFunding(info.channelData).channel, specifier);
 	}
 
 	/**
@@ -6753,6 +6757,15 @@ export const primaryNodePrice = (
 				'the conversion quote names no open channel with the peer'
 			);
 		host.requireConvertible(row.channelId);
+		// Before anything is promised: neither side could take the other's half.
+		const format = host.peerFormat(peerHex);
+		if (format)
+			told(
+				// As the wallet that asks reads it, whose own side is the other here.
+				format.reason === 'outdated' ? 'peer-outdated' : 'outdated',
+				refused,
+				format.text
+			);
 		if ((row.auxiliary === true) === toAsset)
 			refuse(
 				refused,

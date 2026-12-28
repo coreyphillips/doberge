@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
-import { proof } from '../../../src';
+import { mssmt, proof, tapchannelmsg, vm } from '../../../src';
 import { pub } from '../../../tests/unit/dual_funding_fixtures';
-import { bytes, hex, pack, save } from '../src/lightning-dual-funding-data';
+import { inFormat } from '../../../tests/unit/joint_format';
+import {
+	bytes,
+	encodeFundingEvidence,
+	hex,
+	pack,
+	save,
+	unhex
+} from '../src/lightning-dual-funding-data';
 import { loadOpeningSpliceParent } from '../src/lightning-dual-splice-parent';
 import { openingFixture } from './lightning-dual-splice-fixture';
 
@@ -134,5 +142,86 @@ describe('confirmed opening as the parent of an asset splice', function () {
 			save(d.store, 'local/' + opened.attempt, { ...d.local, ...change });
 			await assert.rejects(loadOpeningSpliceParent(d.wallet, d.store, d.query));
 		}
+	});
+
+	describe('that has the older transition proof format', () => {
+		let older: typeof opened;
+		let mined: number;
+		before(async () => {
+			// One issuance that both sides hold, so that its commitments divide it.
+			older = await inFormat('older', () => openingFixture(undefined, true));
+			mined = older.receipts[0].proof.blockHeight;
+		});
+		type Device = Awaited<ReturnType<typeof older.device>>;
+		const required = { code: vm.VmErrorCode.SplitTreeV1Required };
+		/** What the wallets sign from now on is past the height: the chain is. */
+		const readWith = async (
+			height: number,
+			change?: (d: Device) => void
+		): Promise<unknown> => {
+			const d = await older.device(0);
+			await d.importConfirmed();
+			assert((await d.wallet.chain.currentHeight()) >= height);
+			const { freighter } = d.wallet;
+			Object.assign(freighter, {
+				verifierContext: () => ({
+					...older.verification.context,
+					splitTreeActivationHeight: height
+				})
+			});
+			change?.(d);
+			return loadOpeningSpliceParent(d.wallet, d.store, d.query);
+		};
+		/** Its exits, each said to be of the newer format. */
+		const saidNewer = (d: Device): void => {
+			const [local, remote] = older.exits.map((exit) => ({
+				...exit,
+				proofs: hex(
+					tapchannelmsg.encodeCommitment({
+						...tapchannelmsg.decodeCommitment(unhex(exit.proofs)),
+						splitTreeV1: true
+					})
+				)
+			}));
+			save(d.store, 'exits/' + older.attempt, bytes(pack({ local, remote })));
+		};
+
+		it('is read past the height where its funding was mined below it, and not where it was mined from it on', async () => {
+			await readWith(mined + 1);
+			await assert.rejects(readWith(mined), required);
+		});
+
+		it("requires each signed exit to have the format of its funding's transfer, and past the height the one that it says", async () => {
+			await assert.rejects(
+				readWith(mined + 1, saidNewer),
+				/^Error: Signed opening exit has other split trees than its funding's transfer$/
+			);
+			await assert.rejects(
+				readWith(mined + 1, (d) => {
+					saidNewer(d);
+					save(
+						d.store,
+						'final/' + older.attempt,
+						bytes(
+							pack({
+								transaction: bytes(proof.encodeTx(older.result.transaction)),
+								root: hex(older.result.fundingRoot),
+								proofDigest: hex(older.result.finalDigest),
+								proofs: bytes(
+									encodeFundingEvidence(
+										older.attempt,
+										older.result.prove().map((r) => r.provenance),
+										mssmt.BranchVersion.V1
+									)
+								),
+								fundingIndex: 0,
+								minimumDepth: 3
+							})
+						)
+					);
+				}),
+				required
+			);
+		});
 	});
 });

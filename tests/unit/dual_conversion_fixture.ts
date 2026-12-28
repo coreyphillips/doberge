@@ -16,9 +16,9 @@ import {
 	sign
 } from './dual_funding_fixtures';
 import { fund, groupedFundingFixture } from './dual_grouped_funding_fixture';
+import { formatHeight, fromTree, madeTree } from './joint_format';
 import { newEnv, type Env, type TestKeys } from './tapgarden_fixtures';
 import { keyFromRecord, type KeyDescriptor } from '../../src/tapgarden';
-import { BranchVersion } from '../../src/mssmt';
 
 type Owner = 'initiator' | 'acceptor';
 type Witness = lightning.DualFundingSpend & { signature: Buffer };
@@ -187,7 +187,7 @@ async function oneCoin(
 			tappsbt.VPacketVersion.V1
 		);
 		tappsbt.setInputAsset(p, 0, tip.asset, derivation(gfx.keys[n]));
-		tapsend.prepareOutputAssets(p, BranchVersion.V0);
+		tapsend.prepareOutputAssets(p, fromTree());
 		return p;
 	});
 	for (const [n, p] of packets.entries())
@@ -344,6 +344,7 @@ export async function toAsset(opts: {
 		acceptorKey: pub(2).subarray(1),
 		...(groupKey ? { groupKey } : {}),
 		lockTime: 0,
+		splitTree: madeTree(),
 		parent,
 		units,
 		inputs: held,
@@ -377,7 +378,7 @@ export async function toAsset(opts: {
  * return as change.
  */
 export async function threeCoins(): Promise<ConversionFixture> {
-	const env = newEnv({ activationHeight: 1 });
+	const env = newEnv({ activationHeight: 1, ...formatHeight() });
 	await env.minter.queue({
 		name: 'three coins',
 		type: asset.AssetType.Normal,
@@ -424,7 +425,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 		),
 		tweak: Buffer.alloc(0)
 	});
-	tapsend.prepareOutputAssets(packet, BranchVersion.V0);
+	tapsend.prepareOutputAssets(packet, fromTree());
 	await tapsend.signVirtualTransaction(packet, env.keys);
 	const commitments = tapsend.createOutputCommitments([packet], {
 		noSTXOProofs: false,
@@ -437,6 +438,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 	const block = await env.chain.waitForConfirmation(template.tx);
 	const context: proof.VerifierContext = {
 		activationHeight: 1,
+		...formatHeight(),
 		chainLookup: env.chain,
 		headerVerifier: env.chain.verifyHeader.bind(env.chain),
 		groupVerifier: async () => {
@@ -490,6 +492,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 			initiatorKey: pub(1).subarray(1),
 			acceptorKey: pub(2).subarray(1),
 			lockTime: 0,
+			splitTree: madeTree(),
 			parent,
 			units: [{ assetId: id, initiator: 800n, acceptor: 150n }],
 			inputs,
@@ -581,6 +584,7 @@ export async function toBitcoin(opts: {
 		acceptorKey: pub(4).subarray(1),
 		groupKey: gfx.group,
 		lockTime: 0,
+		splitTree: madeTree(),
 		parent: {
 			serialId: 0n,
 			outpoint,
@@ -737,6 +741,7 @@ export function mirror(
 		acceptorKey: copy(r.acceptorKey),
 		...(r.groupKey ? { groupKey: copy(r.groupKey) } : {}),
 		lockTime: r.lockTime,
+		splitTree: r.splitTree,
 		inputs,
 		outputs
 	};
@@ -813,7 +818,7 @@ export async function spendWithdrawal(
 		relativeLockTime: 0n,
 		stxo: true,
 		spender: true,
-		splitTree: BranchVersion.V0
+		splitTree: madeTree()
 	});
 	const [packet] = sweep.packets;
 	const signing = tapchannel.virtualSigningRequest(

@@ -86,6 +86,7 @@ import {
 	conversionReason,
 	listedReason,
 	refusalText,
+	refuseFor,
 	rejecting,
 	type AssetConversionReason
 } from './lightning-conversion-reasons';
@@ -141,6 +142,12 @@ import {
 	type ConversionAttemptRecord,
 	type ConversionCoinsRow
 } from './lightning-dual-conversion-store';
+import {
+	formatRefusal,
+	madeTree,
+	versionOfTree,
+	type FormatRefusal
+} from './lightning-dual-format';
 import { selectAssets } from './lightning-dual-proposal';
 import type {
 	AssetOpenPair,
@@ -357,7 +364,12 @@ export const CONVERSION_VERIFY_TEXTS = {
 	tooFew: 'Asset conversion giver holds too few units to sell',
 	/** Of a channel that this wallet can never convert (`requireConvertible`). */
 	restored: 'A restored payout wallet cannot convert a channel',
-	ordinary: 'Asset conversion requires a final channel, not an ordinary one'
+	ordinary: 'Asset conversion requires a final channel, not an ordinary one',
+	/** Of a peer that makes the other transition proof format (`requirePeerFormat`). */
+	peerOutdated:
+		'Asset conversion requires a peer that makes the newer transition proof format: update the other side',
+	outdated:
+		'Asset conversion requires the newer transition proof format, which the peer makes and this wallet was not made to (splitTreeActivationHeight)'
 } as const;
 
 /**
@@ -695,6 +707,7 @@ export class DualConversionHost {
 			// keeps each decline.
 			restoredConversion(this.store);
 			const { quotes } = this.ready();
+			this.requirePeerFormat(ctx.peer);
 			const reference =
 				Buffer.isBuffer(request?.reference) && request.reference.length === 32
 					? request.reference.toString('hex')
@@ -729,8 +742,9 @@ export class DualConversionHost {
 	 * the attempt, the attempt's tell will write nothing either. A store
 	 * fault in that last transaction rejects instead.
 	 *
-	 * The checks: a node, a wallet and a sound context; the digest is the
-	 * terms'; no record of the attempt; the terms' reference names a
+	 * The checks: a node, a wallet, a sound context and a peer that makes
+	 * this wallet's transition proof format; the digest is the terms'; no
+	 * record of the attempt; the terms' reference names a
 	 * conversion quote of `ctx.peer` for this channel and direction, unused,
 	 * unexpired, and, where this side took it, only while this side starts;
 	 * the terms are the ones the quote, the facts and this side's ledger
@@ -766,6 +780,7 @@ export class DualConversionHost {
 			const { quotes, wallet } = this.ready();
 			if (!validContext(ctx) || !ctx.facts || typeof ctx.facts !== 'object')
 				throw Error('Invalid asset conversion context');
+			this.requirePeerFormat(ctx.peer);
 			check = 2;
 			const bytes = JSON.stringify(terms);
 			// A second line behind the engine's own hash of the bytes.
@@ -995,7 +1010,7 @@ export class DualConversionHost {
 			const proposal = (
 				half: Pick<ConversionProposal, 'group' | 'inputs' | 'outputs'>
 			): ConversionProposal => ({
-				version: 1,
+				version: versionOfTree(madeTree(wallet)),
 				attempt,
 				channelId: ctx.channelId,
 				termsDigest: record.termsDigest!,
@@ -1832,6 +1847,38 @@ export class DualConversionHost {
 			refuse(code, CONVERSION_VERIFY_TEXTS.restored);
 		if (this.linked?.node()?.getRawChannel(channelId))
 			refuse(code, CONVERSION_VERIFY_TEXTS.ordinary);
+	}
+
+	/**
+	 * Why no conversion can be made with a connected peer, by the transition
+	 * proof formats of the two: undefined where they are the same, and before
+	 * a wallet is attached, which every member refuses by itself.
+	 */
+	peerFormat(peer: string): FormatRefusal | undefined {
+		const node = this.linked?.node();
+		return node && this.wallet
+			? formatRefusal(
+					this.wallet,
+					lightning.peerSplitTree(node.getPeerCustomRecords(peer))
+				)
+			: undefined;
+	}
+
+	/**
+	 * Refuses a peer whose transfers this wallet could not take, or the other
+	 * way round: at both sides, before a quote is asked for or a start begun,
+	 * and again with the terms.
+	 */
+	requirePeerFormat(peer: string): void {
+		const reason = this.peerFormat(peer)?.reason;
+		if (reason)
+			refuseFor(
+				reason,
+				BeignetLightningErrorCode.ConversionRefused,
+				reason === 'outdated'
+					? CONVERSION_VERIFY_TEXTS.outdated
+					: CONVERSION_VERIFY_TEXTS.peerOutdated
+			);
 	}
 
 	/**

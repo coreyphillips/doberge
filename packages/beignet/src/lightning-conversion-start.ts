@@ -317,8 +317,10 @@ const channelOf = (
 	};
 };
 
+/** A peer that is here, and makes this wallet's transition proof format. */
 const requirePeer = (c: ConversionStartContext, peer: Buffer): void => {
 	if (!c.connected(peer)) refuse(Code.PeerOffline, E.peer);
+	c.conversions.requirePeerFormat(hex(peer));
 };
 
 /**

@@ -226,6 +226,7 @@ export async function signWalletSpliceFunding(
 						l.reservedBy === prefix &&
 						!l.spent &&
 						!l.spentExternally &&
+						!l.refused &&
 						!l.watchOnly
 				)
 			)
