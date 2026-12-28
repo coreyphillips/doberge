@@ -319,7 +319,7 @@ const channelOf = (
 	c: ConversionStartContext,
 	channelId: Buffer
 ): { row: ConversionChannelInfo; peer: Buffer; toAsset: boolean } => {
-	const row = convertingChannel(c.node, channelId);
+	const row = convertingChannel(c.node, channelId, c.store);
 	if (!row) return refuse(Code.UnknownChannel, T.unknownChannel);
 	c.conversions.requireConvertible(channelId);
 	return {

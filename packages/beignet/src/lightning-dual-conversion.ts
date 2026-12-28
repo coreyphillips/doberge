@@ -171,7 +171,7 @@ import type {
 	IConversionStatus
 } from './lightning-engine';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
-import { profileRead } from './lightning-profile-view';
+import { convertedFeerate, profileRead } from './lightning-profile-view';
 import type { AssetLightningWallet } from './lightning-service';
 
 /**
@@ -246,31 +246,43 @@ export const listedChannel = (
 		: node.listChannels().find((row) => row.channelId.equals(channelId))) as
 		ConversionChannelInfo | undefined;
 
-/**
- * The listing row of one channel as both sides work out a conversion's trade
- * over it: with the commitment feerate, which the listing does not name for a
- * final channel that holds no asset. Left out where the node does not tell it.
- */
-export const convertingChannel = (
-	node: Pick<IAssetNode, 'getChannel' | 'listChannels' | 'getChannelManager'>,
+/** The commitment feerate the node tells of a final channel that holds no asset. */
+const finalFeerate = (
+	node: Pick<IAssetNode, 'getChannelManager'>,
 	channelId: Buffer
-): ConversionChannelInfo | undefined => {
-	const row = listedChannel(node, channelId);
-	if (!row || row.feeratePerKw !== undefined) return row;
+): number | undefined => {
 	try {
 		const manager = node.getChannelManager?.() as
 			| {
 					finalUpdateStatus?(id: string): { feeratePerKw?: number } | null;
 			  }
 			| undefined;
-		const feeratePerKw = manager?.finalUpdateStatus?.(
-			channelId.toString('hex')
-		)?.feeratePerKw;
-		return feeratePerKw === undefined ? row : { ...row, feeratePerKw };
+		return manager?.finalUpdateStatus?.(channelId.toString('hex'))
+			?.feeratePerKw;
 	} catch {
 		// A channel whose state was lost: the engine refuses its start.
-		return row;
+		return undefined;
 	}
+};
+
+/**
+ * The listing row of one channel as both sides work out a conversion's trade
+ * over it: with the commitment feerate, which the listing does not name for a
+ * final channel. The node tells it of one that holds no asset, and this
+ * wallet's own records of one that was converted to an asset. Left out where
+ * neither does, as for a channel that was opened with units.
+ */
+export const convertingChannel = (
+	node: Pick<IAssetNode, 'getChannel' | 'listChannels' | 'getChannelManager'>,
+	channelId: Buffer,
+	store: lightning.LightningStore
+): ConversionChannelInfo | undefined => {
+	const row = listedChannel(node, channelId);
+	if (!row || row.feeratePerKw !== undefined) return row;
+	const feeratePerKw =
+		finalFeerate(node, channelId) ??
+		(row.auxiliary ? convertedFeerate(store, channelId) : undefined);
+	return feeratePerKw === undefined ? row : { ...row, feeratePerKw };
 };
 
 /** What an abandon keeps of its reason, which may be a peer's text. */
@@ -1841,7 +1853,7 @@ export class DualConversionHost {
 				BeignetLightningErrorCode.NotReady,
 				'asset channels have not started on this wallet'
 			);
-		return convertingChannel(node, Buffer.from(channelId, 'hex'));
+		return convertingChannel(node, Buffer.from(channelId, 'hex'), this.store);
 	}
 
 	/**

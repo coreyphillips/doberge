@@ -2490,16 +2490,18 @@ commitment fee and anchors it pays. From Beignet 0.47.9 both engines refuse
 a start while either side is below it, and terms that would leave a side
 below it, before anything is signed or funded. A fresh plain channel the
 wallet funded alone holds nothing at its acceptor, so pay over it first. The
-node does not tell the commitment feerate of an asset channel, so to bitcoin
-the two calls count the opener's fee at the least one, and the engine can
-still refuse a start they let through: its quote then stays unused, and
-starts the conversion once a payment has settled, while it lives. On such a
-channel under 54,600 sats it can be the primary's engine alone that refuses:
-the start then resolves, the attempt ends, and its quote is used. A node whose
-wallet is not of generation 6 converts nothing, and the engine refuses every
-start there ("Asset conversion is not offered by this node"). It is regtest
-only, as generation 6 is, and apps may call it there, within
-[its limits](./lightning-limits.md#converting-a-channel-on-regtest).
+node does not tell the commitment feerate of an asset channel. Of one that was
+converted to its asset the two calls know it, from this wallet's record of that
+conversion. Of one that was opened with units they do not, and count the
+opener's fee at the least feerate: to bitcoin the engine can then still refuse
+a start they let through. Its quote stays unused, and starts the conversion once
+a payment has settled, while it lives. On such a channel under 54,600 sats it
+can be the primary's engine alone that refuses: the start then resolves, the
+attempt ends, and its quote is used. A node whose wallet is not of generation 6
+converts nothing, and the engine refuses every start there ("Asset conversion
+is not offered by this node"). It is regtest only, as generation 6 is, and apps
+may call it there, within [its
+limits](./lightning-limits.md#converting-a-channel-on-regtest).
 
 ### Why a conversion is refused, and what became of one
 
@@ -2542,8 +2544,9 @@ To bitcoin it adds `spareSats`, what of the fee this wallet's bitcoin in the
 channel can pay without any units. Where that is less than the fee
 (`ceil(feerate * 3000 / 1000)` sats at the feerate you would name), tell the
 person before the last units are spent: without units the wallet can go back to
-bitcoin only once it was paid again.
-Two things only a start says, and then each time: `unfit` for a plain channel
+bitcoin only once it was paid again. On a channel that this wallet opened with
+units it can say too much, since the commitment feerate is not known there. Two
+things only a start says, and then each time: `unfit` for a plain channel
 opened before Beignet 0.47.9, whose parameters do not fit the asset type, and
 `not-offered` for a peer whose node converts no channels.
 
