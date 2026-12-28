@@ -126,9 +126,10 @@ export const BeignetLightningErrorCode = {
 	/**
 	 * This node opens no asset channel with the peer for a reason of its
 	 * own, while the peer's asset features are in order: its engine and the
-	 * peer agree no HTLC mode, or its own advertisement is off. Never the
-	 * peer's refusal. The engine's reason is in the message and in
-	 * `details.reason`.
+	 * peer agree no HTLC mode, its own advertisement is off, or, for a jointly
+	 * funded channel and its splices, this wallet was made without the
+	 * `splitTreeActivationHeight` that the peer has. Never the peer's refusal.
+	 * The engine's reason is in the message and in `details.reason`.
 	 */
 	ModeUnavailable: 'ERR_BEIGNET_LN_MODE_UNAVAILABLE',
 	/**

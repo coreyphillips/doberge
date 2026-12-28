@@ -1605,14 +1605,22 @@ With [`splitTreeActivationHeight`](#networks) on the wallet and its host, such
 a channel is made in the newer transition proof format: its opening, each
 splice and conversion, and the close together. Both sides need the option and
 this version of the library. Each reads in the other's `init` whether it makes
-the newer format, before anything is chosen, reserved or signed, and refuses a
-side that does not with `ERR_BEIGNET_LN_PEER_UNSUPPORTED`, whose
-`details.reasonCode` is `peer-outdated`, or, when this wallet is the one
-without the option, with `ERR_BEIGNET_LN_MODE_UNAVAILABLE`. The channel stays
-as it is and can still be closed by force. An attempt that was begun before the
-option was turned on, and that nobody has signed, ends and gives its coins
-back. One that both sides signed is finished as it is, and is good when it
-confirms below that height.
+the newer format, before anything is chosen, reserved or signed. An opening or
+a splice with a side that does not is refused with
+`ERR_BEIGNET_LN_PEER_UNSUPPORTED`, whose `details.reasonCode` is
+`peer-outdated`, or, when this wallet is the one without the option, with
+`ERR_BEIGNET_LN_MODE_UNAVAILABLE`.
+[A conversion](#why-a-conversion-is-refused-and-what-became-of-one) and
+[a close together](#a-cooperative-close-on-regtest) name both cases in their
+own `details.reason`. The channel stays as it is and can still be closed by
+force, which can cost one [of the older format](#channels-of-the-older-proof-format)
+its units.
+
+An attempt that was begun before the option was turned on, and that nobody has
+signed, ends and gives its coins back. One that both sides signed is finished
+as it is, and is good when it confirms below that height. Change the option
+only while no splice is under way: one that a single side has signed can then
+be neither finished nor begun anew, and only a close by force is left.
 
 ### Converting a channel on regtest
 
@@ -3426,10 +3434,12 @@ that no upgraded wallet takes, so:
   version: nothing is split.
 
 On regtest, a channel of the private splice profile that was made without
-`splitTreeActivationHeight` reads `oldFormat` too once the option is on. Its
-next splice or conversion makes it one of the newer format, and it carries
-payments again. It closes together only with a peer that makes the newer
-format, also with all its units on one side.
+`splitTreeActivationHeight` reads `oldFormat` too once the option is on. When
+its funding confirmed below that height, its next splice or conversion makes it
+one of the newer format, and it carries payments again. It then closes together
+only with a peer that makes the newer format, also with all its units on one
+side. When its funding confirmed at or past that height, only a close by force
+is left.
 
 A close that both sides signed before the update, or a commitment that was
 published before it, is not covered by any of this. The node sends such a

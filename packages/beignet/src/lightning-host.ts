@@ -740,6 +740,11 @@ export const createAssetLightningHost = <F = unknown>(
 					BeignetLightningErrorCode.Invalid,
 					'the wallet and its Lightning host must be made with the same splitTreeActivationHeight'
 				);
+			if (dualPolicy && adapter.network !== 'regtest')
+				return refuse(
+					BeignetLightningErrorCode.Unsupported,
+					'Dual funding requires the dualFunding:v1 engine surface on regtest'
+				);
 			if (startOptions.forwarding || startOptions.primary !== undefined) {
 				if (!forwards)
 					return refuse(

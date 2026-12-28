@@ -211,26 +211,36 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 		).to.equal(true);
 	});
 
-	it('is made with the activation height of its wallet, which a network of its own gives, jointly funded channels included', async () => {
-		const host = (
-			more: Partial<entry.AssetLightningHostOptions> = {}
-		): entry.AssetLightningHost =>
-			entry.createAssetLightningHost({
-				store: entry.lightningStore(fakeBackend(), 'tap/ln/'),
-				hrp: 'taprt',
-				allowLegacyHtlcSignatures: (): boolean => true,
-				...more
-			});
-		const start = (
-			made: entry.AssetLightningHost,
-			splitTree: mssmt.BranchVersion
-		): entry.AssetLightningService => {
-			return made.start(fakeWallet(splitTree), {
+	const host = (
+		more: Partial<entry.AssetLightningHostOptions> = {}
+	): entry.AssetLightningHost =>
+		entry.createAssetLightningHost({
+			store: entry.lightningStore(fakeBackend(), 'tap/ln/'),
+			hrp: 'taprt',
+			allowLegacyHtlcSignatures: (): boolean => true,
+			...more
+		});
+	const start = (
+		made: entry.AssetLightningHost,
+		splitTree: mssmt.BranchVersion,
+		network = fakeWallet().network
+	): entry.AssetLightningService =>
+		made.start(
+			{ ...fakeWallet(splitTree), network },
+			{
 				fetchProvenance: async (): Promise<never> => {
 					throw new Error('not reached in this test');
 				}
-			});
-		};
+			}
+		);
+	const dualFunding = {
+		contribution: (): bigint => 50_000n,
+		selectContribution: async (): Promise<never> => {
+			throw new Error('not reached in this test');
+		}
+	} as never;
+
+	it('is made with the activation height of its wallet, which a network of its own gives, jointly funded channels included', async () => {
 		const same = 'must be made with the same splitTreeActivationHeight';
 		for (const [made, tree] of [
 			[host(), V0],
@@ -248,15 +258,28 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 		// The engine that the package is pinned to has no such channels.
 		const undo = statesClose();
 		try {
-			const dualFunding = {
-				contribution: (): bigint => 50_000n,
-				selectContribution: async (): Promise<never> => {
-					throw new Error('not reached in this test');
-				}
-			} as never;
 			const joint = host({ ...NEWER, dualFunding });
 			joint.attachment.bind(fakeNode([peer()]));
 			expect(await coded(() => start(joint, V0))).to.equal(E.Invalid);
+			start(joint, V1).close();
+		} finally {
+			undo();
+		}
+	});
+
+	it('starts with jointly funded channels on a regtest wallet only, whatever its host was made for', async () => {
+		const undo = statesClose();
+		try {
+			const joint = host({ ...NEWER, dualFunding });
+			joint.attachment.bind(fakeNode([peer()]));
+			for (const network of ['mainnet', 'testnet3', 'signet'] as const) {
+				expect(await refused(() => start(joint, V1, network))).to.deep.equal({
+					code: E.Unsupported,
+					reason: undefined,
+					text: `${E.Unsupported}: Dual funding requires the dualFunding:v1 engine surface on regtest`
+				});
+				expect(joint.service()).to.equal(undefined);
+			}
 			start(joint, V1).close();
 		} finally {
 			undo();
