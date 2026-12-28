@@ -5,6 +5,43 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- **Update before you send assets on mainnet, signet or a testnet.** The
+  Taproot Assets transition proof format has an upgrade, which takes effect at
+  a block of each network: mainnet 978,493, signet 331,000, testnet3 5,360,000,
+  testnet4 164,500. tapd makes it from v0.8.9 on. Upgraded wallets refuse to
+  verify a transfer in the format from before it that confirms on or after that
+  block, so what an earlier version of this library sends from there on is
+  lost, its change included. This version makes the new format on each of those
+  networks at every height, takes both below the block, and takes the new one
+  alone from it on. What confirmed before the block stays good. A receiver
+  needs this version or tapd v0.8.9 at least. Regtest makes and takes the same
+  bytes as before; `splitTreeActivationHeight`, of the adapter, the minter and
+  the freighter, turns the new format on there
+  ([networks](docs/beignet.md#networks)).
+- Units that an earlier version left in the older format after that block no
+  longer stop a wallet. `reconcile()` threw at the first such record; now it
+  marks each with `refused: 'old-format'` and goes on. Balances, sends and
+  channel openings leave them out, and `listUtxos()`, `tapAnchorValues()` and
+  `tapLockedSats()` still show their outputs, whose bitcoin nothing here can
+  spend yet. `importProof` stores such a record with `{ keepRefused: true }`
+  ([what an app shows](docs/beignet.md#units-in-the-older-proof-format)).
+- Asset Lightning: a channel uses the new format from its opening on, and
+  opens only between two sides that both make it. `peerRefusal()` says which
+  side to update, and an open that an outdated peer asks for is turned down at
+  once. A channel that an earlier version opened keeps the older format while
+  it is open. `channels()` lists it with `oldFormat`, it carries no more
+  payments (`ERR_BEIGNET_LN_OLD_CHANNEL`), and it has to be closed: **update
+  both sides, then close it together**, and every unit comes back good. Before
+  that a close which would lose units is refused (`ERR_BEIGNET_LN_CLOSE`,
+  reason `peer-outdated`) or not joined. A force close gives back its bitcoin
+  and loses the units while both sides hold some. An earlier version cannot
+  read a channel that this one opened on those networks, so do not go back to
+  one until it is closed
+  ([channels of the older proof format](docs/beignet.md#channels-of-the-older-proof-format)).
+- Asset Lightning: channels with tapd v0.8.9 or later are refused at their
+  opening until they have been run with this library, and `dualFunding` is
+  refused together with `splitTreeActivationHeight` until its channels make the
+  new format too.
 - Asset Lightning: a primary gives a wallet that converts to an asset one
   output of its units whole where one fits, and gets the same output back. It
   sells a part of it and brings the rest, so no change is left and nothing has

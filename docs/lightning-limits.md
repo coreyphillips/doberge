@@ -529,7 +529,10 @@ may offer it on regtest
   restarts at each step, force closes, a breach, restores and the
   cooperative close. Five of these ran again with units of the primary's own
   in the conversion. Every host in it checked transfer proofs by the
-  stricter rules mainnet has had since block 971,750. Use Beignet 0.47.11 or
+  stricter rules mainnet has had since block 971,750, and not in the proof
+  format it has needed since block 978,493, which channels of the private
+  splice profile do not make yet: `dualFunding` and
+  `splitTreeActivationHeight` are refused together. Use Beignet 0.47.11 or
   later: the run needed fixes that earlier releases lack. 0.47.9 added the
   plain channel that opens ready to convert, the reserve rule and the hold
   of a refused adoption. 0.47.10 ended two limits: each chain read that
@@ -962,6 +965,22 @@ shutdown messages as they were at the close. A row from before the close
 was signed has other balances or no shutdown of the peer, and from that
 the record cannot be rebuilt at all.
 
+## A channel an earlier version opened
+
+Mainnet has needed a newer transition proof format since block 978,493, and
+the testnets from heights of their own. A channel opened before this library
+made that format keeps the older one until it closes
+([how to end it](./beignet.md#channels-of-the-older-proof-format)):
+
+- It carries no more payments.
+- It closes together, with every unit good, only once both sides are updated.
+- A force close of it, by either side or by a node that waited too long for a
+  close, loses the units of both sides while both hold some. Nothing brings
+  them back. The bitcoin that shares an output with such units stays there
+  until this library can spend it without them.
+- A channel whose funding confirmed from that block on in the older format,
+  while its opener kept some of the units, has lost them already.
+
 ## An invoice after it is pruned
 
 The record of an invoice is removed once the invoice has expired and a day
@@ -978,7 +997,7 @@ more has passed (`invoiceRetentionSeconds`).
 ## With an upstream peer
 
 An upstream peer is a node that runs lnd with tapd. Its channels differ
-from a channel between two Beignet nodes in two ways:
+from a channel between two Beignet nodes in three ways:
 
 - **It signs HTLCs the older way.** Such a peer does not advertise fixed
   HTLC outputs. The engine refuses an asset channel with it unless the
@@ -986,6 +1005,11 @@ from a channel between two Beignet nodes in two ways:
   (`allowLegacyHtlcSignatures`). A peer that does advertise fixed HTLC
   outputs is never treated the older way, and a channel keeps the way it
   was opened in.
+- **It must not require proofs this wallet only offers.** tapd does from
+  v0.8.9 on, and a channel with it has not been run with this library yet:
+  its opens are refused in both directions. An earlier tapd does not make the
+  proof format that mainnet and the testnets need now. So for the moment a
+  channel with a tapd opens on regtest only, and with one before v0.8.9.
 - **Both sides wait the same time after a force close.** Upstream signs
   the second-level HTLC transactions of both sides with one CSV delay, so
   a channel opened the older way has the same delay on both sides. The
