@@ -11,7 +11,8 @@ import {
 	type rfq,
 	type tapchannelmsg,
 	type tapfreighter,
-	type tapsend
+	type tapsend,
+	vm
 } from 'ts-tap';
 import { BeignetErrorCode } from './keys';
 import {
@@ -2583,8 +2584,24 @@ export class AssetLightningService {
 			await this.rebroadcastFunding(id);
 			this.announce(id);
 		} catch (error) {
-			this.options.onError?.(error);
+			this.unpublished(id, error);
 		}
+	}
+
+	/** Why a funding was not published. That it never will be is said once. */
+	private unpublished(id: Buffer, error: unknown): void {
+		if (codeOf(error) === vm.VmErrorCode.SplitTreeV1Required)
+			this.sayOnce(id, error);
+		else this.options.onError?.(error);
+	}
+
+	/** Says what an open met once, not on every look, and with the open. */
+	private sayOnce(id: Buffer, error: unknown): void {
+		const note = `${hex(id)}:${message(error)}`;
+		if (this.noted.has(note)) return;
+		this.noted.add(note);
+		this.options.onError?.(error);
+		this.announce(id, { error: message(error) });
 	}
 
 	/**
@@ -3114,12 +3131,7 @@ export class AssetLightningService {
 				}
 				await this.resumeFlow(flow);
 			} catch (error) {
-				// Said once, not on every look.
-				const note = `${hex(id)}:${message(error)}`;
-				if (this.noted.has(note)) continue;
-				this.noted.add(note);
-				this.options.onError?.(error);
-				this.announce(id, { error: message(error) });
+				this.sayOnce(id, error);
 			}
 		}
 		this.recoveryChanged();
@@ -3593,7 +3605,7 @@ export class AssetLightningService {
 			// the node never got out is not left.
 			if (flow.initiator && !unbooked)
 				await this.rebroadcastFunding(id).catch((error) =>
-					this.options.onError?.(error)
+					this.unpublished(id, error)
 				);
 			void this.confirmChannel(id).catch((error) =>
 				this.options.onError?.(error)
@@ -3677,16 +3689,51 @@ export class AssetLightningService {
 	}
 
 	/**
+	 * Whether the funding transaction of an open is still to be published.
+	 * One of an earlier version, which opens a channel of the older proof
+	 * format, is not from the split tree activation height on: refused while
+	 * every anchor it spends is unspent, so that it is in no block and not
+	 * in the mempool, and followed without another broadcast once one is
+	 * spent.
+	 */
+	private async publishes(flow: lightning.FundingSnapshot): Promise<boolean> {
+		const { chain, freighter } = this.wallet;
+		if (
+			flow.terms.splitTree === freighter.splitTree ||
+			!(await proof.appliesToNextBlock(
+				freighter.verifierContext().splitTreeActivationHeight,
+				chain
+			))
+		)
+			return true;
+		const id = flow.terms.pendingChannelId;
+		for (const { inputs } of this.walletFlow(id)?.packets ?? [])
+			for (const { prevId, anchor } of inputs)
+				if (!(await chain.isAnchorUnspent(prevId.outPoint, anchor.pkScript)))
+					return false;
+		throw new TapError(
+			vm.VmErrorCode.SplitTreeV1Required,
+			'the open was begun by an earlier version, its funding transaction is not out, and units would be lost with it now: take its inputs back (reclaimFundingInputs) and open the channel again'
+		);
+	}
+
+	/**
 	 * Publishes the signed funding transaction of an open again, and resolves
 	 * to its ID. Allowed only once the peer's signature on the first
 	 * commitment is held, and only while the engine holds the channel:
 	 * without either, the funds of a confirmed funding could not be taken
 	 * back out. The bytes are the ones first signed.
+	 *
+	 * The funding of a channel of the older proof format
+	 * (`AssetChannelView.oldFormat`) that is not out is refused with
+	 * `ERR_VM_SPLIT_TREE_V1_REQUIRED` where the network requires the newer
+	 * one: `reclaimFundingInputs` ends that open.
 	 */
 	async rebroadcastFunding(pendingChannelId: Buffer): Promise<string> {
 		this.active();
-		if (!this.flow(pendingChannelId))
-			fail(
+		const flow = this.flow(pendingChannelId);
+		if (!flow)
+			return fail(
 				'no channel open is on record under this ID',
 				BeignetLightningErrorCode.UnknownChannel
 			);
@@ -3696,11 +3743,12 @@ export class AssetLightningService {
 				'the engine holds no channel for this funding, so it is not published'
 			);
 		await this.markCommitted(pendingChannelId, channel?.getFullState());
+		const publishes = await this.publishes(flow);
 		let txid = '';
 		// Refused by the controller unless the peer's commitment is stored.
 		await this.funding.broadcast(pendingChannelId, async (transaction) => {
 			txid = displayTxid(proof.txid(transaction));
-			await this.wallet.anchor.broadcast(transaction);
+			if (publishes) await this.wallet.anchor.broadcast(transaction);
 		});
 		return txid;
 	}

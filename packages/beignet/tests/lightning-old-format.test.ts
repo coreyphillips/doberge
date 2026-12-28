@@ -6,8 +6,10 @@ import {
 	keys,
 	lightning,
 	mssmt,
+	proof,
 	tapchannelmsg,
 	tapfreighter,
+	vm,
 	type tapgarden,
 	type TapError
 } from 'ts-tap';
@@ -658,6 +660,212 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 			});
 			expect(made.service.channels()[0].state).to.equal('NORMAL');
 		});
+	});
+});
+
+/**
+ * An open of an earlier version of this wallet, with its real funding wallet
+ * and controller, under a service that makes the newer format: the peer has
+ * committed to it, and its funding transaction is signed.
+ */
+describe('a signed funding of an earlier version', () => {
+	let restore: () => void;
+	beforeEach(() => {
+		restore = withAssetEngine();
+	});
+	afterEach(() => restore());
+
+	const COIN = { hash: Buffer.alloc(32, 0x77), index: 3 };
+	const spends = (at: typeof COIN): proof.MsgTx['txIn'][number] => ({
+		prevOut: at,
+		signatureScript: Buffer.alloc(0),
+		witness: [],
+		sequence: 0xfffffffd
+	});
+	/** `out` is where the transaction is, `below` how far the height is off. */
+	const stored = async (
+		out: 'mempool' | 'never' | 'left',
+		below = 0
+	): Promise<{
+		made: Started;
+		sent: proof.MsgTx[];
+		/** What holds the wallet's units, each once. */
+		holders(): Promise<(string | undefined)[]>;
+		mine(tx: proof.MsgTx): Promise<void>;
+	}> => {
+		const env = await setup();
+		const { wallet, controller } = env;
+		// The Bitcoin wallet adds a coin of its own, which can be taken back.
+		const fund = wallet.fundTransfer.bind(wallet);
+		wallet.fundTransfer = async (
+			template,
+			...rest
+		): ReturnType<typeof fund> => {
+			template.tx.txIn.push(spends(COIN));
+			return fund(template, ...rest);
+		};
+		const { broadcast } = wallet;
+		if (out === 'never')
+			wallet.broadcast = async (): Promise<void> => {
+				throw new Error('the server is away');
+			};
+		const funding = new lightning.FundingWallet(env.cfg as never);
+		await publishFunding(env).catch((error: Error) =>
+			expect(error.message).to.equal('the server is away')
+		);
+		wallet.broadcast = broadcast;
+		if (out === 'left') wallet.broadcasts.pop();
+		expect(controller.get(pid).phase).to.equal(
+			out === 'never' ? 'broadcasting' : 'broadcast'
+		);
+		const signed = funding.get(pid).signedAnchor!;
+
+		const made = startedService(
+			[{ pubkey: PEER, remoteInit: {} }],
+			{ confirmationDepth: 2 },
+			NEWER
+		);
+		const { chain, stores } = env.cfg;
+		const splitTreeActivationHeight = (await chain.currentHeight()) + 1 + below;
+		const sent: proof.MsgTx[] = [];
+		Object.assign(made.wallet, { stores, lock: env.cfg.lock });
+		Object.assign(made.wallet.freighter, {
+			verifierContext: () => ({ splitTreeActivationHeight }),
+			reconcile: async (): Promise<unknown[]> => []
+		});
+		Object.assign(made.wallet.anchor, {
+			broadcast: async (tx: proof.MsgTx): Promise<void> => {
+				sent.push(tx);
+				await wallet.broadcast(tx);
+			},
+			reclaimFunding: async (): Promise<unknown> => ({
+				transaction: {
+					version: 2,
+					txIn: [spends(COIN)],
+					txOut: [{ value: 9_000n, pkScript: p2trKey(pub(6)) }],
+					lockTime: 0
+				},
+				fee: 200n
+			})
+		});
+		Object.assign(made.wallet.chain, {
+			currentHeight: () => chain.currentHeight(),
+			isAnchorUnspent: chain.isAnchorUnspent.bind(chain),
+			spender: async (at: typeof COIN): Promise<unknown> => {
+				const transaction = wallet.broadcasts.find((tx) =>
+					tx.txIn.some(
+						({ prevOut }) =>
+							prevOut.index === at.index && prevOut.hash.equals(at.hash)
+					)
+				);
+				return (
+					transaction && {
+						transaction,
+						height: await chain
+							.txBlockHeight(proof.txid(transaction))
+							.catch(() => 0)
+					}
+				);
+			}
+		});
+		Object.assign(made.service, {
+			funding: controller,
+			fundingWallet: funding,
+			// The wait for its block is not this test's.
+			confirmChannel: async (): Promise<void> => undefined
+		});
+		const channel = fakeChannel(1, PEER, 'AWAITING_FUNDING_CONFIRMED');
+		Object.assign(channel.state, {
+			temporaryChannelId: pid,
+			fundingTxid: proof.txid(signed),
+			remoteCommitmentSignature: Buffer.alloc(64, 1)
+		});
+		channel.info.temporaryChannelId = pid;
+		made.node.channels.push(channel);
+		return {
+			made,
+			sent,
+			holders: async () => [
+				...new Set(
+					(await stores.assets.listAssets())
+						.filter((a) => !a.spent && !a.watchOnly)
+						.map((a) => a.reservedBy)
+				)
+			],
+			mine: async (tx): Promise<void> => {
+				await chain.waitForConfirmation(tx, 2);
+			}
+		};
+	};
+	const outcome = async (run: Promise<unknown>): Promise<string> =>
+		run.then(
+			() => 'published',
+			(error: TapError) => error.code ?? error.message
+		);
+
+	for (const out of ['never', 'left'] as const)
+		it(`is not published where it is not out (${out}), and its units are free once its inputs are taken back`, async () => {
+			const { made, sent, holders, mine } = await stored(out);
+			const { service, errors } = made;
+			for (let i = 0; i < 2; i++) {
+				await service.resume();
+				expect(await outcome(service.rebroadcastFunding(pid))).to.equal(
+					vm.VmErrorCode.SplitTreeV1Required
+				);
+			}
+			await made.node.hooks!.onFundingSigned!({
+				channelId: made.node.channels[0].info.channelId
+			} as never);
+			expect(sent).to.have.length(0);
+			// Said once, with what to do.
+			expect(
+				errors.filter((error) => /take its inputs back/.test(String(error)))
+			).to.have.length(1);
+			expect(service.channels()[0]).to.deep.include({
+				oldFormat: true,
+				signed: true
+			});
+
+			const { transaction } = await service.reclaimFundingInputs({
+				pendingChannelId: pid,
+				feeRate: 9
+			});
+			expect(sent.map(proof.txid)).to.deep.equal([proof.txid(transaction)]);
+			const [held] = await holders();
+			expect(held).to.equal('funding:' + pid.toString('hex'));
+			await mine(transaction);
+			await service.resume();
+			expect(await holders()).to.deep.equal([undefined]);
+			expect(service.channels()[0].phase).to.equal('failed');
+		});
+
+	it('is published again below the height, as before', async () => {
+		const { made, sent } = await stored('left', 1);
+		expect(await outcome(made.service.rebroadcastFunding(pid))).to.equal(
+			'published'
+		);
+		expect(sent).to.have.length(1);
+	});
+
+	it('is followed where it is out, and not published again', async () => {
+		const { made, sent } = await stored('mempool');
+		expect(await outcome(made.service.rebroadcastFunding(pid))).to.equal(
+			'published'
+		);
+		await made.service.resume();
+		expect(sent).to.have.length(0);
+		expect(made.errors).to.deep.equal([]);
+	});
+
+	it('is left as it is while the server does not answer', async () => {
+		const { made, sent } = await stored('left');
+		made.wallet.chain.isAnchorUnspent = async (): Promise<boolean> => {
+			throw new Error('the server is gone');
+		};
+		expect(await outcome(made.service.rebroadcastFunding(pid))).to.equal(
+			'the server is gone'
+		);
+		expect(sent).to.have.length(0);
 	});
 });
 
