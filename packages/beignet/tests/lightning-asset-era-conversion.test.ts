@@ -2067,7 +2067,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 					id
 				)!.host!.trade!;
 				expect([trade.units, trade.receiveUnits], d.name).to.deep.equal([
-					383n,
+					380n,
 					10n
 				]);
 				const limits = made.service.paymentLimits();

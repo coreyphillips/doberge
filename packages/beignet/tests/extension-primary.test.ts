@@ -316,9 +316,9 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			for (const [room, expected] of [
 				[{ sharePpm: 0, maxUnits: '100000' }, undefined],
 				[{ sharePpm: 500_000, maxUnits: '100000' }, 100_000n],
-				// It sells 482,501, and brings 250,000 to 717,499 beside them: of a
+				// It sells 479,501, and brings 250,000 to 720,499 beside them: of a
 				// coin that is larger, the middle.
-				[{ sharePpm: 200_000, maxUnits: '1000000' }, 483_749n]
+				[{ sharePpm: 200_000, maxUnits: '1000000' }, 485_249n]
 			] as [AssetExtensionOffer['room'], bigint?][]) {
 				await p.offer(offerOf({ room }));
 				const request = p.toAsset(bitcoin(p));
@@ -653,7 +653,7 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 				COINS
 			);
 			await sign(x.giver);
-			// 582 units for the wallet's 600,000 sats.
+			// 579 units for the wallet's 600,000 sats.
 			const [{ assetId }] = x.w.terms.units.issuances;
 			const id = Buffer.from(assetId, 'hex');
 			const channel = asset(p, ++seed, {
@@ -665,8 +665,8 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			p.prices.set(assetId, { rate: RATE, time: clock.now });
 			await p.offer(capped(1_000, { assetId }));
 			expect((await p.view()).assets[0].today.out).to.deep.equal({
-				used: '582',
-				left: '418'
+				used: '579',
+				left: '421'
 			});
 			// It is under way for as long as the engine says so.
 			p.channels.push({
@@ -681,20 +681,20 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 				}
 			} as ChannelRow);
 			expect((await p.view()).assets[0].underWay).to.deep.equal({
-				out: { units: '582', sats: 585_000 },
+				out: { units: '579', sats: 582_000 },
 				in: { units: '0', sats: 0 }
 			});
 			p.channels.pop();
-			expect(await p.ask(p.toBePaid(419, assetId))).to.equal(undefined);
+			expect(await p.ask(p.toBePaid(422, assetId))).to.equal(undefined);
 			const quote = await p.ask(p.toBePaid(300, assetId));
 			p.paid(quote!, 300, channel).fulfil();
 			p = await again(p);
 			expect((await p.view()).assets[0].today.out).to.deep.equal({
-				used: '882',
-				left: '118'
+				used: '879',
+				left: '121'
 			});
-			expect(await p.ask(p.toBePaid(119, assetId))).to.equal(undefined);
-			expect(await p.ask(p.toBePaid(118, assetId))).not.to.equal(undefined);
+			expect(await p.ask(p.toBePaid(122, assetId))).to.equal(undefined);
+			expect(await p.ask(p.toBePaid(121, assetId))).not.to.equal(undefined);
 		});
 
 		it('is a new one at 00:00 UTC, which holds the quotes and payments that go on', async () => {

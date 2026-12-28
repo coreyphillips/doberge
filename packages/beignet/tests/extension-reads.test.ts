@@ -635,7 +635,8 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 							gives: { sats: 70_001 },
 							gets: { assetId: ASSET, units: '5000' },
 							receiveUnits: '200',
-							feeSats: 900
+							feeSats: 900,
+							feeFromBalanceSats: 0
 						}
 					],
 					// What the wallet behind a primary gives is not what the primary gives.

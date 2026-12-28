@@ -1243,27 +1243,27 @@ describe('the second conversion (#2151 T5b4c)', function () {
 		it("the taker, paid out of the giver's own units, sells back more than the channel's bitcoin is worth: the giver brings the rest from its wallet, and every unit of both sides is its own again", async () => {
 			const era = await world(2, '4');
 			const g = giver(era);
-			// The taker holds 383 of the 393 units, then 391.
+			// The taker holds 380 of the 390 units, then 388.
 			const at = await aboveSeed(era, { offerer: g.me, units: 8n });
 			const before = era.x.w.terms.firstCommitment.balanceMsat;
 			expect(before).to.deep.equal({
-				opener: '986000000',
-				acceptor: '14000000'
+				opener: '983000000',
+				acceptor: '17000000'
 			});
-			// 2,560 sats a unit: 1,000,960 sats less the fee of 3,000. The giver
-			// is 11,960 sats short, and keeps a hundredth of the channel and the
+			// 2,560 sats a unit: 993,280 sats less the fee of 3,000. The giver
+			// is 7,280 sats short, and keeps a hundredth of the channel and the
 			// opener's fee with one payment live, 948 sats.
 			const x = await secondOf(era, at, { coefficient: 390_625n, scale: 1 });
 			const { contributions, firstCommitment, units } = x.w.terms;
-			expect(contributions).to.deep.equal({ opener: '23139', acceptor: '0' });
-			expect(firstCommitment.balanceMsat.opener).to.equal('11179000');
-			expect(units.issuances[0].amount).to.equal('393');
+			expect(contributions).to.deep.equal({ opener: '18412', acceptor: '0' });
+			expect(firstCommitment.balanceMsat.opener).to.equal('11132000');
+			expect(units.issuances[0].amount).to.equal('390');
 			for (const p of [x.giver, x.taker]) await confirm(x, p);
-			expect(x.tx.txOut[x.index].value).to.equal(1_023_139n);
+			expect(x.tx.txOut[x.index].value).to.equal(1_018_412n);
 			const held = (await g.p.s.wallet.stores.assets.listAssets()).filter(
 				(r) => r.anchorOutPoint.startsWith(x.txid + ':') && !r.watchOnly
 			);
-			expect(held.reduce((n, r) => n + BigInt(r.amount), 0n)).to.equal(393n);
+			expect(held.reduce((n, r) => n + BigInt(r.amount), 0n)).to.equal(390n);
 			for (const s of era.seats)
 				expect(
 					JSON.parse(rowsOf(s.store)[eraKey(s.channelId)]),

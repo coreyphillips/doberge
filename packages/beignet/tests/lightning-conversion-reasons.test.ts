@@ -1834,11 +1834,14 @@ describe('the reasons of a conversion', () => {
 			closes('asset');
 		});
 
-		it('to bitcoin, the other side of one that can never confirm waits for its own units, and for none where it had none', async () => {
-			for (const [takerUnits, close] of [
-				['500000', 'open'],
+		it('to bitcoin, either side of one that can never confirm waits for its own units, and for none where it had none', async () => {
+			for (const [role, takerUnits, close] of [
+				['giver', '500000', 'open'],
 				// Every unit of the channel was the taker's.
-				['600000', 'asset']
+				['giver', '600000', 'asset'],
+				['taker', '1', 'open'],
+				// A wallet without a unit switched back.
+				['taker', '0', 'asset']
 			]) {
 				const c = track(await converting({ toAsset: false }));
 				c.engine = engineStarts(c, false);
@@ -1846,10 +1849,10 @@ describe('the reasons of a conversion', () => {
 					channelId: CHANNEL_ID,
 					quoteId: keptQuote(c)
 				});
-				recorded(c, ATTEMPT_HEX, { role: 'giver', takerUnits });
+				recorded(c, ATTEMPT_HEX, { role, takerUnits });
 				expect(
 					became(c, { state: 'stuck', held: true }, 'FORCE_CLOSED'),
-					takerUnits
+					`${role} ${takerUnits}`
 				).to.deep.equal({ traded: 'nothing', close, reasonCode: 'failed' });
 			}
 		});

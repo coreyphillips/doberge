@@ -321,9 +321,10 @@ export const freighterOf = (p: Party): tapfreighter.Freighter => {
 /**
  * To an asset, the taker the opener, the balances that buy exactly the
  * giver's 600 units above the taker's keep, its room for ten asset payments
- * included (TF2): no asset change (CPR:362-363).
+ * included (TF2), and the fee of one way back: no asset change
+ * (CPR:362-363).
  */
-export const ALL_UNITS = { opener: '617594000', acceptor: '382406000' };
+export const ALL_UNITS = { opener: '620594000', acceptor: '379406000' };
 
 /**
  * A plan world through retain at both sides (T3), signed at both (T4a1):

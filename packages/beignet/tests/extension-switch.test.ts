@@ -287,6 +287,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				gives: { sats: 589_501 },
 				getsAbout: { assetId: ASSET, units: '5890000' },
 				feeSats: FEE_SATS,
+				feeFromBalanceSats: 0,
 				keepsSats: 10_499,
 				receiveUnits: '2000000',
 				expiresAt: START + 120_000,
@@ -300,6 +301,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				// What comes in is rounded down, and is without the fee.
 				getsAbout: { sats: 495_500 },
 				feeSats: FEE_SATS,
+				feeFromBalanceSats: 0,
 				keepsSats: 600_000,
 				receiveUnits: null,
 				expiresAt: START + 120_000,
@@ -645,6 +647,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 					to,
 					...trade,
 					feeSats: FEE_SATS,
+					feeFromBalanceSats: 0,
 					txid: null,
 					confirmations: null,
 					needed: 3,
@@ -736,6 +739,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 					gives: null,
 					gets: null,
 					feeSats: FEE_SATS,
+					feeFromBalanceSats: null,
 					reason: null
 				});
 				// It is under way: no pass takes it for one that never was.
@@ -1912,6 +1916,7 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				gives: { sats: 589_501 },
 				gets: { assetId: ASSET, units: '5889992' },
 				feeSats: FEE_SATS,
+				feeFromBalanceSats: 0,
 				txid: TXID,
 				at: START + 1_000,
 				updatedAt: START + 1_000 + DAY,

@@ -188,8 +188,9 @@ const unitsHome = (
 	if (raw === undefined) return false;
 	const terms = JSON.parse(raw) as IAssetConversionTerms;
 	const split = terms.firstCommitment.units?.[0];
-	return split
-		? split[record.isOpener ? 'opener' : 'acceptor'] === '0'
-		: record.role === 'giver' &&
-				record.takerUnits === terms.units.issuances[0].amount;
+	if (split) return split[record.isOpener ? 'opener' : 'acceptor'] === '0';
+	return (
+		record.takerUnits ===
+		(record.role === 'taker' ? '0' : terms.units.issuances[0].amount)
+	);
 };
