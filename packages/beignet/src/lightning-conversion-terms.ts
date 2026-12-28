@@ -299,13 +299,14 @@ const byRole = <T>(
  * back (`WAY_BACK_PART`), for the most units that buys, at the quote's rate,
  * and the giver funds the fee from its own coin. The fee of the way back is
  * kept only where the trade works with it: one that would leave the taker no
- * unit or the giver below its reserve is made without. The giver also brings the quote's room (`conversionRoomOf`), units
- * that stay its own and move no sat, or none where the sale leaves it less
- * than a side with units keeps. To bitcoin the taker sells every unit it
- * holds at the rate, less the fee, and the giver brings on chain only what
- * its balance cannot pay of the units' worth and its own keep; its own units
- * come home unpriced. Units worth less than the fee, or none, leave the rest
- * of it to the taker's bitcoin above what the channel keeps.
+ * unit or the giver below its reserve is made without. The giver also brings
+ * the quote's room (`conversionRoomOf`), units that stay its own and move no
+ * sat, or none where the sale leaves it less than a side with units keeps. To
+ * bitcoin the taker sells every unit it holds at the rate, less the fee, and
+ * the giver brings on chain only what its balance cannot pay of the units'
+ * worth and its own keep; its own units come home unpriced. Units worth less
+ * than the fee, or none, leave the rest of it to the taker's bitcoin above
+ * what the channel keeps.
  */
 export function conversionTermsOf(
 	ctx: Pick<
@@ -365,7 +366,7 @@ export function conversionTermsOf(
 			const paid = unitsWorthMsat(units, rate) + 1000n * fee;
 			const then = byRole(g, balance[g] + paid, balance[t] - paid);
 			// Once the taker's first payment settles the giver's output carries
-			// units, and must pay their recovery (TF2). The worst moment for a
+			// units, and must pay their recovery. The worst moment for a
 			// giver that opened the channel is the taker's next payment pending,
 			// its fee priced with that HTLC; for one that accepted it, the first
 			// settle. Each later payment only raises the output. The floor is the
