@@ -12,7 +12,8 @@ import {
 	type AssetConversionQuoteView,
 	type AssetConversionReason,
 	type AssetConversionStart,
-	type AssetConversionStatusView
+	type AssetConversionStatusView,
+	type AssetConversionTrade
 } from '../src/lightning';
 import {
 	conversionAttemptKey,
@@ -68,8 +69,12 @@ export const TRADES = {
 		receiveUnits: 0n
 	}
 } as const;
-const tradeOf = (to: string): (typeof TRADES)['asset' | 'bitcoin'] =>
-	TRADES[to === 'bitcoin' ? to : 'asset'];
+type Trade = Pick<AssetConversionTrade, 'units' | 'bitcoinMsat'>;
+interface Trades {
+	about: Trade;
+	exact: Trade;
+	receiveUnits: bigint;
+}
 /** The flat fee at six sats a vbyte, one and a half times the fast estimate here. */
 export const FEE_SATS = 4_500;
 
@@ -210,6 +215,10 @@ export class StandIn {
 	readonly amounts: (bigint | undefined)[] = [];
 	/** What a start gives by now, where the channel is not as it was at the quote. */
 	gives?: bigint;
+	/** The trade of each switch, where it is not one of `TRADES`. */
+	trade?: Trades;
+	/** On the way back to bitcoin, what of its fee the wallet's bitcoin can pay. */
+	spareSats?: bigint;
 	/** What it sees in the way of a switch, besides one that runs. */
 	no?: { reason: AssetConversionReason; needs?: AssetConversionNeeds };
 	/** Why there is no quote, by the code of the host's error where that matters. */
@@ -288,6 +297,10 @@ export class StandIn {
 			throw new TypeError('The database connection is not open');
 	}
 
+	private tradeOf(to: string): Trades {
+		return this.trade ?? TRADES[to === 'bitcoin' ? to : 'asset'];
+	}
+
 	private inTheWay(channelId: Buffer): StandIn['no'] {
 		const { newest } = this;
 		if (!channelId.equals(this.channelId)) return this.no;
@@ -304,7 +317,14 @@ export class StandIn {
 		this.checks.push(Buffer.isBuffer(target) ? hex(target) : target);
 		await this.waits.check;
 		const no = this.inTheWay(channelId);
-		return no ? { ok: false, ...no } : { ok: true };
+		const { spareSats } = this;
+		return no
+			? { ok: false, ...no }
+			: {
+					ok: true,
+					...(target === 'to-bitcoin' &&
+						spareSats !== undefined && { spareSats })
+				};
 	}
 
 	async quoteConversion({
@@ -347,8 +367,8 @@ export class StandIn {
 			feeratePerKw,
 			feeSats: BigInt(feeratePerKw * 3),
 			expiresAt: BigInt(seconds),
-			estimate: { ...tradeOf(to).about },
-			receiveUnits: tradeOf(to).receiveUnits
+			estimate: { ...this.tradeOf(to).about },
+			receiveUnits: this.tradeOf(to).receiveUnits
 		};
 	}
 
@@ -373,7 +393,7 @@ export class StandIn {
 			throw refusal(BeignetLightningErrorCode.QuoteExpired, {
 				reason: 'expired'
 			});
-		const { units, bitcoinMsat } = tradeOf(given.to).exact;
+		const { units, bitcoinMsat } = this.tradeOf(given.to).exact;
 		const now =
 			this.gives ??
 			(given.to === 'bitcoin' ? units : (bitcoinMsat + 999n) / 1000n);
@@ -459,10 +479,10 @@ export class StandIn {
 					reason: PEER_TEXT,
 					trade: {
 						assetId: FUNDED_ASSET,
-						...tradeOf(to).exact,
+						...this.tradeOf(to).exact,
 						feeSats: BigInt(FEE_SATS),
 						rate: { coefficient: 1_000_000_000n, scale: 0 },
-						receiveUnits: tradeOf(to).receiveUnits
+						receiveUnits: this.tradeOf(to).receiveUnits
 					}
 				}
 			})

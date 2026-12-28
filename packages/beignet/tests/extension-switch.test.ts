@@ -278,6 +278,97 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 		});
 	});
 
+	describe('back to bitcoin with units that do not pay the fee', () => {
+		it('says, while units are left, what the bitcoin lacks of the fee of a switch without them', async () => {
+			const wallet = await up({ holds: 'asset' });
+			const { standIn, wallet: bitcoin } = wallet;
+			const short = (sats: number): object => ({
+				can: true,
+				reason: null,
+				...NO,
+				warnings: [
+					{ code: 'SWITCH_FEE_SHORT', needs: { side: 'wallet', sats } }
+				]
+			});
+			const fine = { can: true, reason: null, ...NO };
+			for (const [spareSats, said] of [
+				[BigInt(FEE_SATS), fine],
+				[BigInt(FEE_SATS) - 1n, short(1)],
+				[0n, short(FEE_SATS)]
+			] as const) {
+				standIn.spareSats = spareSats;
+				expect(await check(wallet, 'bitcoin')).to.deep.equal(said);
+			}
+			// Without an estimate of today, at the least feerate there is.
+			bitcoin.feeEstimates = { ...bitcoin.feeEstimates, timestamp: 0 };
+			expect(await check(wallet, 'bitcoin')).to.deep.equal(short(759));
+			standIn.spareSats = 759n;
+			expect(await check(wallet, 'bitcoin')).to.deep.equal(fine);
+			// One that cannot switch at all says only why.
+			standIn.spareSats = 0n;
+			standIn.no = {
+				reason: 'fee-short',
+				needs: { side: 'local', satoshis: 7n }
+			};
+			expect(await check(wallet, 'bitcoin')).to.deep.equal({
+				can: false,
+				reason: 'SWITCH_FEE_SHORT',
+				...NO,
+				needs: { side: 'wallet', sats: 7 }
+			});
+			// To an asset it is no matter.
+			const plain = await up();
+			plain.standIn.spareSats = 0n;
+			expect(await check(plain, ASSET)).to.deep.equal(fine);
+		});
+
+		it('gives those there are, or 0, gets 0 sats, and says what of the fee the bitcoin pays, from the quote to the history', async () => {
+			for (const [units, bitcoinMsat, feeFromBalanceSats, keepsSats] of [
+				[0n, -4_500_000n, 4_500, 595_500],
+				[1_000n, -3_499_300n, 3_500, 596_500],
+				// The units pay the fee, and less than a sat is left.
+				[4_501n, 999n, 0, 600_000]
+			] as const) {
+				const wallet = await up({ holds: 'asset' });
+				const trade = { units, bitcoinMsat };
+				wallet.standIn.trade = { about: trade, exact: trade, receiveUnits: 0n };
+				const given = await quote(wallet, 'bitcoin');
+				const sides = {
+					gives: { assetId: ASSET, units: String(units) },
+					feeSats: FEE_SATS,
+					feeFromBalanceSats
+				};
+				expect(given).to.deep.include({
+					...sides,
+					getsAbout: { sats: 0 },
+					keepsSats
+				});
+				const row = {
+					...sides,
+					gets: { sats: 0 },
+					receiveUnits: null
+				};
+				expect(await start(wallet, given)).to.deep.include({
+					phase: 'agreeing',
+					...row
+				});
+				expect(wallet.standIn.amounts).to.deep.equal([units]);
+				wallet.standIn.moves(
+					{ state: 'adopted', txid: TXID, traded: 'everything' },
+					false
+				);
+				expect(await status(wallet, given)).to.deep.include({
+					phase: 'done',
+					...row
+				});
+				const [act] = Object.entries(allRows(wallet.rows))
+					.filter(([key]) => key.startsWith('app/1/history/'))
+					.map(([, value]) => JSON.parse(value).row);
+				expect(act).to.deep.include({ ...row, units: String(units), sats: 0 });
+			}
+		});
+	});
+
 	describe('POST /switch/quote', () => {
 		it('says what leaves, about what comes in, and what stays', async () => {
 			const wallet = await up();

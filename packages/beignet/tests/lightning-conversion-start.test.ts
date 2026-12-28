@@ -1212,6 +1212,63 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 			});
 		});
 
+		it('to bitcoin without a unit it is 0, and the bitcoin pays the fee; a unit that came since the quote ends that quote, and bitcoin that went is told with what is missing', async () => {
+			const world = async (): Promise<[Converting, Buffer]> => {
+				const c = track(await converting({ toAsset: false, ledger: false }));
+				ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }]);
+				engineReads(c);
+				// What a primary gives a wallet without a unit.
+				return [c, keptQuote(c, { fill: 1n })];
+			};
+			for (const gives of [0n, undefined]) {
+				const [c, quoteId] = await world();
+				expect(await start(c, quoteId, gives)).to.deep.include({
+					units: 0n,
+					bitcoinMsat: -3_000_000n,
+					feeSats: 3_000n
+				});
+				const record = c.made.store.transaction((tx) =>
+					tx.get(conversionAttemptKey(ATTEMPT_HEX))
+				)!;
+				expect(JSON.parse(record)).to.include({
+					role: 'taker',
+					takerUnits: '0'
+				});
+			}
+			const [other, first] = await world();
+			expect(await start(other, first, 1n)).to.deep.equal(changed(0n));
+			for (const [units, sats, refused, details] of [
+				[
+					1n,
+					600_000n,
+					'Asset conversion exceeds its quote',
+					{ reason: 'expired' }
+				],
+				[
+					0n,
+					13_947n,
+					'Asset conversion has too little to pay its fee',
+					{ reason: 'fee-short', needs: { side: 'local', satoshis: 1n } }
+				]
+			] as const) {
+				const [c, quoteId] = await world();
+				const view = ledgerView([
+					{ assetId: ASSET, local: units, peer: 600_000n - units }
+				]);
+				c.host.conversionLedger = (): ConversionLedger => ({ view, seed: 0n });
+				Object.assign(c.rows[0], {
+					localBalanceMsat: 1000n * sats,
+					remoteBalanceMsat: 1000n * (1_000_000n - sats)
+				});
+				const kept = [...c.made.backend.rows];
+				expect(await start(c, quoteId, 0n), refused).to.deep.equal({
+					refused: `${R} ${refused}`,
+					details
+				});
+				expect([...c.made.backend.rows]).to.deep.equal(kept);
+			}
+		});
+
 		it('a start that names the right amount answers and keeps the same as one that names none', async () => {
 			for (const toAsset of [true, false]) {
 				const ends = [];

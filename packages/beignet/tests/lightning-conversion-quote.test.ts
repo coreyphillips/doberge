@@ -422,6 +422,76 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 			});
 		});
 
+		it('to bitcoin from a wallet without a unit whatever is left of the limit, good for the least that an accept can name, and holds none of the limit', async () => {
+			const none = { local: 600_000n, peer: 0n };
+			const last = { local: 599_999n, peer: 1n };
+			// 100 sats that the wallet pays bring the node 101 units.
+			for (const [maxUnitsIn, pays] of [
+				[0n, PAST_IN],
+				[100n, PAST_IN],
+				[101n, 'priced']
+			] as const)
+				for (const kept of [true, false]) {
+					const g = await giving(false, [entry({ maxUnitsIn })], none);
+					g.channels.push({
+						peerPubkey: TAKER_HEX,
+						state: native.channel.ChannelState.NORMAL,
+						localAssetBalance: 200n,
+						remoteAssetBalance: 200n,
+						dustLimitSatoshis: 354n
+					});
+					const row = `${maxUnitsIn} ${kept}`;
+					expect(
+						await g[kept ? 'serve' : 'price'](g.request()),
+						row
+					).to.deep.equal({ assetRate: ASK, expiry: 1_120n, maxInAsset: 1n });
+					expect(
+						await outcome(
+							g.price(paymentRequest(0x61, { sell: true, msat: 100_000n }))
+						),
+						row
+					).to.equal(pays);
+					// The last unit sells the whole channel, as any does.
+					const one = await giving(false, [entry({ maxUnitsIn })], last);
+					expect(await outcome(one.price(one.request())), row).to.equal(
+						PAST_IN
+					);
+				}
+			const whole = await giving(
+				false,
+				[entry({ maxUnitsIn: 600_000n })],
+				last
+			);
+			expect((await whole.price(whole.request())).maxInAsset).to.equal(
+				worth(600_000n, ASK)
+			);
+			// Nor is it more than one of the channel's quotes, or without a price.
+			const g = await giving(false, [entry()], none);
+			await g.serve(g.request());
+			expect(await refusal(g.price(g.request({ seed: 0x32 })))).to.deep.equal([
+				'ERR_BEIGNET_LN_PRICE_BOUND the channel has a live conversion quote',
+				'live-quote'
+			]);
+			expect(g.side.conversionRows()[conversionQuotaKey(CHANNEL)]).to.equal(
+				JSON.stringify({ version: 1, day: 0, count: 1 })
+			);
+			const stopped = await giving(
+				false,
+				[
+					entry({
+						rate: () => {
+							throw new Error('it is stopped');
+						}
+					})
+				],
+				none
+			);
+			expect(await refusal(stopped.price(stopped.request()))).to.deep.equal([
+				'Error it is stopped',
+				'no-price'
+			]);
+		});
+
 		// TF1 (G-B): the engine lists an asset opening and a converted era to
 		// an asset at CHANNEL_READY when open, never NORMAL.
 		it('to bitcoin over an asset channel at CHANNEL_READY, as the engine lists the splice profile open, and still at NORMAL, as it lists an overlay channel', async () => {

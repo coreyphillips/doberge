@@ -160,6 +160,7 @@ describe('the codes of @ts-tap/beignet/extension', () => {
 		// What an app goes by.
 		expect(SWITCH_CODES).to.include({
 			nothing: 'SWITCH_NOTHING',
+			'fee-short': 'SWITCH_FEE_SHORT',
 			busy: 'SWITCH_BUSY',
 			changed: 'SWITCH_CHANGED',
 			'peer-outdated': 'PRIMARY_OUTDATED',
