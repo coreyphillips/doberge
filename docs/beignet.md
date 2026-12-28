@@ -2500,8 +2500,8 @@ can be the primary's engine alone that refuses: the start then resolves, the
 attempt ends, and its quote is used. A node whose wallet is not of generation 6
 converts nothing, and the engine refuses every start there ("Asset conversion
 is not offered by this node"). It is regtest only, as generation 6 is, and apps
-may call it there, within [its
-limits](./lightning-limits.md#converting-a-channel-on-regtest).
+may call it there, within
+[its limits](./lightning-limits.md#converting-a-channel-on-regtest).
 
 ### Why a conversion is refused, and what became of one
 
