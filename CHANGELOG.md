@@ -5,6 +5,71 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: `@ts-tap/beignet/extension` now runs a primary, the node
+  that sells, buys and forwards an asset for its wallets. Its app gives it
+  `price(assetId)`, and its operator says with
+  `POST /x/assets/primary/offers` what it trades: the spread, the most at a
+  time, the most on one UTC day each way, and the units of its own it brings
+  to a wallet's switch. No quote is given on a price older than 120 seconds,
+  and what was traded is counted in the write that trades it. A quote ends
+  with the daemon that gave it, so a request to be paid takes no payment any
+  more once the primary has started again.
+  `/primary/stop` refuses every new trade at once until `/primary/resume`,
+  `/primary/address` gives an address to stock it, and `GET /primary` says
+  where each unit is, what the coins are good for and what runs short; the
+  event `assets:primary` says when to read it again. A primary's cancel of a
+  switch that does not confirm no longer fails for good because the engine
+  asked for it while the daemon was starting. And for any primary, a quote
+  that its book refuses, as a wallet's ninth, no longer holds a part of
+  `maxUnitsOut` or `maxUnitsIn` for as long as it would have lived. Where a
+  limit is in the way, a primary's reject says in a word whether less, a wait
+  or the next day would help, for a payment as for a switch, and an
+  application that counts a day gives `startOfDay` beside its limits. A wallet
+  has none of these routes, no other entry changes, and no stored byte format
+  does.
+- Asset Lightning: the extension an app loads switches the wallet's channel
+  between bitcoin and an asset. `GET /x/assets/switch` says whether it can
+  now, `POST /x/assets/switch/quote` what a switch gives, gets and costs,
+  `POST /x/assets/switch/start` starts it, and `GET /x/assets/switch/status`
+  says how it stands. A switch has the ID of its quote, and starts once
+  however often it is asked for, also after a stop. It never trades more
+  than its quote said: a payment in between ends the quote.
+  `/x/assets/state` tells the whole of the switch that is under way, and shows
+  a channel that closed during its switch until it is certain which side of it
+  comes back. The event `assets:switch` tells each phase and confirmation once.
+  Every time in an answer of the extension has the wallet's own time beside it,
+  as `now`. The new option `reconnect` is for an app whose node does not dial
+  its peers by itself. An ordinary wait for a confirmation is no warning in the
+  daemon's log any more. `docs/beignet.md` has the phases and the codes.
+- Asset Lightning: the extension an app loads receives and sends units.
+  `/x/assets/receive/quote` and `/receive` make an invoice for exactly the
+  units asked for, `/send/quote` and `/send` pay a Lightning invoice once and
+  never take more than the caller agreed to, and `/history` lists both. After a
+  stop at any point it finds out from the host's own record what became of a
+  payment, and calls one that nobody can tell of `uncertain`. Assets have a
+  name, decimals and a price both ways in `/assets`, and `unit` of `/state` is
+  such an asset now, no longer an ID. `primaryPeer()` has 1.5 seconds to answer
+  instead of 5. In the host, `service.invoice(paymentHash)` is one invoice, and
+  says how it ended also once its record has been pruned; the record of a
+  payment is kept for a week from its end, where it was a week from its start;
+  `quotePayment` takes `maxFeeMsat`, which the payment keeps to; a try the
+  engine never had is no longer pending without a word where the engine holds
+  the failure of an earlier one; and a payment cancelled while its HTLC is out
+  is failed only once that has come back. Two reasons have a place in an error's
+  `details`: `noRoute` where no route carries a payment within its fee limit,
+  and `tooSmall` where an amount comes to nothing at the rate of a quote. A
+  primary's reject of a request to be paid says in a word that the rate is too
+  coarse for the amount, or that its side of the wallet's channel holds too few
+  units beside the wallet's live quotes: `quoteInvoice` then refuses with
+  `ERR_BEIGNET_LN_RATE_TOO_COARSE` or `ERR_BEIGNET_LN_INSUFFICIENT_INBOUND`, no
+  longer `ERR_BEIGNET_LN_NO_QUOTE`. No stored byte format changes.
+- Asset Lightning: a payment in bitcoin no longer ends an open payment in units
+  of the same invoice as paid. Where the engine had no record of a try, as after
+  a stop right before the try was handed over, and a route of the daemon's own
+  then paid the invoice, the wallet's record turned `complete`, with units that
+  had never left. Only a record the engine marks as a payment in units is one of
+  the try now. While the payment in bitcoin is out the try stays open, and once
+  it has completed the try is `failed`.
 - Asset Lightning: a conversion says why it cannot start, what became of it
   and when it changes. A refused `quoteConversion` or `startConversion`
   names its reason in `details.reason`, one word of the new
@@ -51,32 +116,10 @@ published yet; both packages are at 0.0.1 and marked private.
   the few things only the app knows. It makes the adapter and the Lightning
   host over the wallet's own database, starts them without holding the
   daemon up, and tries again by itself what was down. This first part
-  answers `/x/assets/info`, `/x/assets/state` and `/x/assets/assets`;
-  switching, receiving and sending follow. It needs Beignet 0.47.9 or later,
-  and says what is missing on an engine without asset conversion. No other
-  entry changes, and no stored byte format does.
-- Asset Lightning: `@ts-tap/beignet/extension` now runs a primary, the node
-  that sells, buys and forwards an asset for its wallets. Its app gives it
-  `price(assetId)`, and its operator says with
-  `POST /x/assets/primary/offers` what it trades: the spread, the most at a
-  time, the most on one UTC day each way, and the units of its own it brings
-  to a wallet's switch. No quote is given on a price older than 120 seconds,
-  and what was traded is counted in the write that trades it. A quote ends
-  with the daemon that gave it, so a request to be paid takes no payment any
-  more once the primary has started again.
-  `/primary/stop` refuses every new trade at once until `/primary/resume`,
-  `/primary/address` gives an address to stock it, and `GET /primary` says
-  where each unit is, what the coins are good for and what runs short; the
-  event `assets:primary` says when to read it again. A primary's cancel of a
-  switch that does not confirm no longer fails for good because the engine
-  asked for it while the daemon was starting. And for any primary, a quote
-  that its book refuses, as a wallet's ninth, no longer holds a part of
-  `maxUnitsOut` or `maxUnitsIn` for as long as it would have lived. Where a
-  limit is in the way, a primary's reject says in a word whether less, a wait
-  or the next day would help, for a payment as for a switch, and an
-  application that counts a day gives `startOfDay` beside its limits. A wallet
-  has none of these routes, no other entry changes, and no stored byte format
-  does.
+  answers `/x/assets/info`, `/x/assets/state` and `/x/assets/assets`. It
+  needs Beignet 0.47.9 or later, and says what is missing on an engine
+  without asset conversion. No other entry changes, and no stored byte
+  format does.
 - Asset Lightning: a wallet can be paid right after it converts a channel
   to an asset. A primary can now bring units of its own to the conversion,
   beside those it sells: `conversionRoom: { sharePpm, maxUnits }` in the

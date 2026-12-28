@@ -168,7 +168,7 @@ const addressFor = async (
 };
 
 /** What a primary offers, at what price and up to what limit, and what its operator must know. */
-export const primary: ExtensionPart = {
+export const primarySide: ExtensionPart = {
 	role: 'primary',
 	routes: [
 		{

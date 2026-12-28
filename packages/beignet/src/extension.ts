@@ -11,6 +11,8 @@ import {
 	isNotYet,
 	loggable
 } from './extension-codes';
+import { ActHistory } from './extension-history';
+import { AssetNames, names } from './extension-names';
 import { NETWORKS, type AssetExtensionRole } from './extension-networks';
 import {
 	checkOptions,
@@ -18,9 +20,11 @@ import {
 	type ExtensionSettings
 } from './extension-options';
 import { Pass, within, type PassStep } from './extension-pass';
-import { primary, QUOTE_SECONDS } from './extension-primary';
+import { payments } from './extension-payments';
+import { primarySide, QUOTE_SECONDS } from './extension-primary';
 import { reads } from './extension-reads';
 import { assetBackend, refuseOlderRows, ROWS } from './extension-rows';
+import { switches } from './extension-switch';
 import { Trades } from './extension-trades';
 import type {
 	AssetExtension,
@@ -51,6 +55,7 @@ export type {
 	AssetWalletOptions
 } from './extension-options';
 export type { FailingStep } from './extension-pass';
+export type { AssetExtensionHistory } from './extension-history';
 export type { AssetPrice, AssetPriceSource } from './extension-price';
 export type { AssetExtensionOffer } from './extension-primary';
 export type {
@@ -59,17 +64,39 @@ export type {
 } from './extension-primary-view';
 export type {
 	AssetExtensionAssets,
+	AssetExtensionUnit
+} from './extension-names';
+export type {
+	AssetExtensionReceive,
+	AssetExtensionReceiveQuote
+} from './extension-receive';
+export type {
+	AssetExtensionSend,
+	AssetExtensionSendQuote
+} from './extension-send';
+export type {
 	AssetExtensionInfo,
 	AssetExtensionLimit,
 	AssetExtensionState
 } from './extension-reads';
+export type { AssetExtensionSwitch } from './extension-standing';
+export type {
+	AssetExtensionSwitchCheck,
+	AssetExtensionSwitchQuote
+} from './extension-switch';
 export type { AssetExtension } from './extension-types';
 
 /** The package's own. */
 const VERSION = '0.0.1';
 
 /** The reads come last: their step tells the app what the steps before it changed. */
-const PARTS: readonly ExtensionPart[] = [primary, reads];
+const PARTS: readonly ExtensionPart[] = [
+	payments,
+	switches,
+	primarySide,
+	names,
+	reads
+];
 const partsOf = (role: AssetExtensionRole): ExtensionPart[] =>
 	PARTS.filter((part) => part.role === undefined || part.role === role);
 
@@ -232,8 +259,8 @@ const ownSteps = (
 ];
 
 const NODE_ID = /^0[23][0-9a-f]{64}$/i;
-/** How long the app may take to name its primary. A route waits for it, and a pass. */
-const PEER_MS = 5_000;
+/** How long the app may take to name its primary: `/state` answers within two seconds. */
+const PEER_MS = 1_500;
 
 const attach = (
 	context: ExtensionContext,
@@ -255,6 +282,11 @@ const attach = (
 		told.add(text);
 	};
 
+	/** What the host reports. A confirmation that is not there yet is no fault. */
+	const reported = (error: unknown): void => {
+		if (!isNotYet(error)) fault(error);
+	};
+
 	const build = (): Pick<
 		ExtensionCore,
 		'network' | 'adapter' | 'trades' | 'host'
@@ -270,12 +302,17 @@ const attach = (
 			network,
 			adapter: createAdapter(context, network, settings),
 			trades,
-			host: createHost(context, network, settings, trades, fault)
+			host: createHost(context, network, settings, trades, reported)
 		};
 	};
 	/** What the engine or a route's caller reads of an error: a code and its sentence. */
 	const refusalOf = (error: unknown): AssetRefusal => {
-		if (error instanceof AssetRefusal) return error;
+		if (error instanceof AssetRefusal) {
+			const { details } = error;
+			// The clock of an app may be off.
+			if (details?.retryAt !== undefined) details.now = settings.now();
+			return error;
+		}
 		const code = codeFor(error);
 		if (code === 'WALLET_ERROR') fault(error);
 		return new AssetRefusal(code);
@@ -293,10 +330,15 @@ const attach = (
 			? { assets: [], forwardingTerms: settings.forwardingTerms }
 			: undefined;
 	let begun = (): void => undefined;
+	let primary: string | undefined;
 	const core: ExtensionCore = {
 		...built,
 		settings,
+		wallet: context.wallet,
 		storage,
+		names: new AssetNames(storage),
+		history: new ActHistory(storage, settings.now),
+		starting: new Set(),
 		policy,
 		node: () => node,
 		service: () => (started ? host.service() : undefined),
@@ -306,13 +348,13 @@ const attach = (
 		async primaryPeer(): Promise<string | undefined> {
 			try {
 				const peer = await within(settings.primaryPeer?.(), PEER_MS, 'late');
-				if (!peer) return undefined;
-				if (NODE_ID.test(peer)) return peer.toLowerCase();
-				throw new Error('primaryPeer() did not answer a node ID');
+				if (peer && !NODE_ID.test(peer))
+					throw new Error('primaryPeer() did not answer a node ID');
+				primary = peer ? peer.toLowerCase() : undefined;
 			} catch (error) {
 				fault(error);
-				return undefined;
 			}
+			return primary;
 		},
 		failing: () => pass.failing(),
 		ask: () => pass.ask(),
@@ -334,8 +376,16 @@ const attach = (
 						}
 					}),
 			now: secondsOf(settings, core.trades),
-			onError: fault,
-			onEvent: () => core.emit('state', {})
+			onError: reported,
+			onEvent(event): void {
+				core.emit('state', {});
+				for (const { onEvent } of parts)
+					try {
+						onEvent?.(event);
+					} catch (error) {
+						fault(error);
+					}
+			}
 		});
 		started = true;
 		begun();
@@ -363,7 +413,7 @@ const attach = (
 	const onPeer = async (peer: unknown): Promise<void> => {
 		if (peer === (await core.primaryPeer())) pass.ask();
 	};
-	const onConnect = (peer: unknown): void => void onPeer(peer);
+	const onLink = (peer: unknown): void => void onPeer(peer);
 	const answered =
 		(handler: ExtensionHandler): ExtensionHandler =>
 		async (request) => {
@@ -386,13 +436,15 @@ const attach = (
 		},
 		start(): void {
 			node?.on('block:processed', onBlock);
-			node?.on('peer:connect', onConnect);
+			node?.on('peer:connect', onLink);
+			node?.on('peer:disconnect', onLink);
 			pass.ask();
 		},
 		async stop(): Promise<void> {
 			stopped = true;
 			node?.off('block:processed', onBlock);
-			node?.off('peer:connect', onConnect);
+			node?.off('peer:connect', onLink);
+			node?.off('peer:disconnect', onLink);
 			await pass.stop();
 			for (const part of parts) part.stop?.();
 			host.close();

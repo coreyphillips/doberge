@@ -482,7 +482,9 @@ describe('quote book guards', () => {
 		).to.equal(1n);
 		expect(() =>
 			lightning.quotePaymentUnits(sell.request, sell.accept, 33_333_333_333n)
-		).to.throw('ERR_LIGHTNING_INVALID_AMOUNT');
+		)
+			.to.throw('ERR_LIGHTNING_INVALID_AMOUNT')
+			.with.deep.property('details', { tooSmall: true });
 		const held = book.reserve(
 			peer,
 			sellId,

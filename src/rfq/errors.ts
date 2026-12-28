@@ -15,7 +15,11 @@ export const RfqErrorCode = {
 	SessionMismatch: 'ERR_RFQ_SESSION',
 	/** The session already has its accept or reject. */
 	SessionComplete: 'ERR_RFQ_COMPLETE',
-	/** The request or the accepted terms break a rule of the quote protocol. */
+	/**
+	 * The request or the accepted terms break a rule of the quote protocol.
+	 * `details.tooSmall` is true where the amount asked for comes to nothing at
+	 * the rate the peer answered with.
+	 */
 	Constraint: 'ERR_RFQ_CONSTRAINT'
 } as const;
 

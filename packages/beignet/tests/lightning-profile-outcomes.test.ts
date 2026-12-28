@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, rfq } from 'ts-tap';
+import { encoding, lightning, rfq } from 'ts-tap';
 import { NOMINAL_ASSET_RATE } from '../src/lightning';
 import type { IAuxiliaryChannelConfig } from '../src/lightning-engine';
 import type { AssetPayments } from '../src/lightning-payments';
@@ -393,6 +393,54 @@ describe('the ends of HTLCs over a channel of the private splice profile', () =>
 		expect(payments(made).invoices.get(HASH)).to.not.equal(undefined);
 		expect(payments(made).invoices.get(OTHER)).to.equal(undefined);
 	});
+
+	const preimage = Buffer.alloc(32, 9);
+	const { COMPLETED, FAILED } = native.node.PaymentStatus;
+	const inBitcoin = { status: COMPLETED, preimage };
+	for (const [what, record, parted] of [
+		[
+			'the record of a cancelled payment',
+			{ status: FAILED, auxiliary: true, failureReason: 'cancelled' },
+			false
+		],
+		['a payment of the invoice in bitcoin', inBitcoin, false],
+		['one of a payment in parts', inBitcoin, true]
+	] as const)
+		it(`takes no failure from ${what} while its HTLC can still settle: listed by the channel, gone from it with its end not told yet, or in a channel that cannot be read`, () => {
+			const { made, channel } = withProfile();
+			const { sent } = payments(made);
+			const hash = Buffer.from(encoding.sha256(preimage));
+			const first = {
+				assetAmount: '25',
+				channelId: channel.info.channelId.toString('hex'),
+				status: 'pending' as const,
+				htlcId: '0'
+			};
+			sent.put(hash, {
+				...first,
+				at: '1000',
+				handedOver: true,
+				accepted: true,
+				...(parted ? { parts: [{ ...first, valueMsat: '25000' }] } : {})
+			});
+			made.node.payments.set(hash.toString('hex'), {
+				paymentHash: hash,
+				direction: native.node.PaymentDirection.OUTGOING,
+				...record
+			});
+			const status = (): unknown =>
+				sent.refresh(hash, made.node as never)!.status;
+			listOffered(channel, 0n, hash);
+			expect(status()).to.equal('pending');
+			(channel.state.htlcs as Map<string, unknown>).clear();
+			Object.assign(channel.info, { undelivered: 1 });
+			expect(status()).to.equal('pending');
+			Object.assign(channel.info, { undelivered: undefined });
+			made.node.profileInfoThrows = true;
+			expect(status()).to.equal('pending');
+			made.node.profileInfoThrows = false;
+			expect(status()).to.equal('failed');
+		});
 
 	it("O6: releases in reconcile a reservation at the profile info's next id with no HTLC listed there, so a send of every free unit then goes; keeps one at a listed id, one at a lower id and a received one; and writes down an outcome two reservations name as unmatched", async () => {
 		const { made, channel } = withProfile();

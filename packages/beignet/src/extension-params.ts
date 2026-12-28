@@ -1,0 +1,78 @@
+import { AssetRefusal } from './extension-codes';
+
+/*
+ * What a route's caller sent. A mistake is refused with the name of the
+ * field, before anybody is asked anything.
+ */
+
+const wrong = (name: string, must: string): never => {
+	throw new AssetRefusal('INVALID_PARAMS', `${name} must be ${must}`);
+};
+
+const ID = /^[0-9a-f]{64}$/i;
+/** An asset ID, a quote ID or a payment hash. */
+export const idOf = (name: string, value: unknown): string =>
+	typeof value === 'string' && ID.test(value)
+		? value.toLowerCase()
+		: wrong(name, '64 hex characters');
+
+/** What a wallet can hold: bitcoin, or an asset by its ID. */
+export const targetOf = (name: string, value: unknown): string =>
+	value === 'bitcoin'
+		? value
+		: typeof value === 'string' && ID.test(value)
+			? value.toLowerCase()
+			: wrong(name, "'bitcoin' or an asset ID of 64 hex characters");
+
+/** A feerate in sat/vB. Undefined when none is named. */
+export const feeRateOf = (
+	name: string,
+	value: unknown,
+	most: number
+): number | undefined =>
+	value === undefined
+		? undefined
+		: typeof value === 'number' && value > 0 && value <= most
+			? value
+			: wrong(name, `a number above 0, and ${most} at most`);
+
+const UNITS = /^[1-9][0-9]{0,19}$/;
+const MOST_UNITS = 2n ** 64n - 1n;
+/** A number of whole base units above 0. */
+export const unitsOf = (name: string, value: unknown): bigint =>
+	typeof value === 'string' && UNITS.test(value) && BigInt(value) <= MOST_UNITS
+		? BigInt(value)
+		: wrong(name, 'a whole number of units above 0, as text');
+
+/** A whole number above 0 in a query. Undefined when it is not there. */
+export const numberOf = (
+	query: URLSearchParams,
+	name: string,
+	most: number
+): number | undefined => {
+	const value = query.get(name);
+	if (value === null) return undefined;
+	return /^[1-9][0-9]*$/.test(value) && Number(value) <= most
+		? Number(value)
+		: wrong(name, `a whole number from 1 to ${most}`);
+};
+
+/** A text with something in it. */
+export const textOf = (name: string, value: unknown): string =>
+	(typeof value === 'string' && value.trim()) || wrong(name, 'a text');
+
+/** What BOLT 11 has room for, and BOLT 1 allows in a text. */
+const DESCRIPTION_BYTES = 639;
+const UNSHOWN = /[\p{C}\u{2028}\u{2029}]/u;
+/** The words an invoice of the wallet's carries. None is an empty text. */
+export const descriptionOf = (value: unknown): string =>
+	value === undefined
+		? ''
+		: typeof value === 'string' &&
+			  Buffer.byteLength(value) <= DESCRIPTION_BYTES &&
+			  !UNSHOWN.test(value)
+			? value
+			: wrong(
+					'description',
+					`a text of at most ${DESCRIPTION_BYTES} bytes without control characters`
+				);

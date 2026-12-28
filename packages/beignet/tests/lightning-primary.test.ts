@@ -31,6 +31,7 @@ import {
 	fakeBackend,
 	fakeChannel,
 	fakeNode,
+	fakeProfileChannel,
 	fakeWallet,
 	FUNDED_ASSET,
 	innards,
@@ -2412,6 +2413,159 @@ describe('a host that forwards', () => {
 			const pending = rejection(list());
 			wallet.service.close();
 			expect(await pending).to.be.a('string');
+		});
+	});
+
+	describe('what a refusal to pay out units tells the wallet that asked', () => {
+		const primaryPeer = OTHER.toString('hex');
+		const walletPeer = KEY.toString('hex');
+		const USUAL = 'Quote is unavailable';
+		const NONE = 'ERR_BEIGNET_LN_NO_QUOTE';
+		const SHORT = [
+			'ERR_BEIGNET_LN_INSUFFICIENT_OUTBOUND',
+			'channel-short',
+			'ERR_BEIGNET_LN_INSUFFICIENT_INBOUND'
+		];
+		let hosts: { close(): void }[] = [];
+		afterEach(() => {
+			for (const host of hosts) host.close();
+			hosts = [];
+		});
+		/**
+		 * A primary with 200 units on its side of the channel, and its wallet,
+		 * which takes them for 300. `ask` answers `quoted`, or what the primary
+		 * logs, what its reject says and what the wallet makes of it.
+		 */
+		const connected = (
+			more: Partial<PrimaryAssetPrice> = {}
+		): {
+			node: FakeNode;
+			ask: (units: bigint) => Promise<string | unknown[]>;
+			/** What the primary answers to a request, by the wire. */
+			answers: (request: rfq.QuoteRequest) => Promise<unknown[]>;
+		} => {
+			const logged: unknown[] = [];
+			const { host, node } = hosted({
+				onError: (error): number => logged.push(error)
+			});
+			host.start(fakeWallet(), {
+				fetchProvenance,
+				forwarding: true,
+				primary: { assets: [{ ...policy.assets[0], ...more }] }
+			});
+			const wallet = startedService([{ pubkey: primaryPeer, remoteInit: {} }]);
+			hosts.push(host, wallet.host);
+			wallet.node.channels.push(fakeChannel(1, primaryPeer, 'NORMAL', 0n));
+			const { ba } = relayDiscovery(
+				{ node: wallet.node, key: walletPeer },
+				{ node, key: primaryPeer }
+			);
+			/** The code the primary logs of its last refusal, and what it wrote. */
+			const lastRefusal = (): unknown[] => {
+				const { type, payload } = ba[ba.length - 1];
+				expect(type).to.equal(rfq.RFQ_REJECT_TYPE);
+				const { code, message } = rfq.decodeReject(payload);
+				expect(code).to.equal(rfq.RejectCode.PriceOracleUnavailable);
+				const error = logged[logged.length - 1] as Error & { code?: string };
+				return [error.code ?? error.message, message.toString()];
+			};
+			return {
+				node,
+				ask: async (units): Promise<string | unknown[]> => {
+					try {
+						await wallet.service.quoteInvoice({
+							asset: { assetId: FUNDED_ASSET },
+							amount: units
+						});
+						return 'quoted';
+					} catch (error) {
+						const { code, details } = error as {
+							code: string;
+							details: object;
+						};
+						const said = lastRefusal();
+						expect(details).to.deep.equal({
+							peerCode: 1,
+							peerMessage: said[1]
+						});
+						return [...said, code];
+					}
+				},
+				answers: async (request): Promise<unknown[]> => {
+					node.emit('raw-custom-message', {
+						peerPubkey: walletPeer,
+						type: rfq.RFQ_REQUEST_TYPE,
+						payload: rfq.encodeRequest(request)
+					});
+					for (let i = 0; i < 5; i++) await tick();
+					return lastRefusal();
+				}
+			};
+		};
+
+		it('is one word where fewer or more units would do: a rate too coarse for them, and a side of the channel that holds too few beside the quotes the wallet has', async () => {
+			const { ask } = connected();
+			expect(await ask(1n)).to.deep.equal([
+				'ERR_BEIGNET_LN_RATE_TOO_COARSE',
+				'rate-too-coarse',
+				'ERR_BEIGNET_LN_RATE_TOO_COARSE'
+			]);
+			expect(await ask(201n)).to.deep.equal(SHORT);
+			expect(await ask(150n)).to.equal('quoted');
+			expect(await ask(51n)).to.deep.equal(SHORT);
+			expect(await ask(50n)).to.equal('quoted');
+		});
+
+		it('is the word of the limit that is in the way, for a wallet that has a price all the same', async () => {
+			// All it lets go of, whoever asks.
+			expect(await connected({ maxUnitsOut: 100n }).ask(150n)).to.deep.equal([
+				'ERR_BEIGNET_LN_PRICE_BOUND',
+				'primary-short',
+				NONE
+			]);
+			// More quotes than it keeps for one wallet.
+			const { ask } = connected();
+			for (let n = 0; n < 8; n++) expect(await ask(2n)).to.equal('quoted');
+			expect(await ask(2n)).to.deep.equal([
+				'ERR_LIGHTNING_TOO_MANY_REQUESTS',
+				'live-quote',
+				NONE
+			]);
+		});
+
+		it('is no word for what else the primary lacks or does not know', async () => {
+			// No price, and one at which no number of units has a rate.
+			const old = (): never => {
+				throw new Error('the last price is 900 seconds old');
+			};
+			expect(await connected({ rate: old }).ask(150n)).to.deep.equal([
+				'the last price is 900 seconds old',
+				USUAL,
+				NONE
+			]);
+			expect(
+				await connected({
+					rate: () => ({ coefficient: 1n, scale: 0 })
+				}).ask(150n)
+			).to.deep.equal(['ERR_BEIGNET_LN_RATE_TOO_COARSE', USUAL, NONE]);
+			expect(
+				await connected({ asset: { assetId: Buffer.alloc(32, 5) } }).ask(150n)
+			).to.deep.equal([NONE, USUAL, NONE]);
+			// A channel that takes no payment there, or that it cannot read.
+			for (const channel of [
+				fakeChannel(1, walletPeer, 'SHUTTING_DOWN', 200n),
+				fakeProfileChannel(1, walletPeer)
+			]) {
+				const away = connected();
+				away.node.channels = [channel];
+				expect(await away.ask(150n)).to.deep.equal([SHORT[0], USUAL, NONE]);
+			}
+		});
+
+		it('is no word for a payment of the wallet, which the side of the wallet holds too few units for', async () => {
+			expect(
+				await connected().answers(asking(1, { sell: true, msat: 200_000_000n }))
+			).to.deep.equal(['ERR_BEIGNET_LN_INSUFFICIENT_INBOUND', USUAL]);
 		});
 	});
 

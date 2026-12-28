@@ -50,6 +50,7 @@ import {
 	payableView,
 	type AssetForwardEnd,
 	type AssetForwardingTerms,
+	type AssetInvoiceStatus,
 	type PrimaryPricePolicy,
 	type AssetHtlcOutcome,
 	type UnmatchedOutcome,
@@ -617,6 +618,20 @@ export interface AssetInvoiceStatusView {
 	description?: string;
 }
 
+/** What `AssetLightningService.invoice` says of an invoice, whether its record is still kept or not. */
+export interface AssetInvoiceEndView extends Pick<
+	AssetInvoiceStatusView,
+	'paymentHash' | 'receivedAssetAmount' | 'status'
+> {
+	/**
+	 * Set while the end of an HTLC that pays it is still to come, such as that
+	 * of one part of a payment when another was lost.
+	 */
+	held?: true;
+	/** Set once the record has gone with its time. */
+	dropped?: true;
+}
+
 export interface AssetPaymentQuoteView extends AssetInvoiceQuoteView {
 	paymentHash: Buffer;
 	/** The channel of the payment's first HTLC. */
@@ -655,7 +670,8 @@ export interface AssetPaymentView {
 	/**
 	 * `complete` only with the preimage, or with the engine's word that the
 	 * HTLC of this try was fulfilled. `failed` only when the engine reported
-	 * the failure of this very try. Otherwise `pending`, however long.
+	 * the failure of this very try, or that the node paid the invoice in
+	 * bitcoin instead. Otherwise `pending`, however long.
 	 */
 	status: 'pending' | 'complete' | 'failed';
 	/** Which try at this payment hash the record stands for: 1 for the first. */
@@ -687,8 +703,9 @@ export interface AssetPaymentView {
 	 * True on a pending payment the engine has no record of, while the
 	 * channel holds no HTLC of it: the engine forgets a payment that ended a
 	 * day after its end, so nothing can say any more how this one ended. It
-	 * may have been paid. The record stays pending, and this wallet never
-	 * hands the invoice to the engine again.
+	 * may have been paid. The record stays pending, unless the node pays the
+	 * invoice in bitcoin, and this wallet never hands the invoice to the
+	 * engine again.
 	 */
 	engineHasNoRecord?: true;
 	/**
@@ -820,6 +837,8 @@ interface PayQuoteRow {
 	asset: { assetId?: string; groupKey?: string };
 	channelId: string;
 	amountMsat?: string;
+	/** The fee limit the quote was asked with, where it was given one. */
+	maxFeeMsat?: string;
 	paymentHash: string;
 	assetAmount: string;
 	expiresAt: string;
@@ -979,6 +998,15 @@ const NO_CHANNEL = 'no asset channel has this channel ID';
 const message = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 const codeOf = (error: unknown): unknown => (error as { code?: unknown })?.code;
+/** The status of an invoice on record in the words of the service. */
+const invoiceWord = (
+	status: AssetInvoiceStatus['status']
+): AssetInvoiceStatusView['status'] =>
+	status === 'settled'
+		? 'paid'
+		: status === 'lost' || status === 'open'
+			? status
+			: 'expired';
 /** Why the sending of a payment in parts stopped, as its row keeps it. */
 const stoppedBy = (error: unknown): string => {
 	const code = codeOf(error);
@@ -1428,13 +1456,14 @@ export class AssetLightningService {
 
 	/**
 	 * Says the end of a payment, when its record has one. A payment in parts
-	 * is said once, whichever part's end comes after it ended.
+	 * is said once, whichever part's end comes after it ended, and so is one
+	 * whose invoice the node has paid in bitcoin.
 	 */
 	private sayPayment(paymentHash: Buffer): void {
 		const view = this.payment(paymentHash);
 		if (!view || view.status === 'pending') return;
 		const row = this.sent.get(paymentHash);
-		if (row?.parts) {
+		if (row?.parts || row?.said !== undefined) {
 			if (row.said) return;
 			this.sent.put(paymentHash, { ...row, said: true });
 		}
@@ -4652,6 +4681,12 @@ export class AssetLightningService {
 		return reports;
 	}
 
+	/**
+	 * Whether `resume()` went by once: its first look drops no payment, so who
+	 * reads at a start sees every end.
+	 */
+	private pruned = false;
+
 	/** Drops the quotes of invoices and payments whose time has passed. */
 	private pruneQuotes(): void {
 		const now = this.now();
@@ -4668,21 +4703,22 @@ export class AssetLightningService {
 					}
 					if (expiresAt <= now) tx.remove(key);
 				}
-			// A payment is kept a week, for the host to read how it ended.
+			// A payment is kept a week after it ended, for the host to read how.
+			// One whose end is not known is kept.
 			for (const key of tx.keys(prefix + 'sent/')) {
-				// A week after it ended. One whose end is not known is kept.
 				try {
 					const row = JSON.parse(tx.get(key)!) as SentRow;
-					if (
-						(row.status === 'complete' || row.status === 'failed') &&
-						BigInt(row.at) + 604_800n <= now
-					)
+					if (row.status !== 'complete' && row.status !== 'failed') continue;
+					if (row.endedAt === undefined)
+						tx.put(key, JSON.stringify({ ...row, endedAt: now.toString() }));
+					else if (this.pruned && BigInt(row.endedAt) + 604_800n <= now)
 						tx.remove(key);
 				} catch {
 					// A row that does not read back is kept: it may be a payment.
 				}
 			}
 		});
+		this.pruned = true;
 	}
 
 	private open(asset: rfq.AssetSpecifier): PaymentChannelInfo[] {
@@ -4835,6 +4871,32 @@ export class AssetLightningService {
 		};
 	}
 
+	/**
+	 * Where one asset invoice of this wallet stands, or how it ended once its
+	 * record has gone with its time (`dropped`): nothing is taken for its hash
+	 * any more. Undefined for a hash no asset invoice was made under.
+	 */
+	invoice(paymentHash: Buffer): AssetInvoiceEndView | undefined {
+		this.active();
+		const kept = this.payments.invoiceStatus(paymentHash);
+		if (kept)
+			return {
+				paymentHash: kept.paymentHash,
+				status: invoiceWord(kept.status),
+				receivedAssetAmount: kept.received,
+				...(this.payments.holdsFor(kept) ? { held: true as const } : {})
+			};
+		const gone = this.payments.prunedInvoice(paymentHash);
+		return (
+			gone && {
+				paymentHash: Buffer.from(paymentHash),
+				status: gone.status,
+				receivedAssetAmount: BigInt(gone.received),
+				dropped: true
+			}
+		);
+	}
+
 	/** Every asset invoice kept, with where it stands. */
 	invoices(): AssetInvoiceStatusView[] {
 		this.active();
@@ -4846,12 +4908,7 @@ export class AssetLightningService {
 				receivedAssetAmount: invoice.received,
 				milliSatoshi: invoice.milliSatoshi,
 				expiresAt: invoice.expiresAt,
-				status:
-					invoice.status === 'settled'
-						? 'paid'
-						: invoice.status === 'lost' || invoice.status === 'open'
-							? invoice.status
-							: 'expired',
+				status: invoiceWord(invoice.status),
 				...(typeof kept?.bolt11 === 'string' ? { bolt11: kept.bolt11 } : {}),
 				...(typeof kept?.description === 'string'
 					? { description: kept.description }
@@ -4884,7 +4941,9 @@ export class AssetLightningService {
 	 * its own peer. Over a channel of the private splice profile the route
 	 * leaves over the channel's alias, and goes on by the engine's
 	 * pathfinding from the peer. `amountMsat` is for an invoice that names
-	 * no amount.
+	 * no amount. `maxFeeMsat` is the most its route may cost, one percent of
+	 * the amount and a satoshi by default: the payment of the quote keeps to
+	 * it too.
 	 *
 	 * A payment one HTLC cannot carry, because no channel holds its units
 	 * or no route carries it whole, goes in parts over the asset channels of
@@ -4916,6 +4975,7 @@ export class AssetLightningService {
 		invoice: string;
 		asset: rfq.AssetSpecifier;
 		amountMsat?: bigint;
+		maxFeeMsat?: bigint;
 		channelId?: Buffer;
 	}): Promise<AssetPaymentQuoteView> {
 		this.active();
@@ -4969,7 +5029,10 @@ export class AssetLightningService {
 			asset: params.asset,
 			...(params.amountMsat === undefined
 				? {}
-				: { amountMsat: params.amountMsat })
+				: { amountMsat: params.amountMsat }),
+			...(params.maxFeeMsat === undefined
+				? {}
+				: { maxFeeMsat: params.maxFeeMsat })
 		});
 		const split = quote.parts.length > 1;
 		this.write('pay-quote/' + hex(quote.quoteId), {
@@ -4979,6 +5042,9 @@ export class AssetLightningService {
 			...(params.amountMsat === undefined
 				? {}
 				: { amountMsat: params.amountMsat.toString() }),
+			...(params.maxFeeMsat === undefined
+				? {}
+				: { maxFeeMsat: params.maxFeeMsat.toString() }),
 			paymentHash: hex(quote.paymentHash),
 			assetAmount: quote.assetAmount.toString(),
 			expiresAt: quote.expiresAt.toString(),
@@ -5156,6 +5222,9 @@ export class AssetLightningService {
 				...(row.amountMsat === undefined
 					? {}
 					: { amountMsat: BigInt(row.amountMsat) }),
+				...(row.maxFeeMsat === undefined
+					? {}
+					: { maxFeeMsat: BigInt(row.maxFeeMsat) }),
 				...(parts
 					? {
 							parts: parts.map((part) => ({
@@ -5331,7 +5400,8 @@ export class AssetLightningService {
 	 *
 	 * A record ends only on what the engine says of its own try. One the
 	 * engine no longer knows, on a channel that holds no HTLC of it, stays
-	 * `pending` with `engineHasNoRecord`: it is never read as failed.
+	 * `pending` with `engineHasNoRecord`: it is never read as failed, unless
+	 * the node has paid the invoice in bitcoin since.
 	 */
 	payment(paymentHash: Buffer): AssetPaymentView | undefined {
 		this.active();
@@ -5519,7 +5589,11 @@ export class AssetLightningService {
 			const paymentHash = unhex(hash);
 			try {
 				const row = this.sent.get(paymentHash);
-				if (!row || (row.status ?? 'pending') !== 'pending') continue;
+				if (
+					!row ||
+					((row.status ?? 'pending') !== 'pending' && row.said !== false)
+				)
+					continue;
 				this.sayPayment(paymentHash);
 			} catch (error) {
 				this.options.onError?.(error);

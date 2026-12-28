@@ -1,6 +1,6 @@
 import { parseCompressedPubKey } from '../crypto/keys';
 import { expectLength } from '../encoding';
-import { TapError, type TapErrorCode } from '../errors';
+import { TapError, type TapErrorCode, type TapErrorOptions } from '../errors';
 import {
 	decodeAccept,
 	decodeRequest,
@@ -86,8 +86,12 @@ export interface QuoteBookOptions {
 export const MAX_ISSUED_QUOTES_PER_PEER = 8;
 
 const prefix = 'tap/quotes/';
-const fail = (code: TapErrorCode, message: string): never => {
-	throw new TapError(code, message);
+const fail = (
+	code: TapErrorCode,
+	message: string,
+	details?: TapErrorOptions['details']
+): never => {
+	throw new TapError(code, message, { details });
 };
 const key = (peer: Buffer, id: Buffer): string =>
 	`${prefix}${parseCompressedPubKey(peer).toString('hex')}/${expectLength(
@@ -174,7 +178,9 @@ export const quotePaymentUnits = (
 	).coefficient;
 	checkAmount(result);
 	if (result === 0n)
-		fail(E.InvalidAmount, 'payment rounds to zero asset units');
+		fail(E.InvalidAmount, 'payment rounds to zero asset units', {
+			tooSmall: true
+		});
 	return result;
 };
 

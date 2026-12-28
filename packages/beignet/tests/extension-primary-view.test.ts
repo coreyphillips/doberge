@@ -557,7 +557,7 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 			);
 			running.push(booted);
 			const view = await booted.get<AssetExtensionPrimary>('/primary');
-			expect(view).to.deep.include({ stopped: null, day: DAY });
+			expect(view).to.deep.include({ now: NOON, stopped: null, day: DAY });
 			const zero = { used: '0', left: '10000000' };
 			expect(view.assets).to.deep.equal([
 				{

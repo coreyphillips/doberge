@@ -3,8 +3,13 @@ import type { BeignetAdapter } from './index';
 import type { IAssetNode } from './lightning-engine';
 import type { AssetLightningHost } from './lightning-host';
 import type { PrimaryPricePolicy } from './lightning-payments';
-import type { AssetLightningService } from './lightning-service';
+import type {
+	AssetLightningEvent,
+	AssetLightningService
+} from './lightning-service';
 import type { LightningStoreBackend } from './lightning-store';
+import type { ActHistory } from './extension-history';
+import type { AssetNames } from './extension-names';
 import type { AssetExtensionRole, AssetNetwork } from './extension-networks';
 import type { ExtensionSettings } from './extension-options';
 import type { FailingStep, PassStep } from './extension-pass';
@@ -75,9 +80,17 @@ export interface ExtensionCore {
 	settings: ExtensionSettings;
 	/** The daemon's name of its network, with the module's numbers for it. */
 	network: AssetNetwork & { name: string };
+	/** The app's bitcoin wallet, for the feerates it knows. */
+	wallet: Wallet;
 	storage: LightningStoreBackend;
 	adapter: BeignetAdapter;
 	host: Host;
+	/** What assets are called. */
+	names: AssetNames;
+	/** The wallet's acts: each part writes its own through it. */
+	history: ActHistory;
+	/** The switches that begin, by their quote's ID: the host may have none of them yet. */
+	starting: Set<string>;
 	/** Of a primary: the host reads `assets` again at every quote. */
 	policy?: PrimaryPricePolicy;
 	/** Of a primary: what the host's store counts. */
@@ -88,7 +101,10 @@ export interface ExtensionCore {
 	service(): AssetLightningService | undefined;
 	/** Settles once the host has started. */
 	started: Promise<void>;
-	/** The primary's node ID as the app answers it now, for a wallet. */
+	/**
+	 * The primary's node ID as the app answers it now, for a wallet. The last
+	 * one it named where it does not answer soon.
+	 */
 	primaryPeer(): Promise<string | undefined>;
 	/** The steps of the pass that failed and have not worked since. */
 	failing(): FailingStep[];
@@ -113,5 +129,7 @@ export interface ExtensionPart {
 		steps: readonly PassStep[];
 		/** Ends what the part started itself, such as a timer. Called once, after the last pass. */
 		stop?(): void;
+		/** What the host tells of its payments, switches and channels, as it tells it. A throw is logged and goes no further. */
+		onEvent?(event: AssetLightningEvent): void;
 	};
 }

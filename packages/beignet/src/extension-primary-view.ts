@@ -52,6 +52,8 @@ export interface AssetExtensionWarning {
 
 /** `GET /primary`: what the primary offers and has, and what its operator has to look after. */
 export interface AssetExtensionPrimary {
+	/** The node's own time when it answered: the clock of an app may be off. */
+	now: number;
 	/** Since when the operator has stopped it. Null while it runs. */
 	stopped: number | null;
 	/** The UTC day that `today` counts. */
@@ -258,6 +260,7 @@ interface Channels {
 }
 /** Fills in the units in the channels, and what is under way in them. */
 const readChannels = (
+	core: ExtensionCore,
 	node: IAssetNode,
 	service: AssetLightningService,
 	trades: Trades,
@@ -265,13 +268,15 @@ const readChannels = (
 ): Channels => {
 	const found: Channels = { widest: 0n, closing: [], unreadable: false };
 	const channels = channelsOf(
+		core,
 		node.listChannels() as unknown as ChannelRow[],
 		service
 	);
 	for (const channel of channels) {
-		const { view, word, phase } = channel;
+		const { view, word, conversion } = channel;
 		const row = channel.row as unknown as ConversionChannelInfo;
-		const { host } = (phase && service.conversionStatus(row.channelId)) || {};
+		const { host } =
+			(conversion && service.conversionStatus(row.channelId)) || {};
 		if (host?.role === 'giver' && host.state === 'signed' && host.trade) {
 			const { underWay } = held(host.trade.assetId.toString('hex'));
 			const side = underWay[row.auxiliary ? 'in' : 'out'];
@@ -280,7 +285,11 @@ const readChannels = (
 		}
 		if (!row.auxiliary) {
 			// The engine gives a raw channel for an ordinary one, which never switches.
-			if (word !== 'closing' && !phase && !node.getRawChannel(row.channelId))
+			if (
+				word !== 'closing' &&
+				!conversion &&
+				!node.getRawChannel(row.channelId)
+			)
 				found.widest = larger(found.widest, row.fundingSatoshis);
 			continue;
 		}
@@ -297,7 +306,7 @@ const readChannels = (
 		const here = held(units.assetId.toString('hex'));
 		here.live = true;
 		here.inChannels += local;
-		if (phase) continue;
+		if (conversion) continue;
 		here.fullest = larger(here.fullest, local + remote);
 		if (remote) here.wallets.push({ row, units: remote });
 	}
@@ -407,7 +416,7 @@ export const primaryView = async (
 		node &&
 		service &&
 		(await read(async () => {
-			const found = readChannels(node, service, trades, held);
+			const found = readChannels(core, node, service, trades, held);
 			for (const channel of found.closing)
 				held(channel.view!.assets[0].assetId.toString('hex')).coming +=
 					await comingOf(core, service, channel, anchors ?? []);
@@ -526,6 +535,7 @@ export const primaryView = async (
 	const countOf = (values: readonly bigint[] | undefined): Coins | null =>
 		values ? { count: values.length, sats: Number(total(values)) } : null;
 	return {
+		now: core.settings.now(),
 		stopped: trades.stoppedAt(),
 		day: trades.date(),
 		assets: [...assets].map(([assetId, here]) => {

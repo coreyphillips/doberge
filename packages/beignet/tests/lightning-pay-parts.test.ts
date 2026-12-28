@@ -39,7 +39,7 @@ const HALF: rfq.FixedPoint = { coefficient: 200_000_000n, scale: 0 };
 /** The carrier of an HTLC over a fake channel, whose dust limit is 354 sat. */
 const CARRIER = 355_000n;
 const { Feature, FeatureFlags } = native.features;
-const { FAILED } = native.node.PaymentStatus;
+const { COMPLETED, FAILED } = native.node.PaymentStatus;
 const { OFFERED } = native.channel.HtlcDirection;
 
 /** Lets what was put off until after an engine hook run. */
@@ -310,8 +310,13 @@ const answerSend = (
 		}
 	};
 };
-/** The engine never put the HTLC in its channel, and says so when it is restored. */
-const neverSent = (made: World, channel: FakeChannel, htlcId: bigint): void => {
+/** The HTLC is out of its channel, and the engine reports its end. */
+const reported = (
+	made: World,
+	channel: FakeChannel,
+	htlcId: bigint,
+	outcome: 'never-sent' | 'failed'
+): void => {
 	(channel.state.htlcs as Map<string, unknown>).delete(`offered-${htlcId}`);
 	(made.host.attachment.auxiliaryChannels as IAuxiliaryChannelConfig)
 		.onHtlcResolved!({
@@ -319,12 +324,15 @@ const neverSent = (made: World, channel: FakeChannel, htlcId: bigint): void => {
 		direction: OFFERED,
 		paymentHash: made.paymentHash,
 		auxiliaryAmount: 0n,
-		outcome: 'never-sent',
+		outcome,
 		state: channel.state as never,
 		peerPubkey: channel.info.peerPubkey,
 		channelId: channel.info.channelId
 	});
 };
+/** The engine never put the HTLC in its channel, and says so when it is restored. */
+const neverSent = (made: World, channel: FakeChannel, htlcId: bigint): void =>
+	reported(made, channel, htlcId, 'never-sent');
 const refusal = async (
 	promise: Promise<unknown>
 ): Promise<{ code?: string; details?: Record<string, unknown> }> => {
@@ -1536,6 +1544,100 @@ describe('a payment sent in parts over the asset channels of one peer', () => {
 			expect(made.service.payment(made.paymentHash)).to.deep.include({
 				status: 'complete'
 			});
+		});
+
+		it('says that the engine has no record of a try it never had, where it holds the failure of an earlier one', async () => {
+			const { made } = await outInTwo();
+			for (const channel of made.channels)
+				made.node.endHtlc(channel, 0n, 'failed');
+			await settle();
+			expect(made.row()).to.deep.include({ status: 'failed', attempt: 1 });
+			// The daemon stops in the next try, between the wallet's record of
+			// its first part and the engine's.
+			const key = ROWS + 'sent/' + made.paymentHash.toString('hex');
+			let written = '';
+			const { quoteId } = await made.quote();
+			made.node.sendPaymentToRoute = (): never => {
+				written = made.backend.rows.get(key)!;
+				throw new Error('the daemon has stopped');
+			};
+			await rejection(made.pay(quoteId, 250n));
+			made.backend.rows.set(key, written);
+			const stands = (): PartsView => made.service.payment(made.paymentHash)!;
+			const htlcs = made.channels[0].state.htlcs as Map<string, unknown>;
+			htlcs.set('offered-1', { id: 1n, paymentHash: made.paymentHash });
+			expect(stands()).to.include({ status: 'pending', attempt: 2 });
+			expect(stands().engineHasNoRecord).to.equal(undefined);
+			htlcs.clear();
+			for (let n = 0; n < 2; n++)
+				expect(stands()).to.include({
+					status: 'pending',
+					attempt: 2,
+					engineHasNoRecord: true
+				});
+			// A part of this try in the engine's listing makes the failure its own.
+			made.node.getAuxiliaryPaymentHtlcs = (): unknown[] => [
+				{
+					channelId: made.channels[0].info.channelId,
+					htlcId: 1n,
+					amountMsat: 0n,
+					failed: true
+				}
+			];
+			expect(stands()).to.include({ status: 'failed', attempt: 2 });
+			expect(stands().engineHasNoRecord).to.equal(undefined);
+		});
+
+		it('fails whole once the node has paid the invoice in bitcoin and no channel holds a part, and takes nothing else from that payment', async () => {
+			const { made } = await outInTwo();
+			const inBitcoin = (status: unknown, more: object): void =>
+				void made.node.payments.set(made.paymentHash.toString('hex'), {
+					paymentHash: made.paymentHash,
+					direction: native.node.PaymentDirection.OUTGOING,
+					status,
+					...more
+				});
+			const stands = async (): Promise<PartsView> => {
+				await made.service.resume();
+				await settle();
+				return made.service.payment(made.paymentHash)!;
+			};
+			const [one, two] = made.channels.map(
+				({ state }) => state.htlcs as Map<string, unknown>
+			);
+			inBitcoin(FAILED, { failureReason: 'no route' });
+			reported(made, made.channels[0], 0n, 'failed');
+			expect(await stands()).to.include({ status: 'pending' });
+			inBitcoin(COMPLETED, { preimage: made.preimage });
+			expect(one.size).to.equal(0);
+			expect(await stands()).to.include({ status: 'pending' });
+			two.clear();
+			inBitcoin(COMPLETED, {});
+			expect(await stands()).to.include({
+				status: 'pending',
+				engineHasNoRecord: true
+			});
+			inBitcoin(COMPLETED, { preimage: made.preimage });
+			const failure =
+				'the invoice was paid in bitcoin: this payment took no units';
+			// Read before the wallet's next look, which is what says it.
+			expect(made.service.payment(made.paymentHash)).to.include({ failure });
+			expect(made.payments()).to.deep.equal([]);
+			for (let n = 0; n < 2; n++) {
+				const view = await stands();
+				expect(view).to.include({ status: 'failed', failure, parts: 2 });
+				expect(view).to.not.have.any.keys('preimage', 'engineHasNoRecord');
+			}
+			expect(
+				made.row()!.parts!.map((part) => [part.status, part.failure])
+			).to.deep.equal([
+				['failed', 'the part failed'],
+				['failed', failure]
+			]);
+			expect(made.row()).to.not.have.property('engineHasNoRecord');
+			expect(
+				made.payments().map((event) => [event.status, event.failure])
+			).to.deep.equal([['failed', failure]]);
 		});
 
 		it('reads and ends a row of one HTLC without parts as today, and the end of another HTLC changes nothing of it', async () => {

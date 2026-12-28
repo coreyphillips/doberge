@@ -10,14 +10,17 @@ import { native, type IAssetNode, type IPaymentInfo } from './lightning-engine';
  * call, so a payment that left is never without one. From then on it only
  * ends on what the engine says of that very try: `complete` with the
  * preimage or with the engine's word that the HTLC of the try was fulfilled,
- * `failed` when the engine reports the try failed. Nothing else ends it:
- * not time, and not an engine that no longer knows the payment.
+ * `failed` when the engine reports the try failed, or that the node has paid
+ * the invoice in bitcoin, since no invoice is paid twice. Nothing else ends
+ * it: not time, and not an engine that no longer knows the payment.
  */
 export interface SentRow {
 	assetAmount: string;
 	/** The channel the try left on. */
 	channelId: string;
 	at: string;
+	/** When the end was first seen on record: the row stands for a week from then. */
+	endedAt?: string;
 	/** Absent in a row written before the status was kept: pending. */
 	status?: 'pending' | 'complete' | 'failed';
 	feeMsat?: string;
@@ -65,8 +68,11 @@ export interface SentRow {
 	 * No part is ever sent again; the parts out end as they end.
 	 */
 	stopped?: string;
-	/** For a payment in parts: its end was said, once. */
-	said?: true;
+	/**
+	 * Whether its end was said, which is once. Kept of a payment in parts, and
+	 * where no report of the engine's says it: the next `resume` does then.
+	 */
+	said?: boolean;
 }
 
 /** A part of a payment in parts, as its row keeps it. */
@@ -106,6 +112,9 @@ export interface SentOutcome {
 /** What the record of a try says that never left. */
 export const NEVER_SENT =
 	'the payment was recorded and never sent: nothing left the wallet';
+/** What the record of a try says whose invoice the node has paid in bitcoin. */
+const PAID_IN_BITCOIN =
+	'the invoice was paid in bitcoin: this payment took no units';
 
 export const SENT_PREFIX = 'tap/channel/v1/sent/';
 
@@ -144,6 +153,21 @@ const preimageOf = (
 
 const outgoing = (info: IPaymentInfo | undefined): info is IPaymentInfo =>
 	!!info && info.direction === native.node.PaymentDirection.OUTGOING;
+/**
+ * Whether it is the engine's record of a payment in units. The engine marks
+ * one in the write that makes the record, before anything leaves: a record
+ * without the mark is of a payment in bitcoin, by a route of the node's own.
+ */
+const inUnits = (info: IPaymentInfo | undefined): info is IPaymentInfo =>
+	outgoing(info) && info.auxiliary === true;
+const paidInBitcoin = (
+	info: IPaymentInfo | undefined,
+	paymentHash: Buffer
+): boolean =>
+	outgoing(info) &&
+	info.auxiliary !== true &&
+	info.status === native.node.PaymentStatus.COMPLETED &&
+	!!preimageOf(info, paymentHash);
 
 /**
  * The payment rows, read and written over the host's store. It needs no
@@ -212,7 +236,7 @@ export class SentPayments {
 		if (row.parts) return this.resolvePart(row, outcome, node);
 		if (!pending(row)) return undefined;
 		const info = node?.getPayment(outcome.paymentHash) ?? undefined;
-		const known = outgoing(info) ? info : undefined;
+		const known = inUnits(info) ? info : undefined;
 		const never = outcome.outcome === 'never-sent';
 		// Nothing was sent, so nothing was paid in fees.
 		const fee = never ? undefined : feeOf(known);
@@ -254,7 +278,7 @@ export class SentPayments {
 		const part = parts[index];
 		if (!part || part.status !== 'pending') return undefined;
 		const info = node?.getPayment(outcome.paymentHash) ?? undefined;
-		const known = outgoing(info) ? info : undefined;
+		const known = inUnits(info) ? info : undefined;
 		const settled = outcome.outcome === 'settled';
 		const never = outcome.outcome === 'never-sent';
 		const reported =
@@ -301,9 +325,11 @@ export class SentPayments {
 	/**
 	 * Reads what the engine knows of a pending row's try, and writes its end
 	 * when the engine gives one: `complete` only with the preimage, `failed`
-	 * only for a failure the engine reports of this very try. An engine with
-	 * no record of the payment, on a channel that holds no HTLC of it, ends
-	 * nothing: the row stays pending and says so in `engineHasNoRecord`.
+	 * only for a failure the engine reports of this very try, once its HTLC
+	 * has left the channel. An engine with no record of the try, on a channel
+	 * that holds no HTLC of the payment, ends nothing: the row stays pending
+	 * and says so in `engineHasNoRecord`, until the node has paid the invoice
+	 * in bitcoin.
 	 */
 	refresh(paymentHash: Buffer, node: IAssetNode): SentRow | undefined {
 		const row = this.get(paymentHash);
@@ -311,8 +337,13 @@ export class SentPayments {
 		if (row.parts) return this.refreshParts(row, paymentHash, node);
 		const { COMPLETED, FAILED } = native.node.PaymentStatus;
 		const info = node.getPayment(paymentHash) ?? undefined;
+		const failed = info?.status === FAILED;
 		let next: SentRow | undefined;
-		if (outgoing(info)) {
+		// The failure of an earlier try is no record of this one.
+		if (
+			inUnits(info) &&
+			(!failed || this.failedThisTry(row, paymentHash, node))
+		) {
 			const fee = feeOf(info);
 			const preimage = preimageOf(info, paymentHash);
 			const { engineHasNoRecord: _gone, ...kept } = row;
@@ -323,9 +354,10 @@ export class SentPayments {
 					preimage: hex(preimage),
 					...(fee === undefined ? {} : { feeMsat: fee.toString() })
 				};
+			// A cancel fails the record while the HTLC is out and can settle.
 			else if (
-				info.status === FAILED &&
-				this.failedThisTry(row, paymentHash, node)
+				failed &&
+				!this.inChannel(row.channelId, paymentHash, node, true)
 			)
 				next = {
 					...kept,
@@ -334,6 +366,17 @@ export class SentPayments {
 					...(fee === undefined ? {} : { feeMsat: fee.toString() })
 				};
 			else if (row.engineHasNoRecord) next = kept;
+		} else if (
+			paidInBitcoin(info, paymentHash) &&
+			!this.inChannel(row.channelId, paymentHash, node, true)
+		) {
+			const { engineHasNoRecord: _gone, ...kept } = row;
+			next = {
+				...kept,
+				status: 'failed',
+				failure: PAID_IN_BITCOIN,
+				said: false
+			};
 		} else if (
 			!row.engineHasNoRecord &&
 			!this.inChannel(row.channelId, paymentHash, node)
@@ -360,7 +403,7 @@ export class SentPayments {
 	): SentRow {
 		const { COMPLETED, FAILED } = native.node.PaymentStatus;
 		const info = node.getPayment(paymentHash) ?? undefined;
-		const known = outgoing(info) ? info : undefined;
+		const known = inUnits(info) ? info : undefined;
 		const reported = known?.status === FAILED ? known.failureReason : undefined;
 		let listing: { channelId: Buffer; htlcId: bigint; failed?: true }[] = [];
 		try {
@@ -408,7 +451,11 @@ export class SentPayments {
 			return part;
 		});
 		let next: SentRow = changed ? { ...row, parts: ends } : row;
-		if (known) {
+		// As in `refresh`, by any of its parts.
+		if (
+			known &&
+			(known.status !== FAILED || row.accepted || parts.some(listed))
+		) {
 			const preimage = preimageOf(known, paymentHash);
 			const { engineHasNoRecord: _gone, ...kept } = next;
 			if (known.status === COMPLETED && preimage)
@@ -419,6 +466,24 @@ export class SentPayments {
 					...failedWhole(ends, reported ?? 'the payment failed')
 				};
 			else if (row.engineHasNoRecord) next = kept;
+		} else if (
+			paidInBitcoin(info, paymentHash) &&
+			!parts.some((part) =>
+				this.inChannel(part.channelId, paymentHash, node, true)
+			)
+		) {
+			const { engineHasNoRecord: _gone, ...kept } = next;
+			next = {
+				...kept,
+				parts: ends.map((part) =>
+					part.status === 'pending'
+						? { ...part, status: 'failed', failure: PAID_IN_BITCOIN }
+						: part
+				),
+				status: 'failed',
+				failure: PAID_IN_BITCOIN,
+				said: false
+			};
 		} else if (
 			!row.engineHasNoRecord &&
 			!parts.some((part) => this.inChannel(part.channelId, paymentHash, node))
@@ -456,12 +521,14 @@ export class SentPayments {
 	/**
 	 * Whether the channel, as the engine holds it, has an HTLC of the hash.
 	 * A channel of the private splice profile has no raw `Channel`: its
-	 * info lists its HTLCs. An info that cannot be read, or none, says no.
+	 * info lists its HTLCs, and one that settled leaves that list before its
+	 * end is told. No info says no, and one that cannot be read `unread`.
 	 */
 	private inChannel(
 		channelId: string,
 		paymentHash: Buffer,
-		node: IAssetNode
+		node: IAssetNode,
+		unread = false
 	): boolean {
 		const id = Buffer.from(channelId, 'hex');
 		const channel = node.getRawChannel(id);
@@ -470,10 +537,11 @@ export class SentPayments {
 				const info = node.getAuxiliaryChannelInfo(id);
 				return (
 					info?.kind === 'profile' &&
-					info.htlcs.some((htlc) => htlc.paymentHash.equals(paymentHash))
+					(!!info.undelivered ||
+						info.htlcs.some((htlc) => htlc.paymentHash.equals(paymentHash)))
 				);
 			} catch {
-				return false;
+				return unread;
 			}
 		}
 		const state = channel.getFullState();
