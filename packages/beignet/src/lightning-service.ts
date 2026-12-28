@@ -502,8 +502,9 @@ export interface AssetChannelView {
 	 * Set on a channel opened with the older transition proof format, which
 	 * carries no more payments (`ERR_BEIGNET_LN_OLD_CHANNEL`): update both
 	 * sides, then close it together. A force close gives back its bitcoin,
-	 * and loses its units while both sides hold some. One opened with
-	 * `dualFunding` has the newer format after its next splice too.
+	 * and loses its units while both sides hold some. One of the private
+	 * splice profile has the newer format after its next splice or
+	 * conversion too, and carries payments again.
 	 */
 	oldFormat?: true;
 	/**

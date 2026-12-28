@@ -59,9 +59,20 @@ published yet; both packages are at 0.0.1 and marked private.
   networks, so do not go back to one until it is closed ([channels of the
   older proof format](docs/beignet.md#channels-of-the-older-proof-format)).
 - Asset Lightning: channels with tapd v0.8.9 or later are refused at their
-  opening until they have been run with this library, and `dualFunding` is
-  refused together with `splitTreeActivationHeight` until its channels make the
-  new format too.
+  opening until they have been run with this library.
+- Asset Lightning: channels of the private splice profile (`dualFunding`,
+  regtest only) make the new format too, where `splitTreeActivationHeight` asks
+  for it: their openings, splices, conversions in both directions and closes
+  together. Both sides need this version and the option. A side that lacks it
+  is refused before anything is chosen, reserved or signed, and the refusal
+  says which one it is: `ASSET_CONVERSION_REASONS` has the new words
+  `peer-outdated` and `outdated`, which `canConvert`, `quoteConversion` and
+  `startConversion` give. A channel made without the option carries no more
+  payments once it is on (`ERR_BEIGNET_LN_OLD_CHANNEL`), until its next splice
+  or conversion makes it one of the new format. Units that the network takes no
+  more are never chosen for such a channel, and a wallet's extension does not
+  count them. Without the option nothing changes
+  ([channels with two contributors](docs/beignet.md#opening-with-two-contributors-on-regtest)).
 - Asset Lightning: a primary gives a wallet that converts to an asset one
   output of its units whole where one fits, and gets the same output back. It
   sells a part of it and brings the rest, so no change is left and nothing has

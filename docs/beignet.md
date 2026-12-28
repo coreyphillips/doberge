@@ -201,8 +201,9 @@ On regtest a wallet makes the older format and takes both.
 make and require the newer one, for the minter and the freighter alike. An
 asset Lightning host needs the same option
 (`createAssetLightningHost({ store, hrp, splitTreeActivationHeight })`), and
-`start` refuses a wallet and a host that differ. Two nodes open a channel
-only when both have it or neither has.
+`start` refuses a wallet and a host that differ. Two nodes open a channel,
+and splice, convert or close together one of the private splice profile, only
+when both have it or neither has.
 
 A host that builds `Minter` and `Freighter` itself must give each a
 `network`: one of `mainnet`, `testnet3`, `testnet4`, `signet`, `regtest` or
@@ -1600,6 +1601,19 @@ The two-wallet example runs each holder's unilateral close and spends the
 resulting wallet assets. Set `LIGHTNING_REGTEST_DUAL_FUNDING=1` when running
 the private Lightning regtest suite with the matching engine tarball.
 
+With [`splitTreeActivationHeight`](#networks) on the wallet and its host, such
+a channel is made in the newer transition proof format: its opening, each
+splice and conversion, and the close together. Both sides need the option and
+this version of the library. Each reads in the other's `init` whether it makes
+the newer format, before anything is chosen, reserved or signed, and refuses a
+side that does not with `ERR_BEIGNET_LN_PEER_UNSUPPORTED`, whose
+`details.reasonCode` is `peer-outdated`, or, when this wallet is the one
+without the option, with `ERR_BEIGNET_LN_MODE_UNAVAILABLE`. The channel stays
+as it is and can still be closed by force. An attempt that was begun before the
+option was turned on, and that nobody has signed, ends and gives its coins
+back. One that both sides signed is finished as it is, and is good when it
+confirms below that height.
+
 ### Converting a channel on regtest
 
 A conversion (beignet#2151) turns a channel between bitcoin and an asset in
@@ -2493,6 +2507,8 @@ application does not know as `failed`.
 | `unfit` | The channel can never convert so: it is closed, too small or no final channel, its parameters do not fit, or it holds another asset or several issuances. | Use another channel. |
 | `not-offered` | This node or its peer converts no channels. Nor does a wallet that was restored from a backup with asset channels in it. | Use a version or a peer that does. After such a restore, use a new wallet. |
 | `proofs-too-big` | The proof files of the units pass the 4 MiB limit. | Close the channel, and open a new one with small proofs. |
+| `peer-outdated` | The peer does not make the [newer transition proof format](#networks). | Ask the primary's operator to update. The channel stays as it is until then. |
+| `outdated` | The peer makes the newer transition proof format, and this wallet does not. | Update this wallet. |
 | `primary-short` | The primary holds too few units or too little bitcoin, or never trades so many units at once. | Ask its operator. |
 | `held` | The node holds the channel (`hold` below). | Close it by force. After a `reorganization`, wait a few blocks first. |
 | `records` | This wallet's records of the channel do not read, or do not fit it. | Ask again, and close it by force when it stays. |
@@ -2636,6 +2652,10 @@ the engine, and the channel stays open:
   would pay.
 - `anchor-unfunded`: the channel's opener cannot pay for a close even at the
   lowest feerate.
+- `peer-outdated`: the peer does not make the [newer transition proof
+  format](#networks), and this wallet does. It passes once the peer is
+  updated. The other way round, a wallet that has to be updated itself, reads
+  `state`.
 - `ERR_BEIGNET_LN_RECOVERY`: the wallet was restored from a backup.
 - `ERR_BEIGNET_KEY`: the Bitcoin wallet does not watch taproot addresses.
 
@@ -3404,6 +3424,12 @@ that no upgraded wallet takes, so:
   say so before it.
 - A channel with all its units on one side closes together with a peer of any
   version: nothing is split.
+
+On regtest, a channel of the private splice profile that was made without
+`splitTreeActivationHeight` reads `oldFormat` too once the option is on. Its
+next splice or conversion makes it one of the newer format, and it carries
+payments again. It closes together only with a peer that makes the newer
+format, also with all its units on one side.
 
 A close that both sides signed before the update, or a commitment that was
 published before it, is not covered by any of this. The node sends such a
