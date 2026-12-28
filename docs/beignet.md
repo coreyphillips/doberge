@@ -1600,6 +1600,9 @@ and the original signing wallet are required for this flow.
 The two-wallet example runs each holder's unilateral close and spends the
 resulting wallet assets. Set `LIGHTNING_REGTEST_DUAL_FUNDING=1` when running
 the private Lightning regtest suite with the matching engine tarball.
+`REGTEST_ACTIVATION=1` beside it runs the example in the newer proof format,
+against tapd v0.8.9. The same holds for `LIGHTNING_REGTEST_ASSET_SPLICE=1` and
+`LIGHTNING_REGTEST_ASSET_CLOSE=1`.
 
 With [`splitTreeActivationHeight`](#networks) on the wallet and its host, such
 a channel is made in the newer transition proof format: its opening, each
