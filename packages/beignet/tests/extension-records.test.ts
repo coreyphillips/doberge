@@ -68,6 +68,7 @@ describe('the codes of @ts-tap/beignet/extension', () => {
 		[E.Timeout, 'PEER_UNREACHABLE'],
 		[E.ChannelSettling, 'CHANNEL_SETTLING'],
 		[E.UnknownChannel, 'NO_CHANNEL'],
+		[E.OldChannel, 'NO_CHANNEL'],
 		[E.NoQuote, 'PEER_GAVE_NO_PRICE'],
 		[E.QuoteExpired, 'QUOTE_EXPIRED'],
 		[E.PriceBound, 'QUOTE_CHANGED'],

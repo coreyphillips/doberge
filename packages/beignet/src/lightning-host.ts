@@ -1,4 +1,4 @@
-import { TapError } from 'ts-tap';
+import { mssmt, proof, tapchannel, TapError } from 'ts-tap';
 import {
 	isConversionRequest,
 	NO_CONVERSION_QUOTE
@@ -58,6 +58,15 @@ export interface AssetLightningHostOptions<F = unknown> {
 	fixedOutputFees?: F;
 	/** Explicit private regtest policy for jointly funded asset channels. */
 	dualFunding?: DualFundingPolicy;
+	/**
+	 * The `splitTreeActivationHeight` the wallet's adapter was made with, on
+	 * regtest only: there alone the network names none. With it the wallet
+	 * makes the transition proof format mainnet needs from block 978,493 on,
+	 * says so to its peers, and opens a channel only with a peer that makes
+	 * it too. `start` refuses an adapter made without it, or the other way
+	 * round. Not together with `dualFunding`.
+	 */
+	splitTreeActivationHeight?: number;
 	/** Seconds a paid or expired invoice is kept. A day by default. */
 	invoiceRetentionSeconds?: number;
 	/**
@@ -225,7 +234,18 @@ export const createAssetLightningHost = <F = unknown>(
 				'this Beignet forwards no payment with an asset leg: its AUXILIARY_CHANNELS_API names no prepareForward'
 			);
 	}
+	// Where the wallet's own transfers have V1 split trees: on every network
+	// but regtest, and there as asked.
+	const splitTree =
+		options.hrp === 'taprt'
+			? proof.splitTreeToMake(options.splitTreeActivationHeight)
+			: mssmt.BranchVersion.V1;
 	const dualPolicy = options.dualFunding;
+	if (dualPolicy && splitTree !== tapchannel.JOINT_SPLIT_TREE)
+		refuse(
+			BeignetLightningErrorCode.Unsupported,
+			'Dual funding does not make the transition proof format of splitTreeActivationHeight yet'
+		);
 	if (
 		dualPolicy &&
 		(!engineApi()?.surfaces.includes('dualFunding:v1') ||
@@ -595,6 +615,7 @@ export const createAssetLightningHost = <F = unknown>(
 	const payments = new AssetPayments({
 		store: options.store,
 		chainParamsHrp: options.hrp,
+		splitTree,
 		price: (peer, request): ReturnType<lightning.RfqServerOptions['price']> => {
 			// Only a started primary with the conversion opt-in prices a
 			// conversion request: no wallet's or application's price sees one.
@@ -714,6 +735,11 @@ export const createAssetLightningHost = <F = unknown>(
 				return refuse(
 					BeignetLightningErrorCode.Invalid,
 					'fetchProvenance is required'
+				);
+			if (adapter.freighter.splitTree !== splitTree)
+				return refuse(
+					BeignetLightningErrorCode.Invalid,
+					'the wallet and its Lightning host must be made with the same splitTreeActivationHeight'
 				);
 			if (startOptions.forwarding || startOptions.primary !== undefined) {
 				if (!forwards)

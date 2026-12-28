@@ -18,7 +18,8 @@ export const ChannelRecordType = {
 	BtcKeyShutdown: 65539n,
 	AssetKeyShutdown: 65540n,
 	ScriptKeysShutdown: 65541n,
-	ProofDeliveryAddrShutdown: 65542n
+	ProofDeliveryAddrShutdown: 65542n,
+	SplitTreeV1Shutdown: 65611n
 } as const;
 export const MAX_CHANNEL_OUTPUTS = 2048;
 export const MAX_CHANNEL_HTLCS = 966;
@@ -122,6 +123,12 @@ export interface AuxShutdownMsg extends ExtensibleRecord {
 	scriptKeys: Map<string, Buffer>;
 	/** Raw URI bytes, preserving the protocol representation. */
 	proofDeliveryAddress?: Buffer;
+	/**
+	 * Whether the closing transaction's split trees have V1 branches, in a
+	 * channel whose own have V0 ones. A record of this library's, odd: a peer
+	 * that does not know it passes over it. Absent when not said.
+	 */
+	splitTreeV1?: boolean;
 }
 export interface TapscriptSigDesc extends ExtensibleRecord {
 	tapTweak: Buffer;

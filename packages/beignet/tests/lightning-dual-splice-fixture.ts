@@ -190,6 +190,7 @@ export async function openingFixture(
 				chainParamsHrp: 'taprt',
 				stxo: true,
 				spender: true,
+				splitTree: tapchannel.JOINT_SPLIT_TREE,
 				fundingProofs: result
 					.prove()
 					.filter((r) => r.outputIndex === 0)

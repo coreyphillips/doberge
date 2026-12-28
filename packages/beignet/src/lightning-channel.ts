@@ -24,6 +24,7 @@ import {
 	encoding,
 	keys,
 	lightning,
+	mssmt,
 	proof,
 	tapchannel,
 	tapchannelmsg as cmsg,
@@ -37,12 +38,18 @@ type Context = IAuxiliaryCommitmentContext;
 type Signing = IAuxiliarySigningContext;
 type Meta = IHtlcOutputWithMeta;
 const { HtlcDirection, ChannelRole } = native.channel;
+const { V0, V1 } = mssmt.BranchVersion;
 
 export interface AssetFundingData extends tapchannel.StxoFeatures {
 	channel: cmsg.OpenChannel;
 	/** Wallet-owned keys derived and retained before channel negotiation. */
 	destination: cmsg.AuxShutdownMsg;
 }
+/**
+ * What the channel was opened with, as the engine stores it. Version 2 is a
+ * channel with V1 split trees, which a library from before them refuses to
+ * read; a channel with V0 ones stays version 1.
+ */
 export const encodeAssetFunding = (data: AssetFundingData): Buffer => {
 	if (data.spender && !data.stxo)
 		throw new TapError(
@@ -51,7 +58,7 @@ export const encodeAssetFunding = (data: AssetFundingData): Buffer => {
 		);
 	return Buffer.from(
 		JSON.stringify({
-			version: 1,
+			version: data.splitTree === V1 ? 2 : 1,
 			channel: cmsg.encodeOpenChannel(data.channel).toString('hex'),
 			destination: cmsg.encodeAuxShutdownMsg(data.destination).toString('hex'),
 			stxo: data.stxo,
@@ -67,7 +74,7 @@ export const decodeAssetFunding = (bytes: Buffer): AssetFundingData => {
 		);
 	const data = JSON.parse(bytes.toString('utf8'));
 	if (
-		data.version !== 1 ||
+		![1, 2].includes(data.version) ||
 		typeof data.channel !== 'string' ||
 		!/^(?:[a-f0-9]{2})+$/.test(data.channel) ||
 		typeof data.destination !== 'string' ||
@@ -114,7 +121,8 @@ export const decodeAssetFunding = (bytes: Buffer): AssetFundingData => {
 			Buffer.from(data.destination, 'hex')
 		),
 		stxo: data.stxo,
-		spender: data.spender
+		spender: data.spender,
+		splitTree: data.version === 2 ? V1 : V0
 	};
 };
 const funding = (state: Readonly<State>): AssetFundingData => {
@@ -169,6 +177,7 @@ export type AssetCloseRefusal =
 	| 'payout'
 	| 'anchor-unfunded'
 	| 'pending-htlcs'
+	| 'peer-outdated'
 	| 'state';
 export interface AssetChannelProviderOptions {
 	/**
@@ -177,7 +186,25 @@ export interface AssetChannelProviderOptions {
 	 * the same: this is for the host to show.
 	 */
 	onCloseRefused?: (error: TapError) => void;
+	/**
+	 * Given where this wallet's split trees have V1 branches: whether the
+	 * peer of a channel signals now that its own have them too. A channel
+	 * whose split trees have V0 ones keeps them for as long as it is open.
+	 * Its cooperative close has V1 ones once both sides make them, and is
+	 * refused before that when it would split the channel's units.
+	 */
+	peerMakesV1?: (channelId: Buffer) => boolean;
 }
+/** The refusals of a close that can end without a force close. */
+const PASSING: readonly AssetCloseRefusal[] = [
+	'pending-htlcs',
+	'peer-outdated'
+];
+const PEER_OUTDATED =
+	'the channel was opened with the older transition proof format, and its peer does not make the newer one: update the other side, then close the channel together. A force close gives back its bitcoin, and loses its units while both sides hold some';
+/** A close destination without what a shutdown adds to it (`splitTreeV1`). */
+const plainShutdown = (shutdown: cmsg.AuxShutdownMsg): Buffer =>
+	cmsg.encodeAuxShutdownMsg({ ...shutdown, splitTreeV1: undefined });
 const xOnly = (key: Buffer): string =>
 	key.subarray(key.length - 32).toString('hex');
 /** Whether a peer's close destination names a key of this wallet's own. */
@@ -365,7 +392,8 @@ export class AssetChannelProvider implements AuxiliaryProvider {
 			allocations,
 			chainParamsHrp: this.chainParamsHrp,
 			stxo: data.stxo,
-			spender: data.spender
+			spender: data.spender,
+			splitTree: data.splitTree
 		});
 		const outputLeaves = new Map<number, ITaprootAuxLeaf>();
 		const transaction = context.baseTransaction.clone();
@@ -553,7 +581,8 @@ export class AssetChannelProvider implements AuxiliaryProvider {
 			destination: data.destination,
 			funding: data.channel,
 			stxo: data.stxo,
-			spender: data.spender
+			spender: data.spender,
+			splitTree: data.splitTree
 		});
 	}
 
@@ -574,7 +603,7 @@ export class AssetChannelProvider implements AuxiliaryProvider {
 			...(more.cause === undefined ? {} : { cause: more.cause }),
 			details: {
 				reason,
-				permanent: reason !== 'pending-htlcs',
+				permanent: !PASSING.includes(reason),
 				...(channelId ? { channelId } : {}),
 				...more.details
 			}
@@ -591,22 +620,94 @@ export class AssetChannelProvider implements AuxiliaryProvider {
 		return error;
 	}
 
+	private peerMakesV1(state: Readonly<State>): boolean {
+		return (
+			!!state.channelId && this.options.peerMakesV1?.(state.channelId) === true
+		);
+	}
+
+	/**
+	 * The split trees a cooperative close has: the channel's own, and V1
+	 * ones in place of V0 ones when a shutdown of either side says so, or
+	 * when both sides make them.
+	 */
+	private closeTree(
+		state: Readonly<State>,
+		remote?: cmsg.AuxShutdownMsg
+	): mssmt.BranchVersion {
+		const sent = state.auxiliaryState?.localShutdownRecords;
+		return funding(state).splitTree === V1 ||
+			remote?.splitTreeV1 ||
+			(sent && cmsg.decodeAuxShutdownMsg(recordsToBytes(sent)).splitTreeV1) ||
+			this.peerMakesV1(state)
+			? V1
+			: V0;
+	}
+
+	/**
+	 * Whether a cooperative close with split trees of `tree` leaves units
+	 * nobody can prove: V0 ones, where this wallet makes V1, and units that
+	 * are, or may come to be, on both sides. Units on one side alone move
+	 * whole, with no split.
+	 */
+	private losesUnits(
+		state: Readonly<State>,
+		tree: mssmt.BranchVersion
+	): boolean {
+		const auxiliary = state.auxiliaryState;
+		return (
+			tree === V0 &&
+			!!this.options.peerMakesV1 &&
+			!!auxiliary &&
+			((auxiliary.localBalance > 0n && auxiliary.remoteBalance > 0n) ||
+				[...state.htlcs.values()].some(
+					(entry) => this.getHtlcAmount(state, entry) > 0n
+				))
+		);
+	}
+
+	private requireProvable(
+		state: Readonly<State>,
+		tree: mssmt.BranchVersion
+	): void {
+		if (this.losesUnits(state, tree))
+			throw this.closeRefused(state, 'peer-outdated', PEER_OUTDATED);
+	}
+
+	/** Whether a cooperative close of the channel waits for its peer to be updated. */
+	awaitsPeerUpdate(state: Readonly<State>): boolean {
+		return this.losesUnits(state, this.closeTree(state));
+	}
+
 	/**
 	 * Where this wallet is paid when the channel closes. A function of what
-	 * the channel was opened with and stores, and of nothing else: asked
-	 * again, in this process or the next, it answers the same. The script
-	 * the engine would pay to otherwise is not used.
+	 * the channel was opened with and stores, but for one record: in a
+	 * channel with V0 split trees, that the close is to have V1 ones, when
+	 * the peer makes them now. The engine keeps what it sent, and sends that
+	 * again. The script the engine would pay to otherwise is not used.
 	 */
 	prepareShutdown(state: State): {
 		scriptPubkey: Buffer;
 		customRecords: CustomRecords;
 	} {
-		const destination = funding(state).destination;
+		const { destination, splitTree } = funding(state);
+		const marked = splitTree === V0 && this.peerMakesV1(state);
+		this.requireProvable(state, marked ? V1 : splitTree);
 		return {
 			scriptPubkey: p2trKey(destination.btcInternalKey),
-			customRecords: bytesToRecords(cmsg.encodeAuxShutdownMsg(destination))
+			customRecords: bytesToRecords(
+				cmsg.encodeAuxShutdownMsg(
+					marked ? { ...destination, splitTreeV1: true } : destination
+				)
+			)
 		};
 	}
+	/**
+	 * Whether the peer may close to where its shutdown says. False fails
+	 * the channel. A close that waits for the peer to be updated
+	 * (`peer-outdated`) is a throw, which the engine takes no part in and
+	 * which leaves the channel open.
+	 */
 	verifyShutdown(
 		state: State,
 		remote: {
@@ -614,8 +715,9 @@ export class AssetChannelProvider implements AuxiliaryProvider {
 			customRecords: CustomRecords;
 		}
 	): boolean {
+		let destination: cmsg.AuxShutdownMsg;
 		try {
-			const destination = cmsg.decodeAuxShutdownMsg(
+			destination = cmsg.decodeAuxShutdownMsg(
 				recordsToBytes(remote.customRecords)
 			);
 			if (!p2trKey(destination.btcInternalKey).equals(remote.scriptPubkey))
@@ -636,13 +738,17 @@ export class AssetChannelProvider implements AuxiliaryProvider {
 				);
 				return false;
 			}
-			const ids = data.channel.fundedAssets.map((output) =>
-				output.assetId.toString('hex')
-			);
-			return ids.every((id) => destination.scriptKeys.has(id));
+			if (
+				!data.channel.fundedAssets.every((output) =>
+					destination.scriptKeys.has(output.assetId.toString('hex'))
+				)
+			)
+				return false;
 		} catch {
 			return false;
 		}
+		this.requireProvable(state, this.closeTree(state, destination));
+		return true;
 	}
 	extraCloseOutputScriptLengths(state: Readonly<State>): readonly number[] {
 		const auxiliary = state.auxiliaryState;
@@ -709,9 +815,7 @@ export class AssetChannelProvider implements AuxiliaryProvider {
 		// This wallet is paid where the channel was opened to pay it,
 		// whatever the state handed in says its shutdown was.
 		if (
-			!cmsg
-				.encodeAuxShutdownMsg(local)
-				.equals(cmsg.encodeAuxShutdownMsg(data.destination)) ||
+			!plainShutdown(local).equals(plainShutdown(data.destination)) ||
 			(state.localShutdownScript?.length &&
 				!state.localShutdownScript.equals(own))
 		)
@@ -772,6 +876,8 @@ export class AssetChannelProvider implements AuxiliaryProvider {
 				'pending-htlcs',
 				'asset HTLCs of the channel have not ended yet'
 			);
+		const splitTree = this.closeTree(state, remote);
+		this.requireProvable(state, splitTree);
 		for (const [side, assets, amount] of [
 			['local', commitment.localAssets, context.localAmount],
 			['remote', commitment.remoteAssets, context.remoteAmount]
@@ -799,7 +905,8 @@ export class AssetChannelProvider implements AuxiliaryProvider {
 			},
 			chainParamsHrp: this.chainParamsHrp,
 			stxo: data.stxo,
-			spender: data.spender
+			spender: data.spender,
+			splitTree
 		});
 		const outputs = close.template.tx.txOut.map((output, index) => ({
 			value: output.value,

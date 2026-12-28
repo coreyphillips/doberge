@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, proof, rfq } from 'ts-tap';
+import { lightning, mssmt, proof, rfq } from 'ts-tap';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -118,6 +118,7 @@ const payments = (): {
 		payments: new AssetPayments({
 			store,
 			chainParamsHrp: 'taprt',
+			splitTree: mssmt.BranchVersion.V0,
 			now: (): bigint => 100n,
 			onError: (error): number => errors.push(error),
 			forwarding: (): boolean => true

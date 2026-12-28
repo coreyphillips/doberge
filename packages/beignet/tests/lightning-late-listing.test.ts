@@ -142,7 +142,8 @@ const channel = async (): Promise<Channel> => {
 			}
 		],
 		stxo: true,
-		spender: true
+		spender: true,
+		splitTree: tapchannel.JOINT_SPLIT_TREE
 	};
 	const built = tapchannel.completeJointCommitment(
 		joint,

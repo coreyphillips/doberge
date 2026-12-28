@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import * as native from 'beignet/lightning';
-import { asset, type lightning, proof, TapError } from 'ts-tap';
+import { asset, type lightning, mssmt, proof, TapError } from 'ts-tap';
 import * as entry from '../src/lightning';
 import { encodeAssetFunding } from '../src/lightning-channel';
 import {
@@ -52,7 +52,8 @@ const fundedData = encodeAssetFunding({
 		scriptKeys: new Map()
 	},
 	stxo: true,
-	spender: true
+	spender: true,
+	splitTree: mssmt.BranchVersion.V0
 });
 
 describe('what the host of the Lightning entry can rely on', () => {

@@ -172,7 +172,8 @@ function request(
 		allocations,
 		balances,
 		stxo: true,
-		spender: true
+		spender: true,
+		splitTree: tapchannel.JOINT_SPLIT_TREE
 	};
 }
 export async function signViews(

@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { encoding, lightning, rfq } from 'ts-tap';
+import { encoding, lightning, mssmt, rfq } from 'ts-tap';
 import {
 	FUNDED_ASSET,
 	GROUP,
@@ -41,7 +41,11 @@ describe('a quote asked of a peer that runs the upstream implementation', () => 
 		grouped: boolean
 	): Started & { channel: FakeChannel; asked: rfq.QuoteRequest[] } => {
 		const started = startedService([
-			{ pubkey: PEER, remoteInit: {}, records: lightning.nativeAssetFeatures() }
+			{
+				pubkey: PEER,
+				remoteInit: {},
+				records: lightning.nativeAssetFeatures(mssmt.BranchVersion.V0)
+			}
 		]);
 		const channel = fakeChannel(
 			1,

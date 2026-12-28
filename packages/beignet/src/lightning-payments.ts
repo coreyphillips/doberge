@@ -2,8 +2,10 @@ import {
 	asset as taprootAsset,
 	encoding,
 	lightning,
+	mssmt,
 	proof,
 	rfq,
+	type tapchannelmsg,
 	TapError
 } from 'ts-tap';
 import {
@@ -88,6 +90,7 @@ import {
 } from './lightning-dual-conversion';
 import { coinsFor, type UnitCoin } from './lightning-unit-coins';
 
+const { V1 } = mssmt.BranchVersion;
 type Config = IAuxiliaryChannelConfig;
 /**
  * A channel of the private splice profile as the payment planners take it:
@@ -107,6 +110,23 @@ type Info = PaymentChannelInfo;
  * route over a channel of the profile keeps the same budget.
  */
 const ROUTE_MAX_CLTV_EXPIRY = 2016;
+
+/** The refusal of a channel opened with the older proof format (`oldFormat`). */
+const OLD_CHANNEL =
+	'the asset channel was opened with the older transition proof format and carries no more payments: update both sides, close it together and open a new one';
+
+/** True when every asset funded into an overlay channel is the one `specifier` names. */
+const holdsAsset = (
+	{ fundedAssets }: tapchannelmsg.OpenChannel,
+	specifier: rfq.AssetSpecifier
+): boolean =>
+	fundedAssets.length > 0 &&
+	fundedAssets.every((output) =>
+		specifier.assetId
+			? output.assetId.equals(specifier.assetId)
+			: output.proof.asset.groupKey?.groupPubKey.equals(specifier.groupKey) ===
+				true
+	);
 
 /** The refusal of a channel of the profile whose ledger cannot be read. */
 const PROFILE_UNREADABLE =
@@ -317,6 +337,12 @@ export interface AssetPaymentCircuit {
 export interface AssetPaymentsOptions {
 	store: lightning.LightningStore;
 	chainParamsHrp: string;
+	/**
+	 * The split trees this wallet's transfers have, as its freighter says
+	 * (`splitTree`): signalled to every peer, and with V1 ones a channel
+	 * opened with V0 ones carries no more payments (`oldFormat`).
+	 */
+	splitTree: mssmt.BranchVersion;
 	/**
 	 * Answers a peer's quote request. Without one the wallet answers none,
 	 * so no peer can be paid into and no invoice of a peer can name a quote
@@ -1096,11 +1122,14 @@ export class AssetPayments {
 		});
 		this.invoices = new lightning.AssetInvoiceBook(options.store);
 		this.provider = new AssetChannelProvider(options.chainParamsHrp, {
-			onCloseRefused: (error): void => options.onError?.(error)
+			onCloseRefused: (error): void => options.onError?.(error),
+			...(options.splitTree === V1 && {
+				peerMakesV1: (id: Buffer): boolean => this.peerMakesV1(id)
+			})
 		});
 		this.hooks = {
 			provider: this.provider,
-			initCustomRecords: lightning.nativeAssetFeatures(),
+			initCustomRecords: lightning.nativeAssetFeatures(options.splitTree),
 			// The engine collects the parts of an asset payment, each valued
 			// here at what it declares (`valueIncoming`).
 			receiveInParts: true,
@@ -3425,7 +3454,59 @@ export class AssetPayments {
 		return this.quotes.put(accepted, 'peer');
 	}
 
-	/** True when every asset funded into the channel is the one `specifier` names. */
+	/** Whether the peer of a channel is connected and signals that its split trees have V1 branches. */
+	private peerMakesV1(channelId: Buffer): boolean {
+		const node = this.requireNode();
+		const peer = node.getAuxiliaryChannelInfo(channelId)?.peerPubkey;
+		return (
+			!!peer && lightning.peerSplitTree(node.getPeerCustomRecords(peer)) === V1
+		);
+	}
+
+	/**
+	 * Whether an overlay channel was opened with V0 split trees and this
+	 * wallet makes V1 ones, which the network's proofs need from its split
+	 * tree activation height on. Such a channel keeps its trees until it
+	 * closes: what a force close splits cannot be proved, so it carries no
+	 * more payments.
+	 */
+	oldFormat(info: Info): boolean {
+		return (
+			this.options.splitTree === V1 &&
+			info.kind !== 'profile' &&
+			this.outdated(decodeAssetFunding(info.channelData).splitTree)
+		);
+	}
+	/** As `oldFormat`, from the split trees the channel was opened with. */
+	outdated(splitTree: mssmt.BranchVersion): boolean {
+		return this.options.splitTree === V1 && splitTree !== V1;
+	}
+
+	/**
+	 * Refuses with `ERR_BEIGNET_LN_OLD_CHANNEL` when the asset has a channel
+	 * of the older format (`oldFormat`), among those `of` takes: asked where
+	 * no other channel carries a payment, which is why.
+	 */
+	refuseOldFormat(
+		specifier: rfq.AssetSpecifier,
+		of: (info: IAuxiliaryChannelInfo) => boolean = (): boolean => true
+	): void {
+		const open = ['NORMAL', 'AWAITING_REESTABLISH'];
+		if (
+			this.options.splitTree === V1 &&
+			this.listChannels().some((info) => {
+				if (!open.includes(String(info.state)) || !of(info)) return false;
+				const { channel, splitTree } = decodeAssetFunding(info.channelData);
+				return this.outdated(splitTree) && holdsAsset(channel, specifier);
+			})
+		)
+			refuse(BeignetLightningErrorCode.OldChannel, OLD_CHANNEL);
+	}
+
+	/**
+	 * True when every asset funded into the channel is the one `specifier`
+	 * names, and the channel carries payments (`oldFormat`).
+	 */
 	matches(info: Info, specifier: rfq.AssetSpecifier): boolean {
 		// A channel of the profile carries an asset ID when that is its one
 		// issuance, and a group when its proposals named it: as the overlay
@@ -3441,17 +3522,8 @@ export class AssetPayments {
 				: !!specifier.groupKey &&
 						view.groupKey?.equals(specifier.groupKey) === true;
 		}
-		const channel = decodeAssetFunding(info.channelData).channel;
-		return (
-			channel.fundedAssets.length > 0 &&
-			channel.fundedAssets.every((output) =>
-				specifier.assetId
-					? output.assetId.equals(specifier.assetId)
-					: output.proof.asset.groupKey?.groupPubKey.equals(
-							specifier.groupKey
-						) === true
-			)
-		);
+		const { channel, splitTree } = decodeAssetFunding(info.channelData);
+		return holdsAsset(channel, specifier) && !this.outdated(splitTree);
 	}
 
 	/**
@@ -3686,6 +3758,11 @@ export class AssetPayments {
 					info.remoteAssetBalance >= incomingAmount
 			)
 			.sort((a, b) => (a.localAssetBalance > b.localAssetBalance ? -1 : 1));
+		if (!candidates.length)
+			this.refuseOldFormat(
+				specifier,
+				(info) => info.peerPubkey === peer.toString('hex')
+			);
 		return (
 			candidates[0] ??
 			refuse(
@@ -4508,11 +4585,15 @@ export class AssetPayments {
 		const { invoice, amountMsat, fee, destination } = this.readInvoice(params);
 		const selected = this.paymentInfo(params.channelId);
 		if (selected) this.requireReadable(selected);
-		if (!selected || !this.matches(selected, params.asset))
+		if (!selected || !this.matches(selected, params.asset)) {
+			this.refuseOldFormat(params.asset, (info) =>
+				info.channelId.equals(params.channelId)
+			);
 			return refuse(
 				BeignetLightningErrorCode.UnknownChannel,
 				'no asset channel with this ID carries the payment asset'
 			);
+		}
 		this.requireCarrier(selected);
 		const route = this.routeOver(
 			selected,
@@ -5736,11 +5817,15 @@ export class AssetPayments {
 				info.state !== native.channel.ChannelState.NORMAL ||
 				info.peerPubkey !== stored.peer ||
 				!this.matches(info, specifierOf(stored))
-			)
+			) {
+				this.refuseOldFormat(specifierOf(stored), (each) =>
+					each.channelId.equals(part.channelId)
+				);
 				return refuse(
 					BeignetLightningErrorCode.UnknownChannel,
 					"a channel of the payment is no longer an open asset channel of the quote's peer for the asset"
 				);
+			}
 			const share = (feeLimit * part.valueMsat) / total;
 			const route = this.routeOver(
 				info,

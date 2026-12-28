@@ -2,7 +2,15 @@ import * as native from 'beignet/lightning';
 import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { asset, lightning, proof, rfq, tapfreighter, tapgarden } from 'ts-tap';
+import {
+	asset,
+	lightning,
+	mssmt,
+	proof,
+	rfq,
+	tapfreighter,
+	tapgarden
+} from 'ts-tap';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -124,6 +132,8 @@ export interface FakeFunded {
 	proof?: proof.Proof;
 	/** The group the channel's own data declares. */
 	groupKey?: Buffer;
+	/** The split tree of the channel's transfers. V0 by default. */
+	splitTree?: mssmt.BranchVersion;
 }
 
 const NODE_METHODS = [
@@ -381,7 +391,8 @@ const fakeChannelParts = (
 					scriptKeys: new Map()
 				},
 				stxo: true,
-				spender: true
+				spender: true,
+				splitTree: funded.splitTree ?? mssmt.BranchVersion.V0
 			}),
 			localAssetBalance: local,
 			remoteAssetBalance: FUNDED_AMOUNT - local,
@@ -1880,7 +1891,10 @@ export const fakeWallet = (): AssetLightningWallet => {
 		},
 		chain: {},
 		stores,
-		freighter: { verifierContext: () => ({}) },
+		freighter: {
+			splitTree: mssmt.BranchVersion.V0,
+			verifierContext: () => ({})
+		},
 		lock: tapgarden.storesLock(stores)
 	} as unknown as AssetLightningWallet;
 };

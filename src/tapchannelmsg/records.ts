@@ -424,7 +424,7 @@ export const decodeScriptKeyMap = (bytes: Buffer): Map<string, Buffer> => {
 	reader.end();
 	return keys;
 };
-const SHUTDOWN_TYPES = [65539, 65540, 65541, 65542];
+const SHUTDOWN_TYPES = [65539, 65540, 65541, 65542, 65611];
 export const encodeAuxShutdownMsg = (message: AuxShutdownMsg): Buffer => {
 	const rows = [
 		field(65539, parseCompressedPubKey(message.btcInternalKey)),
@@ -432,6 +432,7 @@ export const encodeAuxShutdownMsg = (message: AuxShutdownMsg): Buffer => {
 		field(65541, encodeScriptKeyMap(message.scriptKeys))
 	];
 	optionalField(rows, 65542, message.proofDeliveryAddress, recordLimit);
+	optionalField(rows, 65611, message.splitTreeV1, boolean);
 	return encodeRecords(message, rows, SHUTDOWN_TYPES);
 };
 export const decodeAuxShutdownMsg = (bytes: Buffer): AuxShutdownMsg => {
@@ -441,6 +442,7 @@ export const decodeAuxShutdownMsg = (bytes: Buffer): AuxShutdownMsg => {
 		assetInternalKey: parseCompressedPubKey(required(fields, 65540)),
 		scriptKeys: decodeScriptKeyMap(required(fields, 65541)),
 		proofDeliveryAddress: optional(fields, 65542, recordLimit),
+		splitTreeV1: optional(fields, 65611, readBoolean),
 		unknownRecords
 	};
 };

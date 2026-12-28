@@ -26,6 +26,9 @@ import {
 
 const FAMILY = 212;
 const HRP = lib.address.TapHrp.regtest;
+const SPLIT_TREE = lib.mssmt.BranchVersion.V0;
+/** The heights the chains below are made and verified under. */
+const HEIGHTS: proof.ActivationHeights = { activationHeight: 1 };
 const hex = (b: Buffer): string => b.toString('hex');
 
 interface Step {
@@ -53,7 +56,7 @@ async function minted(grouped: boolean): Promise<{
 	coin: proof.File;
 	send: (inputs: proof.File[], parts: 1 | 3) => Promise<Step>;
 }> {
-	const env = newEnv({ activationHeight: 1 });
+	const env = newEnv({ ...HEIGHTS });
 	const keyAt = (index: number): Buffer =>
 		Buffer.from(
 			ecc.pointFromScalar(
@@ -123,13 +126,13 @@ async function minted(grouped: boolean): Promise<{
 			);
 		});
 		if (parts === 3) pkt.outputs[0].type = lib.tappsbt.VOutputType.SplitRoot;
-		lib.tapsend.prepareOutputAssets(pkt);
+		lib.tapsend.prepareOutputAssets(pkt, SPLIT_TREE);
 		await lib.tapsend.signVirtualTransaction(pkt, env.keys);
 		const commitments = lib.tapsend.createOutputCommitments([pkt], {
 			noSTXOProofs: false,
 			spenderLeaves: true
 		});
-		lib.tapsend.validateSplitRootLocators([pkt]);
+		lib.tapsend.validateSplitRootLocators([pkt], [SPLIT_TREE]);
 		const template = lib.tapsend.prepareAnchoringTemplate([pkt]);
 		lib.tapsend.updateTaprootOutputKeys(template, pkt, commitments);
 		lib.tapsend.validateAnchorOutputs(template, [pkt]);
@@ -217,7 +220,7 @@ const shapeOf = (files: Buffer[]): { proofs: number; blocks: number } => {
 /** A verifier context over `c`'s chain that counts the proofs it checks (merkle checks), its header reads and its group lookups. */
 const counted = (
 	c: Chain,
-	activationHeight: number | null = 1
+	heights: proof.ActivationHeights = HEIGHTS
 ): {
 	n: { proofs: number; headers: number; groups: number };
 	ctx: proof.VerifierContext;
@@ -239,7 +242,7 @@ const counted = (
 				throw Error('unknown asset group');
 			},
 			chainLookup: c.env.chain,
-			...(activationHeight !== null && { activationHeight })
+			...heights
 		}
 	};
 };
@@ -363,7 +366,7 @@ describe("a splice funding's verified proof files (#245)", function () {
 		expect(b.snaps).to.deep.equal(a.snaps);
 	});
 
-	it("a file one byte different misses and refuses with the verifier's error, leaving no entry; an entry is never used under another activation height", async () => {
+	it("a file one byte different misses and refuses with the verifier's error, leaving no entry; an entry is never used under other activation heights", async () => {
 		const cache = new VerifiedFundingFiles();
 		const shape = shapeOf(plain.steps[1].held);
 		await run(cache, plain, 1, counted(plain).ctx);
@@ -391,13 +394,27 @@ describe("a splice funding's verified proof files (#245)", function () {
 		const good = counted(plain);
 		await run(cache, plain, 1, good.ctx);
 		expect(good.n.proofs, 'the good files still hit').to.equal(0);
-		for (const height of [null, 2]) {
-			const other = counted(plain, height);
+		const height = await plain.env.chain.currentHeight();
+		for (const heights of [
+			{},
+			{ activationHeight: 2 },
+			{ ...HEIGHTS, splitTreeActivationHeight: height + 1 }
+		]) {
+			const other = counted(plain, heights);
 			await run(cache, plain, 1, other.ctx);
-			expect(other.n.proofs, `activation height ${height}`).to.equal(
-				shape.proofs
-			);
+			expect(other.n.proofs, JSON.stringify(heights)).to.equal(shape.proofs);
 		}
+		// The same files, once their blocks need the newer split tree.
+		expect(
+			await rejection(
+				run(
+					cache,
+					plain,
+					1,
+					counted(plain, { ...HEIGHTS, splitTreeActivationHeight: 1 }).ctx
+				)
+			)
+		).to.include('ERR_VM_SPLIT_TREE_V1_REQUIRED');
 		const back = counted(plain);
 		await run(cache, plain, 1, back.ctx);
 		expect(back.n.proofs).to.equal(0);
@@ -512,12 +529,12 @@ describe("a splice funding's verified proof files (#245)", function () {
 			const cache = new VerifiedFundingFiles();
 			await run(cache, plain, 0, counted(plain).ctx, { pick: [0] });
 			const entry = cache.get(
-				VerifiedFundingFiles.key(plain.steps[0].held[0], 1)
+				VerifiedFundingFiles.key(plain.steps[0].held[0], HEIGHTS)
 			)!;
 			expect(entry).to.not.equal(undefined);
 			for (let i = 0; i < others; i++)
 				cache.set(
-					VerifiedFundingFiles.key(Buffer.from('other ' + i), 1),
+					VerifiedFundingFiles.key(Buffer.from('other ' + i), HEIGHTS),
 					entry
 				);
 			const v = counted(plain);
@@ -530,16 +547,22 @@ describe("a splice funding's verified proof files (#245)", function () {
 		const cache = new VerifiedFundingFiles();
 		await run(cache, plain, 0, counted(plain).ctx, { pick: [0] });
 		const entry = cache.get(
-			VerifiedFundingFiles.key(plain.steps[0].held[0], 1)
+			VerifiedFundingFiles.key(plain.steps[0].held[0], HEIGHTS)
 		)!;
 		for (let i = 0; i < 255; i++)
-			cache.set(VerifiedFundingFiles.key(Buffer.from('other ' + i), 1), entry);
+			cache.set(
+				VerifiedFundingFiles.key(Buffer.from('other ' + i), HEIGHTS),
+				entry
+			);
 		const hit = counted(plain);
 		await run(cache, plain, 0, hit.ctx, { pick: [0] });
 		expect(hit.n.proofs).to.equal(0);
-		cache.set(VerifiedFundingFiles.key(Buffer.from('other 255'), 1), entry);
+		cache.set(
+			VerifiedFundingFiles.key(Buffer.from('other 255'), HEIGHTS),
+			entry
+		);
 		expect(
-			cache.get(VerifiedFundingFiles.key(Buffer.from('other 0'), 1)),
+			cache.get(VerifiedFundingFiles.key(Buffer.from('other 0'), HEIGHTS)),
 			'the least recently used dropped'
 		).to.equal(undefined);
 		const kept = counted(plain);

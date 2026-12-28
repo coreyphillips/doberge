@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
 import { createHash } from 'crypto';
-import { lightning, TapError } from 'ts-tap';
+import { lightning, mssmt, TapError } from 'ts-tap';
 import * as native from 'beignet/lightning';
 import * as entry from '../src/lightning';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
@@ -33,7 +33,11 @@ const fetchProvenance = async (): Promise<never> => {
 	throw new Error('no proof server in this test');
 };
 const connected = (): FakePeer[] => [
-	{ pubkey: PEER, remoteInit: {}, records: lightning.nativeAssetFeatures() }
+	{
+		pubkey: PEER,
+		remoteInit: {},
+		records: lightning.nativeAssetFeatures(mssmt.BranchVersion.V0)
+	}
 ];
 
 describe('@ts-tap/beignet/lightning on an engine without asset channels', () => {
@@ -1733,7 +1737,7 @@ describe('the asset Lightning host', () => {
 				{
 					pubkey: other,
 					remoteInit: {},
-					records: lightning.nativeAssetFeatures()
+					records: lightning.nativeAssetFeatures(mssmt.BranchVersion.V0)
 				}
 			],
 			(peer) => {
@@ -1999,7 +2003,8 @@ describe('the asset Lightning host', () => {
 		// The peer's own open is read the same way, and gets what it offers.
 		expect(await incoming(service)(proposal(KEY))).to.deep.equal({
 			stxo: true,
-			spender: true
+			spender: true,
+			splitTree: mssmt.BranchVersion.V0
 		});
 		expect(asked).to.deep.equal([PEER, PEER]);
 		// A throw of the wallet's answer is a no, and is said.

@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Psbt } from 'bitcoinjs-lib';
-import { asset, lightning, proof } from 'ts-tap';
+import { asset, lightning, mssmt, proof } from 'ts-tap';
 import * as entry from '../src/lightning';
 import type { AssetLightningEvent } from '../src/lightning';
 import {
@@ -148,7 +148,11 @@ const rig = (
 	options: { abandon?: boolean; psbt?: string | null } = {}
 ): Rig => {
 	const started = startedService([
-		{ pubkey: PEER, remoteInit: {}, records: lightning.nativeAssetFeatures() }
+		{
+			pubkey: PEER,
+			remoteInit: {},
+			records: lightning.nativeAssetFeatures(mssmt.BranchVersion.V0)
+		}
 	]);
 	const { funding, fundingWallet } = innards(started.service);
 	const made: Rig = {
@@ -412,7 +416,11 @@ describe('an open of the Lightning entry, while it runs and after', () => {
 
 	it('ends a fresh open and releases its selected coin when funding cannot renew the reservation', async () => {
 		const made = startedService([
-			{ pubkey: PEER, remoteInit: {}, records: lightning.nativeAssetFeatures() }
+			{
+				pubkey: PEER,
+				remoteInit: {},
+				records: lightning.nativeAssetFeatures(mssmt.BranchVersion.V0)
+			}
 		]);
 		made.service.close();
 		const { wallet } = made;

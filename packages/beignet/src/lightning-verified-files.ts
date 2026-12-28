@@ -95,12 +95,12 @@ export function fundingTip(
 /**
  * A splice funding's proof files this process verified, in full or from a
  * verified file they extend, by the SHA-256 of the bytes verified and the
- * verifier's activation height, as the library's `VerifiedFiles` keys them.
+ * verifier's activation heights, as the library's `VerifiedFiles` keys them.
  * The least recently used entry is dropped past `limit`. Nothing is
  * persisted: a restart verifies each file in full once.
  *
  * Its callers share one verifier context, and only the context's
- * activation height is keyed: a call that finds its key being verified
+ * activation heights are keyed: a call that finds its key being verified
  * waits for that verify and shares its context and its outcome, a
  * transient failure of a chain read included.
  */
@@ -108,8 +108,8 @@ export class VerifiedFundingFiles {
 	private readonly entries = new Map<string, VerifiedFundingFile>();
 	private readonly pending = new Map<string, Promise<VerifiedFundingFile>>();
 	constructor(private readonly limit = 256) {}
-	static key(bytes: Buffer, activationHeight?: number): string {
-		return `${activationHeight ?? '-'}:${hex(encoding.sha256(bytes))}`;
+	static key(bytes: Buffer, heights: proof.ActivationHeights): string {
+		return `${proof.activationKey(heights)}:${hex(encoding.sha256(bytes))}`;
 	}
 	get(key: string): VerifiedFundingFile | undefined {
 		const v = this.entries.get(key);
@@ -149,7 +149,6 @@ export class VerifiedFundingFiles {
 		depth: number,
 		funding?: { tx: proof.MsgTx; block: proof.AnchorBlock }
 	): Promise<CheckedFundingFiles> {
-		const at = context.activationHeight;
 		const anchored = bundle.map(({ file, bytes }) => {
 			// A tip that cannot be read is left as it is, so it misses and the
 			// refresh below refuses it where the adoption always did: after
@@ -165,7 +164,7 @@ export class VerifiedFundingFiles {
 				: { file: moved, bytes: proof.encodeFile(moved) };
 		});
 		const hits = anchored.flatMap(({ bytes }) => {
-			const hit = this.get(VerifiedFundingFiles.key(bytes, at));
+			const hit = this.get(VerifiedFundingFiles.key(bytes, context));
 			return hit ? [hit] : [];
 		});
 		if (hits.length === bundle.length && (await current(chain, hits)))
@@ -182,7 +181,7 @@ export class VerifiedFundingFiles {
 		const keys = files.map((f, i) =>
 			VerifiedFundingFiles.key(
 				moved ? proof.encodeFile(f) : bundle[i].bytes,
-				at
+				context
 			)
 		);
 		const ctx = readOnce(context);
@@ -219,8 +218,7 @@ export class VerifiedFundingFiles {
 		file: proof.File,
 		ctx: proof.VerifierContext
 	): Promise<VerifiedFundingFile> {
-		const at = ctx.activationHeight,
-			n = file.proofs.length,
+		const n = file.proofs.length,
 			last = proof.fileLastProof(file);
 		const prefix =
 			n > 1
@@ -230,13 +228,13 @@ export class VerifiedFundingFiles {
 								version: file.version,
 								proofs: file.proofs.slice(0, -1)
 							}),
-							at
+							ctx
 						)
 					)
 				: undefined;
 		const carried = new Map<string, VerifiedFundingFile | undefined>();
 		for (const f of last.additionalInputs) {
-			const key = VerifiedFundingFiles.key(proof.encodeFile(f), at);
+			const key = VerifiedFundingFiles.key(proof.encodeFile(f), ctx);
 			carried.set(key, this.get(key));
 		}
 		const out = new Map<string, FundingAnchor>();
@@ -251,7 +249,7 @@ export class VerifiedFundingFiles {
 					...ctx,
 					fileVerifier: async (f): Promise<proof.AssetSnapshot> => {
 						const v = carried.get(
-							VerifiedFundingFiles.key(proof.encodeFile(f), at)
+							VerifiedFundingFiles.key(proof.encodeFile(f), ctx)
 						);
 						if (!v) throw Error('Unverified carried proof file');
 						return v.snapshot;

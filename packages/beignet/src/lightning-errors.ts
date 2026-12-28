@@ -228,6 +228,13 @@ export const BeignetLightningErrorCode = {
 	 * to the peer over the channel brings it the Bitcoin.
 	 */
 	PeerCarrierUnfunded: 'ERR_BEIGNET_LN_PEER_CARRIER_UNFUNDED',
+	/**
+	 * The asset channel was opened with the older transition proof format,
+	 * and carries no more payments (`AssetChannelView.oldFormat`): update
+	 * both sides, close it together and open a new one. Nothing was
+	 * reserved, made or sent.
+	 */
+	OldChannel: 'ERR_BEIGNET_LN_OLD_CHANNEL',
 	/** The invoice cannot be read, or cannot be paid with an asset. */
 	BadInvoice: 'ERR_BEIGNET_LN_BAD_INVOICE',
 	/** The invoice, or the quote it names, is past its time. */
@@ -260,9 +267,13 @@ export const BeignetLightningErrorCode = {
 	 * that holds units has, after the fee, less than the 330 satoshis its
 	 * asset output must hold; for a channel of the private splice profile,
 	 * its opener cannot pay for a close at the lowest feerate),
-	 * `pending-htlcs` (asset HTLCs have not ended)
+	 * `pending-htlcs` (asset HTLCs have not ended),
+	 * `peer-outdated` (the channel was opened with the older transition
+	 * proof format, and its peer does not make the newer one: update the
+	 * other side, then close the channel together)
 	 * and `state` (the close cannot be built from what the channel stores).
-	 * `details.permanent` is false only for `pending-htlcs`, and for a
+	 * `details.permanent` is false only for `pending-htlcs` and
+	 * `peer-outdated`, and for a
 	 * `state` of a channel of the private splice profile that can end: a
 	 * funding held by a reorganisation, or a ledger that does not read. The
 	 * others read the same however often the engine asks, `anchor-unfunded`
