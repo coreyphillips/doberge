@@ -1175,6 +1175,41 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 			expect(short.conversionRows()).to.deep.equal({});
 		});
 
+		it('V1: a giver brings units of its own no further than the most that its quote noted for the channel, or declines with nothing written', async () => {
+			const exceeds = 'Asset conversion exceeds its quote';
+			/** What the giver says to a start under a quote noted with `most`. */
+			const says = async (
+				most: bigint | undefined,
+				room: bigint | undefined,
+				quote = REFERENCE.toString('hex'),
+				peer = TAKER_HEX
+			): Promise<string> => {
+				const side = await giver({ room }, 1_000_000n);
+				side.host.noteCoins(CHANNEL, peer, quote, [], most);
+				const terms = takerTerms({ room });
+				const agreed = await side.host.verifyConversionTerms(
+					giverContext(),
+					terms,
+					digestOf(terms)
+				);
+				const { said, kept } = declined(side);
+				expect(said).to.deep.equal(kept === undefined ? [] : [kept]);
+				expect(conversionAttemptKey(ID) in side.conversionRows()).to.equal(
+					agreed
+				);
+				return agreed ? terms.units.issuances[0].amount : String(kept);
+			};
+			expect(await says(583_502n, 1_000n)).to.equal('583502');
+			expect(await says(583_501n, 1_000n)).to.equal(exceeds);
+			// Nothing binds what it only sells, nor what no quote of this one noted.
+			expect(await says(1n, undefined)).to.equal('582502');
+			expect(await says(undefined, 1_000n)).to.equal('583502');
+			expect(await says(1n, 1_000n, 'ef'.repeat(32))).to.equal('583502');
+			expect(
+				await says(1n, 1_000n, REFERENCE.toString('hex'), GIVER_HEX)
+			).to.equal('583502');
+		});
+
 		it('V1: a store fault in that write rejects, and is no decline', async () => {
 			const side = await giver();
 			const terms = takerTerms();

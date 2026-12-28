@@ -313,6 +313,28 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 			});
 		});
 
+		it('lives ten minutes at most, whatever its entry and the request say, and names that end to a wallet that asked for more', async () => {
+			for (const toAsset of [true, false])
+				for (const [lifetimeSeconds, lives] of [
+					[undefined, 600n],
+					[3_600, 600n],
+					[601, 600n],
+					[599, 599n]
+				] as [number | undefined, bigint][]) {
+					const g = await giving(toAsset, [entry({ lifetimeSeconds })]);
+					const { now } = g.side.clock;
+					// Kept as the wallet's own session takes it.
+					const priced = await g.serve(g.request({ expiry: now + 3_600n }));
+					const at = `${toAsset} ${lifetimeSeconds}`;
+					expect(priced.expiry, at).to.equal(now + lives);
+					const [{ accept }] = g.side.book.list();
+					expect(
+						rfq.decodeAccept(Buffer.from(accept, 'hex')).expiry,
+						at
+					).to.equal(now + lives);
+				}
+		});
+
 		it("holds its units against the terms of the start, at the channel's own commitment feerate, whichever side opened the channel", async () => {
 			const sales: string[] = [];
 			for (const feerate of [253, 5_000])
@@ -1620,6 +1642,86 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					// It holds nothing, and the wallet can ask again at once.
 					expect(await outcome(g.price(asks(g, 0x32)))).to.equal('priced');
 				}
+			});
+
+			it('are looked for again where the proof of a coin did not read, so that no quote counts on a coin without saying so', async () => {
+				const g = await holding([1_300_000n]);
+				let reads = 0;
+				g.side.history = (): number | undefined =>
+					reads++ ? 1_000 : undefined;
+				expect(await g.price(asks(g))).to.deep.equal(answer(1_300_000n - SALE));
+				expect(noted(g)).to.deep.equal([coinAt(0)]);
+			});
+
+			it('never take a channel past the most it may hold: a start of a wallet that was paid since its quote is declined there, and the quote stays good', async () => {
+				/** What the giver says to a start of `quote` by a wallet with `sats`: the units in the channel, or its refusal. */
+				const starts = async (
+					g: Giving,
+					quote: rfq.QuoteRequest,
+					sats: bigint,
+					attempt: number
+				): Promise<string> => {
+					const read = facts({
+						balanceMsat: {
+							opener: String(1_000n * sats),
+							acceptor: String(1_000n * (1_000_000n - sats))
+						}
+					});
+					const context = termsContext({
+						peer: TAKER_HEX,
+						attempt: Buffer.alloc(32, attempt),
+						isInitiator: false,
+						isOpener: false,
+						facts: read
+					});
+					const terms = conversionTermsOf(
+						context,
+						read,
+						g.side.book
+							.list()
+							.find(({ id }) => id === quote.id.toString('hex'))!
+					);
+					const agreed = await g.side.host.verifyConversionTerms(
+						context,
+						terms,
+						conversionTermsDigest(JSON.stringify(terms))
+					);
+					return agreed
+						? terms.units.issuances[0].amount
+						: (g.side.errors.at(-1) as Error).message;
+				};
+				for (const [name, price, most] of [
+					['its share', {}, FULL],
+					['maxUnitsIn', { maxUnitsIn: 1_200_000n }, 1_200_000n],
+					[
+						'the day as it began, whatever is left of it',
+						{ maxUnitsIn: 5n, startOfDay: { out: MOST, in: 1_200_000n } },
+						1_200_000n
+					]
+				] as [string, object, bigint][]) {
+					// Units to spare for any start.
+					const g = await holding([most, 9_000_000n], {}, price);
+					const quote = asks(g);
+					await g.serve(quote);
+					// Two sats more buy a unit more, or two.
+					for (const [i, sats] of [600_002n, 990_000n].entries())
+						expect(await starts(g, quote, sats, i + 1), name).to.equal(
+							'ERR_BEIGNET_LN_CONVERSION_REFUSED: Asset conversion exceeds its quote'
+						);
+					expect(await starts(g, quote, 600_000n, 9), name).to.equal(
+						String(most)
+					);
+				}
+				// Below it a larger sale goes on, here with the other coin.
+				const g = await holding([1_000_000n, 9_000_000n]);
+				const quote = asks(g);
+				await g.serve(quote);
+				expect(await starts(g, quote, 800_000n, 1)).to.equal('1198000');
+				// Nor does it bind a wallet that is brought none.
+				const none = await holding([9_000_000n], {}, { maxUnitsIn: 600_000n });
+				const plain = none.request();
+				await none.serve(plain);
+				expect(await starts(none, plain, 800_000n, 1)).to.equal('774676');
 			});
 
 			it('are looked up with the quote counted, which is until the book has it or has refused it', async () => {
