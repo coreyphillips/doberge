@@ -1183,7 +1183,9 @@ export class AssetLightningService {
 			verification: this.verification(),
 			acceptIncoming: async (
 				offered
-			): Promise<false | lightning.IncomingFundingAcceptance> => {
+			): Promise<
+				false | { refused: string } | lightning.IncomingFundingAcceptance
+			> => {
 				// A channel of a grouped asset is a channel of its group, on
 				// this side as on the side that funds it. The asset and its
 				// group were verified before this is asked.
@@ -1199,9 +1201,17 @@ export class AssetLightningService {
 					this.options.onError?.(error)
 				);
 				if (!(await accept(proposal))) return false;
-				const features = this.findChannel(proposal.pendingChannelId)
-					? this.peerFeatures(proposal.peer)
-					: this.requirePeer(proposal.peer);
+				let features: lightning.AssetChannelFeatures;
+				try {
+					features = this.findChannel(proposal.pendingChannelId)
+						? this.peerFeatures(proposal.peer)
+						: this.requirePeer(proposal.peer);
+				} catch (error) {
+					// An outdated peer may take this wallet for one it can open
+					// with. Told no, it ends its open and releases its units.
+					this.options.onError?.(error);
+					return { refused: message(error) };
+				}
 				await this.prepareDestination(
 					proposal.pendingChannelId,
 					proposal.assets

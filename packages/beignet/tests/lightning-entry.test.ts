@@ -1966,9 +1966,10 @@ describe('the asset Lightning host', () => {
 		expect(refused.peerRefusal(KEY)?.code).to.equal(
 			'ERR_BEIGNET_LN_PEER_UNSUPPORTED'
 		);
-		expect(await rejection(incoming(refused)(proposal(KEY)))).to.equal(
-			'ERR_BEIGNET_LN_PEER_UNSUPPORTED'
-		);
+		expect(await incoming(refused)(proposal(KEY))).to.deep.equal({
+			refused:
+				'ERR_BEIGNET_LN_PEER_UNSUPPORTED: the peer does not take asset channels'
+		});
 		expect(
 			codeOf(() =>
 				entry.createAssetLightningHost({

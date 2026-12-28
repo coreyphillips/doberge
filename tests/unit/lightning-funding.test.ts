@@ -1275,6 +1275,26 @@ describe('what a peer holds of a funding before it commits', () => {
 		});
 	});
 
+	it('tells the peer no whether the policy gives a reason or not, and keeps the reason', async () => {
+		for (const [answer, error] of [
+			[false, 'incoming funding policy rejected the proposal'],
+			[{ refused: 'the peer is outdated' }, 'the peer is outdated']
+		] as const) {
+			const f = await fixture();
+			const p = pair(f, undefined, async () => answer);
+			await p.a.prepareOutgoing(f.terms, {
+				inputProofs: [f.inputProof],
+				outputs: [f.output]
+			});
+			expect(p.a.get(pid)).to.include({
+				phase: 'rejected',
+				error: 'peer rejected asset funding'
+			});
+			expect(p.b.get(pid)).to.include({ phase: 'rejected', error });
+			expect(p.b.get(pid).fundingRoot).to.equal(undefined);
+		}
+	});
+
 	it('does not let a flow go once the peer committed', async () => {
 		const { f, p } = await negotiated();
 		await p.a.sendFundingCreated(pid, {

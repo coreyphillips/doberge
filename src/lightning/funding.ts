@@ -1034,9 +1034,11 @@ export class FundingController {
 						groupKey: terms.groupKey && Buffer.from(terms.groupKey)
 					});
 					this.checkLive(record);
-					if (decision === false) {
+					if (decision === false || (decision && 'refused' in decision)) {
 						record.phase = 'rejected';
-						record.error = 'incoming funding policy rejected the proposal';
+						record.error = decision
+							? decision.refused
+							: 'incoming funding policy rejected the proposal';
 						record.proposalPending = false;
 						this.enqueue(record, {
 							type: M.AssetFundingAck,

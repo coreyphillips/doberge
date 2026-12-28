@@ -187,7 +187,12 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 			expect(offered.service.peerSupports(KEY)).to.equal(false);
 			const rows = new Map(offered.backend.rows);
 			expect(await coded(() => open(offered))).to.equal(code);
-			expect(await coded(() => incoming(offered))).to.equal(code);
+			// The peer is told no, so that it ends its open, and the host why.
+			const told = offered.errors.length;
+			expect((await incoming(offered)).refused).to.contain(says);
+			const [error, ...more] = offered.errors.slice(told) as TapError[];
+			expect(more).to.deep.equal([]);
+			expect(error.code).to.equal(code);
 			expect(offered.service.channels()).to.deep.equal([]);
 			expect(offered.backend.rows).to.deep.equal(rows);
 		}
