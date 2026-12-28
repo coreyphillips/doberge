@@ -17,10 +17,10 @@ published yet; both packages are at 0.0.1 and marked private.
   before. The estimate of a quote for an asset now counts the channel's own
   commitment feerate, so it is what a start trades; at a feerate above the
   least, a wallet that had opened the channel was shown more than that, and in
-  a small channel the other one too. By that feerate `canConvert` and both
-  sides of the quote also find a side below its reserve, and a primary checks
-  that it holds the units of the sale. `docs/beignet.md` says which number to
-  pass (#274).
+  a small channel the other one too. By that feerate `canConvert`, both sides
+  of the quote and a start, with `gives` or without, also find a side below
+  its reserve, and a primary checks that it holds the units of the sale.
+  `docs/beignet.md` says which number to pass (#274).
 - Asset Lightning: `conversionStatus` says what came of a channel that the node
   held for a conversion and that then closed, as it does for one that closed
   during a conversion. `held` and `hold` end with the close, in `channels()`
@@ -28,9 +28,10 @@ published yet; both packages are at 0.0.1 and marked private.
   follows; until now it said `held` for good. The `conversion` event tells it
   too, and no longer tells a peer's close again after a restart.
   `/x/assets/state` drops such a channel once it is certain what came back.
-  Such a channel keeps two rows, how its conversion ended and what the last
-  event told; an earlier version passes over both. No other stored byte format
-  changes (#275).
+  Such a channel keeps a row of what the last event told and, after a
+  reorganization, one with the block its conversion is in. An earlier version
+  passes over the second. It removes the first, and may tell `held` once more.
+  No other stored byte format changes (#275).
 - Asset Lightning: `@ts-tap/beignet/extension` now runs a primary, the node
   that sells, buys and forwards an asset for its wallets. Its app gives it
   `price(assetId)`, and its operator says with

@@ -40,7 +40,7 @@ import { BeignetLightningErrorCode, refuse } from './lightning-errors';
  * quarantines the imports again, and a later pass imports at the next one.
  *
  * A finished conversion whose block left the chain holds its channel until
- * that is closed (#275). Its confirm and the re-anchor moved all there is, so
+ * that is closed (#275). What its confirm moved, the re-anchor brings back, so
  * its row keeps the block alone: the proof that the close came after it.
  */
 

@@ -2447,12 +2447,15 @@ same after a restart but for one hold and a peer's close, below:
   blocks deep again and the close has spent its output. After a restart a
   peer's close shows only once the node has read it from the chain again.
 
-  It stays `open` in three cases. A wallet restored from a backup has no
-  record of the conversion, so it cannot tell of a close on the new funding.
-  After a `reorganization`, nothing tells of a peer that closes the channel as
-  it was before the conversion while that is out of the chain; nor, on an
-  engine before 0.47.9, that the units of one to an asset are back after a
-  force close.
+  It can stay `open` for good. A wallet restored from a backup has no record
+  of the conversion, so it cannot tell of a close on the new funding. After a
+  `reorganization`, nothing tells of a peer that closes the channel as it was
+  before the conversion while that is out of the chain. And after a force
+  close `asset` can need the engine's word that the units are back: for a
+  conversion to an asset after a `reorganization`, and where the channel
+  closed as it was before a conversion to bitcoin. An engine before 0.47.9
+  never gives it, and a later one not while an output of the close stays
+  unspent, such as a received HTLC the payer never times out.
 
 `onEvent` gets a `conversion` event at each change of a conversion this
 wallet agreed to, at both sides: its `channelId`, `attempt`, `direction` and
