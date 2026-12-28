@@ -47,6 +47,7 @@ export type {
 	AssetPaymentLimit,
 	AssetPaymentQuoteView,
 	AssetPaymentView,
+	AssetPeerRefusal,
 	AssetReservationReport,
 	OpenAssetChannel
 } from './lightning-service';

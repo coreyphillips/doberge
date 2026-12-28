@@ -981,6 +981,17 @@ export const ASSET_OPEN_ENDED_REASONS = Object.freeze([
 ] as const);
 /** One of `ASSET_OPEN_ENDED_REASONS`. */
 export type AssetOpenEndedReason = (typeof ASSET_OPEN_ENDED_REASONS)[number];
+/**
+ * Why a peer that takes asset channels cannot open one with this wallet, as
+ * `peerRefusal().reasonCode` names it:
+ *
+ * - `peer-outdated`: it does not make the newer transition proof format. The
+ *   other side has to be updated.
+ * - `peer-requires-proofs`: it requires STXO and spender proofs in a
+ *   channel, as tapd does from 0.8.9 on, which this library does not
+ *   support yet.
+ */
+export type AssetPeerRefusal = 'peer-outdated' | 'peer-requires-proofs';
 /** What the peer's node said, as the engine reports it, when it ended a channel by an error. */
 const REMOTE_ERROR = 'Remote error';
 /** The reason an open this wallet began ends with when the peer ended its side. */
@@ -2035,20 +2046,25 @@ export class AssetLightningService {
 				error
 			);
 		}
-		const unsupported = (reason: string): never => {
+		const unsupported = (
+			reasonCode: AssetPeerRefusal,
+			reason: string
+		): never => {
 			throw new TapError(
 				BeignetLightningErrorCode.PeerUnsupported,
 				`no asset channel opens with the peer: ${reason}`,
-				{ details: { reason } }
+				{ details: { reason, reasonCode } }
 			);
 		};
 		if (this.wallet.freighter.splitTree === V1) {
 			if (features.splitTree !== V1)
 				unsupported(
+					'peer-outdated',
 					'it does not make the newer transition proof format, which a new channel needs: update the other side'
 				);
 			if (features.requiresProofs)
 				unsupported(
+					'peer-requires-proofs',
 					'it requires STXO and spender proofs, as tapd does from 0.8.9 on, which is not supported yet'
 				);
 		} else if (features.splitTree === V1)
@@ -2078,11 +2094,16 @@ export class AssetLightningService {
 	 * which has the engine's words in `reason` and is said to `onError`
 	 * once. A peer that takes asset channels, and none in the transition
 	 * proof format of this wallet, is `ERR_BEIGNET_LN_PEER_UNSUPPORTED` with
-	 * what stands in the way in `reason`.
+	 * what stands in the way in `reason`, and as one word in `reasonCode`.
 	 */
-	peerRefusal(
-		peer: Buffer
-	): { code: string; message: string; reason?: string } | undefined {
+	peerRefusal(peer: Buffer):
+		| {
+				code: string;
+				message: string;
+				reason?: string;
+				reasonCode?: AssetPeerRefusal;
+		  }
+		| undefined {
 		this.active();
 		try {
 			this.requirePeer(peer);
@@ -2091,8 +2112,12 @@ export class AssetLightningService {
 			const code = String(
 				codeOf(error) ?? BeignetLightningErrorCode.PeerUnsupported
 			);
-			const reason = (error as { details?: { reason?: unknown } }).details
-				?.reason;
+			const { reason, reasonCode } =
+				(
+					error as {
+						details?: { reason?: unknown; reasonCode?: AssetPeerRefusal };
+					}
+				).details ?? {};
 			if (code === BeignetLightningErrorCode.ModeUnavailable) {
 				const note = `mode:${hex(peer)}:${message(error)}`;
 				if (!this.noted.has(note)) {
@@ -2103,7 +2128,8 @@ export class AssetLightningService {
 			return {
 				code,
 				message: message(error),
-				...(typeof reason === 'string' ? { reason } : {})
+				...(typeof reason === 'string' ? { reason } : {}),
+				...(reasonCode ? { reasonCode } : {})
 			};
 		}
 	}

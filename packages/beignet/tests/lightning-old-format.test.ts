@@ -161,31 +161,35 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 	});
 
 	it('refuses an open of either side, before any money moves, with a peer that does not make it, with one that requires what is not supported yet, and by a wallet that does not make it itself', async () => {
-		for (const [records, made, code, says] of [
+		for (const [records, made, code, says, word] of [
 			[
 				lightning.nativeAssetFeatures(V0),
 				NEWER,
 				E.PeerUnsupported,
-				'update the other side'
+				'update the other side',
+				'peer-outdated'
 			],
 			[
 				TAPD_089,
 				{ ...NEWER, assumeNegotiatedChannelConfig: (): boolean => true },
 				E.PeerUnsupported,
-				'0.8.9'
+				'0.8.9',
+				'peer-requires-proofs'
 			],
-			[TAPD_092, NEWER, E.PeerUnsupported, '0.8.9'],
+			[TAPD_092, NEWER, E.PeerUnsupported, '0.8.9', 'peer-requires-proofs'],
 			[
 				lightning.nativeAssetFeatures(V1),
 				{},
 				E.ModeUnavailable,
-				'splitTreeActivationHeight'
+				'splitTreeActivationHeight',
+				undefined
 			]
 		] as const) {
 			const offered = started(records, made);
 			const refusal = offered.service.peerRefusal(KEY);
 			expect(refusal?.code).to.equal(code);
 			expect(refusal?.reason).to.contain(says);
+			expect(refusal?.reasonCode).to.equal(word);
 			expect(offered.service.peerSupports(KEY)).to.equal(false);
 			const rows = new Map(offered.backend.rows);
 			expect(await coded(() => open(offered))).to.equal(code);
@@ -195,6 +199,7 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 			const [error, ...more] = offered.errors.slice(told) as TapError[];
 			expect(more).to.deep.equal([]);
 			expect(error.code).to.equal(code);
+			expect(error.details?.reasonCode).to.equal(word);
 			expect(offered.service.channels()).to.deep.equal([]);
 			expect(offered.backend.rows).to.deep.equal(rows);
 		}
