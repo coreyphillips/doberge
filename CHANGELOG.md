@@ -24,9 +24,11 @@ published yet; both packages are at 0.0.1 and marked private.
   `maxUnitsOut` or `maxUnitsIn` for as long as it would have lived. Where a
   limit is in the way, a primary's reject says in a word whether less, a wait
   or the next day would help, for a payment as for a switch, and an
-  application that counts a day gives `startOfDay` beside its limits. A wallet
-  has none of these routes, no other entry changes, and no stored byte format
-  does.
+  application that counts a day gives `startOfDay` beside its limits. A
+  wallet's `/send/quote` and `/receive/quote` then refuse with
+  `PRIMARY_LIMIT`, or with `PRIMARY_DAILY_LIMIT` and the time to try again,
+  and no longer with `PEER_GAVE_NO_PRICE`. A wallet has none of the routes of
+  a primary, no other entry changes, and no stored byte format does.
 - Asset Lightning: the extension an app loads switches the wallet's channel
   between bitcoin and an asset. `GET /x/assets/switch` says whether it can
   now, `POST /x/assets/switch/quote` what a switch gives, gets and costs,

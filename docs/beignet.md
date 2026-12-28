@@ -3428,7 +3428,7 @@ day ago.
   `priceAt` is when they came. A price is dropped after two minutes, and the
   asset stays. A primary that does not answer within four seconds gives way
   to the list it gave last since the daemon started. Of a primary itself the
-  list has no names and no prices yet.
+  list has no prices: `GET /primary` has the app's own.
 - `GET /primary` and four `POST` routes under it are a primary's alone (see
   "What a primary trades" below).
 
@@ -3557,8 +3557,8 @@ them.
 |`INVALID_PARAMS`|mend the field the message names|
 |`SWITCH_NOTHING`|nothing: the wallet holds that already, or has too little to trade|
 |`SWITCH_BELOW_RESERVE`|one side of the channel has too little bitcoin. Pay over the channel first when it is the primary's, and be paid when it is the wallet's|
-|`SWITCH_BUSY`|try again at `retryAt`, or in a moment where there is none|
-|`PRIMARY_DAILY_LIMIT`|try again at `retryAt`, 00:00 UTC. A primary gives a channel 24 quotes a day|
+|`SWITCH_BUSY`|try again at `retryAt`. Where there is none, in a moment, or in some minutes: the primary may have quotes out to other wallets for all that it trades at a time|
+|`PRIMARY_DAILY_LIMIT`|try again at `retryAt`, 00:00 UTC. A primary gives a channel 24 quotes a day, and trades no more in a day than its operator allows|
 |`SWITCH_IN_PROGRESS`|show the switch that is under way|
 |`QUOTE_EXPIRED`|ask for a new quote, at `retryAt` where there is one: a payment has then changed what the wallet holds|
 |`PEER_GAVE_NO_PRICE`, `PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
@@ -3566,7 +3566,7 @@ them.
 |`SWITCH_NOT_OFFERED`|use another primary: one whose node makes no switches says so only at the start. A wallet restored from a backup with an asset channel in it makes none with anybody, and only a new wallet helps|
 |`SWITCH_UNFIT`|from one asset to another, switch to bitcoin first. Otherwise use another channel: one that was opened before Beignet 0.47.9 can say so only at the start|
 |`SWITCH_PROOFS_TOO_BIG`|close the channel: the proofs of its units are too long to send|
-|`PRIMARY_SHORT`|try later, and ask the primary's operator when it stays|
+|`PRIMARY_SHORT`|try later, and ask the primary's operator when it stays: it has too little, or never trades so much at a time|
 |`PRIMARY_DECLINED`|ask for a new quote. The two sides did not agree, and nothing says which of them refused: the price can have ended meanwhile. Ask the primary's operator when it stays|
 |`NO_PRIMARY`, `NO_CHANNEL`, `SEVERAL_CHANNELS`, `CHANNEL_CLOSING`|`/state` shows why there is no one channel to switch|
 |`CHANNEL_HELD`|force close the channel, after a reorganization once a few blocks have passed. Only beside a switch that is `confirming` or `cancelling` can the hold end by itself|
@@ -3592,6 +3592,11 @@ them.
 |`paid`|`receivedUnits` came. Each part of a payment in parts raises it|
 |`expired`|the time is over, and nothing is held for it|
 |`lost`|the units were taken back on chain, which is possible when the channel is force closed while they come in. Final. Of a part taken back `receivedUnits` goes down. It stays `paid` while another part stays, and is `waiting` again while none does and another can still come|
+
+A request can end early, and the wallet is not told: when the primary starts
+again, for one. It takes no payment from then on, the payer gets the payment
+back, and the row stays `waiting` until its time is over. So promise no more
+than a new request if the payer says that it failed.
 
 ### Sending units
 
@@ -3645,6 +3650,8 @@ quote with its own code.
 |`RATE_TOO_COARSE`|choose another amount, or ask for an invoice for more: this one is worth less than a unit or a sat, or no whole number of units|
 |`INSUFFICIENT_INBOUND`|ask for fewer units, or later: the primary's side of the channel holds too few beside the quotes and invoices the wallet has. A quote nobody used and an unpaid invoice hold their units for ten minutes|
 |`PEER_GAVE_NO_PRICE`|try later: the primary has no price now. It also keeps no more than eight unused quotes of a wallet, so ask at the review and not at each key|
+|`PRIMARY_LIMIT`|choose a smaller amount, or ask for an invoice for less: the primary never trades so many units at a time|
+|`PRIMARY_DAILY_LIMIT`|try again at `details.retryAt`, the next 00:00 UTC, or choose a smaller amount: that would be more than the primary trades today|
 |`PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
 |`PAYMENT_UNSUPPORTED`|ask for a Lightning invoice: an asset wallet pays no address and no offer|
 |`BAD_INVOICE`, `INVOICE_EXPIRED`|ask for another invoice|
@@ -3714,12 +3721,10 @@ each start.
 **A quote** is good for as long as the wallet asked, ten minutes at most, and
 only while the daemon that gave it runs. A stop ends it too, and so does a
 clock that is set back by more than a second, by which a quote that is over
-would be good again. So after a restart of the primary a request to be paid
-that is out takes no payment any more. The payer gets the payment back, and
-the wallet's row of that request says `waiting` until its time is over. An app
-cannot see it, and should promise no more than "ask for a new one if the payer
-says that it failed". A payment that this node has taken and a switch that it
-has signed go on.
+would be good again. So once the primary has started again, the requests that
+wallets have out take no payment any more: the payer gets the payment back,
+and the wallet has to make a new request. A payment that this node has taken
+and a switch that it has signed go on.
 
 The quote of a payment holds its units of the limit, and of what is left of
 the day's cap, until it has traded or is over. The quote of a switch holds
@@ -3802,11 +3807,13 @@ The asset need not be offered yet.
 
 - `now`, this node's own time; `stopped`, since when; and `day`, the UTC day
   that `today` counts.
-- For each asset that is offered, held or was traded today: its `offer`; its
-  last `price`, with the reason why nothing is quoted by it; `units`; what was
-  `used` and is `left` of the day's cap each way; what quotes hold of that and
-  of the limits now, `quoted`; and `underWay`, which is a part of it. `out` is
-  what the primary sells and `in` what it buys, a wallet's way back.
+- For each asset that is offered, held or was traded today: its `unit`, as in
+  `GET /assets`, known once units are here or an address was asked for; its
+  `offer`; its last `price`, with the reason why nothing is quoted by it;
+  `units`; what was `used` and is `left` of the day's cap each way; what
+  quotes hold of that and of the limits now, `quoted`; and `underWay`, which
+  is a part of it. `out` is what the primary sells and `in` what it buys, a
+  wallet's way back.
 - `units`: each unit is in one place. `inChannels` are this side's in channels
   that do not close. `coming` are sent here, or on their way back from a
   channel that closes, until they are in a block. `onChain` is the rest, and
