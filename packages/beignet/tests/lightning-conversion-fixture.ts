@@ -239,6 +239,18 @@ export const ownedRecords = (
 	})) as unknown as tapgarden.OwnedAssetRecord[];
 };
 
+/** The outpoint of the `i`th of `ownedCoins`. */
+export const coinAt = (i: number): string => 'ee'.repeat(32) + ':' + i;
+/** A coin for each of `units`, with one record on it. */
+export const ownedCoins = (
+	units: readonly bigint[]
+): tapgarden.OwnedAssetRecord[] =>
+	units.map((each, i) => ({
+		...ownedRecords(each * 2n)[0],
+		scriptKey: '02' + String(i).padStart(64, '0'),
+		anchorOutPoint: coinAt(i)
+	}));
+
 /** One side's host over fakes, linked and attached. */
 export interface ConversionSide {
 	backend: FakeBackend;

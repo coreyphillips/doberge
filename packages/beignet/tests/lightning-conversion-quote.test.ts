@@ -12,8 +12,12 @@ import {
 	conversionMarkerRecord
 } from '../src/lightning-conversion-quote';
 import { rejectWordOf } from '../src/lightning-conversion-reasons';
-import { conversionTermsOf } from '../src/lightning-conversion-terms';
 import {
+	conversionTermsDigest,
+	conversionTermsOf
+} from '../src/lightning-conversion-terms';
+import {
+	conversionCoinsKey,
 	conversionEraKey,
 	conversionQuotaKey,
 	conversionQuoteUseKey
@@ -31,6 +35,7 @@ import {
 	type PrimaryAssetPrice
 } from '../src/lightning-payments';
 import {
+	coinAt,
 	ASSET,
 	CHANNEL,
 	conversionAccepted,
@@ -42,6 +47,7 @@ import {
 	NOMINAL,
 	NOW,
 	OTHER_ASSET,
+	ownedCoins,
 	ownedRecords,
 	roomRecord,
 	TAKER,
@@ -49,7 +55,8 @@ import {
 	termsContext,
 	TXID,
 	type ConversionQuoteOptions,
-	type ConversionSide
+	type ConversionSide,
+	type KeptIn
 } from './lightning-conversion-fixture';
 import { bip86, mintedCoin } from './lightning-conversion-world';
 import {
@@ -95,6 +102,17 @@ const outcome = async (call: Promise<unknown> | unknown): Promise<string> => {
 		return spoken(error);
 	}
 	return 'priced';
+};
+/** The same, and the word its reject carries. */
+const refusal = async (
+	call: Promise<unknown>
+): Promise<[string, string | undefined]> => {
+	try {
+		await call;
+	} catch (error) {
+		return [spoken(error), rejectWordOf(error)];
+	}
+	return ['priced', undefined];
 };
 const worth = (units: bigint, rate: rfq.FixedPoint): bigint =>
 	rfq.unitsToMilliSatoshi({ coefficient: units, scale: 0 }, rate);
@@ -156,9 +174,10 @@ interface Giving {
 const giving = async (
 	toAsset = true,
 	assets: PrimaryAssetPrice[] = [entry()],
-	units: { local: bigint; peer: bigint } = { local: 100_000n, peer: 500_000n }
+	units: { local: bigint; peer: bigint } = { local: 100_000n, peer: 500_000n },
+	keptIn?: KeptIn
 ): Promise<Giving> => {
-	const side = await conversionSide();
+	const side = await conversionSide({ keptIn });
 	side.rows = [
 		{
 			channelId: Buffer.from(CHANNEL, 'hex'),
@@ -863,18 +882,10 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 		});
 
 		describe('what a refusal tells the asking wallet', () => {
-			/** The answer, and the word its reject carries. */
-			const told = async (
+			const told = (
 				g: Giving,
 				request: rfq.QuoteRequest = g.request()
-			): Promise<[string, string | undefined]> => {
-				try {
-					await g.price(request);
-				} catch (error) {
-					return [spoken(error), rejectWordOf(error)];
-				}
-				return ['priced', undefined];
-			};
+			): ReturnType<typeof refusal> => refusal(g.price(request));
 			/** Each proof read of `g` from here on. */
 			const reads = (g: Giving): string[] => {
 				const read: string[] = [];
@@ -1045,7 +1056,8 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						name: 'units whose proof is gone',
 						says: NO_PROOF,
 						word: 'primary-short',
-						reads: 1,
+						// Both coins, for the quote's choice and for the start's.
+						reads: 4,
 						before: (g): void => {
 							g.side.history = (): undefined => undefined;
 						}
@@ -1279,23 +1291,37 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 		describe('the units of its own it brings, so that the wallet can be paid', () => {
 			const RECEIVER = OTHER;
 			const ELSEWHERE = 'ce'.repeat(32);
-			/** A giver of `units`, its entry offering up to half of what the capacity buys. */
+			/** What the asking wallet sells: its 600,000 sats less what it keeps, at the bid. */
+			const SALE = 576_676n;
+			/** The least of a whole coin: a quarter of what the capacity buys beside the sale. */
+			const LEAST = SALE + 247_500n;
+			/** The most of one: half as many units as the capacity buys beside those. */
+			const FULL = 1_485_000n;
+			/** The room of a larger coin, cut halfway between the two. */
+			const CUT = (LEAST + FULL) / 2n - SALE;
+			/** A giver of coins of `units` each, its entry offering up to half of what the capacity buys. */
 			const holding = async (
-				units: bigint,
+				units: readonly bigint[],
 				over: Partial<NonNullable<PrimaryAssetPrice['conversionRoom']>> = {},
-				price: Partial<PrimaryAssetPrice> = {}
+				price: Partial<PrimaryAssetPrice> = {},
+				keptIn?: KeptIn
 			): Promise<Giving> => {
-				const g = await giving(true, [
-					entry({
-						conversionRoom: {
-							sharePpm: 500_000,
-							maxUnits: 10_000_000n,
-							...over
-						},
-						...price
-					})
-				]);
-				g.side.records = ownedRecords(units);
+				const g = await giving(
+					true,
+					[
+						entry({
+							conversionRoom: {
+								sharePpm: 500_000,
+								maxUnits: 10_000_000n,
+								...over
+							},
+							...price
+						})
+					],
+					undefined,
+					keptIn
+				);
+				g.side.records = ownedCoins(units);
 				// A second channel, with another wallet.
 				g.side.rows.push({
 					...g.side.rows[0],
@@ -1311,177 +1337,298 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				maxInAsset: 990_000n,
 				...(room !== undefined && { unknownOddTypes: [roomRecord(room)] })
 			});
+			const asks = (g: Giving, seed = 0x31): rfq.QuoteRequest =>
+				g.request({ seed, ask: MOST });
+			const theirs = (g: Giving, seed = 0x41): rfq.QuoteRequest =>
+				g.request({ seed, channelId: ELSEWHERE, ask: MOST });
+			/** The coins that the channel's newest quote counts on. */
+			const noted = (g: Giving, channelId = CHANNEL): string[] | undefined => {
+				const row = g.side.conversionRows()[conversionCoinsKey(channelId)];
+				return row === undefined ? undefined : JSON.parse(row).coins;
+			};
+			const HELD_BY_OTHERS =
+				'ERR_BEIGNET_LN_PRICE_BOUND live quotes hold the units that this conversion would take';
 
-			it('are the least of its share, its cap, the ask and what its wallet holds beyond the sale, and the answer is as before where that is none', async () => {
-				for (const [name, over, units, ask, room] of [
-					['a half', {}, 2_000_000n, MOST, 495_000n],
-					['a third', { sharePpm: 333_333 }, 2_000_000n, MOST, 329_999n],
-					['all of it', { sharePpm: 1_000_000 }, 2_000_000n, MOST, 990_000n],
-					['no share', { sharePpm: 0 }, 2_000_000n, MOST, undefined],
-					['the cap', { maxUnits: 1_000n }, 2_000_000n, MOST, 1_000n],
-					['a cap of none', { maxUnits: 0n }, 2_000_000n, MOST, undefined],
-					['the ask', {}, 2_000_000n, 700n, 700n],
-					['an ask for none', {}, 2_000_000n, 0n, undefined],
-					['no ask', {}, 2_000_000n, false, undefined],
-					['the wallet', {}, 990_005n, MOST, 5n],
-					['a wallet of the sale alone', {}, 990_000n, MOST, undefined],
-					// Still enough for what the wallet can pay for now.
+			it('are the rest of a whole coin, up to the least of its share, its cap, the ask and what it takes back on one day; a larger coin is cut halfway', async () => {
+				for (const [name, over, price, ask, most] of [
+					['a half', {}, {}, MOST, FULL],
+					['a third', { sharePpm: 333_333 }, {}, MOST, 1_319_999n],
+					['all of it', { sharePpm: 1_000_000 }, {}, MOST, 1_980_000n],
+					['the cap', { maxUnits: 300_000n }, {}, MOST, SALE + 300_000n],
+					['a low cap', { maxUnits: 7n }, {}, MOST, SALE + 7n],
+					['the ask', {}, {}, 300_000n, SALE + 300_000n],
+					// The way back counts every unit in the channel.
+					['maxUnitsIn', {}, { maxUnitsIn: 1_200_000n }, MOST, 1_200_000n],
 					[
-						'a wallet short of the whole capacity',
+						'the day as it began, whatever is left of it',
 						{},
-						989_999n,
+						{
+							maxUnitsIn: 5n,
+							startOfDay: { out: 10_000_000n, in: 1_200_000n }
+						},
 						MOST,
-						undefined
+						1_200_000n
 					]
-				] as [string, object, bigint, bigint | false, bigint | undefined][]) {
-					const g = await holding(units, over);
-					expect(await g.price(g.request({ ask })), name).to.deep.equal(
+				] as [string, object, object, bigint, bigint][]) {
+					const least = LEAST < most ? LEAST : most;
+					for (const [coin, room] of [
+						[most, most - SALE],
+						[most + 1n, (least + most) / 2n - SALE]
+					]) {
+						const g = await holding([coin], over, price);
+						expect(
+							await g.price(g.request({ ask })),
+							`${name}, a coin of ${coin}`
+						).to.deep.equal(answer(room));
+						expect(noted(g), name).to.deep.equal([coinAt(0)]);
+					}
+				}
+			});
+
+			it('are none, and the answer is as before, without a setting, a share, a cap or an ask for them, or where the channel could not convert back', async () => {
+				for (const [name, over, price, ask] of [
+					['no setting', {}, { conversionRoom: undefined }, MOST],
+					['no share', { sharePpm: 0 }, {}, MOST],
+					['a cap of none', { maxUnits: 0n }, {}, MOST],
+					['an ask for none', {}, {}, 0n],
+					['no ask', {}, {}, false],
+					['no more taken back than it sells', {}, { maxUnitsIn: SALE }, MOST],
+					['nothing taken back', {}, { maxUnitsIn: 0n }, MOST]
+				] as [string, object, object, bigint | false][])
+					for (const stock of [[SALE], [2_000_000n], [SALE - 1n, 1n]]) {
+						const g = await holding(stock, over, price);
+						expect(
+							await g.price(g.request({ ask })),
+							`${name}, ${stock}`
+						).to.deep.equal(answer());
+						// The units it sells are counted on all the same.
+						expect(noted(g), name).to.have.length(stock.length);
+					}
+			});
+
+			it('are what a coin with less, or the coins it joins, hold beside the sale', async () => {
+				for (const [stock, room, taken] of [
+					[[LEAST], LEAST - SALE, [0]],
+					[[LEAST - 1n], LEAST - SALE - 1n, [0]],
+					[[SALE + 5n], 5n, [0]],
+					[[SALE], undefined, [0]],
+					[[SALE - 1n, 9n], 8n, [0, 1]],
+					[[400_000n, 100_000n, 450_000n], 850_000n - SALE, [2, 0]]
+				] as [bigint[], bigint | undefined, number[]][]) {
+					const g = await holding(stock);
+					expect(await g.price(asks(g)), String(stock)).to.deep.equal(
 						answer(room)
 					);
+					expect(noted(g), String(stock)).to.deep.equal(taken.map(coinAt));
 				}
+				const short = await holding([SALE - 1n]);
+				expect(await refusal(short.price(asks(short)))).to.deep.equal([
+					`${REFUSED} Asset conversion giver holds too few units to sell`,
+					'primary-short'
+				]);
+				expect(noted(short)).to.equal(undefined);
 			});
 
-			it('are no more than maxUnitsIn leaves beyond the sale, so that the channel can convert back', async () => {
-				for (const [maxUnitsIn, room] of [
-					[1_000_000n, 10_000n],
-					[990_001n, 1n],
-					[990_000n, undefined],
-					[500_000n, undefined]
-				] as [bigint, bigint | undefined][]) {
-					const g = await holding(2_000_000n, {}, { maxUnitsIn });
-					expect(
-						await g.price(g.request({ ask: MOST })),
-						`${maxUnitsIn}`
-					).to.deep.equal(answer(room));
-				}
-				// The way back counts all of them, whoever holds which.
-				for (const [local, quoted] of [
-					[10_000n, true],
-					[10_001n, false]
-				] as [bigint, boolean][]) {
-					const g = await giving(false, [entry({ maxUnitsIn: 1_000_000n })], {
-						local,
-						peer: 990_000n
-					});
-					expect(
-						await outcome(g.price(g.request())),
-						`${local} of the primary's own`
-					).to.equal(
-						quoted
-							? 'priced'
-							: 'ERR_BEIGNET_LN_PRICE_BOUND live quotes would commit this node to take in more of the asset than maxUnitsIn'
-					);
-				}
-			});
-
-			it('are none, and no proof is read but those of the units it sells, without a setting for them or an ask; a request it refuses reads none', async () => {
-				for (const [name, assets, ask] of [
-					['no setting', [entry()], MOST],
-					['no ask', undefined, false]
-				] as [string, PrimaryAssetPrice[] | undefined, bigint | false][]) {
-					const g = assets ? await giving(true, assets) : await holding(1n);
-					g.side.records = ownedRecords(2_000_000n);
-					let read = 0;
-					g.side.history = (): number => {
-						read++;
-						return 1_000;
+			it('come from the coin with the shortest history of those that fit, past any that cannot go whole or does not read', async () => {
+				const [first, second] = ownedCoins([1_000_000n, 1_100_000n]);
+				const beside = (over: object): ConversionSide['records'][0] => ({
+					...second,
+					scriptKey: '03' + '0'.repeat(64),
+					...over
+				});
+				const passed = 1_000_000n - SALE;
+				for (const [name, records, second_, room] of [
+					['the younger', [first, second], 1_000, 1_100_000n - SALE],
+					['held', [first, { ...second, reservedBy: 'x' }], 1_000, passed],
+					['spent', [first, { ...second, spent: true }], 1_000, passed],
+					[
+						'spent elsewhere',
+						[first, { ...second, spentExternally: true }],
+						1_000,
+						passed
+					],
+					['watched', [first, { ...second, watchOnly: true }], 1_000, passed],
+					[
+						'with another asset on it',
+						[first, second, beside({ assetId: OTHER_ASSET.toString('hex') })],
+						1_000,
+						passed
+					],
+					[
+						'with a spent record on it',
+						[first, second, beside({ spent: true })],
+						1_000,
+						passed
+					],
+					['without a proof', [first, second], undefined, passed],
+					['with one that cannot be read', [first, second], 'fails', passed]
+				] as [
+					string,
+					ConversionSide['records'],
+					number | undefined | 'fails',
+					bigint
+				][]) {
+					const g = await holding([]);
+					g.side.records = records;
+					g.side.history = (outpoint): number | undefined => {
+						if (outpoint === coinAt(0)) return 2_000;
+						if (second_ === 'fails') throw Error('no such row');
+						return second_;
 					};
-					expect(await g.price(g.request({ ask })), name).to.deep.equal(
-						answer()
-					);
-					// The one coin of two that covers the sale.
-					expect(read, name).to.equal(1);
+					expect((await g.price(asks(g))).unknownOddTypes, name).to.deep.equal([
+						roomRecord(room)
+					]);
 				}
-				const g = await holding(2_000_000n);
-				let read = 0;
-				g.side.history = (): number => {
-					read++;
+			});
+
+			it('are found with the proof of each coin read once, and then only of those that go', async () => {
+				const g = await holding([1_000_000n, 1_100_000n, 1_200_000n]);
+				const read: string[] = [];
+				g.side.history = (outpoint): number => {
+					read.push(outpoint);
 					return 1_000;
 				};
-				await g.price(g.request({ ask: MOST }));
-				const first = read;
-				expect(first > 0).to.equal(true);
-				expect(
-					await outcome(g.price(g.request({ seed: 0x32, ask: MOST })))
-				).to.equal(
+				await g.price(asks(g));
+				expect(read).to.deep.equal([
+					coinAt(0),
+					coinAt(1),
+					coinAt(2),
+					coinAt(0)
+				]);
+				g.side.clock.now += 121n;
+				await g.price(asks(g, 0x32));
+				expect(read.slice(4)).to.deep.equal([coinAt(0)]);
+				// A request that is refused before its coins are looked at reads none.
+				await g.serve(theirs(g), RECEIVER);
+				read.length = 0;
+				expect(await outcome(g.price(theirs(g, 0x42), RECEIVER))).to.equal(
 					'ERR_BEIGNET_LN_PRICE_BOUND the channel has a live conversion quote'
 				);
-				expect(read).to.equal(first);
+				expect(read).to.deep.equal([]);
 			});
 
-			it('leave what its other live quotes of a conversion to the asset may take, kept or not yet, until each expires', async () => {
-				// The other wallet's quote may take 990,000 and as many beside it.
-				const all = { sharePpm: 1_000_000 };
-				const others = 1_980_000n;
+			it('never come from a coin that another live quote counts on, kept or not yet, until that expires', async () => {
 				for (const kept of [true, false]) {
-					const g = await holding(990_000n + others + 123n, all);
-					const theirs = g.request({
-						seed: 0x41,
-						channelId: ELSEWHERE,
-						ask: MOST
-					});
+					const two = await holding([1_000_000n, 1_000_000n]);
+					await (kept ? two.serve : two.price)(theirs(two), RECEIVER);
+					expect(noted(two, ELSEWHERE), String(kept)).to.deep.equal([
+						coinAt(0)
+					]);
+					await two.price(asks(two));
+					expect(noted(two), String(kept)).to.deep.equal([coinAt(1)]);
+					// Of one coin there is one quote. The other wallet waits, and
+					// spends none of its own of the day.
+					const one = await holding([1_000_000n]);
+					await (kept ? one.serve : one.price)(theirs(one), RECEIVER);
 					expect(
-						await (kept ? g.serve : g.price)(theirs, RECEIVER),
+						await refusal(one.price(asks(one))),
 						String(kept)
-					).to.deep.equal(answer(990_000n));
+					).to.deep.equal([HELD_BY_OTHERS, 'live-quote']);
 					expect(
-						await g.price(g.request({ ask: MOST })),
+						one.side.conversionRows()[conversionQuotaKey(CHANNEL)],
 						String(kept)
-					).to.deep.equal(answer(123n));
-					g.side.clock.now += 121n;
-					expect(
-						(await g.price(g.request({ seed: 0x32, ask: MOST })))
-							.unknownOddTypes,
-						String(kept)
-					).to.deep.equal([roomRecord(990_000n)]);
+					).to.equal(undefined);
+					one.side.clock.now += 121n;
+					expect(await outcome(one.price(asks(one, 0x32)))).to.equal('priced');
+					expect(noted(one), String(kept)).to.deep.equal([coinAt(0)]);
 				}
-				// Two asked for at once share what there is.
-				const both = await holding(990_000n + others + 123n, all);
+			});
+
+			it('stay counted on when a start has used the quote, but never against the same channel', async () => {
+				const g = await holding([1_000_000n]);
+				await g.serve(asks(g));
+				g.use(asks(g));
+				expect(await refusal(g.price(theirs(g), RECEIVER))).to.deep.equal([
+					HELD_BY_OTHERS,
+					'live-quote'
+				]);
+				// Its attempt ended, and the wallet asks again.
+				expect(await outcome(g.price(asks(g, 0x32)))).to.equal('priced');
+			});
+
+			it('come from two coins for two that ask at once, and of one coin one is told to wait', async () => {
+				const two = await holding([1_000_000n, 1_000_000n]);
+				await Promise.all([
+					two.price(asks(two)),
+					two.price(theirs(two), RECEIVER)
+				]);
+				expect([noted(two), noted(two, ELSEWHERE)]).to.deep.equal([
+					[coinAt(0)],
+					[coinAt(1)]
+				]);
+				const one = await holding([1_000_000n]);
 				expect(
 					await Promise.all([
-						both.price(both.request({ ask: MOST })),
-						both.price(
-							both.request({ seed: 0x41, channelId: ELSEWHERE, ask: MOST }),
-							RECEIVER
-						)
+						refusal(one.price(asks(one))),
+						refusal(one.price(theirs(one), RECEIVER))
 					])
-				).to.deep.equal([answer(990_000n), answer(123n)]);
-				// One a start used counts until it expires.
-				const g = await holding(990_000n + others + 123n, all);
-				await g.serve(g.request({ ask: MOST }));
-				g.use(g.request({ ask: MOST }));
-				expect(
-					await g.price(g.request({ seed: 0x32, ask: MOST }))
-				).to.deep.equal(answer(123n));
-				// No other quote takes units of this wallet's: of another
-				// issuance, to bitcoin, for a payment, or one it was given.
-				const free = await holding(990_000n + 123n, all);
-				for (const [seed, options, origin] of [
-					[0x51, { asset: { assetId: OTHER_ASSET } }, 'local'],
-					[0x52, { toAsset: false }, 'local'],
-					[0x53, { plain: true }, 'local'],
-					[0x54, { room: 5n }, 'peer']
-				] as [number, ConversionQuoteOptions, lightning.QuoteOrigin][])
-					free.side.book.put(
-						conversionAccepted(RECEIVER, {
-							seed,
-							channelId: ELSEWHERE,
-							...options
-						}),
-						origin
-					);
-				expect(await free.price(free.request({ ask: MOST }))).to.deep.equal(
-					answer(123n)
+				).to.deep.equal([
+					['priced', undefined],
+					[HELD_BY_OTHERS, 'live-quote']
+				]);
+				expect(noted(one, ELSEWHERE)).to.equal(undefined);
+			});
+
+			it('are counted on by the store: across a restart while the book has the quote, and not once it has let it go', async () => {
+				const before = await holding([1_000_000n]);
+				await before.serve(theirs(before), RECEIVER);
+				const after = (): Promise<Giving> =>
+					holding([1_000_000n], {}, {}, () => before.side.store);
+				const g = await after();
+				expect(await refusal(g.price(asks(g)))).to.deep.equal([
+					HELD_BY_OTHERS,
+					'live-quote'
+				]);
+				before.side.store.transaction((tx) => {
+					for (const key of tx.keys('tap/quotes/')) tx.remove(key);
+				});
+				const next = await after();
+				expect(await outcome(next.price(asks(next)))).to.equal('priced');
+				// A row that does not read holds nothing either.
+				before.side.store.transaction((tx) => {
+					for (const key of tx.keys(conversionCoinsKey(''))) tx.put(key, '[');
+				});
+				const last = await after();
+				expect(await outcome(last.price(theirs(last), RECEIVER))).to.equal(
+					'priced'
 				);
+			});
+
+			it('are chosen anew where a coin went while the wallet was asked, three times at most', async () => {
+				for (const gone of [1, 2, 3]) {
+					const g = await holding(Array<bigint>(4).fill(1_000_000n));
+					const { host } = g.side;
+					const covers = host.covers.bind(host);
+					let looks = 0;
+					host.covers = async (...args): Promise<void> => {
+						await covers(...args);
+						if (looks++ < gone) g.side.records = g.side.records.slice(1);
+					};
+					const said = await refusal(g.price(asks(g)));
+					if (gone < 3) {
+						expect(said, `${gone}`).to.deep.equal(['priced', undefined]);
+						expect(noted(g), `${gone}`).to.deep.equal([coinAt(gone)]);
+						expect(looks).to.equal(gone + 1);
+						continue;
+					}
+					expect(said).to.deep.equal([
+						'ERR_BEIGNET_LN_PRICE_BOUND the units that this conversion would take were spent while it was priced',
+						'live-quote'
+					]);
+					expect(looks).to.equal(3);
+					expect(noted(g)).to.equal(undefined);
+					// It holds nothing, and the wallet can ask again at once.
+					expect(await outcome(g.price(asks(g, 0x32)))).to.equal('priced');
+				}
 			});
 
 			it('are looked up with the quote counted, which is until the book has it or has refused it', async () => {
-				const g = await holding(2_000_000n, {}, { maxUnitsOut: 990_000n });
+				const g = await holding([2_000_000n], {}, { maxUnitsOut: 990_000n });
 				const { host } = g.side;
-				const look = host.conversionStock.bind(host);
+				const look = host.unitStock.bind(host);
 				let found = (): void => undefined;
 				const looking = new Promise<void>((resolve) => (found = resolve));
-				host.conversionStock = async (...args): Promise<bigint> => {
+				host.unitStock = async (...args): ReturnType<typeof look> => {
 					await looking;
 					return look(...args);
 				};
@@ -1495,40 +1642,47 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				const none = outcome(
 					g.price(g.request({ channelId: 'ab'.repeat(32) }))
 				);
-				const first = g.price(g.request({ ask: MOST }));
+				const first = g.price(asks(g));
 				expect(await none).to.contain('no open channel');
 				await turns();
 				expect(await another()).to.contain('maxUnitsOut');
 				found();
-				expect(await first).to.deep.equal(answer(495_000n));
+				expect(await first).to.deep.equal(answer(CUT));
 				expect(await another()).to.contain('maxUnitsOut');
 				await turns();
 				expect(await another()).to.equal('priced');
 			});
 
 			it("are none on a channel too small for units on both sides, at the feerate its listing or the node names, else the quote's own, and the sale is priced", async () => {
-				// The smallest of the terms' own table at each feerate.
-				for (const [listed, told, feeratePerKw, smallest] of [
-					[253, undefined, 5_000, 9_320n],
-					[5_000, undefined, 253, 20_240n],
-					[undefined, 253, 5_000, 9_320n],
-					[undefined, 5_000, 253, 20_240n],
-					[undefined, undefined, 253, 9_320n],
-					[undefined, undefined, 5_000, 20_240n]
+				// The channel's feerate prices what both sides keep, the quote's own the
+				// fee. Where that is high a smaller wallet has nothing to sell.
+				for (const [listed, told, feeratePerKw, smallest, sells] of [
+					[253, undefined, 5_000, 20_682n, false],
+					[5_000, undefined, 253, 20_241n, true],
+					[undefined, 253, 5_000, 20_682n, false],
+					[undefined, 5_000, 253, 20_241n, true],
+					[undefined, undefined, 253, 9_321n, true],
+					[undefined, undefined, 5_000, 20_682n, false]
 				] as const)
 					for (const short of [0n, 1n]) {
-						const g = await holding(2_000_000n);
-						g.side.rows[0].fundingSatoshis = smallest - short;
-						if (listed !== undefined) g.side.rows[0].feeratePerKw = listed;
+						const g = await holding([2_000_000n]);
+						const sats = smallest - short;
+						// The primary has its reserve, and the wallet the rest.
+						Object.assign(g.side.rows[0], {
+							fundingSatoshis: sats,
+							localBalanceMsat: 546_000n,
+							remoteBalanceMsat: 1000n * sats - 546_000n,
+							...(listed !== undefined && { feeratePerKw: listed })
+						});
 						g.side.feerate = told;
 						const priced = await g.price(
 							g.request({ feeratePerKw, ask: MOST })
 						);
-						const row = `${listed} ${told} ${feeratePerKw} short ${short}`;
-						const fill = ((smallest - short) * 99n) / 100n;
-						expect(priced.maxInAsset, row).to.equal(fill);
-						expect(priced.unknownOddTypes, row).to.deep.equal(
-							short ? undefined : [roomRecord(fill / 2n)]
+						const name = `${listed} ${told} ${feeratePerKw} short ${short}`;
+						expect(priced.maxInAsset, name).to.equal((sats * 99n) / 100n);
+						expect(!priced.unknownOddTypes, name).to.equal(short > 0n);
+						expect(noted(g), name).to.deep.equal(
+							short && !sells ? undefined : [coinAt(0)]
 						);
 					}
 			});
@@ -1542,7 +1696,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						],
 						[990_100n, 'priced']
 					] as const) {
-						const g = await holding(2_000_000n, {}, { maxUnitsOut });
+						const g = await holding([2_000_000n], {}, { maxUnitsOut });
 						g.channels.push({
 							peerPubkey: TAKER_HEX,
 							state: native.channel.ChannelState.NORMAL,
@@ -1552,116 +1706,13 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						});
 						const conversion = g.request({ ask: MOST });
 						expect(await (kept ? g.serve : g.price)(conversion)).to.deep.equal(
-							answer(495_000n)
+							answer(CUT)
 						);
 						expect(
 							await outcome(g.price(paymentRequest(0x61))),
 							`${kept ? 'in the book' : 'priced'}, bound ${maxUnitsOut}`
 						).to.equal(said);
 					}
-			});
-
-			it('come out of what one conversion can bring: whole free coins in the order it takes them, before one that carries something else, six at most, with a proof each and as many proofs as fit', async () => {
-				const all = { sharePpm: 1_000_000, maxUnits: 10_000_000n };
-				type Records = ReturnType<typeof ownedRecords>;
-				/** `n` coins of `units` each, one record on each. */
-				const coins = (n: number, units: bigint): Records =>
-					Array.from({ length: n }, (_, i) => ({
-						...ownedRecords(units * 2n)[0],
-						scriptKey: '02' + String(i).padStart(64, '0'),
-						anchorOutPoint: 'ee'.repeat(32) + ':' + i
-					}));
-				const on = (record: Records[0], over: object): Records[0] => ({
-					...record,
-					...over
-				});
-				const at = (n: number): string => 'ee'.repeat(32) + ':' + n;
-				for (const [name, records, history, room] of [
-					['six of eight', coins(8, 300_000n), undefined, 810_000n],
-					[
-						'two before one with another asset on it',
-						[
-							...coins(4, 600_000n),
-							on(coins(1, 1n)[0], {
-								assetId: OTHER_ASSET.toString('hex'),
-								anchorOutPoint: at(2)
-							})
-						],
-						undefined,
-						210_000n
-					],
-					[
-						'the free ones, past one another use holds and one spent',
-						coins(4, 600_000n).map((r, i) =>
-							on(
-								r,
-								i === 0 ? { reservedBy: 'x' } : i === 1 ? { spent: true } : {}
-							)
-						),
-						undefined,
-						210_000n
-					],
-					[
-						'the others, past two that also hold units the wallet does not count',
-						[
-							...coins(4, 600_000n),
-							on(coins(1, 1n)[0], {
-								assetId: OTHER_ASSET.toString('hex'),
-								spentExternally: true
-							}),
-							on(coins(2, 1n)[1], {
-								scriptKey: '03' + '0'.repeat(64),
-								spent: true
-							})
-						],
-						undefined,
-						210_000n
-					],
-					[
-						'all that a coin holds',
-						[
-							...coins(1, 700_000n),
-							on(coins(1, 700_000n)[0], { scriptKey: '03' + '0'.repeat(64) })
-						],
-						undefined,
-						410_000n
-					],
-					[
-						'up to one with no proof',
-						coins(4, 600_000n),
-						(outpoint: string): number | undefined =>
-							outpoint === at(2) ? undefined : 1_000,
-						210_000n
-					],
-					[
-						'up to one whose proof cannot be read',
-						coins(4, 600_000n),
-						(outpoint: string): number => {
-							if (outpoint === at(2)) throw Error('no such row');
-							return 1_000;
-						},
-						210_000n
-					],
-					[
-						'as many as their proofs fit',
-						coins(4, 600_000n),
-						(): number => 600_000,
-						210_000n
-					]
-				] as [
-					string,
-					Records,
-					((outpoint: string) => number | undefined) | undefined,
-					bigint
-				][]) {
-					const g = await holding(1n, all);
-					g.side.records = records;
-					if (history) g.side.history = history;
-					expect(
-						(await g.price(g.request({ ask: MOST }))).unknownOddTypes,
-						name
-					).to.deep.equal([roomRecord(room)]);
-				}
 			});
 
 			it('versions mix, by their bytes on the wire: only a request that asks, at a primary with the setting, is answered with the record', async () => {
@@ -1692,12 +1743,12 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				};
 				for (const request of [REQUEST_BEFORE, REQUEST_NOW])
 					expect(await served(await giving(), request)).to.equal(ACCEPT_BEFORE);
-				const setting = (): Promise<Giving> => holding(2_000_000n);
+				const setting = (): Promise<Giving> => holding([2_000_000n]);
 				expect(await served(await setting(), REQUEST_BEFORE)).to.equal(
 					ACCEPT_BEFORE
 				);
 				expect(await served(await setting(), REQUEST_NOW)).to.equal(
-					ACCEPT_BEFORE + wired(495_000n)
+					ACCEPT_BEFORE + wired(CUT)
 				);
 				// The wallet reads the marker as before, and an answer without
 				// the record builds the terms it built before.
@@ -1730,17 +1781,26 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					'0'
 				);
 				expect(terms(REQUEST_NOW, ACCEPT_BEFORE)).to.equal(before);
+				const now = terms(REQUEST_NOW, ACCEPT_BEFORE + wired(495_000n));
+				expect(JSON.parse(now).firstCommitment.units[0].acceptor).to.equal(
+					'495000'
+				);
+				// Both sides sign these: they stay the same, byte for byte.
 				expect(
-					JSON.parse(terms(REQUEST_NOW, ACCEPT_BEFORE + wired(495_000n)))
-						.firstCommitment.units[0].acceptor
-				).to.equal('495000');
+					[before, now].map((bytes) =>
+						conversionTermsDigest(bytes).toString('hex')
+					)
+				).to.deep.equal([
+					'ce17335c16f81bec0657b6aa7ac8056ffe43619d74a80062a0f5c65327af3988',
+					'54324bf262de8b78b372e7bb8191c30d58abca92321e9c04eece4dd71e0f6e46'
+				]);
 			});
 
 			it("are priced from the entry of the asset's group, whose key its records carry", async () => {
-				const g = await holding(2_000_000n, {}, { asset: { groupKey: GROUP } });
-				g.side.records = ownedRecords(2_000_000n, ASSET, GROUP);
+				const g = await holding([], {}, { asset: { groupKey: GROUP } });
+				g.side.records = ownedRecords(4_000_000n, ASSET, GROUP);
 				expect(await g.price(g.request({ ask: MOST }))).to.deep.equal(
-					answer(495_000n)
+					answer(CUT)
 				);
 			});
 		});

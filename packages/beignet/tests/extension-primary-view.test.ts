@@ -78,6 +78,17 @@ const claim = (
 			})
 		)
 	);
+/** The same coin after so many transfers that its history takes `percent` of what a switch can carry. */
+const aged = (coin: Coin, percent: number): Coin => {
+	const last = proof.fileLastProof(proof.decodeFile(coin.file));
+	const file = (proofs: number): Buffer =>
+		proof.encodeFile(proof.newFile(0, Array<proof.Proof>(proofs).fill(last)));
+	// 4 MiB of JSON hold it in base64, with 64 KiB to spare.
+	const bytes =
+		(((percent * 4 * 1024 * 1024) / 100 - 1024) * 3) / 4 - 64 * 1024;
+	const [one, two] = [file(1).length, file(2).length];
+	return { ...coin, file: file(1 + Math.ceil((bytes - one) / (two - one))) };
+};
 const freeze = async (
 	{ wallet }: Pick<Primary, 'wallet'>,
 	{ tx_hash, tx_pos }: Listed
@@ -103,6 +114,8 @@ interface Healthy extends Primary {
 	/** What the daemon charges, by its one ordinary channel. */
 	charged: AssetForwardingTerms;
 	stock: Coin;
+	/** As much in another coin, of a long history: not in the wallet yet. */
+	old: Coin;
 	/** Of a wallet's that holds the asset, and of one that holds bitcoin. */
 	channel: ChannelRow;
 	home: ChannelRow;
@@ -191,7 +204,8 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 		const more = {
 			spare: { needed: 2, ready: 6 },
 			charged: { ...TERMS },
-			stock: await coinOf(1, 2_000_000n)
+			stock: await coinOf(1, 2_000_000n),
+			old: aged(await coinOf(2, 2_000_000n), 50)
 		};
 		const street = plain(p, 1);
 		Object.assign(p.node, {
@@ -352,6 +366,24 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 						needs: '1300000'
 					})
 				]
+			],
+			[
+				'only units whose history is so long that they go no more in part',
+				async (p): Promise<void> => {
+					await put(p, p.stock, { spentExternally: true });
+					await put(p, p.old);
+				},
+				(p) => put(p, p.stock),
+				[warning('HISTORY_LONG', { direction: 'out', has: 50, needs: 50 })]
+			],
+			[
+				'units with a short history that hold less than the largest channel buys',
+				async (p): Promise<void> => {
+					await put(p, p.stock, { amount: '999999' });
+					await put(p, p.old);
+				},
+				(p) => put(p, p.stock, { amount: '1000000' }),
+				[warning('HISTORY_LONG', { direction: 'out', has: 50, needs: 50 })]
 			],
 			[
 				'a limit for sales below what the largest channel buys',
@@ -578,6 +610,8 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 						onChain: '0',
 						free: '0',
 						pieces: [],
+						histories: [],
+						quotedPieces: 0,
 						switchable: '0',
 						reason: 'ASSETS_STARTING'
 					},
@@ -616,6 +650,8 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 				onChain: '2860',
 				free: '2300',
 				pieces: ['2000', '300'],
+				histories: [2, 2],
+				quotedPieces: 0,
 				switchable: '2300',
 				reason: null
 			};
@@ -640,21 +676,55 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 			});
 		});
 
-		it('is of many small pieces what one switch can take: six, in the order of the wallet', async () => {
+		it('is of many small pieces what one switch can take: the six largest', async () => {
 			const p = await up();
-			const all: [string, number][] = [];
-			for (let n = 1; n <= 8; n++) {
-				const { record } = await put(p, await coinOf(n, BigInt(n)));
-				all.push([record.anchorOutPoint, n]);
-			}
-			const six = all
-				.sort(([a], [b]) => (a < b ? -1 : 1))
-				.slice(0, 6)
-				.reduce((sum, [, n]) => sum + n, 0);
+			for (let n = 1; n <= 8; n++) await put(p, await coinOf(n, BigInt(n)));
 			expect((await assetOf(p)).units).to.deep.include({
 				free: '36',
 				pieces: ['8', '7', '6', '5', '4', '3', '2', '1'],
-				switchable: String(six)
+				switchable: String(8 + 7 + 6 + 5 + 4 + 3)
+			});
+		});
+
+		it('is how much of what a switch can carry the history of each piece takes, and how many of them quotes count on', async () => {
+			const p = await up();
+			await p.offer(offerOf());
+			const [first, second, third, last] = [
+				aged(await coinOf(1, 4_000_000n), 60),
+				aged(await coinOf(2, 3_000_000n), 50),
+				await coinOf(3, 2_000_000n),
+				aged(await coinOf(4, 1_000_000n), 100)
+			];
+			for (const coin of [first, second, third, last]) await put(p, coin);
+			const units = {
+				free: '10000000',
+				pieces: ['4000000', '3000000', '2000000', '1000000'],
+				histories: [60, 50, 2, 100],
+				quotedPieces: 0,
+				// Beside the first the second does not fit, and the last fits nowhere.
+				switchable: '6000000'
+			};
+			expect((await assetOf(p)).units).to.deep.include(units);
+			await coins(p, [9_000_000]);
+			// The first two would go whole, and are too large for that.
+			const switching = (n: number): Promise<string | undefined> =>
+				p.word(p.toAsset(plain(p, n, { ...MILLION })));
+			expect(await switching(1)).to.equal(undefined);
+			for (let looks = 0; looks < 2; looks++) {
+				expect((await assetOf(p)).units).to.deep.include({
+					...units,
+					quotedPieces: 1
+				});
+				expect(await switching(2)).to.equal('live-quote');
+			}
+			p.clock.now += 600_000;
+			expect((await assetOf(p)).units).to.deep.include(units);
+			// One without a proof is no piece, and still units on chain.
+			const { record } = await coinOf(5, 500_000n);
+			await storesOf(p.rows).assets.putAsset(record);
+			expect((await assetOf(p)).units).to.deep.include({
+				...units,
+				onChain: '10500000'
 			});
 		});
 

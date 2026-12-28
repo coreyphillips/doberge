@@ -12,6 +12,9 @@ import {
 import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import {
+	CONVERSION_HISTORY_CUT,
+	conversionHistoryFits,
+	conversionHistoryPercent,
 	conversionProofsEstimate,
 	conversionProofsFit,
 	giverCovers,
@@ -39,7 +42,12 @@ import {
 	unpack
 } from '../src/lightning-dual-funding-data';
 import type { AssetLightningWallet } from '../src/lightning-service';
-import { CHANNEL, TXID } from './lightning-conversion-fixture';
+import {
+	CHANNEL,
+	conversionAccepted,
+	TAKER,
+	TXID
+} from './lightning-conversion-fixture';
 import {
 	bip86,
 	coinOf,
@@ -421,6 +429,68 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 		expect(BigInt(all.outputs[0].sats)).to.equal(
 			BigInt(without.outputs[1].sats) + 1_000n + without.fee - all.fee
 		);
+	});
+
+	it('the units come from a coin of exactly their amount, else from the one with the shortest history, past those that live quotes of other channels count on while others will do', async () => {
+		/** The coin a start for `amount` units takes: the wallet's own of 600, or a second one of `units`. */
+		const taken = async (
+			amount: bigint,
+			units: number,
+			counted: ('own' | 'second')[] = [],
+			later = 0n
+		): Promise<string> => {
+			const w = await conversionWorld({ toAsset: true, room: amount - 582n });
+			const { assets, proofs } = w.giver.wallet.stores;
+			const { record } = w.minted;
+			const second = {
+				...record,
+				amount: String(units),
+				scriptKey: '02' + '11'.repeat(32),
+				anchorOutPoint: 'ee'.repeat(32) + ':0'
+			};
+			await assets.putAsset(second);
+			// Its history is the shorter one, and no proof.
+			const read = proofs.getProofFile.bind(proofs);
+			proofs.getProofFile = async (
+				assetId,
+				scriptKey,
+				outpoint
+			): Promise<Buffer | undefined> =>
+				outpoint === second.anchorOutPoint
+					? Buffer.alloc(10)
+					: read(assetId, scriptKey, outpoint);
+			const channelId = 'ce'.repeat(32);
+			const { peer, id } = w.giver.book.put(
+				conversionAccepted(TAKER, { seed: 0x41, channelId }),
+				'local'
+			);
+			const coins = { own: record, second };
+			w.giver.host.noteCoins(
+				channelId,
+				peer,
+				id,
+				counted.map((which) => coins[which].anchorOutPoint)
+			);
+			w.giver.clock.now += later;
+			const said = await outcome(() => w.giver.propose());
+			if (said !== 'answered') {
+				expect(said).to.equal(refused('invalid prefix magic bytes'));
+				return 'second';
+			}
+			const { selected } = localOf(w.giver, w.attempt);
+			expect(selected.map((r) => r.anchorOutPoint)).to.deep.equal([
+				record.anchorOutPoint
+			]);
+			return 'own';
+		};
+		expect(await taken(600n, 5_000)).to.equal('own');
+		expect(await taken(599n, 5_000)).to.equal('second');
+		expect(await taken(599n, 5_000, ['second'])).to.equal('own');
+		// That quote is over.
+		expect(await taken(599n, 5_000, ['second'], 121n)).to.equal('second');
+		// This one was agreed, and the others are only quoted.
+		expect(await taken(599n, 5_000, ['own', 'second'])).to.equal('second');
+		expect(await taken(599n, 100, ['own'])).to.equal('own');
 	});
 
 	describe('PR2: the coin, the fee and the change', () => {
@@ -966,7 +1036,8 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 				giverCovers(
 					w.giver.wallet,
 					await w.giver.wallet.stores.assets.listAssets(),
-					w.terms
+					w.terms,
+					new Set()
 				)
 			);
 
@@ -1424,6 +1495,20 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 			expect(conversionProofsFit('to-asset', [two], true)).to.equal(true);
 			expect(conversionProofsFit('to-asset', [two + 1], true)).to.equal(false);
 			expect(conversionProofsFit('to-asset', [two + 1])).to.equal(true);
+		});
+
+		it('is what one history takes of it, in percent: from 50 on no change goes with it, and at 100 not even all of it', () => {
+			expect(CONVERSION_HISTORY_CUT).to.equal(50);
+			const sizes = [0, 1_506_559, 1_506_560, 3_079_423, 3_079_425];
+			expect(sizes.map(conversionHistoryPercent)).to.deep.equal([
+				2, 49, 50, 99, 100
+			]);
+			const whole = sizes.map((size) => conversionHistoryFits(size, false));
+			expect(whole).to.deep.equal([true, true, true, true, false]);
+			expect(conversionHistoryFits(1_506_559, true)).to.equal(true);
+			// The two bounds are 384 bytes apart, less than one proof.
+			expect(conversionHistoryFits(1_506_944, true)).to.equal(true);
+			expect(conversionHistoryFits(1_506_945, true)).to.equal(false);
 		});
 
 		it("refuses before any reservation: to an asset the giver's selected histories, to bitcoin at both sides every record's at the parent", async () => {
