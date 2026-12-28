@@ -2611,10 +2611,18 @@ describe('tapfreighter cancellation', () => {
 			SendState.Broadcast
 		);
 		expect(await reserved(e)).deep.equal([p.id]);
-		expect((await e.freighter.advance(p.id)).state).equal(SendState.Complete);
-		expect(
-			isTapError(await rejection(e.freighter.cancel(p.id)), E.NotCancellable)
-		).equal(true);
+		for (const state of [
+			SendState.WaitTxConf,
+			SendState.StorePostAnchorTxConf,
+			SendState.TransferProofs,
+			SendState.Complete
+		]) {
+			expect((await e.freighter.advance(p.id, state)).state).equal(state);
+			expect(
+				isTapError(await rejection(e.freighter.cancel(p.id)), E.NotCancellable)
+			).equal(true);
+			expect((await e.freighter.getParcel(p.id)).state).equal(state);
+		}
 	});
 
 	it('keeps a send whose broadcast failed, for resume to finish', async () => {
@@ -3982,7 +3990,9 @@ describe('tapfreighter with units left in the older proof format', () => {
 						['1000', id],
 						['123', id]
 					]);
-					expect(await state(e, id)).equal(SendState.WaitTxConf);
+					const back = await again.getParcel(id);
+					expect(back.state).equal(SendState.WaitTxConf);
+					expect(back.mayBeOut).equal(undefined);
 					expect(await reservedBy(e)).deep.equal([id]);
 					expect(await again.reconcile()).deep.equal([]);
 
@@ -4018,6 +4028,21 @@ describe('tapfreighter with units left in the older proof format', () => {
 					undefined,
 					undefined
 				]);
+			});
+
+			it('is found by any output that nobody has spent yet', async () => {
+				for (const kept of [0, 1]) {
+					const e = await env(1, true);
+					const { id, tx, freighter } = await cancelled(e, kinds[0][1]);
+					e.wallet.broadcasts.push(tx);
+					expect(tx.txOut.length).equal(2);
+					await spendExternally(
+						e,
+						formatOutPoint({ hash: txid(tx), index: 1 - kept })
+					);
+					await freighter.reconcile();
+					expect(await state(e, id)).equal(SendState.WaitTxConf);
+				}
 			});
 
 			it('can be cancelled again when it leaves the mempool, and come back', async () => {

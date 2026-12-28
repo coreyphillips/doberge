@@ -1640,15 +1640,11 @@ export class Freighter {
 			return undefined;
 		return (await this.spentAnchor(packets)) ? 'out' : 'unsent';
 	}
-	/** Other parcels of this wallet that confirmed and spent one of `anchors`. */
-	private async spentBy(
-		anchors: Set<string>,
-		except: string
-	): Promise<SendParcel[]> {
+	/** Parcels whose transaction got a block and spent one of `anchors`. */
+	private async spentBy(anchors: Set<string>): Promise<SendParcel[]> {
 		if (!anchors.size) return [];
 		return (await this.parcelsWhere({})).filter(
 			(x) =>
-				x.id !== except &&
 				x.block &&
 				(x.inputs ?? x.inputLocators)?.some((a) =>
 					anchors.has(a.anchorOutPoint)
@@ -1666,7 +1662,7 @@ export class Freighter {
 		const spent = new Set<string>();
 		for (const a of p.inputs ?? [])
 			if (!a.spent && (await this.asset(a))?.spent) spent.add(a.anchorOutPoint);
-		for (const x of await this.spentBy(spent, p.id))
+		for (const x of await this.spentBy(spent))
 			if (await this.buried(x.block!)) return x.id;
 		return undefined;
 	}
@@ -2163,13 +2159,13 @@ export class Freighter {
 				this.verified.set(this.cacheKey(bytes), built[i].verified);
 		}
 		// One that had confirmed over the same anchors is on no chain any more,
-		// and neither is what it left.
+		// and neither is what it left. This one has no proofs yet.
 		const before = new Set(
 			inputs
 				.filter((a, i) => a.spent && !p.inputs![i].spent)
 				.map((a) => a.anchorOutPoint)
 		);
-		for (const x of await this.spentBy(before, p.id))
+		for (const x of await this.spentBy(before))
 			for (const f of x.proofs ?? [])
 				await this.markSpentExternally(f.locator.anchorOutPoint, true);
 		for (const a of inputs)
