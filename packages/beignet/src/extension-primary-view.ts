@@ -1,6 +1,7 @@
 import { address, tapfreighter, type rfq, type tapgarden } from 'ts-tap';
 import { comingOf } from './extension-closing';
 import type { AssetExtensionCode } from './extension-codes';
+import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionOffer } from './extension-primary';
 import type { Prices } from './extension-price';
 import { channelsOf, type Channel, type ChannelRow } from './extension-reads';
@@ -61,6 +62,7 @@ export interface AssetExtensionPrimary {
 	/** Each asset that is offered or held, or was traded today. */
 	assets: {
 		assetId: string;
+		unit: AssetExtensionUnit;
 		offer: AssetExtensionOffer | null;
 		/** Null for an asset that is not offered. */
 		price: {
@@ -547,6 +549,7 @@ export const primaryView = async (
 				anchors ? String(units) : null;
 			return {
 				assetId,
+				unit: core.names.of(assetId),
 				offer,
 				price: offer && {
 					rate: last?.rate ?? null,

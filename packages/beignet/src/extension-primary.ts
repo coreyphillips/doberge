@@ -14,6 +14,7 @@ import type {
 	ExtensionPart,
 	ExtensionRequest
 } from './extension-types';
+import { calledBy } from './lightning-discovery';
 import {
 	forwardingTermsBelow,
 	type PrimaryAssetPrice
@@ -142,7 +143,7 @@ const NOT_KNOWN: unknown[] = [
 	tapfreighter.TapfreighterErrorCode.ProofNotFound
 ];
 const addressFor = async (
-	{ adapter: { freighter }, settings, fault }: ExtensionCore,
+	{ adapter: { freighter }, names, settings, fault }: ExtensionCore,
 	{ body }: ExtensionRequest
 ): Promise<{ address: string }> => {
 	const given = fieldsOf('the body', body, ['assetId', 'units']);
@@ -150,21 +151,44 @@ const addressFor = async (
 	const amount = BigInt(unitsOf('units', given.units, 1n));
 	const proofCourierAddr = settings.courierAddress;
 	if (proofCourierAddr === undefined) throw new AssetRefusal('COURIER_MISSING');
-	const { genesis, groupKey } = await freighter
+	const asset = await freighter
 		.lookupAsset({ assetId, proofCourierAddr })
 		.catch((error: { code?: unknown }): never => {
 			if (NOT_KNOWN.includes(error?.code)) throw new AssetRefusal('NOT_FOUND');
 			fault(error);
 			throw new AssetRefusal('COURIER_UNREACHABLE');
 		});
+	names.learn(assetId.toString('hex'), calledBy(asset));
 	const made = await freighter.createAddress({
-		genesis,
-		groupKey,
+		genesis: asset.genesis,
+		groupKey: asset.groupKey,
 		amount,
 		proofCourierAddr,
 		version: address.AddressVersion.V1
 	});
 	return { address: address.encodeAddress(made) };
+};
+
+/** Learns what the assets are called that the primary holds, from its own proofs of them. */
+const nameHeld = async ({
+	adapter: { freighter, stores },
+	names,
+	ask
+}: ExtensionCore): Promise<void> => {
+	const held = await stores.assets.listAssets({ unspentOnly: true });
+	const looks = await Promise.allSettled(
+		[...new Set(held.map(({ assetId }) => assetId))]
+			.filter((id) => !names.complete(id))
+			.map(async (id) => {
+				const asset = await freighter.lookupAsset({
+					assetId: Buffer.from(id, 'hex')
+				});
+				names.learn(id, calledBy(asset), true);
+				// `/state` says it from now on, which the next pass tells the app.
+				if (names.complete(id)) ask();
+			})
+	);
+	for (const each of looks) if (each.status === 'rejected') throw each.reason;
 };
 
 /** What a primary offers, at what price and up to what limit, and what its operator must know. */
@@ -363,7 +387,8 @@ export const primarySide: ExtensionPart = {
 								throw each.reason;
 						return sent.length > 0;
 					}
-				}
+				},
+				{ name: 'names', run: () => nameHeld(core) }
 			],
 			stop(): void {
 				over = true;

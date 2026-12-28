@@ -54,6 +54,11 @@ export const ASSET_EXTENSION_CODES = {
 		status: 502,
 		message: 'The primary gave no price, so nothing was done.'
 	},
+	PRIMARY_LIMIT: {
+		status: 409,
+		message:
+			'That is more than the primary trades at a time, so nothing was done.'
+	},
 	QUOTE_EXPIRED: {
 		status: 410,
 		message: 'That quote is over: ask for a new one.'
@@ -347,6 +352,8 @@ const read = (
 const detailed = (error: unknown): AssetExtensionCode | undefined => {
 	const { details, cause } = read(error);
 	if (details?.noRoute) return 'NO_ROUTE';
+	if (details?.wait === 'day') return 'PRIMARY_DAILY_LIMIT';
+	if (details?.peerMessage === 'primary-short') return 'PRIMARY_LIMIT';
 	return (details ?? read(cause).details)?.tooSmall
 		? 'RATE_TOO_COARSE'
 		: undefined;

@@ -7,6 +7,7 @@ import { address, asset, isTapError, proof, store } from 'ts-tap';
 import {
 	AssetRefusal,
 	codeFor,
+	dayEnds,
 	isFenced,
 	isNotYet,
 	loggable
@@ -315,7 +316,9 @@ const attach = (
 		}
 		const code = codeFor(error);
 		if (code === 'WALLET_ERROR') fault(error);
-		return new AssetRefusal(code);
+		if (code !== 'PRIMARY_DAILY_LIMIT') return new AssetRefusal(code);
+		const retryAt = dayEnds(settings.now());
+		return refusalOf(new AssetRefusal(code, undefined, { retryAt }));
 	};
 	let built: ReturnType<typeof build>;
 	try {
