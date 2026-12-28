@@ -10,16 +10,17 @@ published yet; both packages are at 0.0.1 and marked private.
   funding twice in the wallet's own store: a payment took 418 KB there with a
   bundle of 40 KB, and 7.6 MB with one of 1 MB. All rounds of a channel now
   share one copy, at `dual-splice/v1/bundle/<channelId>/<sha256>`, and name it
-  by its hash, so a payment takes about 140 KB whatever the bundle's size. A
-  bundle that is missing or changed is refused before anything is signed or
-  claimed with it ("Missing funding proof bundle of an asset update", "Funding
-  proof bundle of an asset update does not match its hash"). Nothing that the
-  two sides sign or send changes, and a backup carries what it did. The stored
-  form of a round's receipts changes: those of an earlier version are still
-  read, and a round it began is finished, but an earlier version can neither
-  go on with a channel that took a payment on this one nor claim its outputs,
-  so do not go back to one until such a channel is closed and its units are
-  home.
+  by its hash, so a payment takes about 140 KB there whatever the bundle's
+  size. A bundle that is missing or changed is refused before anything is
+  signed with it ("Missing funding proof bundle of an asset update", "Funding
+  proof bundle of an asset update does not match its hash"); a claim checks
+  the copy the engine gives it against the hash and does not need this one.
+  Nothing that the two sides sign or send changes, and a backup carries what
+  it did. The stored form of a round's receipts changes: those of an earlier
+  version are still read, and a round it began is finished, but an earlier
+  version can neither go on with a channel that took a payment on this one nor
+  claim its outputs, so do not go back to one until such a channel is closed
+  and its units are home.
 - Asset Lightning: a conversion can be started for the amount a person
   confirmed. `startConversion` takes `gives`, what the wallet gives: sats to
   an asset, units to bitcoin. When the channel has changed since the quote, a

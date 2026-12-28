@@ -722,12 +722,14 @@ For any wallet:
   conversion is refused (for a conversion, "Asset conversion proofs would
   exceed the 4 MiB limit"), and the channel stays as it was; force close it
   and open a new one to start again from small proofs.
-- **The wallet's store grows with payments.** Each payment over a channel
-  of the profile adds about 140 KB to the wallet's own store, as measured
-  for one payment of one asset: the commitments it makes and their proofs,
-  which a claim on an old commitment needs and nothing removes. It is the
-  same however large the proofs of the channel's funding have grown: a
-  payment names them and copies none.
+- **The wallet's stores grow with payments.** Each payment over a channel of
+  the profile adds about 140 KB to the wallet's own store, as measured for
+  one payment of one asset: the commitments it makes and their proofs, which
+  a claim on an old commitment needs and nothing removes. It is the same
+  however large the proofs of the channel's funding have grown: a payment
+  names them and copies none. The node keeps its own records of the same
+  payment in its two databases beside that, about 1.5 MB with Beignet
+  0.47.11, which it does not remove either (coreyphillips/beignet#2420).
 - **A splice that adds units after a force close**
   ([#246](https://github.com/coreyphillips/ts-tap/issues/246)). A splice
   that needs units can pick units whose output holds much bitcoin, as a

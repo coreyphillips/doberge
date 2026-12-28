@@ -166,13 +166,19 @@ const bundleKey = (channelId: string, name: string): string =>
 	spliceNamespace + 'bundle/' + channelId + '/' + name;
 const BUNDLE_DIFFERS =
 	'Funding proof bundle of an asset update does not match its hash';
-/** The bundle a round's row keeps, in base64, refused unless its bytes hash to their name. */
+/**
+ * The bundle a round's row keeps, in base64, refused unless its bytes hash to
+ * their name: `held`, the copy a claim carries, when they do, so that no claim
+ * needs the bundle's own row, else that row.
+ */
 function keptBundle(
 	store: lightning.LightningStore,
 	channelId: string,
-	kept: KeptBundle
+	kept: KeptBundle,
+	held?: Buffer
 ): string {
 	if (typeof kept !== 'object') return kept;
+	if (held && hex(encoding.sha256(held)) === kept.bundle) return bytes(held);
 	const row = store.transaction((tx) =>
 		tx.get(bundleKey(channelId, kept.bundle))
 	);
@@ -936,13 +942,17 @@ export async function retainWalletPeerUpdate(
 	});
 	retainReceipts(store, r, 'peer-retained', members, scope);
 }
-/** A secured receipt, or for the peer's side only, the commitment kept before signing it. */
+/**
+ * A secured receipt, or for the peer's side only, the commitment kept before
+ * signing it. `held` is the funding proof bundle a claim carries (`keptBundle`).
+ */
 export function loadWalletPeerUpdateReceipt(
 	store: lightning.LightningStore,
 	channelId: string,
 	digest: string,
 	stateNumber: string,
-	outpoint: string
+	outpoint: string,
+	held?: Buffer
 ): PeerUpdateReceipt {
 	unhex(channelId, 32);
 	const key = updateKey({
@@ -959,7 +969,8 @@ export function loadWalletPeerUpdateReceipt(
 			channelId,
 			digest,
 			stateNumber,
-			outpoint
+			outpoint,
+			held
 		);
 	const r = readSpliceRecord<Retained<PeerUpdateReceipt>>(
 		store,
@@ -975,15 +986,17 @@ export function loadWalletPeerUpdateReceipt(
 		throw Error('Missing updated holder recovery evidence');
 	return {
 		...m,
-		fundingProofs: keptBundle(store, channelId, m.fundingProofs)
+		fundingProofs: keptBundle(store, channelId, m.fundingProofs, held)
 	};
 }
+/** The receipt this device secured. `held` is the funding proof bundle a claim carries (`keptBundle`). */
 export function loadWalletUpdateReceipt(
 	store: lightning.LightningStore,
 	channelId: string,
 	digest: string,
 	stateNumber: string,
-	outpoint: string
+	outpoint: string,
+	held?: Buffer
 ): UpdateReceipt {
 	unhex(channelId, 32);
 	const key = updateKey({
@@ -1009,6 +1022,6 @@ export function loadWalletUpdateReceipt(
 		throw Error('Missing updated holder recovery evidence');
 	return {
 		...m,
-		fundingProofs: keptBundle(store, channelId, m.fundingProofs)
+		fundingProofs: keptBundle(store, channelId, m.fundingProofs, held)
 	};
 }

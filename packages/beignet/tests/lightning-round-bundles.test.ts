@@ -57,6 +57,7 @@ initEccLib(ecc);
 const MISSING = 'Missing funding proof bundle of an asset update';
 const OTHER = 'Funding proof bundle of an asset update does not match its hash';
 const CHANGED = 'Previously approved opening transcript changed';
+const DIFFERS = 'Observed updated payout differs from the retained holder';
 
 type Store = lightning.LightningStore;
 /** Every row of `store`, by key. */
@@ -293,8 +294,9 @@ const walletOver = (
 	);
 };
 /**
- * `wallet` refuses each claim over a damaged bundle before the payout wallet
- * hears of it, and hands each on with the opening's funding once it is back.
+ * `wallet` hands each claim on with the opening's funding whatever stands in
+ * the bundle's row, since the claim carries the engine's copy, and refuses one
+ * that carries other bytes before the payout wallet hears of it.
  */
 const claimsRead = async (
 	wallet: DualFundingWallet,
@@ -303,26 +305,32 @@ const claimsRead = async (
 	claims: [name: string, ctx: IAssetOpeningPayout][]
 ): Promise<void> => {
 	for (const [name, ctx] of claims) {
-		const claim = async (): Promise<unknown> => wallet.recoverOutput(ctx);
+		const claim = async (fundingProofs = ctx.fundingProofs): Promise<unknown> =>
+			wallet.recoverOutput({ ...ctx, fundingProofs });
+		const funding = {
+			fundingTxid: ctx.update!.fundingTxid,
+			fundingOutputIndex: ctx.update!.fundingOutputIndex,
+			minimumDepth: ctx.candidate.minimumDepth,
+			proofAttempt: ctx.candidate.channelId
+		};
 		assert.deepEqual(
-			await handed(() =>
-				damaged(store, bundle, (refusal) =>
-					assert.rejects(claim, refusal, name)
-				)
-			),
-			[],
+			await handed(async () => {
+				await claim();
+				await damaged(store, bundle, () => claim());
+			}),
+			[bundle.text, ...damages(bundle.text)].map(() => funding),
 			name
 		);
+		const other = Buffer.from(ctx.fundingProofs);
+		other[other.length >> 1] ^= 1;
 		assert.deepEqual(
-			await handed(claim),
-			[
-				{
-					fundingTxid: ctx.update!.fundingTxid,
-					fundingOutputIndex: ctx.update!.fundingOutputIndex,
-					minimumDepth: ctx.candidate.minimumDepth,
-					proofAttempt: ctx.candidate.channelId
-				}
-			],
+			await handed(async () => {
+				await assert.rejects(() => claim(other), { message: DIFFERS }, name);
+				await damaged(store, bundle, (refusal) =>
+					assert.rejects(() => claim(other), refusal, name)
+				);
+			}),
+			[],
 			name
 		);
 	}
@@ -412,7 +420,7 @@ describe('the funding proof bundle of an asset update round (#247)', function ()
 		assert.deepEqual(weights[1], weights[0]);
 	});
 
-	it('missing or changed refuses every call of the next round, a splice and every claim before anything is signed, and they go on once it is back', async () => {
+	it('missing or changed refuses every call of the next round and a splice before anything is signed, which go on once it is back, and no claim, which carries it', async () => {
 		const world = await open();
 		const { store, wallet: device, query } = world.devices[0];
 		const wallet = world.wallets[0];
