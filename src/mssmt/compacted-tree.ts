@@ -1,6 +1,7 @@
 import type { LeafNode, Node } from './node';
 import {
 	BranchNode,
+	BranchVersion,
 	CompactedLeafNode,
 	EMPTY_LEAF_NODE,
 	EMPTY_TREE,
@@ -42,9 +43,27 @@ const withPrefix = (prefix: Buffer, suffix: Buffer, bits: number): Buffer => {
  */
 export class CompactedTree implements Tree {
 	readonly store: TreeStore;
+	private readonly version: BranchVersion;
 
-	constructor(store: TreeStore = new MemoryTreeStore()) {
+	/** Every tree over one store must have branches of one version. */
+	constructor(
+		store: TreeStore = new MemoryTreeStore(),
+		version: BranchVersion = BranchVersion.V0
+	) {
 		this.store = store;
+		this.version = version;
+	}
+
+	private branch(left: Node, right: Node): BranchNode {
+		return new BranchNode(left, right, this.version);
+	}
+
+	private compacted(
+		height: number,
+		key: Buffer,
+		leaf: LeafNode
+	): CompactedLeafNode {
+		return new CompactedLeafNode(height, key, leaf, this.version);
 	}
 
 	root(): BranchNode {
@@ -97,18 +116,18 @@ export class CompactedTree implements Tree {
 		) {
 			common++;
 		}
-		const node1 = new CompactedLeafNode(common + 1, key1, leaf1);
-		const node2 = new CompactedLeafNode(common + 1, key2, leaf2);
+		const node1 = this.compacted(common + 1, key1, leaf1);
+		const node2 = this.compacted(common + 1, key2, leaf2);
 		muts.push((s) => s.insertCompactedLeaf(node1));
 		muts.push((s) => s.insertCompactedLeaf(node2));
 
 		const [l, r] = stepOrder(common, key1, node1, node2);
-		let parent = new BranchNode(l, r);
+		let parent = this.branch(l, r);
 		const first = parent;
 		muts.push((s) => s.insertBranch(first));
 		for (let i = common - 1; i >= height; i--) {
 			const [pl, pr] = stepOrder(i, key1, parent, EMPTY_TREE[i + 1]);
-			const p = new BranchNode(pl, pr);
+			const p = this.branch(pl, pr);
 			muts.push((s) => s.insertBranch(p));
 			parent = p;
 		}
@@ -143,7 +162,7 @@ export class CompactedTree implements Tree {
 					if (leaf.isEmpty()) {
 						newNode = EMPTY_TREE[nextHeight];
 					} else {
-						const nl = new CompactedLeafNode(nextHeight, key, leaf);
+						const nl = this.compacted(nextHeight, key, leaf);
 						muts.push((s) => s.insertCompactedLeaf(nl));
 						newNode = nl;
 					}
@@ -154,7 +173,7 @@ export class CompactedTree implements Tree {
 		} else if (next === EMPTY_TREE[nextHeight]) {
 			newNode = next;
 			if (!leaf.isEmpty()) {
-				const nl = new CompactedLeafNode(nextHeight, key, leaf);
+				const nl = this.compacted(nextHeight, key, leaf);
 				muts.push((s) => s.insertCompactedLeaf(nl));
 				newNode = nl;
 			}
@@ -167,8 +186,8 @@ export class CompactedTree implements Tree {
 			muts.push((s) => s.deleteBranch(h));
 		}
 		const branch = isLeft
-			? new BranchNode(newNode, sibling)
-			: new BranchNode(sibling, newNode);
+			? this.branch(newNode, sibling)
+			: this.branch(sibling, newNode);
 		if (!isEqualNode(branch, EMPTY_TREE[height])) {
 			muts.push((s) => s.insertBranch(branch));
 		}

@@ -1,4 +1,5 @@
 import type { Asset } from '../asset';
+import type { BranchVersion } from '../mssmt';
 import type { File, Proof, VerifierContext, MsgTx } from '../proof';
 import type { AssetOutput } from '../tapchannelmsg';
 import type { AssetBalance } from './htlc';
@@ -38,6 +39,8 @@ export interface FundingTerms {
 	assets: readonly AssetBalance[];
 	stxo: boolean;
 	spender: boolean;
+	/** The version of the split trees of the funding and of the channel. */
+	splitTree: BranchVersion;
 	decimalDisplay?: number;
 	/** Required for multiple asset IDs; every funded tranche must authenticate this group. */
 	groupKey?: Buffer;
@@ -111,6 +114,8 @@ export interface IncomingFundingAcceptance {
 	/** Features negotiated with this peer through the native host. */
 	stxo: boolean;
 	spender: boolean;
+	/** The version of the split trees both sides make. */
+	splitTree: BranchVersion;
 	decimalDisplay?: number;
 	groupKey?: Buffer;
 }

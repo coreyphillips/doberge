@@ -104,6 +104,8 @@ export interface Commitment extends ExtensibleRecord {
 	/** Absent legacy flags stay absent on re-encode. */
 	stxo?: boolean;
 	spender?: boolean;
+	/** Whether its split trees have V1 branches. Absent on one with V0 ones. */
+	splitTreeV1?: boolean;
 }
 export interface AssetSig extends ExtensibleRecord {
 	assetId: Buffer;

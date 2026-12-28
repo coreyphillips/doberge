@@ -28,6 +28,11 @@ export const VmErrorCode = {
 	InvalidSplitCommitmentWitness: 'ERR_VM_INVALID_SPLIT_COMMITMENT_WITNESS',
 	/** A split asset's proof does not lead to the root's split commitment root. */
 	InvalidSplitCommitmentProof: 'ERR_VM_INVALID_SPLIT_COMMITMENT_PROOF',
+	/**
+	 * A split's tree has V0 branches where only V1 ones are taken: the proof
+	 * is in the format from before the network's split tree activation height.
+	 */
+	SplitTreeV1Required: 'ERR_VM_SPLIT_TREE_V1_REQUIRED',
 	/** A zero-value root or split asset does not use the NUMS key. */
 	InvalidRootAsset: 'ERR_VM_INVALID_ROOT_ASSET',
 	/** The asset's absolute or relative lock time has not passed. */

@@ -611,6 +611,7 @@ the module that throws it. Branch on the code, not the message.
 | `ERR_VM_INVALID_SPLIT_ASSET_TYPE` | `InvalidSplitAssetType` | A split asset's type differs from the root's. |
 | `ERR_VM_INVALID_SPLIT_COMMITMENT_WITNESS` | `InvalidSplitCommitmentWitness` | A split asset does not carry a split commitment witness. |
 | `ERR_VM_INVALID_SPLIT_COMMITMENT_PROOF` | `InvalidSplitCommitmentProof` | A split asset's proof does not lead to the root's split commitment root. |
+| `ERR_VM_SPLIT_TREE_V1_REQUIRED` | `SplitTreeV1Required` | A split's tree has V0 branches where only V1 ones are taken: the proof is in the format from before the network's split tree activation height. |
 | `ERR_VM_INVALID_ROOT_ASSET` | `InvalidRootAsset` | A zero-value root or split asset does not use the NUMS key. |
 | `ERR_VM_UNFINALIZED_ASSET` | `UnfinalizedAsset` | The asset's absolute or relative lock time has not passed. |
 | `ERR_VM_NO_CHAIN_LOOKUP` | `NoChainLookup` | Time lock validation needs a chain lookup and none was given. |

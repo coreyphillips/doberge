@@ -2,6 +2,7 @@ import { assetId, decodeAsset, encodeAsset, type Asset } from '../asset';
 import { parseCompressedPubKey } from '../crypto/keys';
 import { expectLength, sha256, U64_MAX } from '../encoding';
 import { TapError, type TapErrorCode } from '../errors';
+import { BranchVersion } from '../mssmt/node';
 import type { ReorgChain } from '../tapgarden/reorg';
 import {
 	decodeFile,
@@ -29,6 +30,7 @@ import {
 	type AssetOutput,
 	type FundingMessage
 } from '../tapchannelmsg';
+import { splitTreeVersions } from '../vm/vm';
 import { encodeAssetBalances, decodeAssetBalances } from './htlc';
 import type { PeerMessage } from './rfq-client';
 import {
@@ -58,6 +60,8 @@ interface StoredTerms {
 	assets: string;
 	stxo: boolean;
 	spender: boolean;
+	/** Set when the split trees are V1. Terms stored without it have V0 ones. */
+	splitTreeV1?: true;
 	decimalDisplay: number;
 	groupKey?: string;
 }
@@ -164,6 +168,7 @@ const deserializeTerms = (terms: StoredTerms): FundingTerms => ({
 	assets: decodeAssetBalances(unhex(terms.assets)),
 	stxo: terms.stxo,
 	spender: terms.spender,
+	splitTree: terms.splitTreeV1 ? BranchVersion.V1 : BranchVersion.V0,
 	decimalDisplay: terms.decimalDisplay,
 	groupKey: terms.groupKey === undefined ? undefined : unhex(terms.groupKey)
 });
@@ -206,6 +211,7 @@ const serializeTerms = (terms: FundingTerms): StoredTerms => {
 		assets: hex(encodeAssetBalances(terms.assets)),
 		stxo: terms.stxo,
 		spender: terms.spender,
+		...(terms.splitTree === BranchVersion.V1 ? { splitTreeV1: true } : {}),
 		decimalDisplay,
 		groupKey: terms.groupKey && hex(terms.groupKey)
 	};
@@ -766,8 +772,10 @@ export class FundingController {
 						assets: [
 							{ assetId: first.message.assetId, amount: first.message.amount }
 						],
+						// The policy names these once it accepts the proposal.
 						stxo: false,
-						spender: false
+						spender: false,
+						splitTree: BranchVersion.V0
 					},
 					false,
 					true
@@ -1003,7 +1011,8 @@ export class FundingController {
 						terms,
 						outputs,
 						inputProofs,
-						this.options.verification
+						this.options.verification,
+						splitTreeVersions(false)
 					);
 					if (!this.options.acceptIncoming)
 						fail(
@@ -1042,6 +1051,7 @@ export class FundingController {
 						...terms,
 						stxo: decision.stxo,
 						spender: decision.spender,
+						splitTree: decision.splitTree,
 						decimalDisplay: decision.decimalDisplay,
 						groupKey: decision.groupKey ?? terms.groupKey
 					};

@@ -12,6 +12,8 @@ import { TapCommitment } from '../commitment';
 import { TapError, WalletErrorCode, type TapErrorCode } from '../errors';
 import { expectLength, U64_MAX } from '../encoding';
 import { parseCompressedPubKey } from '../crypto/keys';
+import { BranchVersion } from '../mssmt/node';
+import { splitTreeVersions } from '../vm/vm';
 import {
 	fromPsbtKeyDescriptor,
 	toPsbtKeyDescriptor,
@@ -26,6 +28,7 @@ import {
 	decodeProof,
 	encodeProof,
 	proofOutPoint,
+	splitTreeToMake,
 	verifyFile,
 	decodeTx,
 	encodeTx,
@@ -274,7 +277,16 @@ const canonical = (saved: string): string => {
 	// controller reads them back.
 	if (request.terms && request.terms.decimalDisplay === undefined)
 		request.terms.decimalDisplay = 0;
+	// Terms stored without a split tree have a V0 one.
+	if (request.terms && request.terms.splitTree === undefined)
+		request.terms.splitTree = BranchVersion.V0;
 	return JSON.stringify(ordered(request));
+};
+/** What a flow was asked for. Terms stored without a split tree have a V0 one. */
+const requestOf = (flow: Flow): FundingWalletRequest => {
+	const request = decode<FundingWalletRequest>(flow.request);
+	request.terms.splitTree ??= BranchVersion.V0;
+	return request;
 };
 const recordKey = (
 	record: Pick<OwnedAssetRecord, 'assetId' | 'scriptKey' | 'anchorOutPoint'>
@@ -375,7 +387,7 @@ export class FundingWallet {
 	get(id: Buffer): FundingWalletSnapshot {
 		const flow = this.load(id);
 		return {
-			...decode<FundingWalletRequest>(flow.request),
+			...requestOf(flow),
 			stage: flow.stage,
 			inputs: flow.inputs,
 			packets: this.packets(flow),
@@ -555,7 +567,7 @@ export class FundingWallet {
 				await this.cfg.lock('wallet', () => this.select(flow));
 			if (flow.stage === 'selected') await this.signPackets(flow);
 			if (flow.stage === 'signed') {
-				const terms = decode<FundingWalletRequest>(flow.request).terms;
+				const terms = requestOf(flow).terms;
 				const outputs = this.packets(flow)
 					.slice(0, flow.activePackets)
 					.map(
@@ -575,7 +587,7 @@ export class FundingWallet {
 	}
 
 	private async select(flow: Flow): Promise<void> {
-		const { terms } = decode<FundingWalletRequest>(flow.request);
+		const { terms } = requestOf(flow);
 		const owner = ownerOf(flow.id);
 		// As in a send, records marked spentExternally come last, and count
 		// only if the chain lists their anchor again.
@@ -682,7 +694,7 @@ export class FundingWallet {
 						);
 					}
 				}
-				prepareOutputAssets(packet);
+				prepareOutputAssets(packet, terms.splitTree);
 				active.push(packet);
 			}
 		}
@@ -756,6 +768,19 @@ export class FundingWallet {
 		flow.stage = 'selected';
 		this.save(flow);
 	}
+	/**
+	 * Refuses a funding whose split tree this wallet's own proofs may not
+	 * have, as one an older version of it began.
+	 */
+	private checkSplitTrees(packets: VPacket[]): void {
+		const made = splitTreeToMake(
+			this.cfg.verifierContext.splitTreeActivationHeight
+		);
+		validateSplitRootLocators(
+			packets,
+			splitTreeVersions(made === BranchVersion.V1)
+		);
+	}
 	private async signPackets(flow: Flow): Promise<void> {
 		// Still held: reserving again is a check, and changes nothing.
 		if (
@@ -786,12 +811,12 @@ export class FundingWallet {
 			}
 		for (const packet of packets)
 			await signVirtualTransaction(packet, this.cfg.signer);
-		const { terms } = decode<FundingWalletRequest>(flow.request);
+		const { terms } = requestOf(flow);
 		createOutputCommitments(packets, {
 			noSTXOProofs: !terms.stxo,
 			spenderLeaves: terms.spender
 		});
-		validateSplitRootLocators(packets);
+		this.checkSplitTrees(packets);
 		const ownership: Proof[] = [];
 		for (const packet of packets.slice(0, flow.activePackets))
 			for (const input of packet.inputs) {
@@ -843,6 +868,7 @@ export class FundingWallet {
 				].includes(state.phase)
 			)
 				fail(E.InvalidState, 'native channel keys have not been negotiated');
+			this.checkSplitTrees(this.packets(flow));
 			await this.cfg.funding.waitForPhase(id, [state.phase], 1);
 			if (flow.stage === 'proposed') await this.fundAnchor(flow);
 			if (flow.stage === 'funded') {
@@ -868,7 +894,7 @@ export class FundingWallet {
 		});
 	}
 	private async fundAnchor(flow: Flow): Promise<void> {
-		const request = decode<FundingWalletRequest>(flow.request);
+		const request = requestOf(flow);
 		const negotiation = this.cfg.funding.get(unhex(flow.id)).negotiation!;
 		const packets = this.packets(flow);
 		for (const packet of packets)
@@ -1020,7 +1046,7 @@ export class FundingWallet {
 			noSTXOProofs: true
 		});
 		const template = decode<AnchorTemplate>(flow.template!);
-		const request = decode<FundingWalletRequest>(flow.request);
+		const request = requestOf(flow);
 		return packets.slice(0, flow.activePackets).map((packet) => {
 			const index = packet.outputs.findIndex(
 				(output) => output.anchorOutputIndex === 0
@@ -1131,7 +1157,7 @@ export class FundingWallet {
 	changeRecord(id: Buffer): FundingChangeRecord | undefined {
 		const flow = this.load(id);
 		if (!flow.signedTx || !flow.template) return undefined;
-		const { terms } = decode<FundingWalletRequest>(flow.request);
+		const { terms } = requestOf(flow);
 		return {
 			version: 1,
 			pendingChannelId: flow.id,
@@ -1247,7 +1273,7 @@ export class FundingWallet {
 			const block = await this.cfg.chain.waitForConfirmation(transaction);
 			await this.cfg.chain.verifyHeader(block.header, block.height);
 			const fundingOutputs = this.suffixes(flow, block);
-			const { terms } = decode<FundingWalletRequest>(flow.request);
+			const { terms } = requestOf(flow);
 			const results = await this.transitionOutputs(
 				{
 					packets: this.packets(flow),

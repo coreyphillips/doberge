@@ -18,6 +18,7 @@ import {
 	type TapErrorCode
 } from '../../src/errors';
 import { ecc } from '../../src/crypto/keys';
+import { sha256 } from '../../src/encoding';
 import { ProofErrorCode } from '../../src/proof/errors';
 import {
 	verifyFile,
@@ -81,6 +82,7 @@ import {
 	type Ownership,
 	type OwnershipProofRequest
 } from '../../src/tapfreighter';
+import { VerifiedFiles } from '../../src/tapfreighter/verified';
 import {
 	Minter,
 	BatchState,
@@ -104,6 +106,10 @@ import {
 	TestKeys
 } from './tapgarden_fixtures';
 import { keyValueStores, memoryKeyValueBackend } from '../../src/store';
+
+/** Hash of the proofs of a regtest send, change first, which must stay as it is. */
+const REGTEST_FILES =
+	'57ca749e3585710b057cb8c56b5a4db7aca31ca811aca8d77bdf542633ba059d';
 
 // A host failure outside the code tables, which the flows must pass through.
 const SIGNER_OFFLINE = 'ERR_TEST_SIGNER_OFFLINE' as TapErrorCode;
@@ -159,7 +165,8 @@ class Chain extends FakeChain implements TransferChain {
 }
 const env = async (
 	activationHeight?: number,
-	passive = false
+	passive = false,
+	splitTreeActivationHeight?: number
 ): Promise<{
 	cfg: FreighterConfig;
 	receiverCfg: FreighterConfig;
@@ -181,6 +188,7 @@ const env = async (
 		stores,
 		network: 'regtest',
 		activationHeight,
+		splitTreeActivationHeight,
 		courier: () => courier
 	};
 	const minter = new Minter({
@@ -190,7 +198,8 @@ const env = async (
 		chain,
 		stores,
 		network: 'regtest',
-		activationHeight
+		activationHeight,
+		splitTreeActivationHeight
 	});
 	await minter.queue({
 		name: 'flow asset',
@@ -285,12 +294,16 @@ describe('tapfreighter flows', () => {
 		);
 	});
 
-	for (const activationHeight of [undefined, 1]) {
+	for (const [activationHeight, splitTreeHeight] of [
+		[undefined, undefined],
+		[1, undefined],
+		[1, 1]
+	]) {
 		it(`sends, receives, sends change, carries passive assets and burns (${
 			activationHeight ?? 'no activation'
-		})`, async function () {
+		}${splitTreeHeight ? ', V1 split trees' : ''})`, async function () {
 			this.timeout(20_000);
-			const e = await env(activationHeight, true);
+			const e = await env(activationHeight, true, splitTreeHeight);
 			const addr = await address(e, 400n);
 			const sent = await e.freighter.send({ addresses: [addr], feeRate: 1 });
 			expect(sent.state).to.equal(SendState.WaitTxConf);
@@ -300,6 +313,19 @@ describe('tapfreighter flows', () => {
 				(await e.freighter.listBalances()).map((b) => b.balance).sort()
 			).deep.equal([123n, 600n]);
 			expect((await e.receiver.listBalances())[0].balance).equal(400n);
+			const files = await Promise.all(
+				[e.freighter, e.receiver].map(async (wallet) => {
+					const live = (await wallet.listAssets()).find(
+						(a) => a.name === 'flow asset' && !a.spent
+					)!;
+					return wallet.exportProof(
+						Buffer.from(live.assetId, 'hex'),
+						Buffer.from(live.scriptKey, 'hex')
+					);
+				})
+			);
+			if (splitTreeHeight === undefined)
+				expect(sha256(...files).toString('hex')).equal(REGTEST_FILES);
 			const next = await address(e, 100n);
 			const second = await e.freighter.send({ addresses: [next], feeRate: 1 });
 			await e.freighter.waitForConfirmation(second.id);
@@ -3271,6 +3297,78 @@ describe('tapfreighter ownership proofs', () => {
 					ProofErrorCode.InvalidChallengeWitness
 				);
 		}
+	});
+});
+
+describe('tapfreighter with V1 split trees', () => {
+	const requiresV1 = (error: unknown): boolean =>
+		isTapError(error, VmErrorCode.SplitTreeV1Required);
+	/** The same wallet and stores, from the version that makes V1 split trees. */
+	const updated = (cfg: FreighterConfig): Freighter =>
+		new Freighter({ ...cfg, splitTreeActivationHeight: 1 });
+
+	for (const stop of [
+		SendState.VirtualSign,
+		SendState.AnchorSign,
+		SendState.VerifyPreBroadcast,
+		SendState.StorePreBroadcast
+	])
+		it(`does not broadcast a send stored at state ${stop} with a V0 split tree`, async () => {
+			const e = await env(1);
+			const addr = await address(e, 400n);
+			const p = await e.freighter.queueSend({ addresses: [addr], feeRate: 1 });
+			await e.freighter.advance(p.id, stop);
+			const broadcasts = e.wallet.broadcastTxids().size;
+			const freighter = updated(e.cfg);
+			const [outcome] = await freighter.resume();
+			expect(requiresV1(outcome.error), String(outcome.error)).equal(true);
+			expect(outcome.state).lessThan(SendState.Broadcast);
+			expect(e.wallet.broadcastTxids().size).equal(broadcasts);
+
+			await freighter.cancel(p.id);
+			const again = await freighter.send({ addresses: [addr], feeRate: 1 });
+			await freighter.waitForConfirmation(again.id);
+			await updated(e.receiverCfg).receive(addr);
+			expect((await e.receiver.listBalances())[0].balance).equal(400n);
+			expect((await freighter.listBalances())[0].balance).equal(600n);
+		});
+
+	it('takes a V1 split tree at every height, and a V0 one below the height', async () => {
+		for (const [from, to] of [
+			[undefined, undefined],
+			[undefined, 1_000_000],
+			[1, undefined],
+			[1_000_000, undefined],
+			[1_000_000, 1_000_000]
+		]) {
+			const e = await env(1);
+			const freighter = new Freighter({
+				...e.cfg,
+				splitTreeActivationHeight: from
+			});
+			const receiver = new Freighter({
+				...e.receiverCfg,
+				splitTreeActivationHeight: to
+			});
+			const addr = await address(e, 400n);
+			const p = await freighter.send({ addresses: [addr], feeRate: 1 });
+			await freighter.waitForConfirmation(p.id);
+			await receiver.receive(addr);
+			expect((await receiver.listBalances())[0].balance).equal(400n);
+		}
+	});
+
+	it('keeps a verified file under both heights it was verified with', () => {
+		const heights = [undefined, 1, 2];
+		const keys = heights.flatMap((activationHeight) =>
+			heights.map((splitTreeActivationHeight) =>
+				VerifiedFiles.key(Buffer.from('file'), {
+					activationHeight,
+					splitTreeActivationHeight
+				})
+			)
+		);
+		expect(new Set(keys).size).equal(keys.length);
 	});
 });
 

@@ -296,12 +296,13 @@ export const encodeCommitment = (commitment: Commitment): Buffer => {
 	];
 	optionalField(rows, 5, commitment.stxo, boolean);
 	optionalField(rows, 7, commitment.spender, boolean);
-	return encodeRecords(commitment, rows, [0, 1, 2, 3, 4, 5, 7]);
+	optionalField(rows, 9, commitment.splitTreeV1, boolean);
+	return encodeRecords(commitment, rows, [0, 1, 2, 3, 4, 5, 7, 9]);
 };
 export const decodeCommitment = (bytes: Buffer): Commitment => {
 	const { fields, unknownRecords } = decodeRecords(
 		bytes,
-		[0, 1, 2, 3, 4, 5, 7]
+		[0, 1, 2, 3, 4, 5, 7, 9]
 	);
 	return {
 		localAssets: decodeAssetOutputList(required(fields, 0)),
@@ -311,6 +312,7 @@ export const decodeCommitment = (bytes: Buffer): Commitment => {
 		auxLeaves: decodeAuxLeavesValue(required(fields, 4)),
 		stxo: optional(fields, 5, readBoolean),
 		spender: optional(fields, 7, readBoolean),
+		splitTreeV1: optional(fields, 9, readBoolean),
 		unknownRecords
 	};
 };

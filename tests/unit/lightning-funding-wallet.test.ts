@@ -7,6 +7,7 @@ import {
 } from '../../src/asset';
 import { MemoryCourier } from '../../src/courier';
 import { ecc } from '../../src/crypto/keys';
+import { BranchVersion } from '../../src/mssmt';
 import { computeTaprootScript } from '../../src/tapscript';
 import {
 	decodeFile,
@@ -60,6 +61,7 @@ import {
 	type FundingWalletRequest
 } from '../../src/lightning/funding-wallet';
 import { MemoryLightningStore } from '../../src/lightning/store';
+import { VmErrorCode } from '../../src/vm';
 import { FakeWallet, FakeChain, TestKeys } from './tapgarden_fixtures';
 
 const pub = (n: number): Buffer =>
@@ -181,7 +183,8 @@ interface Setup {
 const setup = async (
 	stxo = true,
 	grouped = false,
-	freshGroups = false
+	freshGroups = false,
+	splitTree: BranchVersion = BranchVersion.V0
 ): Promise<Setup> => {
 	const wallet = new Wallet();
 	const chain = new Chain(wallet);
@@ -210,7 +213,8 @@ const setup = async (
 		stores,
 		lock,
 		network: 'regtest',
-		...(stxo ? { activationHeight: 1 } : {})
+		...(stxo ? { activationHeight: 1 } : {}),
+		...(splitTree === BranchVersion.V1 ? { splitTreeActivationHeight: 1 } : {})
 	};
 	const freighter = new Freighter(base);
 	const minter = new Minter({ ...base, wallet });
@@ -290,7 +294,8 @@ const setup = async (
 		verification: receiverVerification,
 		acceptIncoming: async (): Promise<IncomingFundingAcceptance> => ({
 			stxo,
-			spender: stxo
+			spender: stxo,
+			splitTree
 		}),
 		transport: {
 			subscribe: (): (() => void) => (): void => undefined,
@@ -354,7 +359,8 @@ const setup = async (
 					{ assetId: Buffer.from(primary.assetId, 'hex'), amount: 750n }
 				],
 				stxo,
-				spender: stxo
+				spender: stxo,
+				splitTree
 			},
 			feeRate: 1,
 			fundingSatoshis: 50_000n
@@ -818,9 +824,14 @@ describe('native funding wallet', () => {
 		expect(env.wallet.transferSigns).to.equal(0);
 		expect(signatures).to.equal(0);
 	});
-	for (const stxo of [false, true])
-		it(`reserves, funds, recovers and preserves change/passive provenance with STXO ${stxo}`, async () => {
-			const env = await setup(stxo);
+	const { V0, V1 } = BranchVersion;
+	for (const [stxo, splitTree] of [
+		[false, V0],
+		[true, V0],
+		[true, V1]
+	] as const)
+		it(`reserves, funds, recovers and preserves change/passive provenance with STXO ${stxo}${splitTree === V1 ? ' and V1 split trees' : ''}`, async () => {
+			const env = await setup(stxo, false, false, splitTree);
 			let funding = new FundingWallet(env.cfg);
 			const proposed = await funding.prepare(env.request);
 			expect(proposed.stage).to.equal('proposed');
@@ -924,6 +935,66 @@ describe('native funding wallet', () => {
 			expect(env.wallet.protected.has(available[0].anchorOutPoint)).to.equal(
 				true
 			);
+		});
+	/** Leaves the open as a version that knew no split tree versions stored it. */
+	const storedByOlderVersion = (env: Setup): void =>
+		env.cfg.stateStore.transaction((tx) => {
+			const [key] = tx.keys('tap/funding-wallet/v1/');
+			const flow = JSON.parse(tx.get(key)!) as { request: string };
+			const request = JSON.parse(flow.request) as {
+				terms: { splitTree?: number };
+			};
+			expect(request.terms.splitTree).to.equal(V0);
+			delete request.terms.splitTree;
+			flow.request = JSON.stringify(request);
+			tx.put(key, JSON.stringify(flow));
+		});
+	it('goes on with an open whose stored terms name no split tree', async () => {
+		const env = await setup();
+		await new FundingWallet(env.cfg).prepare(env.request);
+		storedByOlderVersion(env);
+		const funding = new FundingWallet(env.cfg);
+		const { terms } = env.controller.get(pid);
+		expect(terms.splitTree).to.equal(V0);
+		await funding.prepare({ ...env.request, terms });
+		await reject(
+			funding.prepare({ ...env.request, terms: { ...terms, splitTree: V1 } }),
+			'funding wallet terms changed'
+		);
+		await env.controller.markNegotiated(pid, env.negotiation());
+		await env.receiver.markNegotiated(pid, env.negotiation());
+		expect((await funding.fund(pid)).stage).to.equal('offered');
+	});
+	for (const stop of ['proposed', 'signed-anchor'])
+		it(`gives up an open stored as ${stop} with a V0 split tree once V1 ones are required`, async () => {
+			const env = await setup();
+			const older = new FundingWallet(env.cfg);
+			await older.prepare(env.request);
+			await env.controller.markNegotiated(pid, env.negotiation());
+			await env.receiver.markNegotiated(pid, env.negotiation());
+			if (stop === 'signed-anchor') {
+				env.fault.type = M.AssetFundingCreated;
+				await reject(older.fund(pid), 'connection lost');
+			}
+			storedByOlderVersion(env);
+			expect(older.get(pid).stage).to.equal(stop);
+			const signs = env.wallet.transferSigns;
+			const funding = new FundingWallet({
+				...env.cfg,
+				verifierContext: {
+					...env.cfg.verifierContext,
+					splitTreeActivationHeight: 1
+				}
+			});
+			await reject(funding.fund(pid), VmErrorCode.SplitTreeV1Required);
+			expect(env.wallet.transferSigns).to.equal(signs);
+			expect(env.receiver.get(pid).phase).to.equal('negotiated');
+			expect((await funding.cancel(pid)).stage).to.equal('cancelled');
+			expect(
+				(await env.cfg.stores.assets.listAssets()).every(
+					(asset) => !asset.reservedBy && !asset.spent
+				)
+			).to.equal(true);
 		});
 	it('cancels before anchor signing and releases only its own unchanged reservations', async () => {
 		const env = await setup();

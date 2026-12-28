@@ -2,6 +2,7 @@ import { assetId, AssetType, type OutPoint } from '../../src/asset';
 import { ecc } from '../../src/crypto';
 import { toPsbtKeyDescriptor } from '../../src/keychain';
 import { signFundingOwnershipProof } from '../../src/lightning/funding-verify';
+import { BranchVersion } from '../../src/mssmt';
 import * as proof from '../../src/proof';
 import { keyFromRecord } from '../../src/tapgarden';
 import * as psbt from '../../src/tappsbt';
@@ -65,7 +66,7 @@ export async function fixture() {
 		rawKey: toPsbtKeyDescriptor(keyFromRecord(record.scriptKeyDescriptor!)),
 		tweak: Buffer.alloc(0)
 	});
-	send.prepareOutputAssets(packet);
+	send.prepareOutputAssets(packet, BranchVersion.V0);
 	await send.signVirtualTransaction(packet, env.keys);
 	const commits = send.createOutputCommitments([packet], {
 		noSTXOProofs: false,

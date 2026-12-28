@@ -31,8 +31,18 @@ import {
 } from '../../src/proof/file';
 import { encodeProof, type Proof } from '../../src/proof/proof';
 import { toPsbtKeyDescriptor, type AssetSigner } from '../../src/keychain';
-import type { VerifierContext } from '../../src/proof/verifier';
-import { verifyFile } from '../../src/proof/verify';
+import { BranchVersion } from '../../src/mssmt';
+import { ProofErrorCode } from '../../src/proof/errors';
+import {
+	verifyProofIntegrity,
+	type IntegrityOptions,
+	type VerifierContext
+} from '../../src/proof/verifier';
+import {
+	verifyFile,
+	type AssetSnapshot,
+	type FileVerifyOptions
+} from '../../src/proof/verify';
 import { bip86ScriptKey } from '../../src/tapgarden';
 import {
 	addOutput,
@@ -221,6 +231,8 @@ interface SendExtras {
 	additionalInputs?: File[];
 	prunedAssets?: Map<string, Asset[]>;
 	exclusionProofCreator?: ExclusionProofCreator;
+	/** The split tree the packets were prepared with, V0 when left out. */
+	splitTree?: BranchVersion;
 }
 
 interface SentAll extends Sent {
@@ -244,7 +256,7 @@ const send = async (
 		roundTrip(p);
 	}
 	const commitments = createOutputCommitments(packets, opts);
-	validateSplitRootLocators(packets);
+	validateSplitRootLocators(packets, [extras.splitTree ?? BranchVersion.V0]);
 	const tpl = prepareAnchoringTemplate(packets);
 	for (const p of packets) updateTaprootOutputKeys(tpl, p, commitments);
 	validateAnchorOutputs(tpl, packets);
@@ -306,6 +318,169 @@ const modes = [
 	}
 ];
 
+// tapd's TestSplitTreeActivation and TestSplitTreeActivationUnconfirmed.
+describe('split tree activation', () => {
+	const { V0, V1 } = BranchVersion;
+	/** Splits 100 units into 60 of change and 40 sent, in a tree of `version`. */
+	const splitOf = async (
+		version: BranchVersion
+	): Promise<{ env: Env; file: File; proofs: Proof[]; height: number }> => {
+		const env = newEnv();
+		const m = await mint(env, 100n);
+		const pkt = packetFrom(env, m, VPacketVersion.V1);
+		for (const [index, amount] of [60n, 40n].entries())
+			addOutput(
+				pkt,
+				amount,
+				{ pubKey: recipientKey(env) },
+				index,
+				freshKey(env.keys),
+				0
+			);
+		pkt.outputs[0].type = VOutputType.SplitRoot;
+		prepareOutputAssets(pkt, version);
+		const { proofs } = await send(
+			env,
+			pkt,
+			{ spenderLeaves: true },
+			{ splitTree: version }
+		);
+		return { env, file: m.file, proofs, height: proofs[0].blockHeight };
+	};
+	const verify = (
+		{ env, file }: { env: Env; file: File },
+		p: Proof,
+		ctx: Partial<VerifierContext>,
+		opts: FileVerifyOptions = {}
+	): Promise<AssetSnapshot> => {
+		const f = decodeFile(encodeFile(file));
+		appendProof(f, p);
+		return verifyFile(f, { ...ctxOf(env, 1), ...ctx }, opts);
+	};
+
+	for (const [name, version] of [
+		['V0', V0],
+		['V1', V1]
+	] as const)
+		for (const [when, offset, needsV1] of [
+			['with no height', undefined, false],
+			['in the block below the height', 1, false],
+			['in the block at the height', 0, true],
+			['in the block above the height', -1, true]
+		] as const) {
+			const refused = needsV1 && version === V0;
+			it(`${refused ? 'refuses' : 'takes'} a ${name} split tree ${when}`, async () => {
+				const split = await splitOf(version);
+				const { env, proofs, height } = split;
+				const splitTreeActivationHeight =
+					offset === undefined ? undefined : height + offset;
+				const unconfirmed = {
+					splitTreeActivationHeight,
+					chainLookup: Object.assign(Object.create(env.chain), {
+						currentHeight: async () => height - 1
+					}) as VerifierContext['chainLookup']
+				};
+				for (const p of proofs)
+					for (const attempt of [
+						(): Promise<AssetSnapshot> =>
+							verify(split, p, { splitTreeActivationHeight }),
+						// Not in a block yet: the block after the tip counts.
+						(): Promise<AssetSnapshot> =>
+							verify(split, { ...p, blockHeight: 1 }, unconfirmed, {
+								skipChainVerificationForFinalProof: true
+							})
+					])
+						if (refused)
+							await expectCodeAsync(attempt, VmErrorCode.SplitTreeV1Required);
+						else expect((await attempt()).asset.amount).equal(p.asset.amount);
+			});
+		}
+
+	it('never exempts a proof that names no height, and asks for the tip of a split alone', async () => {
+		const split = await splitOf(V0);
+		const [change, sent] = split.proofs;
+		await expectCodeAsync(
+			() =>
+				verifyProofIntegrity(
+					{ ...sent, blockHeight: 0 },
+					{
+						...ctxOf(split.env),
+						headerVerifier: async () => undefined,
+						splitTreeActivationHeight: 1_000_000
+					}
+				),
+			VmErrorCode.SplitTreeV1Required
+		);
+		const unconfirmed: [VerifierContext, IntegrityOptions] = [
+			{
+				...ctxOf(split.env),
+				chainLookup: undefined,
+				splitTreeActivationHeight: 1_000_000
+			},
+			{ skipChainVerification: true }
+		];
+		for (const p of [change, sent])
+			await expectCodeAsync(
+				() => verifyProofIntegrity(p, ...unconfirmed),
+				ProofErrorCode.NoChainLookup
+			);
+		await verifyProofIntegrity(fileLastProof(split.file), ...unconfirmed);
+	});
+
+	it('refuses a V0 split of a proof without a root locator too', async () => {
+		const split = await splitOf(V0);
+		const sent = { ...split.proofs[1], rootLocatorProof: undefined };
+		const take = (splitTreeActivationHeight?: number): Promise<unknown> =>
+			verify(split, sent, {
+				activationHeight: undefined,
+				splitTreeActivationHeight
+			});
+		await take();
+		await expectCodeAsync(() => take(1), VmErrorCode.SplitTreeV1Required);
+	});
+
+	it('tells a V0 split tree from a wrong one', async () => {
+		const split = await splitOf(V0);
+		const [change, sent] = split.proofs;
+		await expectCodeAsync(
+			() =>
+				verify(
+					split,
+					{
+						...change,
+						rootLocatorProof: sent.asset.prevWitnesses[0].splitCommitment!.proof
+					},
+					{ splitTreeActivationHeight: 1 }
+				),
+			ProofErrorCode.InvalidRootLocatorProof
+		);
+	});
+
+	it('refuses root locators in a tree version the caller does not take', async () => {
+		for (const [made, taken, code] of [
+			[V0, V1, VmErrorCode.SplitTreeV1Required],
+			[V1, V0, TapsendErrorCode.InvalidRootLocator]
+		] as const) {
+			const env = newEnv();
+			const pkt = packetFrom(env, await mint(env, 100n), VPacketVersion.V1);
+			for (const [index, amount] of [60n, 40n].entries())
+				addOutput(
+					pkt,
+					amount,
+					{ pubKey: recipientKey(env) },
+					index,
+					freshKey(env.keys),
+					0
+				);
+			pkt.outputs[0].type = VOutputType.SplitRoot;
+			prepareOutputAssets(pkt, made);
+			validateSplitRootLocators([pkt], [made]);
+			validateSplitRootLocators([pkt], [V0, V1]);
+			expectCode(() => validateSplitRootLocators([pkt], [taken]), code);
+		}
+	});
+});
+
 describe('tapsend transfers', function () {
 	this.timeout(20_000);
 
@@ -323,7 +498,7 @@ describe('tapsend transfers', function () {
 					freshKey(env.keys),
 					0
 				);
-				prepareOutputAssets(pkt);
+				prepareOutputAssets(pkt, BranchVersion.V0);
 				roundTrip(pkt);
 				const { proofs } = await send(env, pkt, mode.opts);
 				await verifyAppended(env, m, proofs[0], mode.activationHeight);
@@ -345,7 +520,7 @@ describe('tapsend transfers', function () {
 					0
 				);
 				pkt.outputs[1].interactive = false;
-				prepareOutputAssets(pkt);
+				prepareOutputAssets(pkt, BranchVersion.V0);
 				const { proofs } = await send(env, pkt, mode.opts);
 				for (const p of proofs) {
 					await verifyAppended(env, m, p, mode.activationHeight);
@@ -374,7 +549,7 @@ describe('tapsend transfers', function () {
 					freshKey(env.keys),
 					0
 				);
-				prepareOutputAssets(pkt);
+				prepareOutputAssets(pkt, BranchVersion.V0);
 				const { proofs } = await send(env, pkt, mode.opts);
 				expect(proofs.map((p) => p.asset.amount)).to.deep.equal([600n, 400n]);
 				for (const p of proofs) {
@@ -394,7 +569,7 @@ describe('tapsend transfers', function () {
 					freshKey(env.keys),
 					0
 				);
-				prepareBurnPacket(pkt);
+				prepareBurnPacket(pkt, BranchVersion.V0);
 				expect(isBurn(pkt.outputs[0].asset!)).to.equal(true);
 				const { proofs } = await send(env, pkt, mode.opts);
 				expect(isBurn(proofs[0].asset)).to.equal(true);
@@ -415,7 +590,7 @@ describe('tapsend transfers', function () {
 			freshKey(env.keys),
 			0
 		);
-		prepareOutputAssets(pkt);
+		prepareOutputAssets(pkt, BranchVersion.V0);
 		const { proofs } = await send(env, pkt, { noSTXOProofs: true });
 		let failed = false;
 		try {
@@ -438,7 +613,7 @@ describe('tapsend transfers', function () {
 			freshKey(env.keys),
 			0
 		);
-		prepareOutputAssets(pkt);
+		prepareOutputAssets(pkt, BranchVersion.V0);
 		const { proofs } = await send(env, pkt, { spenderLeaves: true });
 		expect(pkt.outputs[0].altLeaves).to.have.length(2);
 		expect(
@@ -469,7 +644,7 @@ describe('tapsend transfers', function () {
 			0
 		);
 		for (const vOut of pkt.outputs) vOut.lockTime = 100n;
-		prepareOutputAssets(pkt);
+		prepareOutputAssets(pkt, BranchVersion.V0);
 		const { proofs } = await send(env, pkt, { spenderLeaves: true });
 		for (const p of proofs) {
 			expect(p.asset.lockTime).to.equal(100n);
@@ -494,7 +669,7 @@ describe('tapsend transfers', function () {
 		split.outputs[0].type = VOutputType.SplitRoot;
 		addOutput(split, 400n, keyed(), 1, freshKey(env.keys), 0);
 		for (const built of [full, split]) {
-			prepareOutputAssets(built);
+			prepareOutputAssets(built, BranchVersion.V0);
 			const pkt = decodePacket(encodePacket(built));
 			for (const o of pkt.outputs) {
 				expect(o.asset!.tweakedScriptKey).deep.equal(
@@ -516,7 +691,7 @@ describe('tapsend transfers', function () {
 			freshKey(env.keys),
 			0
 		);
-		prepareOutputAssets(pkt);
+		prepareOutputAssets(pkt, BranchVersion.V0);
 		const wrong = new TestKeys(Buffer.alloc(32, 9));
 		const signer = {
 			signVirtualTx: (req: Parameters<TestKeys['signVirtualTx']>[0]) =>
@@ -551,7 +726,7 @@ describe('tapsend transfers', function () {
 				freshKey(env.keys),
 				0
 			);
-			prepareOutputAssets(pkt);
+			prepareOutputAssets(pkt, BranchVersion.V0);
 			return { env, m, pkt };
 		};
 		const clone = (p: VPacket): VPacket => decodePacket(encodePacket(p));
@@ -760,7 +935,7 @@ describe('tapsend transfers', function () {
 				freshKey(env.keys),
 				0
 			);
-			prepareOutputAssets(pkt);
+			prepareOutputAssets(pkt, BranchVersion.V0);
 			const tpl = prepareAnchoringTemplate([pkt]);
 			expectCode(
 				() => validateAnchorInputs(tpl, [pkt]),
@@ -783,18 +958,21 @@ describe('tapsend transfers', function () {
 				0
 			);
 			expectCode(
-				() => prepareOutputAssets(pkt),
+				() => prepareOutputAssets(pkt, BranchVersion.V0),
 				TapsendErrorCode.InvalidSplitAmounts
 			);
 			pkt.outputs[0].amount = 0n;
-			expectCode(() => prepareOutputAssets(pkt), TapsendErrorCode.ZeroAmount);
+			expectCode(
+				() => prepareOutputAssets(pkt, BranchVersion.V0),
+				TapsendErrorCode.ZeroAmount
+			);
 			pkt.outputs[0] = {
 				...pkt.outputs[0],
 				amount: 1_000n,
 				scriptKey: { pubKey: NUMS_KEY }
 			};
 			expectCode(
-				() => prepareOutputAssets(pkt),
+				() => prepareOutputAssets(pkt, BranchVersion.V0),
 				TapsendErrorCode.InvalidScriptKey
 			);
 		});
@@ -824,7 +1002,7 @@ describe('tapsend transfers', function () {
 			freshKey(env.keys),
 			0
 		);
-		prepareOutputAssets(pkt);
+		prepareOutputAssets(pkt, BranchVersion.V0);
 		const { proofs } = await send(env, pkt, mode.opts);
 		return Promise.all(
 			proofs.map((p) => verifyAppended(env, m, p, mode.activationHeight))
@@ -887,7 +1065,7 @@ describe('tapsend transfers', function () {
 					freshKey(env.keys),
 					0
 				);
-				prepareOutputAssets(pkt);
+				prepareOutputAssets(pkt, BranchVersion.V0);
 				expect(pkt.outputs[0].asset!.prevWitnesses).to.have.length(2);
 				const { proofs } = await send(env, pkt, mode.opts, {
 					additionalInputs: [b.file]
@@ -919,7 +1097,7 @@ describe('tapsend transfers', function () {
 				root.amount = 500n;
 				root.scriptKey = { pubKey: recipientKey(env) };
 				setAnchorInternalKey(root, freshKey(env.keys), hdCoinType(HRP));
-				prepareOutputAssets(pkt);
+				prepareOutputAssets(pkt, BranchVersion.V0);
 				const { proofs } = await send(env, pkt, mode.opts);
 				expect(proofs.map((p) => p.asset.amount)).to.deep.equal([
 					500n,
@@ -977,7 +1155,7 @@ describe('tapsend transfers', function () {
 							0
 						);
 					}
-					prepareOutputAssets(pkt);
+					prepareOutputAssets(pkt, BranchVersion.V0);
 					const k = anchorOutPointKey(pkt.inputs[0].prevId.outPoint);
 					const { packets, prunedAssets } = await createPassiveAssets(
 						env.keys,
@@ -1062,7 +1240,7 @@ describe('tapsend transfers', function () {
 		addOutput(pkt, 600n, { pubKey: recipientKey(env) }, 0, anchorKey, 0);
 		pkt.outputs[0].type = VOutputType.SplitRoot;
 		addOutput(pkt, 400n, { pubKey: recipientKey(env) }, 0, anchorKey, 0);
-		prepareBurnPacket(pkt);
+		prepareBurnPacket(pkt, BranchVersion.V0);
 		const { proofs } = await send(env, pkt, { spenderLeaves: true });
 		const [change, burn] = await Promise.all(
 			proofs.map((p) => verifyAppended(env, m, p, 1))
@@ -1083,7 +1261,7 @@ describe('tapsend transfers', function () {
 			freshKey(env.keys),
 			0
 		);
-		prepareOutputAssets(next);
+		prepareOutputAssets(next, BranchVersion.V0);
 		const k = anchorOutPointKey(next.inputs[0].prevId.outPoint);
 		const { packets, prunedAssets } = await createPassiveAssets(
 			env.keys,
@@ -1110,7 +1288,7 @@ describe('tapsend transfers', function () {
 		addOutput(pkt, 600n, { pubKey: recipientKey(env) }, 0, anchorKey, 0);
 		pkt.outputs[0].type = VOutputType.SplitRoot;
 		addOutput(pkt, 400n, { pubKey: recipientKey(env) }, 0, anchorKey, 0);
-		prepareOutputAssets(pkt);
+		prepareOutputAssets(pkt, BranchVersion.V0);
 		const { proofs } = await send(env, pkt, { spenderLeaves: true });
 		const [change, leaf] = await Promise.all(
 			proofs.map((p) => verifyAppended(env, m, p, 1))
@@ -1132,7 +1310,7 @@ describe('tapsend transfers', function () {
 			freshKey(env.keys),
 			0
 		);
-		prepareOutputAssets(next);
+		prepareOutputAssets(next, BranchVersion.V0);
 		const pass = createPassivePacket(
 			trimmed,
 			[next],
@@ -1199,7 +1377,7 @@ describe('tapsend transfers', function () {
 			]);
 			const pkt = packetFrom(env, m, VPacketVersion.V1);
 			addOutput(pkt, 1_000n, { pubKey: scriptKey }, 0, freshKey(env.keys), 0);
-			prepareOutputAssets(pkt);
+			prepareOutputAssets(pkt, BranchVersion.V0);
 			const { proofs } = await send(env, pkt, { spenderLeaves: true });
 			const held = await verifyAppended(env, m, proofs[0], 1);
 			return { held, internal, leaf, root };
@@ -1227,7 +1405,7 @@ describe('tapsend transfers', function () {
 				freshKey(env.keys),
 				0
 			);
-			prepareOutputAssets(pkt);
+			prepareOutputAssets(pkt, BranchVersion.V0);
 			return pkt;
 		};
 
@@ -1244,7 +1422,7 @@ describe('tapsend transfers', function () {
 				freshKey(env.keys),
 				0
 			);
-			prepareOutputAssets(pkt);
+			prepareOutputAssets(pkt, BranchVersion.V0);
 			const { proofs } = await send(env, pkt, { spenderLeaves: true });
 			expect(pkt.outputs[0].asset!.prevWitnesses[0].txWitness).to.have.length(
 				1
@@ -1319,7 +1497,7 @@ describe('tapsend transfers', function () {
 				freshKey(env.keys),
 				0
 			);
-			prepareOutputAssets(pkt);
+			prepareOutputAssets(pkt, BranchVersion.V0);
 			return { env, m, pkt };
 		};
 
@@ -1414,17 +1592,17 @@ describe('tapsend transfers', function () {
 		it('PrepareOutputAssets', async () => {
 			const { pkt } = await prepared();
 			expectCode(
-				() => prepareOutputAssets({ ...pkt, inputs: [] }),
+				() => prepareOutputAssets({ ...pkt, inputs: [] }, BranchVersion.V0),
 				TapsendErrorCode.NoInputs
 			);
 			expectCode(
-				() => prepareOutputAssets({ ...pkt, outputs: [] }),
+				() => prepareOutputAssets({ ...pkt, outputs: [] }, BranchVersion.V0),
 				TapsendErrorCode.NoOutputs
 			);
 			const noAsset = clone(pkt);
 			noAsset.inputs[0].asset = undefined;
 			expectCode(
-				() => prepareOutputAssets(noAsset),
+				() => prepareOutputAssets(noAsset, BranchVersion.V0),
 				TapsendErrorCode.MissingInputAsset
 			);
 			const mixed = clone(pkt);
@@ -1434,13 +1612,13 @@ describe('tapsend transfers', function () {
 				asset: { ...a, genesis: { ...a.genesis, tag: 'other' } }
 			});
 			expectCode(
-				() => prepareOutputAssets(mixed),
+				() => prepareOutputAssets(mixed, BranchVersion.V0),
 				TapsendErrorCode.MixedAssetIds
 			);
 			const single = clone(pkt);
 			single.outputs[0].interactive = false;
 			expectCode(
-				() => prepareOutputAssets(single),
+				() => prepareOutputAssets(single, BranchVersion.V0),
 				TapsendErrorCode.InvalidSingleOutput
 			);
 		});
@@ -1450,7 +1628,7 @@ describe('tapsend transfers', function () {
 			const noRoot = clone(pkt);
 			noRoot.outputs[0].type = VOutputType.Simple;
 			expectCode(
-				() => prepareOutputAssets(noRoot),
+				() => prepareOutputAssets(noRoot, BranchVersion.V0),
 				TapsendErrorCode.NoRootLocator
 			);
 			const collectible = clone(pkt);
@@ -1460,7 +1638,7 @@ describe('tapsend transfers', function () {
 				genesis: { ...a.genesis, type: AssetType.Collectible }
 			};
 			expectCode(
-				() => prepareOutputAssets(collectible),
+				() => prepareOutputAssets(collectible, BranchVersion.V0),
 				TapsendErrorCode.InvalidCollectibleSplit
 			);
 			expectCode(
@@ -1473,18 +1651,18 @@ describe('tapsend transfers', function () {
 				() => splitRootOutput(twoRoots),
 				TapsendErrorCode.InvalidSplitRoot
 			);
-			prepareOutputAssets(pkt);
+			prepareOutputAssets(pkt, BranchVersion.V0);
 			const badRoot = clone(pkt);
 			badRoot.outputs[0].type = VOutputType.Simple;
 			expectCode(
-				() => validateSplitRootLocators([badRoot]),
+				() => validateSplitRootLocators([badRoot], [BranchVersion.V0]),
 				TapsendErrorCode.InvalidRootLocator
 			);
 		});
 
 		it('CreateTaprootSignature', async () => {
 			const { env, pkt } = await prepared();
-			prepareOutputAssets(pkt);
+			prepareOutputAssets(pkt, BranchVersion.V0);
 			const sign = (
 				p: VPacket,
 				signer: AssetSigner = env.keys
@@ -1538,7 +1716,7 @@ describe('tapsend transfers', function () {
 
 		it('anchoring', async () => {
 			const { env, pkt } = await prepared();
-			prepareOutputAssets(pkt);
+			prepareOutputAssets(pkt, BranchVersion.V0);
 			expectCode(
 				() => commitmentVersion(7),
 				TapsendErrorCode.UnknownVPacketVersion
@@ -1555,7 +1733,7 @@ describe('tapsend transfers', function () {
 
 		it('CreatePassiveAssets', async () => {
 			const { env, m, pkt } = await prepared();
-			prepareOutputAssets(pkt);
+			prepareOutputAssets(pkt, BranchVersion.V0);
 			await expectCodeAsync(
 				() =>
 					createPassiveAssets(

@@ -30,7 +30,7 @@ import { formatOutPoint, genesisId, parseOutPoint } from '../asset/genesis';
 import { isBurn, isGenesisAsset, isUnSpendable } from '../asset/predicates';
 import { TapCommitment } from '../commitment/tap-commitment';
 import { fromPsbtKeyDescriptor, toPsbtKeyDescriptor } from '../keychain';
-import { networkActivationHeight } from '../proof/activation';
+import { networkActivationHeights, splitTreeToMake } from '../proof/activation';
 import { placeholderBlock, type AnchorBlock } from '../proof/create';
 import {
 	appendProof,
@@ -58,6 +58,8 @@ import {
 	type AssetSnapshot
 } from '../proof/verify';
 import type { VerifierContext } from '../proof/verifier';
+import { BranchVersion } from '../mssmt/node';
+import { splitTreeVersions } from '../vm/vm';
 import { exportAnchors } from '../tapgarden/anchors';
 import { anchorFee, maxFeeRecord, type AnchorFee } from '../tapgarden/fee';
 import { storesLock, type FlowLock } from '../tapgarden/lock';
@@ -395,10 +397,13 @@ export class Freighter {
 			return fail(E.UnsupportedCourier, 'hashmail delivery is not supported');
 		return this.cfg.courier?.(uri) ?? fail(E.CourierRequired, uri);
 	}
+	/** The version of the split trees this wallet's transfers have. */
+	get splitTree(): BranchVersion {
+		return splitTreeToMake(this.verifierContext().splitTreeActivationHeight);
+	}
 	verifierContext(): VerifierContext {
-		const activationHeight =
-			this.cfg.activationHeight ?? networkActivationHeight(this.cfg.network);
 		return {
+			...networkActivationHeights(this.cfg.network, this.cfg),
 			headerVerifier: (h, height) => this.cfg.chain.verifyHeader(h, height),
 			chainLookup: this.cfg.chain,
 			groupVerifier: async (key): Promise<void> => {
@@ -408,8 +413,7 @@ export class Freighter {
 						.length
 				)
 					fail(E.InvalidProof, 'unknown asset group');
-			},
-			...(activationHeight !== undefined ? { activationHeight } : {})
+			}
 		};
 	}
 	/** Fully verifies `files`. Returns the group files learned and each file's last snapshot. */
@@ -457,7 +461,7 @@ export class Freighter {
 		return { groups: groupFiles, snapshots };
 	}
 	private cacheKey(bytes: Buffer): string {
-		return VerifiedFiles.key(bytes, this.verifierContext().activationHeight);
+		return VerifiedFiles.key(bytes, this.verifierContext());
 	}
 	/**
 	 * Verifies a file the wallet stored or built. One this Freighter verified
@@ -853,6 +857,8 @@ export class Freighter {
 					break;
 				case SendState.StorePreBroadcast:
 					if (!p.signedTx) fail(E.InvalidState);
+					// Another version of this wallet may have verified it.
+					this.checkSplitTrees(this.packets(p));
 					p.state = SendState.Broadcast;
 					await this.save(p);
 					break;
@@ -1348,8 +1354,8 @@ export class Freighter {
 			this.cfg.randomBytes
 		);
 		for (const pkt of active) {
-			if (p.burn) prepareBurnPacket(pkt);
-			else prepareOutputAssets(pkt);
+			if (p.burn) prepareBurnPacket(pkt, this.splitTree);
+			else prepareOutputAssets(pkt, this.splitTree);
 		}
 		const anchorIds = new Set(selected.map((a) => a.anchorOutPoint));
 		// Spent records stay: a tombstone or burn is still in its anchor's
@@ -1412,6 +1418,16 @@ export class Freighter {
 			decodePacket(unhex(x))
 		);
 	}
+	/**
+	 * Refuses a transfer whose split tree this wallet no longer makes, as one
+	 * an older version of it prepared and stored.
+	 */
+	private checkSplitTrees(packets: VPacket[]): void {
+		validateSplitRootLocators(
+			packets,
+			splitTreeVersions(this.splitTree === BranchVersion.V1)
+		);
+	}
 	private async reserve(p: SendParcel): Promise<void> {
 		const checked = new Set<string>();
 		for (const packet of this.packets(p))
@@ -1463,7 +1479,7 @@ export class Freighter {
 		const template = prepareAnchoringTemplate(packets);
 		for (const pkt of packets)
 			updateTaprootOutputKeys(template, pkt, commitments);
-		validateSplitRootLocators(packets);
+		this.checkSplitTrees(packets);
 		validateAnchorInputs(
 			template,
 			packets,

@@ -1,4 +1,5 @@
 import { sha256 } from '../encoding/hash';
+import { activationKey, type ActivationHeights } from '../proof/activation';
 import type { File } from '../proof/file';
 import { decodeProof, type Proof } from '../proof/proof';
 import { blockHash, type BlockHeader } from '../proof/tx';
@@ -69,8 +70,8 @@ export const markBuried = (
 export class VerifiedFiles {
 	private readonly entries = new Map<string, VerifiedFile>();
 	constructor(private readonly limit = 1024) {}
-	static key(bytes: Buffer, activationHeight?: number): string {
-		return `${activationHeight ?? '-'}:${sha256(bytes).toString('hex')}`;
+	static key(bytes: Buffer, heights: ActivationHeights): string {
+		return `${activationKey(heights)}:${sha256(bytes).toString('hex')}`;
 	}
 	get(key: string): VerifiedFile | undefined {
 		const v = this.entries.get(key);

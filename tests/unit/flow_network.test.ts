@@ -2,7 +2,11 @@ import { expect } from 'chai';
 import { isTapNetwork, TapHrp, type TapNetwork } from '../../src/address';
 import { AssetType } from '../../src/asset/types';
 import { isTapError } from '../../src/errors';
-import { ACTIVATION_HEIGHTS } from '../../src/proof/activation';
+import { BranchVersion } from '../../src/mssmt';
+import {
+	ACTIVATION_HEIGHTS,
+	SPLIT_TREE_ACTIVATION_HEIGHTS
+} from '../../src/proof/activation';
 import {
 	Freighter,
 	memoryFreighterStores,
@@ -21,42 +25,49 @@ const NETWORKS: {
 	network: TapNetwork;
 	hrp: string;
 	activationHeight: number | undefined;
+	splitTreeActivationHeight: number | undefined;
 	confirmations: number;
 }[] = [
 	{
 		network: 'mainnet',
 		hrp: 'tapbc',
 		activationHeight: 971_750,
+		splitTreeActivationHeight: 978_493,
 		confirmations: 6
 	},
 	{
 		network: 'testnet3',
 		hrp: 'taptb',
 		activationHeight: 5_183_000,
+		splitTreeActivationHeight: 5_360_000,
 		confirmations: 6
 	},
 	{
 		network: 'testnet4',
 		hrp: 'taptb',
 		activationHeight: 157_000,
+		splitTreeActivationHeight: 164_500,
 		confirmations: 6
 	},
 	{
 		network: 'signet',
 		hrp: 'taptb',
 		activationHeight: 326_200,
+		splitTreeActivationHeight: 331_000,
 		confirmations: 6
 	},
 	{
 		network: 'regtest',
 		hrp: 'taprt',
 		activationHeight: undefined,
+		splitTreeActivationHeight: undefined,
 		confirmations: 1
 	},
 	{
 		network: 'simnet',
 		hrp: 'tapsb',
 		activationHeight: undefined,
+		splitTreeActivationHeight: undefined,
 		confirmations: 1
 	}
 ];
@@ -115,8 +126,9 @@ describe('flow network', () => {
 	});
 
 	it('every network with an activation height is a named network', () => {
-		for (const network of Object.keys(ACTIVATION_HEIGHTS))
-			expect(isTapNetwork(network), network).to.equal(true);
+		for (const heights of [ACTIVATION_HEIGHTS, SPLIT_TREE_ACTIVATION_HEIGHTS])
+			for (const network of Object.keys(heights))
+				expect(isTapNetwork(network), network).to.equal(true);
 	});
 
 	it('refuses to build a Minter or Freighter with no network or an unknown one', () => {
@@ -158,32 +170,44 @@ describe('flow network', () => {
 	});
 
 	for (const c of NETWORKS)
-		it(`takes the prefix, activation height and depth of ${c.network} from the network`, async () => {
+		it(`takes the prefix, activation heights and depth of ${c.network} from the network`, async () => {
 			const { config } = newEnv();
 			const minter = new Minter({ ...config, network: c.network });
 			const freighter = new Freighter(freighterConfig({ network: c.network }));
-			expect(minter.verifierContext().activationHeight).to.equal(
-				c.activationHeight
-			);
-			expect(freighter.verifierContext().activationHeight).to.equal(
-				c.activationHeight
+			for (const context of [
+				minter.verifierContext(),
+				freighter.verifierContext()
+			]) {
+				expect(context.activationHeight).to.equal(c.activationHeight);
+				expect(context.splitTreeActivationHeight).to.equal(
+					c.splitTreeActivationHeight
+				);
+			}
+			expect(freighter.splitTree).to.equal(
+				c.splitTreeActivationHeight === undefined
+					? BranchVersion.V0
+					: BranchVersion.V1
 			);
 			expect((await address(freighter)).hrp).to.equal(c.hrp);
 			expect(defaultMinConfirmations(c.network)).to.equal(c.confirmations);
 		});
 
-	it('keeps an explicit prefix and activation height over the network', async () => {
+	it('keeps an explicit prefix and explicit heights over the network', async () => {
 		const { config } = newEnv();
-		const minter = new Minter({
-			...config,
-			network: 'mainnet',
-			activationHeight: 5
-		});
+		const heights = { activationHeight: 5, splitTreeActivationHeight: 7 };
+		const minter = new Minter({ ...config, network: 'mainnet', ...heights });
 		const freighter = new Freighter(
-			freighterConfig({ network: 'mainnet', activationHeight: 5, hrp: 'taptb' })
+			freighterConfig({ network: 'mainnet', ...heights, hrp: 'taptb' })
 		);
-		expect(minter.verifierContext().activationHeight).to.equal(5);
-		expect(freighter.verifierContext().activationHeight).to.equal(5);
+		expect(minter.verifierContext()).to.include(heights);
+		expect(freighter.verifierContext()).to.include(heights);
 		expect((await address(freighter)).hrp).to.equal('taptb');
+	});
+
+	it('makes V1 split trees on regtest once a height for them is named', () => {
+		const { splitTree } = new Freighter(
+			freighterConfig({ network: 'regtest', splitTreeActivationHeight: 1 })
+		);
+		expect(splitTree).to.equal(BranchVersion.V1);
 	});
 });

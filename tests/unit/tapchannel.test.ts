@@ -1,6 +1,8 @@
 import { expect } from 'chai';
 import { assetId, AssetType } from '../../src/asset';
 import { ecc } from '../../src/crypto/keys';
+import { sha256 } from '../../src/encoding';
+import { BranchVersion } from '../../src/mssmt';
 import {
 	decodeFile,
 	encodeFile,
@@ -87,6 +89,24 @@ const pub = (n: number): Buffer =>
 const hrp = 'taprt';
 const trueLeaf = { leafVersion: 0xc0, script: Buffer.from([0x51]) };
 
+/** Hashes of what regtest signs and stores, which must stay as they are. */
+const REGTEST_BYTES = {
+	joint: '918fbf1740b001a8def9c97b437a56edd7742c035099474e357bcfb6ab81cc80',
+	'false/false':
+		'd905fe66c207dea055e8af7821020006aac3903da482f0687d3ce6883cdfb5d6',
+	'false/true':
+		'185db310301d67eaa43b5b2016ea2b101dbae47a1414df4ee3c7ef76141a8358',
+	'true/false':
+		'1885b6d6b028587a5ba725a86dc40a0e3a072c21a405ebcd044928cc10da7c3f',
+	'true/true':
+		'4a80d2a60b90c7fb70e13992bfffe031c903c0241485b256087bcda2b7a35c8b'
+};
+const checkBytes = (name: string, ...parts: Buffer[]): void => {
+	expect(sha256(...parts).toString('hex'), name).to.equal(
+		REGTEST_BYTES[name as keyof typeof REGTEST_BYTES]
+	);
+};
+
 interface Funded {
 	env: Env;
 	file: File;
@@ -94,7 +114,20 @@ interface Funded {
 	context: Parameters<typeof verifyFile>[1];
 }
 
-const fund = async (stxo = false): Promise<Funded> => {
+const { V0, V1 } = BranchVersion;
+/** Channels without STXO proofs, with them, and with V1 split trees as well. */
+const FEATURES = [
+	[false, V0],
+	[true, V0],
+	[true, V1]
+] as const;
+const featureNames = (stxo: boolean, splitTree: BranchVersion): string =>
+	`STXO ${stxo}${splitTree === V1 ? ', V1 split trees' : ''}`;
+
+const fund = async (
+	stxo = false,
+	splitTree: BranchVersion = V0
+): Promise<Funded> => {
 	const env = newEnv(stxo ? { activationHeight: 1 } : {});
 	await env.minter.queue({
 		name: 'channel-assets',
@@ -134,7 +167,7 @@ const fund = async (stxo = false): Promise<Funded> => {
 		rawKey: toPsbtKeyDescriptor(keyFromRecord(owned.scriptKeyDescriptor!)),
 		tweak: Buffer.alloc(0)
 	});
-	prepareOutputAssets(packet);
+	prepareOutputAssets(packet, BranchVersion.V0);
 	await signVirtualTransaction(packet, env.keys);
 	const commitments = createOutputCommitments([packet], {
 		noSTXOProofs: !stxo,
@@ -162,7 +195,8 @@ const fund = async (stxo = false): Promise<Funded> => {
 		): Promise<void> => env.chain.verifyHeader(header, height),
 		groupVerifier: async (): Promise<void> => undefined,
 		chainLookup: env.chain,
-		...(stxo ? { activationHeight: 1 } : {})
+		...(stxo ? { activationHeight: 1 } : {}),
+		...(splitTree === V1 ? { splitTreeActivationHeight: 1 } : {})
 	};
 	await verifyFile(file, context);
 	return { env, file, proof, context };
@@ -226,7 +260,8 @@ describe('native asset channel commitments', () => {
 				allocations: [local, remote],
 				chainParamsHrp: hrp,
 				stxo: true,
-				spender: true
+				spender: true,
+				splitTree: BranchVersion.V0
 			});
 			await env.wallet.broadcast(bundle.template.tx);
 			const block = await env.chain.waitForConfirmation(bundle.template.tx);
@@ -246,7 +281,8 @@ describe('native asset channel commitments', () => {
 				lockTime: 0n,
 				relativeLockTime: 0n,
 				stxo: true,
-				spender: true
+				spender: true,
+				splitTree: BranchVersion.V0
 			});
 			const tree = createScriptTree(pub(3), [trueLeaf]);
 			setPacketWitnesses(sweep.packets[0], [
@@ -374,7 +410,7 @@ describe('native asset channel commitments', () => {
 				),
 				tweak: Buffer.alloc(0)
 			});
-			prepareOutputAssets(packet);
+			prepareOutputAssets(packet, BranchVersion.V0);
 			await signVirtualTransaction(packet, env.keys);
 		}
 		const roots = createOutputCommitments(funding, {
@@ -420,6 +456,7 @@ describe('native asset channel commitments', () => {
 			chainParamsHrp: hrp,
 			stxo: true,
 			spender: true,
+			splitTree: BranchVersion.V0,
 			allocations: [
 				allocation(AllocationType.ToLocal, 200n, 0, 5),
 				allocation(AllocationType.ToRemote, 300n, 1, 6),
@@ -454,6 +491,7 @@ describe('native asset channel commitments', () => {
 			]
 		};
 		const digest = jointCommitmentDigests(req);
+		checkBytes('joint', ...digest.map((d) => d.sigHash));
 		const shares = digest.map(({ assetId: issuanceId, sigHash }) => ({
 			assetId: issuanceId,
 			firstSignature: Buffer.from(
@@ -531,6 +569,7 @@ describe('native asset channel commitments', () => {
 				chainParamsHrp: hrp,
 				stxo: true,
 				spender: true,
+				splitTree: BranchVersion.V0,
 				firstKey,
 				secondKey,
 				balances
@@ -668,7 +707,8 @@ describe('native asset channel commitments', () => {
 			allocations: [owned],
 			chainParamsHrp: hrp,
 			stxo: true,
-			spender: true
+			spender: true,
+			splitTree: BranchVersion.V0
 		});
 		await env.wallet.broadcast(historical.template.tx);
 		const confirmed = finalizeCommitmentProofs(
@@ -691,7 +731,8 @@ describe('native asset channel commitments', () => {
 			lockTime: 0n,
 			relativeLockTime: 0n,
 			stxo: true,
-			spender: true
+			spender: true,
+			splitTree: BranchVersion.V0
 		});
 		for (const packet of sweep.packets) {
 			const request = virtualSigningRequest(
@@ -762,9 +803,9 @@ describe('native asset channel commitments', () => {
 		expect(() => scriptKeyTweakFromHtlcIndex(-1n)).to.throw();
 	});
 
-	for (const stxo of [false, true])
-		it(`mints, funds, persists and confirms both commitment balances with STXO ${stxo}`, async () => {
-			const { env, file, proof, context } = await fund(stxo);
+	for (const [stxo, splitTree] of FEATURES)
+		it(`mints, funds, persists and confirms both commitment balances with ${featureNames(stxo, splitTree)}`, async () => {
+			const { env, file, proof, context } = await fund(stxo, splitTree);
 			const local = {
 				...allocation(AllocationType.ToLocal, 700n, 0, 3),
 				splitRoot: true
@@ -776,11 +817,15 @@ describe('native asset channel commitments', () => {
 				allocations: [local, remote],
 				chainParamsHrp: hrp,
 				stxo,
-				spender: stxo
+				spender: stxo,
+				splitTree
 			});
 			expect(bundle.commitment.localAssets[0].amount).to.equal(700n);
 			expect(bundle.commitment.remoteAssets[0].amount).to.equal(300n);
 			expect(bundle.commitment.auxLeaves.localAuxLeaf).not.to.equal(undefined);
+			expect(
+				decodeCommitment(encodeCommitment(bundle.commitment)).splitTreeV1
+			).to.equal(splitTree === V1 ? true : undefined);
 			const tx = {
 				...bundle.template.tx,
 				lockTime: 0x20000001,
@@ -829,7 +874,8 @@ describe('native asset channel commitments', () => {
 					allocations: [local, remote],
 					chainParamsHrp: hrp,
 					stxo,
-					spender: stxo
+					spender: stxo,
+					splitTree
 				})
 			).to.throw('consolidate');
 		});
@@ -860,7 +906,8 @@ describe('native asset channel commitments', () => {
 			allocations: [htlc],
 			chainParamsHrp: hrp,
 			stxo: false,
-			spender: false
+			spender: false,
+			splitTree: BranchVersion.V0
 		});
 		await env.wallet.broadcast(bundle.template.tx);
 		const commitBlock = await env.chain.waitForConfirmation(bundle.template.tx);
@@ -879,7 +926,8 @@ describe('native asset channel commitments', () => {
 			lockTime: 0,
 			chainParamsHrp: hrp,
 			stxo: false,
-			spender: false
+			spender: false,
+			splitTree: BranchVersion.V0
 		});
 		const packet = second.packets[0];
 		const request = virtualSigningRequest(packet, 0, signingKey, 0, script);
@@ -915,10 +963,10 @@ describe('native asset channel commitments', () => {
 		await verifyFile(file, context);
 	});
 
-	for (const stxo of [false, true])
+	for (const [stxo, splitTree] of FEATURES)
 		for (const separate of [false, true])
-			it(`settles and cooperatively closes exact balances with STXO ${stxo}, separate anchors ${separate}`, async () => {
-				const { env, file, proof, context } = await fund(stxo);
+			it(`settles and cooperatively closes exact balances with ${featureNames(stxo, splitTree)}, separate anchors ${separate}`, async () => {
+				const { env, file, proof, context } = await fund(stxo, splitTree);
 				const bundle = buildCommitment({
 					fundingProofs: [proof],
 					fundingOutpoint: proofOutPoint(proof),
@@ -931,7 +979,8 @@ describe('native asset channel commitments', () => {
 					],
 					chainParamsHrp: hrp,
 					stxo,
-					spender: stxo
+					spender: stxo,
+					splitTree
 				});
 				const shutdown = (key: number): AuxShutdownMsg => ({
 					btcInternalKey: pub(key),
@@ -959,7 +1008,8 @@ describe('native asset channel commitments', () => {
 							},
 							chainParamsHrp: hrp,
 							stxo,
-							spender: stxo
+							spender: stxo,
+							splitTree
 						})
 					: buildCooperativeClose({
 							fundingProofs: [proof],
@@ -976,8 +1026,15 @@ describe('native asset channel commitments', () => {
 							},
 							chainParamsHrp: hrp,
 							stxo,
-							spender: stxo
+							spender: stxo,
+							splitTree
 						});
+				if (splitTree === V0)
+					checkBytes(
+						`${stxo}/${separate}`,
+						encodeCommitment(bundle.commitment),
+						encodeCommitment(close.commitment)
+					);
 				if (separate) {
 					for (const vector of closeLayoutVectors.cases) {
 						const layout = buildCooperativeCloseLayout({
@@ -995,7 +1052,8 @@ describe('native asset channel commitments', () => {
 							},
 							chainParamsHrp: hrp,
 							stxo,
-							spender: stxo
+							spender: stxo,
+							splitTree
 						});
 						expect(
 							layout.allocations.map((closeAllocation) => ({
@@ -1029,7 +1087,8 @@ describe('native asset channel commitments', () => {
 						},
 						chainParamsHrp: hrp,
 						stxo,
-						spender: stxo
+						spender: stxo,
+						splitTree
 					});
 					expect(reversed.template.tx).to.deep.equal(close.template.tx);
 					const boundary = buildCooperativeCloseLayout({
@@ -1047,7 +1106,8 @@ describe('native asset channel commitments', () => {
 						},
 						chainParamsHrp: hrp,
 						stxo,
-						spender: stxo
+						spender: stxo,
+						splitTree
 					});
 					expect(
 						boundary.template.tx.txOut.map((output) => output.value)
@@ -1073,7 +1133,8 @@ describe('native asset channel commitments', () => {
 							},
 							chainParamsHrp: hrp,
 							stxo,
-							spender: stxo
+							spender: stxo,
+							splitTree
 						}).template.tx.txOut.map((output) => output.value);
 					expect(floor(1329n)).to.deep.equal([400n, 1000n, 1329n]);
 					expect(floor(1330n)).to.deep.equal([330n, 400n, 1000n, 1000n]);
@@ -1122,7 +1183,8 @@ describe('native asset channel commitments', () => {
 						},
 						chainParamsHrp: hrp,
 						stxo,
-						spender: stxo
+						spender: stxo,
+						splitTree
 					})
 				).to.throw('pending asset HTLCs');
 			});
@@ -1453,12 +1515,13 @@ describe('native asset channel guards', () => {
 			allocations: [local, remote],
 			chainParamsHrp: hrp,
 			stxo: false,
-			spender: false
+			spender: false,
+			splitTree: BranchVersion.V0
 		};
 		const bundle = buildCommitment(request);
 		for (const bad of [
 			{ ...request, fundingProofs: [] },
-			{ ...request, spender: true },
+			{ ...request, spender: true, splitTree: BranchVersion.V0 },
 			{
 				...request,
 				fundingOutpoint: { ...request.fundingOutpoint, index: 9 }
@@ -1643,7 +1706,8 @@ describe('native asset channel guards', () => {
 			],
 			chainParamsHrp: hrp,
 			stxo: false,
-			spender: false
+			spender: false,
+			splitTree: BranchVersion.V0
 		});
 		const assets = bundle.commitment.outgoingHtlcAssets.get(7n)!;
 		const secondLevel = {
@@ -1656,11 +1720,12 @@ describe('native asset channel guards', () => {
 			lockTime: 0,
 			chainParamsHrp: hrp,
 			stxo: false,
-			spender: false
+			spender: false,
+			splitTree: BranchVersion.V0
 		};
 		for (const bad of [
 			{ ...secondLevel, assets: [] },
-			{ ...secondLevel, spender: true },
+			{ ...secondLevel, spender: true, splitTree: BranchVersion.V0 },
 			{ ...secondLevel, lockTime: -1 },
 			{ ...secondLevel, lockTime: 0x100000000 },
 			{ ...secondLevel, assets: [{ ...assets[0], amount: 999n }] },
@@ -1784,9 +1849,10 @@ describe('native asset channel guards', () => {
 		// A commitment spends each asset ID through one funding input.
 		throwsCode(
 			() =>
-				signCommitVirtualPackets([
-					{ ...packet, inputs: [...packet.inputs, ...packet.inputs] }
-				]),
+				signCommitVirtualPackets(
+					[{ ...packet, inputs: [...packet.inputs, ...packet.inputs] }],
+					BranchVersion.V0
+				),
 			TapchannelErrorCode.InvalidFunding
 		);
 	});
@@ -1808,7 +1874,8 @@ describe('native asset channel guards', () => {
 					allocations: [htlc],
 					chainParamsHrp: hrp,
 					stxo: false,
-					spender: false
+					spender: false,
+					splitTree: BranchVersion.V0
 				});
 				await env.wallet.broadcast(bundle.template.tx);
 				const commitBlock = await env.chain.waitForConfirmation(
@@ -1830,7 +1897,8 @@ describe('native asset channel guards', () => {
 					lockTime: 100,
 					chainParamsHrp: hrp,
 					stxo: false,
-					spender: false
+					spender: false,
+					splitTree: BranchVersion.V0
 				});
 				const packet = second.packets[0];
 				expect(packet.outputs[0].lockTime).to.equal(100n);
@@ -1912,7 +1980,8 @@ describe('native asset channel guards', () => {
 			],
 			chainParamsHrp: hrp,
 			stxo: true,
-			spender: true
+			spender: true,
+			splitTree: BranchVersion.V0
 		});
 		await env.wallet.broadcast(bundle.template.tx);
 		const commitBlock = await env.chain.waitForConfirmation(bundle.template.tx);
@@ -1935,7 +2004,8 @@ describe('native asset channel guards', () => {
 			lockTime: 0n,
 			relativeLockTime: 0n,
 			stxo: true,
-			spender: true
+			spender: true,
+			splitTree: BranchVersion.V0
 		};
 		for (const bad of [
 			{ ...request, proofs: [] },
@@ -2018,7 +2088,12 @@ describe('native asset channel guards', () => {
 
 	it('refuses a cooperative close whose funding, shutdown keys, balances or confirmed transaction do not fit the channel', async () => {
 		const { env, proof } = await fund();
-		const features = { chainParamsHrp: hrp, stxo: false, spender: false };
+		const features = {
+			chainParamsHrp: hrp,
+			stxo: false,
+			spender: false,
+			splitTree: BranchVersion.V0
+		};
 		const bundle = buildCommitment({
 			fundingProofs: [proof],
 			fundingOutpoint: proofOutPoint(proof),
@@ -2044,7 +2119,7 @@ describe('native asset channel guards', () => {
 		};
 		for (const bad of [
 			{ ...request, fundingProofs: [] },
-			{ ...request, spender: true },
+			{ ...request, spender: true, splitTree: BranchVersion.V0 },
 			{ ...request, fundingProofs: [proof, proof] }
 		])
 			throwsCode(

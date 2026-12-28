@@ -69,8 +69,9 @@ export const prepareAssetSweep = (
 		true,
 		VPacketVersion.V1
 	);
-	for (const packet of packets) prepareOutputAssets(packet);
-	return { packets, allocation, stxo: request.stxo, spender: request.spender };
+	const { stxo, spender, splitTree } = request;
+	for (const packet of packets) prepareOutputAssets(packet, splitTree);
+	return { packets, allocation, stxo, spender, splitTree };
 };
 
 /** Witness validation precedes computing the sweep's actual Bitcoin output. */

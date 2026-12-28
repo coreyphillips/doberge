@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { AssetType, assetId, copyAsset, type Asset } from '../../src/asset';
 import { ecc } from '../../src/crypto/keys';
+import { BranchVersion } from '../../src/mssmt';
 import {
 	appendProof,
 	decodeFile,
@@ -57,10 +58,12 @@ import {
 	type FundingTerms,
 	type FundingNegotiation,
 	type FundingControllerOptions,
-	type FundingVerification
+	type FundingVerification,
+	type IncomingFundingAcceptance
 } from '../../src/lightning/funding';
 import type { PeerMessage, RfqTransport } from '../../src/lightning/rfq-client';
 import type { Seedling } from '../../src/tapgarden';
+import { VmErrorCode } from '../../src/vm';
 import { newEnv, type Env } from './tapgarden_fixtures';
 
 const pub = (n: number): Buffer =>
@@ -100,7 +103,8 @@ const fixture = async (
 		seedling?: Partial<Seedling>;
 		/** Runs before the funded asset is minted and adds to its seedling. */
 		before?: (env: Env) => Promise<Partial<Seedling>>;
-	} = {}
+	} = {},
+	splitTree: BranchVersion = BranchVersion.V0
 ): Promise<FundingFixture> => {
 	const env = newEnv(stxo ? { activationHeight: 1 } : {});
 	await env.minter.queue({
@@ -159,7 +163,7 @@ const fixture = async (
 		VPacketVersion.V1
 	);
 	setInputAsset(packet, 0, input.asset, derivation);
-	prepareOutputAssets(packet);
+	prepareOutputAssets(packet, splitTree);
 	await signVirtualTransaction(packet, env.keys);
 	const fundingIndex = packet.outputs.findIndex(
 		(output) => output.anchorOutputIndex === 0
@@ -213,7 +217,10 @@ const fixture = async (
 				env.chain.verifyHeader(header, height),
 			groupVerifier: async () => undefined,
 			chainLookup: env.chain,
-			...(stxo ? { activationHeight: 1 } : {})
+			...(stxo ? { activationHeight: 1 } : {}),
+			...(splitTree === BranchVersion.V1
+				? { splitTreeActivationHeight: 1 }
+				: {})
 		},
 		fetchProvenance: async () => decodeFile(encodeFile(history))
 	};
@@ -224,6 +231,7 @@ const fixture = async (
 		assets: [{ assetId: assetId(input.asset), amount: fundedAmount }],
 		stxo,
 		spender: stxo,
+		splitTree,
 		decimalDisplay: 2
 	};
 	const negotiation = {
@@ -891,7 +899,12 @@ describe('durable native asset funding', () => {
 				expect(proposal.pendingChannelId).to.deep.equal(pid);
 				expect(proposal.inputProofs[0].asset.amount).to.equal(1000n);
 				expect(proposal.assets[0].amount).to.equal(750n);
-				return { stxo: true, spender: true, decimalDisplay: 2 };
+				return {
+					stxo: true,
+					spender: true,
+					splitTree: BranchVersion.V0,
+					decimalDisplay: 2
+				};
 			}
 		);
 		await p.a.prepareOutgoing(f.terms, {
@@ -914,6 +927,64 @@ describe('durable native asset funding', () => {
 		await p.a.resume(bob);
 		expect(decisions).to.equal(1);
 	});
+	const { V0, V1 } = BranchVersion;
+	const decide =
+		(splitTree: BranchVersion) =>
+		async (): Promise<IncomingFundingAcceptance> => ({
+			stxo: true,
+			spender: true,
+			splitTree,
+			decimalDisplay: 2
+		});
+	it('funds a channel with V1 split trees, and keeps that in its terms', async () => {
+		const f = await fixture(true, 750n, {}, V1);
+		const p = pair(f, () => now, decide(V1));
+		await p.a.prepareOutgoing(f.terms, proposal(f));
+		await p.a.markNegotiated(pid, f.negotiation);
+		await p.b.markNegotiated(pid, f.negotiation);
+		await p.a.sendFundingCreated(pid, {
+			outputs: f.fundingOutputs,
+			signedAnchor: f.signedAnchor
+		});
+		p.restart();
+		const evidence = {
+			anchorTxId: txid(f.signedAnchor),
+			commitmentState: Buffer.from('commitments')
+		};
+		await p.a.markPeerCommitted(pid, evidence);
+		await p.b.markPeerCommitted(pid, evidence);
+		await p.a.broadcast(pid, (tx) => f.env.wallet.broadcast(tx));
+		const block = await f.env.chain.waitForConfirmation(f.signedAnchor);
+		const confirmed = [{ ...f.fundingOutputs[0], proof: f.suffix(block) }];
+		for (const side of [p.a, p.b]) {
+			await side.confirm(pid, confirmed);
+			expect(side.get(pid).phase).to.equal('active');
+			expect(side.get(pid).terms.splitTree).to.equal(V1);
+		}
+	});
+	for (const [made, agreed] of [
+		[V0, V1],
+		[V1, V0]
+	] as const)
+		it(`refuses a funding split in a V${made} tree where the terms say V${agreed}`, async () => {
+			const f = await fixture(true, 750n, {}, made);
+			f.verification.context.splitTreeActivationHeight = undefined;
+			const code =
+				agreed === V1
+					? VmErrorCode.SplitTreeV1Required
+					: VmErrorCode.InvalidSplitCommitmentProof;
+			const own = pair(f, () => now, decide(agreed));
+			await reject(
+				own.a.prepareOutgoing({ ...f.terms, splitTree: agreed }, proposal(f)),
+				code
+			);
+			expect(own.messages).to.deep.equal([]);
+
+			const p = pair(f, () => now, decide(agreed));
+			await reject(p.a.prepareOutgoing(f.terms, proposal(f)), code);
+			expect(p.b.get(pid).phase).to.equal('failed');
+			expect(p.b.get(pid).terms.splitTree).to.equal(agreed);
+		});
 	it('persists policy rejection and replays its negative acknowledgment safely', async () => {
 		const f = await fixture();
 		let decisions = 0;

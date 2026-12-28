@@ -39,6 +39,7 @@ import {
 } from '../commitment/tapscript';
 import type { AssetSigner } from '../keychain';
 import { fromPsbtKeyDescriptor } from '../keychain';
+import type { BranchVersion } from '../mssmt/node';
 import { taprootOutputKey } from '../proof/taproot';
 import type { MsgTx, TxIn } from '../proof/tx';
 import { SigHashType, tapLeafHash } from '../tapscript/sighash';
@@ -144,10 +145,14 @@ const interactiveFullValueSend = (
  * Go's PrepareOutputAssets: creates the asset of every output from the
  * inputs. A full-value interactive send moves the inputs as one asset; any
  * other send splits them, with the split root output keeping the change
- * (or a zero-value tombstone at the NUMS key). Sets each output's asset, and
- * the split root's split asset, in place.
+ * (or a zero-value tombstone at the NUMS key), in a split tree with branches
+ * of version `splitTree`. Sets each output's asset, and the split root's
+ * split asset, in place.
  */
-export const prepareOutputAssets = (vPkt: VPacket): void => {
+export const prepareOutputAssets = (
+	vPkt: VPacket,
+	splitTree: BranchVersion
+): void => {
 	const { inputs, outputs } = vPkt;
 	const id = sameAssetInputs(vPkt);
 	const assetType = inputAsset(inputs[0]).genesis.type;
@@ -223,6 +228,7 @@ export const prepareOutputAssets = (vPkt: VPacket): void => {
 		splitInputs,
 		splitLocator(root, id),
 		outputs.filter((o) => !isSplitRoot(o)).map((o) => splitLocator(o, id)),
+		splitTree,
 		{ lockTime: root.lockTime, relativeLockTime: root.relativeLockTime }
 	);
 	for (const vOut of outputs) {

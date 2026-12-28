@@ -340,6 +340,13 @@ export interface FreighterConfig {
 	 */
 	activationHeight?: number;
 	/**
+	 * Overrides the network's split tree activation height, the block from
+	 * which a transfer's split tree must have V1 branches. Where there is one
+	 * this wallet makes V1 split trees, at every height. Only for a chain
+	 * whose height is not in `proof.SPLIT_TREE_ACTIVATION_HEIGHTS`.
+	 */
+	splitTreeActivationHeight?: number;
+	/**
 	 * Called for every address before a send is stored, and again each time a
 	 * stored send advances before its transaction is sent. Throw for a courier the
 	 * application cannot reach, so the send fails before any assets move

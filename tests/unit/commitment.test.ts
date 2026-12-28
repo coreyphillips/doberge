@@ -8,7 +8,7 @@ import {
 	sha256,
 	taggedHash
 } from '../../src/encoding';
-import { BranchNode, verifyMerkleProof } from '../../src/mssmt';
+import { BranchNode, BranchVersion, verifyMerkleProof } from '../../src/mssmt';
 import { ecc, toXOnly, tweakPubKey } from '../../src/crypto/keys';
 import { decodeAsset, encodeAsset } from '../../src/asset/codec';
 import {
@@ -665,7 +665,8 @@ describe('split commitments', () => {
 				}
 			],
 			root,
-			[ext]
+			[ext],
+			BranchVersion.V0
 		);
 		expect(sc.rootAsset.prevWitnesses[0].prevId!.id).to.deep.equal(id);
 		expect(sc.rootAsset.splitCommitmentRoot!.sum).to.equal(100n);
@@ -686,7 +687,8 @@ describe('split commitments', () => {
 				newSplitCommitment(
 					[{ asset: input, outPoint: { hash: Buffer.alloc(32), index: 0 } }],
 					root,
-					[]
+					[],
+					BranchVersion.V0
 				),
 			CommitmentErrorCode.InvalidSplitLocator
 		);
@@ -695,7 +697,8 @@ describe('split commitments', () => {
 				newSplitCommitment(
 					[{ asset: input, outPoint: { hash: Buffer.alloc(32), index: 0 } }],
 					root,
-					[{ ...ext, amount: 39n }]
+					[{ ...ext, amount: 39n }],
+					BranchVersion.V0
 				),
 			CommitmentErrorCode.InvalidSplitAmount
 		);
@@ -704,7 +707,8 @@ describe('split commitments', () => {
 				newSplitCommitment(
 					[{ asset: input, outPoint: { hash: Buffer.alloc(32), index: 0 } }],
 					{ ...root, amount: 0n },
-					[{ ...ext, amount: 100n }]
+					[{ ...ext, amount: 100n }],
+					BranchVersion.V0
 				),
 			CommitmentErrorCode.InvalidSplitScriptKey
 		);
@@ -713,7 +717,8 @@ describe('split commitments', () => {
 				newSplitCommitment(
 					[{ asset: input, outPoint: { hash: Buffer.alloc(32), index: 0 } }],
 					{ ...root, scriptKey: NUMS_KEY },
-					[ext]
+					[ext],
+					BranchVersion.V0
 				),
 			CommitmentErrorCode.NonZeroSplitAmount
 		);
@@ -725,7 +730,8 @@ describe('split commitments', () => {
 					[
 						{ ...ext, amount: 0n },
 						{ ...ext, outputIndex: 2 }
-					]
+					],
+					BranchVersion.V0
 				),
 			CommitmentErrorCode.ZeroSplitAmount
 		);
@@ -743,7 +749,8 @@ describe('split commitments', () => {
 		const sc = newSplitCommitment(
 			[{ asset: input, outPoint }],
 			{ outputIndex: 0, assetId: id, scriptKey: pubKey('c'), amount: 60n },
-			[{ outputIndex: 1, assetId: id, scriptKey: pubKey('r'), amount: 40n }]
+			[{ outputIndex: 1, assetId: id, scriptKey: pubKey('r'), amount: 40n }],
+			BranchVersion.V0
 		);
 		const snapshot = (): string[] => [
 			encodeAsset(sc.rootAsset).toString('hex'),
@@ -791,7 +798,8 @@ describe('split commitments', () => {
 					}
 				],
 				{ outputIndex: 0, assetId: id, scriptKey: pubKey('c'), amount: 60n },
-				[{ outputIndex: 1, assetId: id, scriptKey: recv, amount: 40n }]
+				[{ outputIndex: 1, assetId: id, scriptKey: recv, amount: 40n }],
+				BranchVersion.V0
 			);
 		};
 		expect(split(0x03).rootAsset.splitCommitmentRoot).to.deep.equal(
