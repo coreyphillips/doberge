@@ -490,6 +490,13 @@ export interface ImportProofOptions {
 	 * chain's server may only be late to list them.
 	 */
 	markSpentExternally?: boolean;
+	/**
+	 * Store a proof that only a proof activation height refuses, with
+	 * `refused` on its record, instead of throwing. For a transfer that is on
+	 * the chain already: its units can be given to nobody, but the record
+	 * keeps the output that holds them, and its bitcoin, in view.
+	 */
+	keepRefused?: boolean;
 }
 export interface OwnershipProofRequest {
 	assetId: Buffer;

@@ -1,11 +1,13 @@
-import { TapError } from '../errors';
+import { isTapError, TapError } from '../errors';
 import type { ChainLookup } from '../asset/chain';
 import { hasSplitCommitmentWitness, isGenesisAsset } from '../asset/predicates';
 import { BranchVersion } from '../mssmt/node';
+import { VmErrorCode } from '../vm/errors';
 import { splitTreeVersions } from '../vm/vm';
 import { ProofErrorCode } from './errors';
 import { TransitionVersion, type Proof } from './proof';
 import type { TaprootProof } from './taproot';
+import type { VerifierContext } from './verifier';
 
 /**
  * Block heights from which the activation rules apply to transition proofs.
@@ -184,6 +186,65 @@ export const proofSplitTreeVersions = async (
 				skipChainVerification
 			))
 	);
+};
+
+/** Whether one of the heights applies to the block of a confirmed proof. */
+export const activationApplies = (
+	p: Pick<Proof, 'blockHeight'>,
+	heights: ActivationHeights
+): boolean =>
+	[heights.activationHeight, heights.splitTreeActivationHeight].some(
+		(height) =>
+			height !== undefined && (p.blockHeight === 0 || p.blockHeight >= height)
+	);
+
+/**
+ * Why a wallet that follows the rules of the network refuses a proof that is
+ * otherwise in order. `old-format`: a transfer in it has a transition proof
+ * of the format from before an activation height that applies to its block.
+ */
+export type ProofRefusal = 'old-format';
+
+const OLD_FORMAT_CODES: readonly string[] = [
+	ProofErrorCode.TransitionV1Required,
+	ProofErrorCode.MissingRootLocatorProof,
+	ProofErrorCode.MissingSplitStxoProofs,
+	ProofErrorCode.MissingSpenderProofs,
+	VmErrorCode.SplitTreeV1Required
+];
+
+/** The refusal behind a failed verification, or undefined for any other failure. */
+export const proofRefusal = (error: unknown): ProofRefusal | undefined =>
+	isTapError(error) && OLD_FORMAT_CODES.includes(error.code)
+		? 'old-format'
+		: undefined;
+
+/** `ctx` without its activation heights, for its input files too. */
+export const withoutActivation = (ctx: VerifierContext): VerifierContext => ({
+	...ctx,
+	activationHeight: undefined,
+	splitTreeActivationHeight: undefined,
+	// One that vouches for files does so under the heights.
+	fileVerifier: undefined
+});
+
+/**
+ * Runs `verify` under `ctx`, and once more without its activation heights
+ * when they are why it failed. For what is on the chain already and cannot be
+ * made again: a caller keeps it, with the refusal beside it, and counts it
+ * nowhere.
+ */
+export const verifyKept = async <T>(
+	ctx: VerifierContext,
+	verify: (ctx: VerifierContext) => Promise<T>
+): Promise<{ result: T; refused?: ProofRefusal }> => {
+	try {
+		return { result: await verify(ctx) };
+	} catch (error) {
+		const refused = proofRefusal(error);
+		if (!refused) throw error;
+		return { result: await verify(withoutActivation(ctx)), refused };
+	}
 };
 
 /**

@@ -3372,6 +3372,360 @@ describe('tapfreighter with V1 split trees', () => {
 	});
 });
 
+describe('tapfreighter with units left in the older proof format', () => {
+	const E = TapfreighterErrorCode;
+	type Env = Awaited<ReturnType<typeof env>>;
+	/** The block of the last transfer `left` makes with V0 split trees. */
+	const LAST = 103;
+	/** The same wallet and stores, on a network with that activation height. */
+	const updated = (
+		cfg: FreighterConfig,
+		splitTreeActivationHeight: number | undefined = LAST
+	): Freighter => new Freighter({ ...cfg, splitTreeActivationHeight });
+	const live = async (cfg: FreighterConfig): Promise<OwnedAssetRecord[]> =>
+		(await cfg.stores.assets.listAssets()).filter(
+			(a) => !a.spent && !a.watchOnly
+		);
+	/** What a wallet holds, and what refuses it. */
+	const held = async (cfg: FreighterConfig): Promise<Record<string, unknown>> =>
+		Object.fromEntries(
+			(await live(cfg)).map((a) => [a.amount, a.refused ?? 'good'])
+		);
+	const balances = async (f: Freighter): Promise<Record<string, bigint>> =>
+		Object.fromEntries(
+			(await f.listBalances()).map((b) => [b.name, b.balance])
+		);
+	const failure = async (run: Promise<unknown>): Promise<TapError> => {
+		try {
+			await run;
+		} catch (error) {
+			expect(error).instanceOf(TapError);
+			return error as TapError;
+		}
+		return expect.fail('resolved');
+	};
+	const own = async (e: Env, amount: bigint): Promise<TapAddress> => {
+		const flow = (await e.minter.listAssets()).find(
+			(a) => a.name === 'flow asset'
+		)!;
+		return e.freighter.createAddress({
+			genesis: decodeAsset(Buffer.from(flow.asset, 'hex')).genesis,
+			amount,
+			proofCourierAddr: 'universerpc://localhost:10029'
+		});
+	};
+	/**
+	 * A wallet of an earlier version with 300 of one asset in block 102, and
+	 * from a transfer in block 103 its 600 and its 100. The 100 share their
+	 * output with 123 of another asset, which was moved whole.
+	 */
+	const left = async (): Promise<{ e: Env; at: Record<string, string> }> => {
+		const e = await env(1, true);
+		for (const amount of [300n, 600n]) {
+			const p = await e.freighter.send({
+				addresses: [await own(e, amount)],
+				feeRate: 1
+			});
+			await e.freighter.waitForConfirmation(p.id);
+		}
+		expect(await e.cfg.chain.currentHeight()).equal(LAST);
+		const at = Object.fromEntries(
+			(await live(e.cfg)).map((a) => [a.amount, a.anchorOutPoint])
+		);
+		expect(Object.keys(at).sort()).deep.equal(['100', '123', '300', '600']);
+		expect(at['100']).equal(at['123']);
+		return { e, at };
+	};
+
+	it('marks what an activation height refuses, and goes on with the rest', async () => {
+		const { e, at } = await left();
+		const counts = countChain(e.cfg.chain);
+		const freighter = updated(e.cfg);
+		const changed = await freighter.reconcile();
+		expect(changed.map((a) => [a.amount, a.refused]).sort()).deep.equal([
+			['100', 'old-format'],
+			['600', 'old-format']
+		]);
+		expect(await held(e.cfg)).deep.equal({
+			100: 'old-format',
+			600: 'old-format',
+			300: 'good',
+			123: 'good'
+		});
+		expect(await balances(freighter)).deep.equal({
+			'flow asset': 300n,
+			passive: 123n
+		});
+		// Its outputs are the wallet's still, each with what it holds.
+		const utxos = new Map(
+			(await freighter.listUtxos()).map((u) => [
+				u.outPoint,
+				Object.fromEntries(u.assets.map((a) => [`${a.amount}`, a.refused]))
+			])
+		);
+		expect(utxos.get(at['300'])).deep.equal({ 300: undefined });
+		expect(utxos.get(at['600'])).deep.equal({ 600: 'old-format' });
+		expect(utxos.get(at['100'])).deep.equal({
+			100: 'old-format',
+			123: undefined
+		});
+
+		// Once found it is not verified on each pass again.
+		counts.reset();
+		expect(await freighter.reconcile()).deep.equal([]);
+		const again = counts.headers;
+		expect(await freighter.reconcile()).deep.equal([]);
+		expect(counts.headers - again).equal(again);
+		counts.reset();
+		await updated(e.cfg).reconcile();
+		expect(counts.headers).greaterThan(again);
+	});
+
+	it('marks nothing one block below the height, and clears a mark once the proof passes', async () => {
+		const { e } = await left();
+		const below = updated(e.cfg, LAST + 1);
+		expect(await below.reconcile()).deep.equal([]);
+		expect((await balances(below))['flow asset']).equal(1000n);
+
+		await updated(e.cfg).reconcile();
+		expect((await balances(below))['flow asset']).equal(300n);
+		const cleared = await below.reconcile();
+		expect(cleared.map((a) => [a.amount, a.refused]).sort()).deep.equal([
+			['100', undefined],
+			['600', undefined]
+		]);
+		expect((await balances(below))['flow asset']).equal(1000n);
+	});
+
+	it('still ends a pass at any other failure of the record that stands for its output', async () => {
+		const { e, at } = await left();
+		const [record] = (await live(e.cfg)).filter((a) => a.amount === '300');
+		await e.cfg.stores.proofs.putProofFile(
+			record.assetId,
+			record.scriptKey,
+			Buffer.from('not a proof file'),
+			at['300']
+		);
+		await failure(updated(e.cfg).reconcile());
+	});
+
+	it('sends what is left, and never what is refused', async () => {
+		const { e, at } = await left();
+		// Not reconciled yet: selection finds out by itself.
+		const freighter = updated(e.cfg);
+		const receiver = updated(e.receiverCfg);
+		const send = async (
+			amount: bigint,
+			selection?: SendRequest['selection']
+		): Promise<SendParcel> =>
+			freighter.send({
+				addresses: [await address(e, amount)],
+				feeRate: 1,
+				selection
+			});
+		const named = await failure(send(50n, { inputs: [at['600']] }));
+		expect(named.code).equal(E.InputUnavailable);
+		expect(named.message).match(/older format/);
+		const short = await failure(send(400n));
+		expect(short.code).equal(E.InsufficientBalance);
+		expect(await held(e.cfg)).deep.include({
+			600: 'old-format',
+			100: 'old-format'
+		});
+		const { assetId: id } = (await live(e.cfg)).find(
+			(a) => a.amount === '300'
+		)!;
+		expect(
+			(
+				await failure(
+					freighter.consolidate({
+						assetId: Buffer.from(id, 'hex'),
+						feeRate: 1
+					})
+				)
+			).code
+		).equal(E.InvalidRequest);
+
+		const strategy = SelectionStrategy.LargestFirst;
+		const addr = await address(e, 200n);
+		const p = await freighter.send({
+			addresses: [addr],
+			feeRate: 1,
+			selection: { strategy }
+		});
+		expect(p.inputs!.map((a) => a.amount)).deep.equal(['300']);
+		await freighter.waitForConfirmation(p.id);
+		await receiver.receive(addr);
+		expect((await balances(receiver))['flow asset']).equal(200n);
+		expect((await balances(freighter))['flow asset']).equal(100n);
+	});
+
+	it('says why units that share an output with refused ones cannot be sent yet', async () => {
+		const { e, at } = await left();
+		const freighter = updated(e.cfg);
+		const passive = (await live(e.cfg)).find((a) => a.amount === '123')!;
+		const addr = await e.receiver.createAddress({
+			genesis: decodeAsset(Buffer.from(passive.asset, 'hex')).genesis,
+			amount: 23n,
+			proofCourierAddr: 'universerpc://localhost:10029'
+		});
+		// The first time the refused ones are found while they are carried along.
+		for (const selection of [undefined, undefined, { inputs: [at['123']] }]) {
+			const error = await failure(
+				freighter.send({ addresses: [addr], feeRate: 1, selection })
+			);
+			expect(error.code).equal(E.InputUnavailable);
+			expect(error.message).match(/also hold.* older format/);
+		}
+		const tooMany = await e.receiver.createAddress({
+			genesis: decodeAsset(Buffer.from(passive.asset, 'hex')).genesis,
+			amount: 124n,
+			proofCourierAddr: 'universerpc://localhost:10029'
+		});
+		const error = await failure(
+			freighter.send({ addresses: [tooMany], feeRate: 1 })
+		);
+		expect(error.code).equal(E.InsufficientBalance);
+	});
+
+	it('finishes a transfer an earlier version has broadcast, and marks what it left', async () => {
+		const e = await env(1, true);
+		// In block 102, from the mint, and in block 103 from its change.
+		const first = await e.freighter.send({
+			addresses: [await address(e, 400n)],
+			feeRate: 1
+		});
+		await e.freighter.waitForConfirmation(first.id);
+		const second = await address(e, 100n);
+		const p = await e.freighter.send({ addresses: [second], feeRate: 1 });
+		expect(p.state).equal(SendState.WaitTxConf);
+
+		const freighter = updated(e.cfg, 102);
+		const [outcome] = await freighter.resume();
+		expect(outcome.error).equal(undefined);
+		expect(outcome.state).equal(SendState.Complete);
+		expect(await held(e.cfg)).deep.equal({
+			500: 'old-format',
+			123: 'good'
+		});
+		expect(await balances(freighter)).deep.equal({ passive: 123n });
+		expect(
+			(await e.cfg.stores.assets.listAssets()).some((a) => a.reservedBy)
+		).equal(false);
+		// An updated wallet refuses it, and one that is not updated takes it.
+		const refused = await failure(updated(e.receiverCfg, 102).receive(second));
+		expect(refused.code).equal(VmErrorCode.SplitTreeV1Required);
+		await e.receiver.receive(second);
+		expect((await e.receiver.listBalances())[0].balance).equal(100n);
+	});
+
+	it('imports a refused proof only when asked to keep it', async () => {
+		const { e } = await left();
+		const old = (await live(e.cfg)).find((a) => a.amount === '600')!;
+		const bytes = await e.freighter.exportProof(
+			Buffer.from(old.assetId, 'hex'),
+			Buffer.from(old.scriptKey, 'hex')
+		);
+		const ownership: Ownership = {
+			scriptKey: keyFromRecord(old.scriptKeyDescriptor!),
+			anchorKey: keyFromRecord(old.anchorKeyDescriptor!)
+		};
+		const cfg = { ...e.cfg, stores: memoryFreighterStores() };
+		const fresh = updated(cfg);
+		const error = await failure(fresh.importProof(bytes, ownership));
+		expect(error.code).equal(VmErrorCode.SplitTreeV1Required);
+		expect(await cfg.stores.assets.listAssets()).deep.equal([]);
+		const keep = { keepRefused: true };
+		const record = await fresh.importProof(bytes, ownership, [], keep);
+		expect(record).deep.include({
+			amount: '600',
+			refused: 'old-format',
+			spent: false,
+			watchOnly: false
+		});
+		expect(await fresh.listBalances()).deep.equal([]);
+		expect(await fresh.reconcile()).deep.equal([]);
+		// Kept for what refuses it, and for nothing else.
+		const file = decodeFile(bytes);
+		const last = fileLastProof(file);
+		last.blockHeader.nonce++;
+		const other = newFile(file.version, [
+			...file.proofs.slice(0, -1).map((p) => decodeProof(p.proofBytes)),
+			last
+		]);
+		const wrong = await fresh
+			.importProof(encodeFile(other), ownership, [], keep)
+			.then(
+				() => 'imported',
+				(e: Error) => e.message
+			);
+		expect(wrong).equal('header not on the best chain');
+
+		// A proof that passes clears the mark.
+		await updated(cfg, LAST + 1).importProof(bytes, ownership);
+		expect(await held(cfg)).deep.equal({ 600: 'good' });
+	});
+
+	it('restores a copy of its stores that holds refused units, and spends the rest', async () => {
+		const { e } = await left();
+		const backend = memoryKeyValueBackend();
+		const from = e.cfg.stores;
+		const copy = keyValueStores(backend).stores;
+		for (const a of await from.assets.listAssets()) {
+			await copy.assets.putAsset(a);
+			const file = await from.proofs.getProofFile(
+				a.assetId,
+				a.scriptKey,
+				a.anchorOutPoint
+			);
+			if (file)
+				await copy.proofs.putProofFile(
+					a.assetId,
+					a.scriptKey,
+					file,
+					a.anchorOutPoint
+				);
+		}
+		const cfg = { ...e.cfg, stores: copy };
+		const restored = updated(cfg);
+		expect(await restored.reconcile()).to.have.length(2);
+		expect(await balances(restored)).deep.equal({
+			'flow asset': 300n,
+			passive: 123n
+		});
+		const addr = await address(e, 250n);
+		const p = await restored.send({ addresses: [addr], feeRate: 1 });
+		await restored.waitForConfirmation(p.id);
+		const receiver = updated(e.receiverCfg);
+		await receiver.receive(addr);
+		expect((await balances(receiver))['flow asset']).equal(250n);
+		expect(await held(cfg)).deep.equal({
+			50: 'good',
+			100: 'old-format',
+			600: 'old-format',
+			123: 'good'
+		});
+	});
+
+	it('follows a transfer that a reorg moves past the height', async () => {
+		const { e } = await left();
+		const chain = e.cfg.chain as Chain;
+		const freighter = updated(e.cfg, LAST + 1);
+		expect(await freighter.reconcile()).deep.equal([]);
+		chain.reorgOut(e.wallet.broadcasts[e.wallet.broadcasts.length - 1]);
+		const repaired = await freighter.repairProofs();
+		expect(repaired.filter((r) => r.error)).deep.equal([]);
+		expect(repaired.filter((r) => !r.parcel)).to.have.length(3);
+		expect(
+			(await freighter.reconcile()).map((a) => a.amount).sort()
+		).deep.equal(['100', '600']);
+		expect(await balances(freighter)).deep.equal({
+			'flow asset': 300n,
+			passive: 123n
+		});
+	});
+});
+
 describe('tapfreighter resume', () => {
 	/**
 	 * Holds each confirmation wait until a second one has started, and

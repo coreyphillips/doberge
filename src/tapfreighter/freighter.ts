@@ -30,7 +30,15 @@ import { formatOutPoint, genesisId, parseOutPoint } from '../asset/genesis';
 import { isBurn, isGenesisAsset, isUnSpendable } from '../asset/predicates';
 import { TapCommitment } from '../commitment/tap-commitment';
 import { fromPsbtKeyDescriptor, toPsbtKeyDescriptor } from '../keychain';
-import { networkActivationHeights, splitTreeToMake } from '../proof/activation';
+import {
+	activationApplies,
+	networkActivationHeights,
+	proofRefusal,
+	splitTreeToMake,
+	verifyKept,
+	withoutActivation,
+	type ProofRefusal
+} from '../proof/activation';
 import { placeholderBlock, type AnchorBlock } from '../proof/create';
 import {
 	appendProof,
@@ -294,6 +302,14 @@ interface BuiltProof {
 	proof: Proof;
 	file: File;
 	verified: VerifiedFile;
+	refused?: ProofRefusal;
+}
+
+/** A stored file as it was verified, with what refuses it if that is all that does. */
+interface KeptFile {
+	file: File;
+	verified: VerifiedFile;
+	refused?: ProofRefusal;
 }
 
 /**
@@ -319,6 +335,8 @@ export class Freighter {
 	private readonly depth: number;
 	private readonly safeDepth: number;
 	private readonly verified = new VerifiedFiles();
+	/** What refused a stored file, by its cache key: the same bytes never pass later. */
+	private readonly refusals = new Map<string, unknown>();
 	constructor(private readonly cfg: FreighterConfig) {
 		checkNetwork(cfg.network);
 		this.lock = cfg.lock ?? storesLock(cfg.stores);
@@ -420,9 +438,9 @@ export class Freighter {
 	private async verifyFiles(
 		files: File[],
 		supporting: File[] = [],
-		resolveGroup?: (groupKey: string) => Promise<Buffer>
+		resolveGroup?: (groupKey: string) => Promise<Buffer>,
+		base = this.verifierContext()
 	): Promise<{ groups: File[]; snapshots: AssetSnapshot[] }> {
-		const base = this.verifierContext();
 		const groups = new Set<string>();
 		const groupFiles: File[] = [];
 		const learn = async (file: File): Promise<void> => {
@@ -491,10 +509,16 @@ export class Freighter {
 			return known;
 		}
 		if (cachedOnly) return undefined;
+		const refusal = this.refusals.get(key);
+		if (refusal) throw refusal;
 		const tip = await this.cfg.chain.currentHeight();
-		const {
-			snapshots: [snapshot]
-		} = await this.verifyFiles([file]);
+		let snapshot: AssetSnapshot;
+		try {
+			[snapshot] = (await this.verifyFiles([file])).snapshots;
+		} catch (error) {
+			if (proofRefusal(error)) this.refusals.set(key, error);
+			throw error;
+		}
 		const entry = {
 			snapshot,
 			anchors: markBuried(fileAnchors(file), tip, this.safeDepth)
@@ -925,11 +949,9 @@ export class Freighter {
 	private async proofFile(a: OwnedAssetRecord): Promise<File> {
 		return (await this.storedFile(a))!.file;
 	}
-	/** The verified stored file of `a`. With `cachedOnly`, undefined unless verified before. */
-	private async storedFile(
-		a: OwnedAssetRecord,
-		cachedOnly = false
-	): Promise<{ file: File; verified: VerifiedFile } | undefined> {
+	private async readFile(
+		a: OwnedAssetRecord
+	): Promise<{ bytes: Buffer; file: File; last: Proof }> {
 		const bytes = await this.stores.proofs.getProofFile(
 			a.assetId,
 			a.scriptKey,
@@ -937,11 +959,73 @@ export class Freighter {
 		);
 		if (!bytes) return fail(E.ProofNotFound, recordKey(a));
 		const file = decodeFile(bytes);
-		const verified = await this.verifyOwned(bytes, file, cachedOnly);
-		if (!verified) return undefined;
-		if (recordKey(locatorOf(fileLastProof(file))) !== recordKey(a))
+		const last = fileLastProof(file);
+		if (recordKey(locatorOf(last)) !== recordKey(a))
 			fail(E.InvalidProof, 'proof locator mismatch');
-		return { file, verified };
+		return { bytes, file, last };
+	}
+	/** The verified stored file of `a`. With `cachedOnly`, undefined unless verified before. */
+	private async storedFile(
+		a: OwnedAssetRecord,
+		cachedOnly = false
+	): Promise<{ file: File; verified: VerifiedFile } | undefined> {
+		const { bytes, file } = await this.readFile(a);
+		const verified = await this.verifyOwned(bytes, file, cachedOnly);
+		return verified && { file, verified };
+	}
+	/**
+	 * The stored file of an input of a transfer that is on the chain already.
+	 * One that only a proof activation height refuses is kept, and says so.
+	 */
+	private async keptFile(a: OwnedAssetRecord): Promise<KeptFile> {
+		try {
+			return (await this.storedFile(a))!;
+		} catch (error) {
+			const refused = proofRefusal(error);
+			if (!refused) throw error;
+			const { file } = await this.readFile(a);
+			const {
+				snapshots: [snapshot]
+			} = await this.verifyFiles(
+				[file],
+				[],
+				undefined,
+				withoutActivation(this.verifierContext())
+			);
+			return {
+				file,
+				verified: { snapshot, anchors: fileAnchors(file) },
+				refused
+			};
+		}
+	}
+	/** The last proof of a stored file, and what refuses the file, if anything does. */
+	private async standing(
+		a: OwnedAssetRecord
+	): Promise<{ last: Proof; refused?: ProofRefusal }> {
+		const { bytes, file, last } = await this.readFile(a);
+		try {
+			await this.verifyOwned(bytes, file);
+			return { last };
+		} catch (error) {
+			const refused = proofRefusal(error);
+			if (!refused) throw error;
+			return { last, refused };
+		}
+	}
+	/**
+	 * Sets or clears what refuses a record's proof. Returns the record if that
+	 * changed it. Callers must hold the wallet lock.
+	 */
+	private async markRefused(
+		a: OwnedAssetRecord,
+		refused: ProofRefusal | undefined
+	): Promise<OwnedAssetRecord | undefined> {
+		const now = await this.asset(a);
+		if (!now || now.spent || now.refused === refused) return undefined;
+		const next = { ...now, refused };
+		await this.stores.assets.putAsset(next);
+		return next;
 	}
 	private derivation(a: OwnedAssetRecord): TweakedScriptKey {
 		if (!a.scriptKeyDescriptor) return fail(E.MissingDerivation, recordKey(a));
@@ -1014,11 +1098,13 @@ export class Freighter {
 	 * the anchor is unspent again, as after its spend leaves the mempool. A
 	 * marked record whose proof names a block outside the active chain keeps
 	 * its mark, here and in a send's selection, until its proof is moved
-	 * (repairProofs() moves it). Anchors held by a parcel short of Complete
-	 * are left alone, and so are anchors with a reserved record: whoever
-	 * reserved it, a parcel or a channel funding, is spending that anchor and
-	 * will record it. Hosts can run this at startup and on each new block.
-	 * Returns the records it changed.
+	 * (repairProofs() moves it). A record whose proof an activation height
+	 * refuses is marked `refused`, and the pass goes on with the others; the
+	 * mark goes when its proof verifies. Anchors held by a parcel short of
+	 * Complete are left alone, and so are anchors with a reserved record:
+	 * whoever reserved it, a parcel or a channel funding, is spending that
+	 * anchor and will record it. Hosts can run this at startup and on each new
+	 * block. Returns the records it changed.
 	 */
 	reconcile(): Promise<OwnedAssetRecord[]> {
 		return this.locked(async () => {
@@ -1026,20 +1112,34 @@ export class Freighter {
 			const skip = await this.heldAnchors();
 			for (const a of all)
 				if (a.reservedBy !== undefined) skip.add(a.anchorOutPoint);
-			const changed: OwnedAssetRecord[] = [];
+			const changed = new Map<string, OwnedAssetRecord>();
+			const note = (records: (OwnedAssetRecord | undefined)[]): void => {
+				for (const a of records) if (a) changed.set(recordKey(a), a);
+			};
+			// Each anchor read, and whether an activation height applies to its
+			// block. Where one does, every record at the anchor is looked at, and
+			// elsewhere the first stands for them all.
+			const read = new Map<string, boolean>();
 			for (const a of all) {
-				if (a.watchOnly || skip.has(a.anchorOutPoint)) continue;
+				const op = a.anchorOutPoint;
+				if (a.watchOnly || skip.has(op)) continue;
+				if (read.get(op) === false && !a.refused) continue;
 				// Not read for its anchor: its file would not verify.
 				if (a.spentExternally && (await this.offChain(a))) continue;
-				skip.add(a.anchorOutPoint);
-				const unspent = await this.anchorUnspent(
-					fileLastProof(await this.proofFile(a))
-				);
-				changed.push(
-					...(await this.markSpentExternally(a.anchorOutPoint, !unspent))
+				if (read.has(op)) {
+					// Any other failure is said where the record is used.
+					const standing = await this.standing(a).catch(() => undefined);
+					if (standing) note([await this.markRefused(a, standing.refused)]);
+					continue;
+				}
+				const { last, refused } = await this.standing(a);
+				note([await this.markRefused(a, refused)]);
+				read.set(op, activationApplies(last, this.verifierContext()));
+				note(
+					await this.markSpentExternally(op, !(await this.anchorUnspent(last)))
 				);
 			}
-			return changed;
+			return [...changed.values()];
 		});
 	}
 	/** What the parcel must spend, by asset ID or `group:<key>`. */
@@ -1121,7 +1221,8 @@ export class Freighter {
 	 * receives and imports are not held up by a long history. Selection asks
 	 * for files it finds unverified and runs again once they are. A file
 	 * verified outside the lock that is no longer known as verified when
-	 * asked again is verified in place, so this ends.
+	 * asked again is verified in place, so this ends. A record whose file an
+	 * activation height refuses is marked, and selection goes on without it.
 	 */
 	private async selectOutsideVerification(p: SendParcel): Promise<void> {
 		const outside = new Set<string>();
@@ -1137,7 +1238,13 @@ export class Freighter {
 			});
 			if (!missing) return;
 			outside.add(recordKey(missing));
-			await this.storedFile(missing);
+			try {
+				await this.storedFile(missing);
+			} catch (error) {
+				const refused = proofRefusal(error);
+				if (!refused) throw error;
+				await this.locked(() => this.markRefused(missing, refused));
+			}
 		}
 	}
 	private async select(p: SendParcel, outside: Set<string>): Promise<void> {
@@ -1162,6 +1269,8 @@ export class Freighter {
 		const unspendable = (a: OwnedAssetRecord): string | undefined => {
 			if (a.spent) return 'spent';
 			if (a.watchOnly) return 'watch-only';
+			if (a.refused)
+				return 'its proof is in an older format, which the network no longer takes';
 			if (
 				a.scriptKeyType !== undefined
 					? isUnspendableScriptKeyType(a.scriptKeyType)
@@ -1181,6 +1290,9 @@ export class Freighter {
 		const proofs = new Map<string, Proof>();
 		// Marked records held out over a proof of a block off the chain (#240).
 		const stale = new Set<string>();
+		// Anchors that hold refused units too. A transfer moves all an anchor
+		// holds, and the proof of those cannot be carried on.
+		const mixed = new Set<string>();
 		const usable = async (a: OwnedAssetRecord): Promise<boolean> => {
 			const op = a.anchorOutPoint;
 			if (live.get(op) === false) return false;
@@ -1194,6 +1306,15 @@ export class Freighter {
 				live.set(op, unspent);
 				await this.markSpentExternally(op, !unspent);
 				if (!unspent) return false;
+				const at = await queryAssets(this.stores.assets, {
+					anchorOutPoint: op,
+					unspentOnly: true
+				});
+				if (at.some((r) => r.refused)) {
+					mixed.add(op);
+					live.set(op, false);
+					return false;
+				}
 			}
 			proofs.set(recordKey(a), proof);
 			return true;
@@ -1222,7 +1343,9 @@ export class Freighter {
 							? undefined
 							: stale.has(recordKey(a))
 								? 'its proof names a block the chain does not confirm'
-								: 'anchor spent on chain');
+								: mixed.has(a.anchorOutPoint)
+									? 'its output also holds units whose proof is in an older format, and cannot be spent yet'
+									: 'anchor spent on chain');
 					if (why) fail(E.InputUnavailable, `${recordKey(a)}: ${why}`);
 					const holder = heldBy(a);
 					if (holder) fail(E.ReservationConflict, `${recordKey(a)}: ${holder}`);
@@ -1280,12 +1403,20 @@ export class Freighter {
 					if (total >= need) break;
 				}
 				if (total < need) {
+					const sum = (of: (a: OwnedAssetRecord) => boolean): bigint =>
+						candidates
+							.filter((a) => matches(id, a) && !unspendable(a) && of(a))
+							.reduce((t, a) => t + BigInt(a.amount), 0n);
 					// Records an unfinished send holds may be free again once it
 					// ends, so a shortfall they cover is a conflict, not a lack of
 					// funds.
-					const held = candidates
-						.filter((a) => matches(id, a) && !unspendable(a) && heldBy(a))
-						.reduce((t, a) => t + BigInt(a.amount), 0n);
+					const held = sum((a) => !!heldBy(a));
+					const stuck = sum((a) => !heldBy(a) && mixed.has(a.anchorOutPoint));
+					if (total + held < need && total + held + stuck >= need)
+						fail(
+							E.InputUnavailable,
+							`${id}: ${stuck} are in outputs that also hold units whose proof is in an older format, and cannot be spent yet`
+						);
 					fail(
 						total + held >= need
 							? E.ReservationConflict
@@ -1679,9 +1810,11 @@ export class Freighter {
 	/**
 	 * Builds and verifies the proof file of every virtual output. Without a
 	 * block the proofs sit in a placeholder block, and the chain and time
-	 * lock checks of each file's last proof are skipped. Each new proof is
-	 * verified against its input file's last snapshot, not by replaying the
-	 * input's history once per output.
+	 * lock checks of each file's last proof are skipped. With one the
+	 * transfer cannot be made again, so a proof that only an activation
+	 * height refuses is kept, and says so. Each new proof is verified against
+	 * its input file's last snapshot, not by replaying the input's history
+	 * once per output.
 	 */
 	private async outputProofs(
 		p: SendParcel,
@@ -1701,6 +1834,7 @@ export class Freighter {
 			const files: File[] = [];
 			const known: AnchorBlockRef[] = [];
 			let first: VerifiedFile | undefined;
+			let refused: ProofRefusal | undefined;
 			for (const input of pkt.inputs) {
 				const a =
 					p.inputs?.find(
@@ -1709,12 +1843,16 @@ export class Freighter {
 							r.assetId === hex(input.prevId.id) &&
 							r.scriptKey === hex(input.prevId.scriptKey)
 					) ?? fail(E.ProofNotFound);
-				const got = (await this.storedFile(a))!;
+				const got: KeptFile = block
+					? await this.keptFile(a)
+					: (await this.storedFile(a))!;
 				files.push(got.file);
 				known.push(...got.verified.anchors);
 				first ??= got.verified;
+				refused ??= got.refused;
 			}
 			if (!first) return fail(E.ProofNotFound);
+			const { snapshot: from } = first;
 			for (let outIndex = 0; outIndex < pkt.outputs.length; outIndex++) {
 				const proof = createProofSuffix({
 					finalTx,
@@ -1728,26 +1866,33 @@ export class Freighter {
 				});
 				const file = decodeFile(encodeFile(files[0]));
 				appendProof(file, proof);
-				const snapshot = await verifyFileFrom(
-					file,
-					file.proofs.length - 1,
-					first.snapshot,
-					ctx,
-					block
-						? {}
-						: {
-								skipChainVerificationForFinalProof: true,
-								skipTimeLockValidationForFinalProof: true
-							}
-				);
+				const verify = (under: VerifierContext): Promise<AssetSnapshot> =>
+					verifyFileFrom(
+						file,
+						file.proofs.length - 1,
+						from,
+						under,
+						block
+							? {}
+							: {
+									skipChainVerificationForFinalProof: true,
+									skipTimeLockValidationForFinalProof: true
+								}
+					);
+				const kept = !block
+					? { result: await verify(ctx) }
+					: refused
+						? { result: await verify(withoutActivation(ctx)), refused }
+						: await verifyKept(ctx, verify);
 				out.push({
 					output: pkt.outputs[outIndex],
 					proof,
 					file,
 					verified: {
-						snapshot,
+						snapshot: kept.result,
 						anchors: fileAnchors(undefined, known, proof)
-					}
+					},
+					...(kept.refused ? { refused: kept.refused } : {})
 				});
 			}
 		}
@@ -1791,7 +1936,7 @@ export class Freighter {
 		for (const a of p.inputs ?? []) inputs.push((await this.asset(a)) ?? a);
 		const records: OwnedAssetRecord[] = [];
 		const proofs: NonNullable<SendParcel['proofs']> = [];
-		for (const { output, proof, file } of built) {
+		for (const { output, proof, file, refused } of built) {
 			const locator = locatorOf(proof);
 			const address = p.addresses.find((str) => {
 				const addr = decodeAddress(str);
@@ -1859,7 +2004,8 @@ export class Freighter {
 					scriptKeyDescriptor,
 					scriptKeyTweak,
 					output.scriptKey.tweakedScriptKey?.type ?? existing?.scriptKeyType
-				)
+				),
+				...(refused ? { refused } : {})
 			});
 		}
 		// Verify every output before changing any balance. Repeating these
@@ -1872,7 +2018,8 @@ export class Freighter {
 				bytes,
 				f.locator.anchorOutPoint
 			);
-			this.verified.set(this.cacheKey(bytes), built[i].verified);
+			if (!built[i].refused)
+				this.verified.set(this.cacheKey(bytes), built[i].verified);
 		}
 		for (const a of inputs)
 			await this.stores.assets.putAsset({
@@ -1996,7 +2143,7 @@ export class Freighter {
 				if (!bytes) continue;
 				const f = decodeFile(bytes);
 				if (!(await repair.file(f))) continue;
-				await this.verifyFiles([f]);
+				await this.verifyMoved(f);
 				await this.locked(async () => {
 					if ((await get())?.equals(bytes))
 						await this.stores.proofs.putProofFile(
@@ -2037,6 +2184,16 @@ export class Freighter {
 		}
 		return out;
 	}
+	/**
+	 * Verifies a file whose proofs moved to the blocks that hold them now.
+	 * One that only an activation height refuses moves too, and reconcile()
+	 * marks its record.
+	 */
+	private async verifyMoved(f: File): Promise<void> {
+		await verifyKept(this.verifierContext(), (under) =>
+			this.verifyFiles([f], [], undefined, under)
+		);
+	}
 	/** Runs under the parcel's send lock. */
 	private async repairParcel(
 		id: string,
@@ -2065,7 +2222,7 @@ export class Freighter {
 					hex(encodeBlockHeader(fileLastProof(file).blockHeader)) === proven)
 			)
 				continue;
-			await this.verifyFiles([file]);
+			await this.verifyMoved(file);
 			const repaired = encodeFile(file);
 			await this.locked(async () => {
 				if ((await get())?.equals(bytes))
@@ -2203,7 +2360,8 @@ export class Freighter {
 	 * spentExternally when the options ask for it, unless the stored record
 	 * is reserved: then a parcel or a channel funding is spending that anchor
 	 * and records the spend itself, as reconcile() leaves it, and the record
-	 * stays unspent and reserved.
+	 * stays unspent and reserved. A proof that only an activation height
+	 * refuses throws, unless the options keep it.
 	 */
 	async importProof(
 		bytes: Buffer,
@@ -2213,9 +2371,18 @@ export class Freighter {
 	): Promise<OwnedAssetRecord> {
 		const file = decodeFile(bytes);
 		const tip = await this.cfg.chain.currentHeight();
+		const verify = (
+			under: VerifierContext
+		): ReturnType<Freighter['verifyFiles']> =>
+			this.verifyFiles([file], groupProofs.map(decodeFile), undefined, under);
 		const {
-			snapshots: [snapshot]
-		} = await this.verifyFiles([file], groupProofs.map(decodeFile));
+			result: {
+				snapshots: [snapshot]
+			},
+			refused
+		} = options.keepRefused
+			? await verifyKept(this.verifierContext(), verify)
+			: { result: await verify(this.verifierContext()), refused: undefined };
 		const p = fileLastProof(file);
 		if (ownership) {
 			if (
@@ -2239,12 +2406,13 @@ export class Freighter {
 		}
 		const unspent = await this.anchorUnspent(p);
 		const record = await this.locked(() =>
-			this.writeImport(bytes, p, ownership, unspent, options)
+			this.writeImport(bytes, p, ownership, unspent, options, refused)
 		);
-		this.verified.set(this.cacheKey(bytes), {
-			snapshot,
-			anchors: markBuried(fileAnchors(file), tip, this.safeDepth)
-		});
+		if (!refused)
+			this.verified.set(this.cacheKey(bytes), {
+				snapshot,
+				anchors: markBuried(fileAnchors(file), tip, this.safeDepth)
+			});
 		return record;
 	}
 	private async writeImport(
@@ -2252,7 +2420,8 @@ export class Freighter {
 		p: Proof,
 		ownership: Ownership | undefined,
 		unspent: boolean,
-		{ markSpentExternally }: ImportProofOptions
+		{ markSpentExternally }: ImportProofOptions,
+		refused: ProofRefusal | undefined
 	): Promise<OwnedAssetRecord> {
 		const locator = locatorOf(p);
 		const prior = await this.asset(locator);
@@ -2279,6 +2448,7 @@ export class Freighter {
 			asset: hex(encodeAsset(p.asset)),
 			watchOnly: ownership ? false : (prior?.watchOnly ?? true),
 			spent,
+			...(refused || prior?.refused ? { refused } : {}),
 			...(markSpentExternally && !spent && !reserved
 				? { spentExternally: gone || undefined }
 				: {}),
