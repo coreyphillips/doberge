@@ -18,13 +18,13 @@ import type {
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 
 /*
- * The conversion's funding signature (#2151 T4a1): the scope sign checks
+ * The conversion's funding signature (beignet#2151): the scope sign checks
  * first, the frozen funding the engine hands it checked against the
  * attempt's own parts, the PSBT the giver's wallet signs its own inputs
  * of, and the witnesses checked before they are kept and answered.
  */
 
-/** What sign refuses with, beside T1b's and T2a's texts. */
+/** What sign refuses with, beside the terms' and the proposal's texts. */
 export const CONVERSION_FUNDING_TEXTS = {
 	retained: 'Asset conversion funding needs the retained exits',
 	frozen: 'Asset conversion funding differs from the frozen funding',
@@ -75,7 +75,7 @@ const hexes = (value: unknown): boolean =>
 
 /**
  * The `funding` part as sign wrote it, or a throw when it does not read:
- * sign's replay reads it, and the lock members (#2151 T4a2) require it.
+ * sign's replay reads it, and the lock members require it.
  */
 export function readConversionFundingPart(raw: string): ConversionFundingPart {
 	const answered = readConversionJson<ConversionFundingPart>(raw);
@@ -94,10 +94,10 @@ export function readConversionFundingPart(raw: string): ConversionFundingPart {
 }
 
 /**
- * Sign's scope (section 3 step 1): the shared part reader with the context
- * check, the record `retained` or `signed`, the `exits` part readable, a
- * `signed` record's `funding` part readable, else the retained-exits text;
- * then the final digest the record's, else the frozen-funding text.
+ * Sign's scope: the shared part reader with the context check, the record
+ * `retained` or `signed`, the `exits` part readable, a `signed` record's
+ * `funding` part readable, else the retained-exits text; then the final
+ * digest the record's, else the frozen-funding text.
  */
 export function fundingScope(
 	store: lightning.LightningStore,
@@ -143,16 +143,16 @@ export interface FrozenFunding {
 }
 
 /**
- * Section 3 step 2, any difference the frozen-funding text: `unsigned`
- * with no witness is `final`'s transaction byte for byte, which fixes its
- * inputs, sequences, outputs, version and lock time, and so the fee; the
- * shared input is the parent's outpoint, its prevout output
- * `ctx.parent.outputIndex` of the parent funding the exits retained (to
- * bitcoin also the `parent` part's); every other input is a proposal's,
- * its prevout that input's previous output; `prevouts` names one script
- * and value per input; and `indices` are exactly this side's proposal
- * inputs in the candidate's order, none at the taker and some at the
- * giver.
+ * The engine's frozen funding checked, any difference the frozen-funding
+ * text: `unsigned` with no witness is `final`'s transaction byte for byte,
+ * which fixes its inputs, sequences, outputs, version and lock time, and
+ * so the fee; the shared input is the parent's outpoint, its prevout
+ * output `ctx.parent.outputIndex` of the parent funding the exits retained
+ * (to bitcoin also the `parent` part's); every other input is a
+ * proposal's, its prevout that input's previous output; `prevouts` names
+ * one script and value per input; and `indices` are exactly this side's
+ * proposal inputs in the candidate's order, none at the taker and some at
+ * the giver.
  */
 export function frozenFunding(
 	s: FundingScope,
@@ -222,11 +222,11 @@ export function frozenFunding(
 }
 
 /**
- * The giver's PSBT (section 3 step 6), as the opening's `signFunding`
- * builds one: the frozen candidate, the funded PSBT's global keys (its
- * reservation), each own input with that PSBT's input data, and every
- * input, own or not, with its checked prevout as `witnessUtxo`, which the
- * wallet checks against the chain and a taproot signature commits to.
+ * The giver's PSBT, as the opening's `signFunding` builds one: the frozen
+ * candidate, the funded PSBT's global keys (its reservation), each own
+ * input with that PSBT's input data, and every input, own or not, with its
+ * checked prevout as `witnessUtxo`, which the wallet checks against the
+ * chain and a taproot signature commits to.
  */
 export function fundingPsbt(s: FundingScope, f: FrozenFunding): Psbt {
 	return within(F.frozen, () => {
@@ -255,10 +255,10 @@ export function fundingPsbt(s: FundingScope, f: FrozenFunding): Psbt {
 }
 
 /**
- * Section 3 step 7: one stack per own input, in the candidate's order,
- * each verified against its prevout by the splice's check with low S for
- * P2WPKH, which also holds the engine's rule of one or two items of at most
- * 73 bytes; else the signature text, before anything is written.
+ * The witnesses checked: one stack per own input, in the candidate's
+ * order, each verified against its prevout by the splice's check with low
+ * S for P2WPKH, which also holds the engine's rule of one or two items of
+ * at most 73 bytes; else the signature text, before anything is written.
  */
 export function checkedStacks(
 	f: FrozenFunding,
@@ -276,9 +276,8 @@ export function checkedStacks(
 }
 
 /**
- * A replay (section 3 step 3): the stored answer, byte for byte, when it
- * names this call's digest, candidate and indices; else the frozen-funding
- * text.
+ * A replay: the stored answer, byte for byte, when it names this call's
+ * digest, candidate and indices; else the frozen-funding text.
  */
 export function answeredFunding(
 	part: ConversionFundingPart,

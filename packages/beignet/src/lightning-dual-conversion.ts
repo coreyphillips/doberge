@@ -268,7 +268,7 @@ export const convertingChannel = (
 const MAX_REASON = 256;
 const RELEASES = conversionNamespace + 'release/';
 const ATTEMPTS = conversionNamespace + 'attempt/';
-/** The quote use rows, each `<peer>/<quoteId>`, and the revert rows (#2151 T7c). */
+/** The quote use rows, each `<peer>/<quoteId>`, and the revert rows. */
 const QUOTE_USES = conversionNamespace + 'quote/';
 const USE = /^[0-9a-f]{66}\/[0-9a-f]{64}$/;
 const REVERTS = conversionNamespace + 'revert/';
@@ -279,25 +279,24 @@ export const CONVERSION_RESTART_REASON = 'Asset conversion ended by a restart';
  * its funding signatures, which no member of this bind can be running yet.
  * `signed` and `abandoned` are never touched.
  *
- * `signed` means answered (#2151 T4a1): sign writes it before it answers
- * anything, and the engine may hold that answer, the giver's witnesses or
- * the taker's `[]`, and sends its `tx_signatures` only after it. A signed
- * attempt whose candidate was never released gets its abandon from the
- * engine's told pass, which repeats until answered; one released can
- * confirm, so nothing here may release its coins or delete its parts.
+ * `signed` means answered: sign writes it before it answers anything, and
+ * the engine may hold that answer, the giver's witnesses or the taker's
+ * `[]`, and sends its `tx_signatures` only after it. A signed attempt
+ * whose candidate was never released gets its abandon from the engine's
+ * told pass, which repeats until answered; one released can confirm, so
+ * nothing here may release its coins or delete its parts.
  *
- * `retained` is among them (#2151 T3b, section 7). A record a crash left
- * there, after retain's write and before the engine's own exits write,
- * has no drop in the engine, so only the sweep's one tell reaches it, and
- * a lost tell would keep the giver's coins and units reserved for good.
- * Ending it is safe under the condition T4a carries: its
- * `signConversionFunding` writes `signed`, in its tombstone-checking
- * transaction, before it answers anything, the taker's `[]` included, and
- * the engine asks every side's host before it signs the shared input and
- * sends no `tx_signatures` before that answer. So no `retained` record at
- * the first attach belongs to an attempt any of whose funding signatures
- * left: the step never releases a coin, nor deletes a part, of a
- * candidate that can confirm.
+ * `retained` is among them. A record a crash left there, after retain's
+ * write and before the engine's own exits write, has no drop in the
+ * engine, so only the sweep's one tell reaches it, and a lost tell would
+ * keep the giver's coins and units reserved for good. Ending it is safe
+ * under the condition that sign keeps: `signConversionFunding` writes
+ * `signed`, in its tombstone-checking transaction, before it answers
+ * anything, the taker's `[]` included, and the engine asks every side's
+ * host before it signs the shared input and sends no `tx_signatures`
+ * before that answer. So no `retained` record at the first attach belongs
+ * to an attempt any of whose funding signatures left: the step never
+ * releases a coin, nor deletes a part, of a candidate that can confirm.
  */
 const RESTART_ENDS: readonly ConversionAttemptRecord['state'][] = [
 	'verified',
@@ -309,9 +308,9 @@ const RESTART_ENDS: readonly ConversionAttemptRecord['state'][] = [
 /**
  * Abandon's write: the record abandoned with `reason` and why in one word,
  * every part deleted and the releases owed, in the caller's transaction. The
- * record stays until its releases are done and nothing names it (#2151 T7c):
- * a part a pending member call would write after this reads it and is
- * refused. An attempt this side had agreed to is also its channel's last.
+ * record stays until its releases are done and nothing names it: a part a
+ * pending member call would write after this reads it and is refused. An
+ * attempt this side had agreed to is also its channel's last.
  */
 const abandonInTransaction = (
 	tx: lightning.LightningStoreTransaction,
@@ -361,7 +360,7 @@ export const CONVERSION_VERIFY_TEXTS = {
 } as const;
 
 /**
- * What a start gives the members that verify histories (#2151 T2b): its
+ * What a start gives the members that verify histories: its
  * `fetchProvenance` and, for a grouped asset, its group proof resolver.
  */
 export interface ConversionVerification {
@@ -393,13 +392,13 @@ interface NamedQuote {
 }
 
 /**
- * A store restored from a backup with any locator row converts no channel
- * (#2151 T7a, contract v1.1 section 3.4, Q5), as it opens none: it holds
- * no era state to run one, and a conversion there would sign funding from
- * a key store that may be behind. The two terms members are the ones every
- * conversion passes at both sides, so each refuses here first; a start
- * then fails with this text through the engine's decline. This wallet's own
- * calls refuse before that (`requireConvertible`).
+ * A store restored from a backup with any locator row converts no channel,
+ * as it opens none: it holds no era state to run one, and a conversion
+ * there would sign funding from a key store that may be behind. The two
+ * terms members are the ones every conversion passes at both sides, so
+ * each refuses here first; a start then fails with this text through the
+ * engine's decline. This wallet's own calls refuse before that
+ * (`requireConvertible`).
  */
 const restoredConversion = (store: lightning.LightningStore): void => {
 	if (restoredStore(store))
@@ -426,10 +425,9 @@ const validContext = (ctx: IAssetConversionContext): boolean => {
 };
 
 /**
- * The conversion surface of the wallet host (#2151). It answers from its
- * store before a start too: after a restart the engine tells an attempt's
- * end from its constructor, before any wallet is attached. Later members
- * join this class in the PR that implements and tests each.
+ * The conversion surface of the wallet host (beignet#2151). It answers
+ * from its store before a start too: after a restart the engine tells an
+ * attempt's end from its constructor, before any wallet is attached.
  */
 export class DualConversionHost {
 	private wallet: AssetLightningWallet | undefined;
@@ -454,24 +452,24 @@ export class DualConversionHost {
 	/** The verification options of the attached start: prepare needs them. */
 	private verification: ConversionVerification | undefined;
 	/**
-	 * By attempt, how many cancel calls with a wallet are in flight
-	 * (#2151 T4b1, section 5 rule 4): a call whose engine flight timed out
-	 * at 15 s can still hold the wallet lock, about to replace or release
-	 * the stored answer a store-only answer would hand out.
+	 * By attempt, how many cancel calls with a wallet are in flight: a call
+	 * whose engine flight timed out at 15 s can still hold the wallet lock,
+	 * about to replace or release the stored answer a store-only answer
+	 * would hand out.
 	 */
 	private readonly cancelling = new Map<string, number>();
-	/** The attached start's reporter, which the revert's pass says to (#2151 T4b2). */
+	/** The attached start's reporter, which the revert's pass says to. */
 	private passReport: ((error: unknown) => void) | undefined;
 	/**
-	 * What the revert's pass said in this process, by marker and kind (S1):
-	 * a pass runs at every block, and a failure or a refusal is said once.
+	 * What the revert's pass said in this process, by marker and kind: a
+	 * pass runs at every block, and a failure or a refusal is said once.
 	 */
 	private readonly revertSaid = new Set<string>();
-	/** The settle pass running (#2151 T4b3, N5): one at a time in the process. */
+	/** The settle pass running: one at a time in the process. */
 	private settling: Promise<void> | undefined;
 	/** What the settle pass said in this process, by row and kind. */
 	private readonly settleSaid = new Set<string>();
-	/** The restored import running (#2151 T7b): one at a time in the process. */
+	/** The restored import running: one at a time in the process. */
 	private importing: Promise<void> | undefined;
 	/** What the restored import said in this process, by row and kind. */
 	private readonly importSaid = new Set<string>();
@@ -484,15 +482,15 @@ export class DualConversionHost {
 	/** What the closed pass said in this process, by row. */
 	private readonly closedSaid = new Set<string>();
 	/**
-	 * The registry (#2151 T7c, section 3): by attempt, and by the use key a
-	 * verify's quote has, the calls in flight of the eight members that run
-	 * before a release, from entry to settlement (the host's own promise,
-	 * which outlives the engine's 15 s). The prune spares what it names. Per
-	 * attempt, so a call that never settles keeps only its own rows; on the
-	 * host, not the session, so a re-bind keeps the old bind's stray calls.
+	 * The registry: by attempt, and by the use key a verify's quote has, the
+	 * calls in flight of the eight members that run before a release, from
+	 * entry to settlement (the host's own promise, which outlives the
+	 * engine's 15 s). The prune spares what it names. Per attempt, so a call
+	 * that never settles keeps only its own rows; on the host, not the
+	 * session, so a re-bind keeps the old bind's stray calls.
 	 */
 	private readonly flights = new Map<string, number>();
-	/** What the prune said in this process, by kind (#2151 T7c). */
+	/** What the prune said in this process, by kind. */
 	private readonly pruneSaid = new Set<string>();
 
 	constructor(
@@ -525,9 +523,9 @@ export class DualConversionHost {
 			// A verify that declined wrote nothing, and owes nothing: its
 			// tell writes nothing either, so a peer's starts cost no disk.
 			if (!record && this.declined.delete(attempt)) return false;
-			// After a revert (#2151 T4b2, N8) the engine never names the id
-			// (EXT:698), and abandon's write would delete `exits`, the
-			// withdrawal receipts the late settle reads: nothing is written.
+			// After a revert the engine never names the id, and abandon's
+			// write would delete `exits`, the withdrawal receipts the late
+			// settle reads: nothing is written.
 			if (
 				record?.state === 'signed' &&
 				record.finalDigest !== undefined &&
@@ -623,11 +621,11 @@ export class DualConversionHost {
 			// next bind.
 			this.fresh = false;
 			this.endedByRestart(report);
-			// The prune (#2151 T7c, section 3), in the same turn, after the
-			// step and before the pass lists its markers: the step's own
-			// tombstones carry their markers from the step's transaction,
-			// so rule 2 spares them until a later run. A fault in it is said
-			// and never costs the step, whose transaction has committed.
+			// The prune, in the same turn, after the step and before the pass
+			// lists its markers: the step's own tombstones carry their markers
+			// from the step's transaction, which spare them until a later run.
+			// A fault in it is said and never costs the step, whose
+			// transaction has committed.
 			this.prune();
 		}
 		return (async (): Promise<void> => {
@@ -649,9 +647,9 @@ export class DualConversionHost {
 			} catch (error) {
 				report(error);
 			}
-			// Then the reverts' wallet half (#2151 T4b2, section 4), after the
-			// abandons' releases. A store this pass could not list was said
-			// once: the reverts wait for the next attach or resume().
+			// Then the reverts' wallet half, after the abandons' releases. A
+			// store this pass could not list was said once: the reverts wait
+			// for the next attach or resume().
 			if (listed) await this.reverts(wallet, session);
 		})();
 	}
@@ -690,9 +688,8 @@ export class DualConversionHost {
 		request: { reference: Buffer }
 	): Promise<IAssetConversionTerms> {
 		try {
-			// A restored store only recovers (#2151 T7a, contract v1.1 section
-			// 3.4): first, inside the try, so the start keeps this text as it
-			// keeps each decline.
+			// A restored store only recovers: first, inside the try, so the
+			// start keeps this text as it keeps each decline.
 			restoredConversion(this.store);
 			const { quotes } = this.ready();
 			const reference =
@@ -747,10 +744,10 @@ export class DualConversionHost {
 		const attempt = Buffer.isBuffer(ctx?.attempt)
 			? ctx.attempt.toString('hex')
 			: '';
-		// Counted from its entry with the quote it names (#2151 T7c): its
-		// only await, the giver's asset read to an asset, lies between
-		// check 3, after which it writes over an absent record, and check
-		// 7, which reads the use row with no look at the book.
+		// Counted from its entry with the quote it names: its only await, the
+		// giver's asset read to an asset, lies between check 3, after which
+		// it writes over an absent record, and check 7, which reads the use
+		// row with no look at the book.
 		const landed = this.flight(
 			attempt,
 			conversionQuoteUseKey(
@@ -760,8 +757,8 @@ export class DualConversionHost {
 		);
 		let check = 1;
 		try {
-			// Check 1's first step (#2151 T7a): a restored store converts no
-			// channel, at either side, so it declines with this text.
+			// Check 1's first step: a restored store converts no channel, at
+			// either side, so it declines with this text.
 			restoredConversion(this.store);
 			const { quotes, wallet } = this.ready();
 			if (!validContext(ctx) || !ctx.facts || typeof ctx.facts !== 'object')
@@ -910,16 +907,16 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * This side's half of a verified conversion (#2151 T2a), asked once per
-	 * attempt by the engine: the giver's units, coins and fee, the taker's
-	 * nothing, each with fresh keys. In order: a sound context, a wallet and
-	 * a node; the record of this attempt, its context and terms, under the
-	 * state rule (`proposed` answers its stored proposal again and reserves
-	 * nothing); to bitcoin the ledger and N1 again; the keys. The giver
-	 * then reads the record under the same rule inside the wallet lock,
-	 * reserves its units and coins under the attempt's tag and writes the
-	 * proposal and the `proposed` record, all in that one lock hold, so an
-	 * abandon or an overlapping call comes wholly before or after it; a
+	 * This side's half of a verified conversion, asked once per attempt by
+	 * the engine: the giver's units, coins and fee, the taker's nothing,
+	 * each with fresh keys. In order: a sound context, a wallet and a node;
+	 * the record of this attempt, its context and terms, under the state
+	 * rule (`proposed` answers its stored proposal again and reserves
+	 * nothing); to bitcoin the ledger and the proofs' size again; the keys.
+	 * The giver then reads the record under the same rule inside the wallet
+	 * lock, reserves its units and coins under the attempt's tag and writes
+	 * the proposal and the `proposed` record, all in that one lock hold, so
+	 * an abandon or an overlapping call comes wholly before or after it; a
 	 * failure there releases the tag only when this call reserved. The
 	 * taker writes its empty proposal alone. Every refusal but `NotReady`
 	 * is `ConversionRefused`, said to `onError` with its cause.
@@ -976,7 +973,7 @@ export class DualConversionHost {
 					ctx.parent.stateNumber,
 					issuance
 				);
-				// N1 at both sides, before any key or reservation.
+				// The proofs' size at both sides, before any key or reservation.
 				const parent = ctx.parent.txid + ':' + ctx.parent.outputIndex;
 				if (
 					!conversionProofsFit(
@@ -1114,11 +1111,11 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The layout both proposals describe (#2151 T2b), the same at both
-	 * hosts: a pure function of the pair, the stored terms, record and
-	 * local plan, the engine's facts and, to bitcoin, this host's own
-	 * parent at N. Writes nothing; refuses an abandoned attempt. Every
-	 * refusal but `NotReady` is `ConversionRefused`, said to `onError`.
+	 * The layout both proposals describe, the same at both hosts: a pure
+	 * function of the pair, the stored terms, record and local plan, the
+	 * engine's facts and, to bitcoin, this host's own parent at N. Writes
+	 * nothing; refuses an abandoned attempt. Every refusal but `NotReady` is
+	 * `ConversionRefused`, said to `onError`.
 	 */
 	async describeConversion(
 		ctx: IAssetConversionContext,
@@ -1146,13 +1143,13 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The plan over the layout the engine checked and hashed (#2151 T2b):
-	 * describe's request with T0's terms digest the engine's layout digest
-	 * (never the record's terms digest), T0's plan over it, then in one
-	 * transaction the pair and the binding written and the attempt
-	 * `prepared`. Its consent, authorize and finalize each answer once,
-	 * under the wallet lock and after the tombstone read, from the part
-	 * they write. Needs the start's verification options, else `NotReady`.
+	 * The plan over the layout the engine checked and hashed: describe's
+	 * request, its terms digest the engine's layout digest (never the
+	 * record's own), the library's plan over it, then in one transaction the
+	 * pair and the binding written and the attempt `prepared`. Its consent,
+	 * authorize and finalize each answer once, under the wallet lock and
+	 * after the tombstone read, from the part they write. Needs the start's
+	 * verification options, else `NotReady`.
 	 */
 	async prepareConversion(
 		ctx: IAssetConversionContext,
@@ -1220,7 +1217,7 @@ export class DualConversionHost {
 					)
 				);
 				// To bitcoin, the parent this host enrolled at N, which the exit
-				// members read as a part and never load again (#2151 T3a).
+				// members read as a part and never load again.
 				if (layout.parent)
 					tx.put(
 						conversionPartKey(attempt, 'parent'),
@@ -1261,15 +1258,15 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * This side's share of the conversion's exits (#2151 T3a), once per
-	 * attempt, inside the wallet lock since it signs with the attempt's fresh
-	 * joint key: the exit scope, then a stored `exit-share` answers byte for
-	 * byte; else the share (to an asset both candidate holders' joint
-	 * commitment digests at N, to bitcoin an acknowledgment that signs
-	 * nothing), then in one transaction the tombstone read, the state still
-	 * an exit state and the part put unless one is there, the first then
-	 * standing and answered. Every refusal but `NotReady` is
-	 * `ConversionRefused`, said to `onError` with its cause.
+	 * This side's share of the conversion's exits, once per attempt, inside
+	 * the wallet lock since it signs with the attempt's fresh joint key: the
+	 * exit scope, then a stored `exit-share` answers byte for byte; else the
+	 * share (to an asset both candidate holders' joint commitment digests at
+	 * N, to bitcoin an acknowledgment that signs nothing), then in one
+	 * transaction the tombstone read, the state still an exit state and the
+	 * part put unless one is there, the first then standing and answered.
+	 * Every refusal but `NotReady` is `ConversionRefused`, said to `onError`
+	 * with its cause.
 	 */
 	async signConversionExits(
 		ctx: IAssetConversionContext,
@@ -1308,13 +1305,13 @@ export class DualConversionHost {
 
 	/**
 	 * Both exit shares checked, and the evidence the engine builds the
-	 * candidate's commitments from (#2151 T3a). No wallet lock: it uses no
-	 * key and reserves nothing. The exit scope; two shares, ours byte-equal
-	 * to the `exit-share` part; a stored `exit-evidence` answers only a call
-	 * whose two shares hash to the digests it keeps (N3); else the evidence,
-	 * then in one transaction as sign's the part, where a part already there
-	 * answers only the same two shares (N10). The answer is always the
-	 * part's evidence as unpacked, so a replay is the same object.
+	 * candidate's commitments from. No wallet lock: it uses no key and
+	 * reserves nothing. The exit scope; two shares, ours byte-equal to the
+	 * `exit-share` part; a stored `exit-evidence` answers only a call whose
+	 * two shares hash to the digests it keeps; else the evidence, then in
+	 * one transaction as sign's the part, where a part already there answers
+	 * only the same two shares. The answer is always the part's evidence as
+	 * unpacked, so a replay is the same object.
 	 */
 	async verifyConversionExits(
 		ctx: IAssetConversionContext,
@@ -1378,16 +1375,16 @@ export class DualConversionHost {
 
 	/**
 	 * Both branches of the conversion's exits as the engine retains them,
-	 * and to bitcoin the buyer's withdrawal receipts (#2151 T3b, contract
-	 * v1.2 sections 5 and 6). No wallet lock: it uses no key and reserves
-	 * nothing. The exit scope; the `exit-evidence` part, without which no
-	 * share was verified (N3); a stored `exits` part answers only an
-	 * `exact` with its commitments; else `exact` checked, then the receipt
-	 * built from the views, `exact`, the evidence and the parts, never from
-	 * the engine's store; then in one transaction the tombstone read and,
-	 * from `prepared`, the part put with the record `retained` and its final
-	 * digest, while a later state answers the part already there. The
-	 * answer is always the part's parse, so a replay is byte for byte.
+	 * and to bitcoin the buyer's withdrawal receipts. No wallet lock: it
+	 * uses no key and reserves nothing. The exit scope; the `exit-evidence`
+	 * part, without which no share was verified; a stored `exits` part
+	 * answers only an `exact` with its commitments; else `exact` checked,
+	 * then the receipt built from the views, `exact`, the evidence and the
+	 * parts, never from the engine's store; then in one transaction the
+	 * tombstone read and, from `prepared`, the part put with the record
+	 * `retained` and its final digest, while a later state answers the part
+	 * already there. The answer is always the part's parse, so a replay is
+	 * byte for byte.
 	 */
 	async retainConversionExits(
 		ctx: IAssetConversionContext,
@@ -1407,7 +1404,7 @@ export class DualConversionHost {
 				evidence: tx.get(conversionPartKey(scope.attempt, 'exit-evidence')),
 				kept: tx.get(key)
 			}));
-			// Nothing is retained before both shares were verified (N3).
+			// Nothing is retained before both shares were verified.
 			if (read.evidence === undefined) refuse(code, x.frozen);
 			const given = exactHex(exact);
 			// A stored receipt answers only the commitments it was made from.
@@ -1463,18 +1460,18 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * This side's witnesses of the conversion's candidate funding (#2151
-	 * T4a1, contract v1.1 section 3), once per attempt: the giver's for its
-	 * own coins and anchors, the taker's `[]`. The giver runs inside the
-	 * wallet lock, its tombstone read in the scope there; the taker takes
-	 * none (S3). In order: the scope (the record `retained`, or `signed`
-	 * for a replay, and the final digest its own); the frozen funding; a
-	 * replay answers the stored part; the agreement unexpired; at the giver
-	 * its coins and units still reserved and its inputs unspent, one
-	 * signing of its own inputs over a PSBT built from the frozen candidate
-	 * and every stack checked; then one transaction writes the record
-	 * `signed` with the part, and only then does it answer. Every refusal
-	 * but `NotReady` is `ConversionRefused`, said to `onError`.
+	 * This side's witnesses of the conversion's candidate funding, once per
+	 * attempt: the giver's for its own coins and anchors, the taker's `[]`.
+	 * The giver runs inside the wallet lock, its tombstone read in the scope
+	 * there; the taker takes none. In order: the scope (the record
+	 * `retained`, or `signed` for a replay, and the final digest its own);
+	 * the frozen funding; a replay answers the stored part; the agreement
+	 * unexpired; at the giver its coins and units still reserved and its
+	 * inputs unspent, one signing of its own inputs over a PSBT built from
+	 * the frozen candidate and every stack checked; then one transaction
+	 * writes the record `signed` with the part, and only then does it
+	 * answer. Every refusal but `NotReady` is `ConversionRefused`, said to
+	 * `onError`.
 	 */
 	async signConversionFunding(
 		ctx: IAssetConversionContext,
@@ -1489,10 +1486,10 @@ export class DualConversionHost {
 		const landed = this.flight(ctx.attempt.toString('hex'));
 		try {
 			const attempt = ctx.attempt.toString('hex');
-			// The taker's lockless path (S3): it signs and reserves nothing,
-			// and is asked only after the giver's tx_signatures, within the
-			// engine's 15 s, so a wallet lock held elsewhere would fail it.
-			// Its one write is atomic against abandon's, whichever lands first.
+			// The taker's lockless path: it signs and reserves nothing, and is
+			// asked only after the giver's tx_signatures, within the engine's
+			// 15 s, so a wallet lock held elsewhere would fail it. Its one
+			// write is atomic against abandon's, whichever lands first.
 			const role = this.store.transaction(
 				(tx) => readConversionAttempt(tx, attempt)?.role
 			);
@@ -1516,16 +1513,15 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The released candidate at the lock depth (#2151 T4a2, contract v1.2
-	 * section 4), asked before this side's own lock and again after every
-	 * restart: the lock before the adoption, regtest, not restored, the
-	 * attempt `signed` and the context its, the candidate buried in the
-	 * context's block, then its proofs. To an asset, at both sides, the
-	 * funding bundle against the funding output and the giver's change;
-	 * to bitcoin the parent's joint records, and at the giver its
-	 * withdrawal receipts. It writes nothing, and refuses only a fault: a
-	 * refusal of a confirmed candidate strands the channel. Every refusal
-	 * but `NotReady` is `ConversionRefused`, said to `onError`.
+	 * The released candidate at the lock depth, asked before this side's own
+	 * lock and again after every restart: the lock before the adoption,
+	 * regtest, not restored, the attempt `signed` and the context its, the
+	 * candidate buried in the context's block, then its proofs. To an asset,
+	 * at both sides, the funding bundle against the funding output and the
+	 * giver's change; to bitcoin the parent's joint records, and at the
+	 * giver its withdrawal receipts. It writes nothing, and refuses only a
+	 * fault: a refusal of a confirmed candidate strands the channel. Every
+	 * refusal but `NotReady` is `ConversionRefused`, said to `onError`.
 	 */
 	async verifyConversionFunding(
 		ctx: IAssetConversionFundingConfirmation
@@ -1539,17 +1535,16 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The conversion's outcome at the adoption block (#2151 T4a2, section
-	 * 5), asked until `conversion-confirmed` is on disk, inside the wallet
-	 * lock: verify's checks under the adopted lock, then `digest/` staged,
-	 * the asset store written, the block checked again, and `digest/`
-	 * confirmed with the `era/` head. To an asset the giver spends its
-	 * selected units and imports the funding watch-only and its change; the
-	 * taker imports the funding watch-only. To bitcoin both mark the
-	 * parent's joint records spent and the giver imports its withdrawal.
-	 * The record stays `signed`, and only the giver's cancel tag is released,
-	 * after the commit (#2151 T4b2, section 6): a release that fails is said,
-	 * and the revert's pass makes it.
+	 * The conversion's outcome at the adoption block, asked until
+	 * `conversion-confirmed` is on disk, inside the wallet lock: verify's
+	 * checks under the adopted lock, then `digest/` staged, the asset store
+	 * written, the block checked again, and `digest/` confirmed with the
+	 * `era/` head. To an asset the giver spends its selected units and
+	 * imports the funding watch-only and its change; the taker imports the
+	 * funding watch-only. To bitcoin both mark the parent's joint records
+	 * spent and the giver imports its withdrawal. The record stays `signed`,
+	 * and only the giver's cancel tag is released, after the commit: a
+	 * release that fails is said, and the revert's pass makes it.
 	 */
 	async confirmConversionFunding(
 		ctx: IAssetConversionFundingConfirmation
@@ -1566,12 +1561,11 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The adopted candidate left the chain (#2151 T4a2, section 6), asked at
-	 * every start and observation for good, inside the wallet lock: what
-	 * confirm imported at that block is quarantined and `digest/` marked
-	 * retracted (and the `era/` head `reconciling`), keeping whether confirm
-	 * came. Nothing is deleted or undone. A record it cannot find gets the
-	 * mark only.
+	 * The adopted candidate left the chain, asked at every start and
+	 * observation for good, inside the wallet lock: what confirm imported at
+	 * that block is quarantined and `digest/` marked retracted (and the
+	 * `era/` head `reconciling`), keeping whether confirm came. Nothing is
+	 * deleted or undone. A record it cannot find gets the mark only.
 	 */
 	async retractConversionFunding(
 		ctx: IAssetConversionFundingConfirmation
@@ -1586,16 +1580,16 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The giver's cancel of its released candidate (#2151 T4b1, contract
-	 * v1.2): a bitcoin-only transaction spending its reserved coins, and
-	 * confirmed wallet coins only when they fall short, back to its own
-	 * wallet, signed and kept as the attempt's `cancel` part before it
-	 * answers, never broadcast. Inside the wallet lock, since it freezes and
-	 * signs. A re-ask replays the stored answer while it still meets the
-	 * context, and otherwise signs again. Before a start it answers only a
-	 * stored cancel, from the store, while no call of the attempt is in
-	 * flight, and is `NotReady` otherwise. Every refusal but `NotReady` is
-	 * `ConversionRefused`, said to `onError`.
+	 * The giver's cancel of its released candidate: a bitcoin-only
+	 * transaction spending its reserved coins, and confirmed wallet coins
+	 * only when they fall short, back to its own wallet, signed and kept as
+	 * the attempt's `cancel` part before it answers, never broadcast. Inside
+	 * the wallet lock, since it freezes and signs. A re-ask replays the
+	 * stored answer while it still meets the context, and otherwise signs
+	 * again. Before a start it answers only a stored cancel, from the store,
+	 * while no call of the attempt is in flight, and is `NotReady`
+	 * otherwise. Every refusal but `NotReady` is `ConversionRefused`, said
+	 * to `onError`.
 	 */
 	async signConversionCancel(
 		ctx: IAssetConversionCancel
@@ -1632,16 +1626,15 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * A released conversion ended without adopting (#2151 T4b2, contract
-	 * v1.2 section 3), told by the engine for a conflict, a parent close or
-	 * a stuck verdict, and again at every start until an answer resolves,
-	 * before `start()` too. Store only: no wallet call, no lock and no await
-	 * before its one transaction, which writes the `revert/` row with the
-	 * record's class and the `reverted/` marker, or nothing for a repeat or
-	 * a record of another context. Each report comes after the commit. With
-	 * a wallet attached and the marker owed, it starts the wallet's half and
-	 * does not await it. Handed to the engine with the opt-in (T4b4), as
-	 * abandon is: not behind the service's start.
+	 * A released conversion ended without adopting, told by the engine for a
+	 * conflict, a parent close or a stuck verdict, and again at every start
+	 * until an answer resolves, before `start()` too. Store only: no wallet
+	 * call, no lock and no await before its one transaction, which writes
+	 * the `revert/` row with the record's class and the `reverted/` marker,
+	 * or nothing for a repeat or a record of another context. Each report
+	 * comes after the commit. With a wallet attached and the marker owed, it
+	 * starts the wallet's half and does not await it. Handed to the engine
+	 * with the opt-in, as abandon is: not behind the service's start.
 	 */
 	async revertConversionFunding(ctx: IAssetConversionRevert): Promise<void> {
 		let c: ConversionRevertContext;
@@ -1659,10 +1652,10 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The reverts' wallet half for every marker still owed (#2151 T4b2,
-	 * section 4), as `resume()` asks it at each block: never rejects, does
-	 * nothing with no wallet attached, and takes the wallet lock only when a
-	 * marker is listed, once per marker.
+	 * The reverts' wallet half for every marker still owed, as `resume()`
+	 * asks it at each block: never rejects, does nothing with no wallet
+	 * attached, and takes the wallet lock only when a marker is listed, once
+	 * per marker.
 	 */
 	revertPass(): Promise<void> {
 		const wallet = this.wallet;
@@ -1670,14 +1663,14 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The late settle (#2151 T4b3, contract v1.1) of a conflict revert whose
-	 * candidate confirmed past the larger of its lock depth and six blocks,
-	 * over the channels `held` names (hex ids), as `resume()` cues them from
-	 * the listing: each `revert/` row of theirs, proven by this host's own
-	 * chain reads and settled under the wallet lock, one row at a time. One
-	 * pass at a time in the process (N5): a call while one runs starts none
-	 * and returns that one. Never rejects, and does nothing with no wallet
-	 * attached or no channel named. A detach stops it between rows.
+	 * The late settle of a conflict revert whose candidate confirmed past
+	 * the larger of its lock depth and six blocks, over the channels `held`
+	 * names (hex ids), as `resume()` cues them from the listing: each
+	 * `revert/` row of theirs, proven by this host's own chain reads and
+	 * settled under the wallet lock, one row at a time. One pass at a time
+	 * in the process: a call while one runs starts none and returns that
+	 * one. Never rejects, and does nothing with no wallet attached or no
+	 * channel named. A detach stops it between rows.
 	 */
 	settlePass(held: readonly string[]): Promise<void> {
 		if (this.settling) return this.settling;
@@ -1695,18 +1688,18 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The restored import (#2151 T7b, contract v1.2 section 4) of the owned
-	 * conversion outputs a backup gave this store, as `resume()` asks it
-	 * after the late settle: each row's withdrawal or change brought home
-	 * once its candidate is buried, by this host's own chain reads, the
-	 * asset store written under the wallet lock, one row at a time. A
-	 * restored primary's engine never asks confirm again for a conversion it
-	 * recorded confirmed before the loss, so nothing else brings those
-	 * outputs home. One pass at a time in the process: a call while one runs
-	 * starts none and returns that one. Never rejects, and does nothing with
-	 * no wallet attached, or off regtest, where no conversion runs. A detach
-	 * stops it between rows. Only a restored store holds such rows: the
-	 * original device projects them at each backup and writes none.
+	 * The restored import of the owned conversion outputs a backup gave this
+	 * store, as `resume()` asks it after the late settle: each row's
+	 * withdrawal or change brought home once its candidate is buried, by
+	 * this host's own chain reads, the asset store written under the wallet
+	 * lock, one row at a time. A restored primary's engine never asks
+	 * confirm again for a conversion it recorded confirmed before the loss,
+	 * so nothing else brings those outputs home. One pass at a time in the
+	 * process: a call while one runs starts none and returns that one. Never
+	 * rejects, and does nothing with no wallet attached, or off regtest,
+	 * where no conversion runs. A detach stops it between rows. Only a
+	 * restored store holds such rows: the original device projects them at
+	 * each backup and writes none.
 	 */
 	importPass(): Promise<void> {
 		if (this.importing) return this.importing;
@@ -1774,12 +1767,12 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The prune at each block (#2151 T7c, section 3), which `resume()` runs
-	 * in a `finally` right after the book's own prune: synchronous, store
-	 * only, and it never throws. It waits on no pass beside it: the revert
-	 * and settle passes read a record only by a revert row's or a cancel
-	 * marker's attempt, which the leaf rule spares, and the import reads no
-	 * tombstone or use row.
+	 * The prune at each block, which `resume()` runs in a `finally` right
+	 * after the book's own prune: synchronous, store only, and it never
+	 * throws. It waits on no pass beside it: the revert and settle passes
+	 * read a record only by a revert row's or a cancel marker's attempt,
+	 * which the leaf rule spares, and the import reads no tombstone or use
+	 * row.
 	 */
 	prunePass(): Promise<void> {
 		this.prune();
@@ -1788,8 +1781,9 @@ export class DualConversionHost {
 
 	/**
 	 * The raw lengths of the proof files of every asset record at
-	 * `outpoint` (`txid:index`, display order), as N1 reads them: a record
-	 * without one counts nothing, and fails the parent's own load later.
+	 * `outpoint` (`txid:index`, display order), as the size estimate reads
+	 * them: a record without one counts nothing, and fails the parent's own
+	 * load later.
 	 */
 	async parentHistoryBytes(outpoint: string): Promise<number[]> {
 		return this.historyBytesAt(this.ready().wallet, outpoint);
@@ -1836,17 +1830,16 @@ export class DualConversionHost {
 
 	/**
 	 * This side's ledger of `channelId` for a to-bitcoin build, and its
-	 * era's seed (#2151 T5b4c, contract v1.2 section 1): the current era's,
-	 * an opening's or a conversion's, read once with its own hold and any
-	 * no head names, never the opening's of a converted channel. The current
-	 * era's ledger is the one its units are in: a converted channel converts
-	 * to bitcoin from its era's funding, at its era's state, and the
-	 * opening's ledger was spent by the conversion that made the era. A held
-	 * view reads `held`, which every to-bitcoin reader refuses; one whose
-	 * seed differs from the engine's, or whose `era/` head does not read,
-	 * reads unreadable. The seed is from the same read as the view, `0n` for
-	 * an opening or with no era: with no round past it, the ledger is at the
-	 * seed's state.
+	 * era's seed: the current era's, an opening's or a conversion's, read
+	 * once with its own hold and any no head names, never the opening's of a
+	 * converted channel. The current era's ledger is the one its units are
+	 * in: a converted channel converts to bitcoin from its era's funding, at
+	 * its era's state, and the opening's ledger was spent by the conversion
+	 * that made the era. A held view reads `held`, which every to-bitcoin
+	 * reader refuses; one whose seed differs from the engine's, or whose
+	 * `era/` head does not read, reads unreadable. The seed is from the same
+	 * read as the view, `0n` for an opening or with no era: with no round
+	 * past it, the ledger is at the seed's state.
 	 */
 	conversionLedger(channelId: string): ConversionLedger {
 		const id = Buffer.from(channelId, 'hex');
@@ -2022,10 +2015,10 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * Section 5 rule 4, before `start()` (F27): a stored cancel that meets
-	 * this context, from the store alone, with no wallet read and so no
-	 * change-spend check; else `NotReady`. Synchronous from the in-flight
-	 * check to its return, so no call of the attempt can begin between.
+	 * Before `start()`: a stored cancel that meets this context, from the
+	 * store alone, with no wallet read and so no change-spend check; else
+	 * `NotReady`. Synchronous from the in-flight check to its return, so no
+	 * call of the attempt can begin between.
 	 */
 	private cancelBeforeStart(
 		ctx: IAssetConversionCancel
@@ -2053,13 +2046,13 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The revert's pass (#2151 T4b2, section 4): one wallet lock per marker,
-	 * each `reverted/` marker (or only `only`'s), then each `cancel-release/`
-	 * marker, listed first and read again inside its lock. The member's pass
-	 * and attach's can overlap: the lock orders them, and the second finds
-	 * the marker gone or takes its next step. A detach stops it between
-	 * markers, as abandon's pass. A marker's failure is said once per
-	 * process, and the marker waits. Never rejects.
+	 * The revert's pass: one wallet lock per marker, each `reverted/` marker
+	 * (or only `only`'s), then each `cancel-release/` marker, listed first
+	 * and read again inside its lock. The member's pass and attach's can
+	 * overlap: the lock orders them, and the second finds the marker gone or
+	 * takes its next step. A detach stops it between markers, as abandon's
+	 * pass. A marker's failure is said once per process, and the marker
+	 * waits. Never rejects.
 	 */
 	private async reverts(
 		wallet: AssetLightningWallet,
@@ -2103,10 +2096,10 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * What a pass gives its steps (#2151 T4b2, and the settle's of T4b3):
-	 * the wallet, the store, and the attached start's reporter, which says a
-	 * key once per process by `said`, each failure as `ConversionRefused`,
-	 * and never lets a reporter that fails change an answer.
+	 * What a pass gives its steps, the revert's and the late settle's: the
+	 * wallet, the store, and the attached start's reporter, which says a key
+	 * once per process by `said`, each failure as `ConversionRefused`, and
+	 * never lets a reporter that fails change an answer.
 	 */
 	private passIo(wallet: AssetLightningWallet, said: Set<string>): RevertPass {
 		const report = this.passReport ?? this.onError;
@@ -2171,7 +2164,7 @@ export class DualConversionHost {
 		throw refusal;
 	}
 
-	/** Sign's steps 1 to 8, the giver's inside the wallet lock. */
+	/** What sign does, the giver's inside the wallet lock. */
 	private async fundingAnswer(
 		wallet: AssetLightningWallet,
 		ctx: IAssetConversionContext,
@@ -2191,13 +2184,13 @@ export class DualConversionHost {
 			indices,
 			prevouts
 		);
-		// After the scope and before the replay (#2151 T4b2, section 5): the
-		// engine never asks once a revert row is on disk, a defence.
+		// After the scope and before the replay: the engine never asks once a
+		// revert row is on disk, a defence.
 		if (
 			this.store.transaction((tx) => conversionReverted(tx, hex(finalDigest)))
 		)
 			refuse(code, CONVERSION_REVERT_TEXTS.reverted);
-		// Before the expiry (N4): an answer given is given again.
+		// Before the expiry: an answer given is given again.
 		if (s.answered) return answeredFunding(s.answered, f, finalDigest);
 		if (BigInt(s.terms.agreement.expiresAt) <= this.now())
 			refuse(code, CONVERSION_VERIFY_TEXTS.expired);
@@ -2233,11 +2226,11 @@ export class DualConversionHost {
 			stacks = checkedStacks(f, signed);
 		}
 		const part = fundingPart(finalDigest, f, stacks);
-		// T3's M1: `signed` is written before any answer, the taker's `[]`
-		// included, in the transaction that reads the tombstone. The engine
-		// signs the shared input only after every side's host answered, and
-		// sends no tx_signatures before that, so a record still `retained`
-		// at a restart has no funding signature out and the step may end it.
+		// `signed` is written before any answer, the taker's `[]` included,
+		// in the transaction that reads the tombstone. The engine signs the
+		// shared input only after every side's host answered, and sends no
+		// tx_signatures before that, so a record still `retained` at a
+		// restart has no funding signature out and the step may end it.
 		this.store.transaction((tx) => {
 			const record =
 				requireLiveConversion(tx, s.attempt) ??
@@ -2394,11 +2387,11 @@ export class DualConversionHost {
 
 	/**
 	 * Counts a member call under `keys` until the returned call, in its
-	 * `finally` (#2151 T7c). `verifyConversionExits`,
-	 * `retainConversionExits` and the taker's `signConversionFunding` make
-	 * their last tombstone-checking write before any await, so no prune runs
-	 * while they are in flight: counting them costs nothing. The end of each
-	 * is a cue to look at the conversion again.
+	 * `finally`. `verifyConversionExits`, `retainConversionExits` and the
+	 * taker's `signConversionFunding` make their last tombstone-checking
+	 * write before any await, so no prune runs while they are in flight:
+	 * counting them costs nothing. The end of each is a cue to look at the
+	 * conversion again.
 	 */
 	private flight(...keys: string[]): () => void {
 		for (const key of keys)
@@ -2414,9 +2407,8 @@ export class DualConversionHost {
 	}
 
 	/**
-	 * The prune (#2151 T7c, contract v1.2 sections 1 to 3): the tombstones
-	 * (R1) and quote use rows (R3) that no call, tell, pass, claim,
-	 * projection, backup or restore reads again, removed for good.
+	 * The prune: the tombstones and quote use rows that no call, tell, pass,
+	 * claim, projection, backup or restore reads again, removed for good.
 	 * Synchronous, so two runs never overlap. No wallet lock and no chain
 	 * read: it frees no coin, each member that reserves reads its record
 	 * inside the lock and refuses an absent one, and a release reads its
@@ -2437,7 +2429,8 @@ export class DualConversionHost {
 		const linked = this.linked;
 		const node = linked?.node();
 		const wallet = this.wallet;
-		// With no node there is no listing, so rule 5 spares every tombstone.
+		// With no node there is no listing, and without one no tombstone
+		// goes.
 		if (!linked || !node || !this.session || !wallet) return;
 		const { once } = this.passIo(wallet, this.pruneSaid);
 		try {
@@ -2446,9 +2439,9 @@ export class DualConversionHost {
 					.keys(QUOTE_USES)
 					.filter((key) => USE.test(key.slice(QUOTE_USES.length)))
 			);
-			// Rule 5: each row's attempt, whose host block status reads, and
-			// each channel whose row does not read yet, which then names its
-			// newest attempt. A listing that throws spares every tombstone.
+			// Each row's attempt, whose host block status reads, and each
+			// channel whose row does not read yet, which then names its newest
+			// attempt. A listing that throws spares every tombstone.
 			let listed: { named: Set<string>; blind: Set<string> } | undefined;
 			try {
 				const named = new Set<string>();
@@ -2463,7 +2456,7 @@ export class DualConversionHost {
 			} catch (error) {
 				once('listing', error);
 			}
-			// R3 rule 1: the book once; one that does not list keeps them all.
+			// The book once; one that does not list keeps every use row.
 			let booked: Set<string> | undefined;
 			if (uses.length)
 				try {
@@ -2485,31 +2478,31 @@ export class DualConversionHost {
 					try {
 						record = readConversionAttempt(tx, attempt);
 					} catch {
-						// Rule 1: a record that does not read is never removed.
+						// A record that does not read is never removed.
 						continue;
 					}
 					if (
-						// Rule 1: a tombstone, and only one.
+						// Only a tombstone.
 						record?.state === 'abandoned' &&
-						// Rule 2: its releases are done; the marker goes only
-						// once they resolved, inside the wallet lock.
+						// Its releases are done: the marker goes only once they
+						// resolved, inside the wallet lock.
 						tx.get(conversionReleaseKey(attempt)) === undefined &&
-						// Rule 3: a leaf.
+						// A leaf: no other row names it.
 						!leafNamed(tx, record, reverts) &&
-						// Rule 4: no counted call of it in flight. A verify
-						// past check 3 would write a new record over none.
+						// No counted call of it in flight. A verify past its check
+						// 3 would write a new record over none.
 						!this.flights.has(attempt) &&
-						// Rule 5: no listing row names it or blinds its channel.
+						// No listing row names it or blinds its channel.
 						listed !== undefined &&
 						!listed.named.has(attempt) &&
 						!listed.blind.has(record.channelId)
 					)
 						tx.remove(key);
 				}
-				// R3: a use row goes once the book let its quote go, whatever
-				// became of its attempt: every reader but verify's check 7
-				// reads the book first, and rule 2 keeps the one a verify in
-				// flight names, which may be past check 4. Read again here.
+				// A use row goes once the book let its quote go, whatever became
+				// of its attempt: every reader but verify's check 7 reads the
+				// book first, and the count of calls in flight keeps the one a
+				// verify names, which may be past its check 4. Read again here.
 				if (booked)
 					for (const key of uses)
 						if (
@@ -2587,10 +2580,10 @@ export class DualConversionHost {
 			)
 				return;
 			await wallet.anchor.releaseFunding?.(tag);
-			// The cancel's added coins (#2151 T4b1): a defence, since the
-			// engine never abandons a released attempt and the first attach
-			// ends none with a cancel part, but a cancel tag must never
-			// outlive its record's parts, which an abandon deletes.
+			// The cancel's added coins: a defence, since the engine never
+			// abandons a released attempt and the first attach ends none with
+			// a cancel part, but a cancel tag must never outlive its record's
+			// parts, which an abandon deletes.
 			await wallet.anchor.releaseFunding?.(
 				conversionCancelReservation(attempt)
 			);
@@ -2683,9 +2676,8 @@ const writeProposed = (
 };
 
 /**
- * An exit part's write (#2151 T3a): the tombstone read in the writing
- * transaction, and the attempt still in an exit state, so no part lands
- * after an abandon.
+ * An exit part's write: the tombstone read in the writing transaction, and
+ * the attempt still in an exit state, so no part lands after an abandon.
  */
 const exitWritable = (
 	tx: lightning.LightningStoreTransaction,
@@ -2700,12 +2692,12 @@ const exitWritable = (
 };
 
 /**
- * The attempts the `revert/` rows name (#2151 T7c, R1 rule 3), read as
- * `revertOwed` reads them: each row parsed for its `attempt`. The revert's
- * class takes an abandoned record whatever its fields, so its row can sit
- * at a digest the tombstone does not carry, and the revert pass and the
- * settle read the record by that attempt. A row whose attempt does not
- * read gives undefined, which spares every tombstone of the run.
+ * The attempts the `revert/` rows name, read as `revertOwed` reads them:
+ * each row parsed for its `attempt`. The revert's class takes an abandoned
+ * record whatever its fields, so its row can sit at a digest the tombstone
+ * does not carry, and the revert pass and the settle read the record by
+ * that attempt. A row whose attempt does not read gives undefined, which
+ * spares every tombstone of the run.
  */
 const revertsByAttempt = (
 	tx: lightning.LightningStoreTransaction
@@ -2725,12 +2717,12 @@ const revertsByAttempt = (
 };
 
 /**
- * The leaf rule (#2151 T7c, R1 rule 3): whether another conversion row
- * names this tombstone. None does in a real flow, since a revert, a cancel
- * marker and an era come only for a released attempt, which is `signed`
- * here; but the revert pass, the settle and the era read a record by
- * attempt, so a fault path keeps its tombstone. The era rows are read
- * through the era module, their one reader.
+ * The prune's leaf rule: whether another conversion row names this
+ * tombstone. None does in a real flow, since a revert, a cancel marker and
+ * an era come only for a released attempt, which is `signed` here; but the
+ * revert pass, the settle and the era read a record by attempt, so a fault
+ * path keeps its tombstone. The era rows are read through the era module,
+ * their one reader.
  */
 const leafNamed = (
 	tx: lightning.LightningStoreTransaction,

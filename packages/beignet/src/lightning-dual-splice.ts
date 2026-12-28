@@ -77,7 +77,7 @@ export interface RecordLimit {
 /**
  * Each holder's commitment record limits: the HTLC signatures record at
  * its largest, `maximums` HTLCs of `width` issuances each. The splice and
- * the conversion (#2151 T2b) declare the same rule, so both call this.
+ * the conversion declare the same rule, so both call this.
  */
 export const htlcRecordLimits = (
 	maximums: readonly number[],

@@ -43,14 +43,17 @@ export function payoutValue(
 }
 /**
  * The least `inputSats` that `payoutValue` accepts at `feeRate` sat/vB: the
- * 330 sats a payout keeps and its recovery's fee (#2151 T3a). A carrier
- * below it cannot pay its own recovery, so a round over it is refused.
+ * 330 sats a payout keeps and its recovery's fee. A carrier below it
+ * cannot pay its own recovery, so a round over it is refused.
  */
 export const payoutFloorSats = (feeRate: number, revoked: boolean): number =>
 	330 +
 	Math.ceil(feeRate * (revoked ? revokedPayoutVbytes : delayedPayoutVbytes));
 export type Side = 'initiator' | 'acceptor';
-/** The conversion splice's policy (#2151): later versions add theirs beside it. */
+/**
+ * The conversion splice's policy (beignet#2151): later versions add theirs
+ * beside it.
+ */
 export interface AssetConversionPolicy {
 	/**
 	 * How far below this node's own fee estimate a conversion's feerate may

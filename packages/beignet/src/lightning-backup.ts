@@ -18,10 +18,9 @@ import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 
 /**
  * The rows of a Lightning store that a backup may carry, as the store
- * names them. Version 2 holds a converted channel's era locators (#2151
- * T7a), or a giver's owned conversion outputs (#2151 T7b), which an
- * earlier build does not restore; a backup with neither is version 1, as
- * before.
+ * names them. Version 2 holds a converted channel's era locators, or a
+ * giver's owned conversion outputs, which an earlier build does not
+ * restore; a backup with neither is version 1, as before.
  */
 export interface AssetLightningBackup {
 	version: 1 | 2;
@@ -47,14 +46,14 @@ const CARRIED: readonly string[] = [
 	'tap/recovery/v1/proof/',
 	'tap/recovery/v1/job/',
 	dualRecoveryPrefix,
-	// Last, so a version 1 backup's rows keep their order (#2151 T7a): a
-	// store restored from version 2 backs up its era locators again.
+	// Last, so a version 1 backup's rows keep their order: a store restored
+	// from version 2 backs up its era locators again.
 	conversionRecoveryPrefix,
-	// After the era locators (#2151 T7b), so a store restored from version 2
-	// backs up its owned outputs again, in the order its source wrote them.
+	// After the era locators, so a store restored from version 2 backs up
+	// its owned outputs again, in the order its source wrote them.
 	conversionOutputPrefix
 ];
-/** The scopes of version 2 alone (#2151 T7a, T7b): an earlier build restores neither. */
+/** The scopes of version 2 alone: an earlier build restores neither. */
 const VERSION_2: readonly string[] = [
 	conversionRecoveryPrefix,
 	conversionOutputPrefix
@@ -71,21 +70,21 @@ const MAX_ROWS = 100_000;
 const ANSWERED = /^(attempt|release|revert|reverted)\/([0-9a-f]{64})$/;
 /**
  * Whether `key` is a row an abandon or a revert the engine told before the
- * service started writes (#2151 T4b4, contract v1.2 section 2), which stays
- * after their passes ran: an attempt's record in state `abandoned`, its
- * `release/` marker, and a `revert/` row with its `reverted/` marker. With
- * bit 463 on, the engine tells both from its constructor, so a store can
- * hold them before a restore runs into it. Keeping them is no worse than
- * without them: they name attempts of this process's engine, and their
- * passes release only those attempts' tags. Clearing them, or refusing the
- * restore, would lose releases the engine never asks for again.
+ * service started writes, which stays after their passes ran: an attempt's
+ * record in state `abandoned`, its `release/` marker, and a `revert/` row
+ * with its `reverted/` marker. With bit 463 on, the engine tells both from
+ * its constructor, so a store can hold them before a restore runs into it.
+ * Keeping them is no worse than without them: they name attempts of this
+ * process's engine, and their passes release only those attempts' tags.
+ * Clearing them, or refusing the restore, would lose releases the engine
+ * never asks for again.
  *
  * Every other key is a store in use, not one being restored: a part, a
  * `quote/`, `quota/`, `coins/`, `digest/`, `era/` or `cancel-release/` row,
  * or a record in another state or one that does not read come only from a
  * process that ran a conversion with a wallet attached. A backup of
- * version 2 keeps this rule (#2151 T7a): its era locators are not under
- * the conversion's namespace, and it carries none of the conversion's rows.
+ * version 2 keeps this rule: its era locators are not under the
+ * conversion's namespace, and it carries none of the conversion's rows.
  */
 const answeredBeforeStart = (
 	tx: lightning.LightningStoreTransaction,
@@ -108,11 +107,10 @@ const invalid = (message: string): never =>
 
 /**
  * A locator row's channel and funding, or undefined for a row of another
- * scope (#2151 T7a, contract v1.1 section 2 and S5): the opening's read by
- * its reader, a conversion row by the strict one, its channel and final
- * digest its key's. A row that does not read refuses with the restore's
- * text, at the restore and at a version 2 backup alike, so no backup is
- * one its own restore refuses.
+ * scope: the opening's read by its reader, a conversion row by the strict
+ * one, its channel and final digest its key's. A row that does not read
+ * refuses with the restore's text, at the restore and at a version 2
+ * backup alike, so no backup is one its own restore refuses.
  */
 const locatorAt = (row: {
 	key: string;
@@ -144,10 +142,10 @@ const locatorAt = (row: {
 	}
 };
 /**
- * An owned output row's channel, or undefined for a row of another scope
- * (#2151 T7b, contract v1.2 section 3): read by the strict reader, its
- * channel and final digest its key's. A row that does not read refuses
- * with the restore's text, at the restore and at a backup alike.
+ * An owned output row's channel, or undefined for a row of another scope:
+ * read by the strict reader, its channel and final digest its key's. A row
+ * that does not read refuses with the restore's text, at the restore and
+ * at a backup alike.
  */
 const ownedAt = (row: { key: string; value: string }): string | undefined => {
 	if (!row.key.startsWith(conversionOutputPrefix)) return undefined;
@@ -158,11 +156,11 @@ const ownedAt = (row: { key: string; value: string }): string | undefined => {
 	}
 };
 /**
- * Every owned output beside a locator of its channel (#2151 T7b): a
- * giver's channel always has its opening's row or an era's, since a
- * conversion to bitcoin spends an asset era and a conversion to an asset
- * makes one, so an owned row of no channel is no backup this build wrote.
- * Checked after every row has read, beside the one-funding rule.
+ * Every owned output beside a locator of its channel: a giver's channel
+ * always has its opening's row or an era's, since a conversion to bitcoin
+ * spends an asset era and a conversion to an asset makes one, so an owned
+ * row of no channel is no backup this build wrote. Checked after every row
+ * has read, beside the one-funding rule.
  */
 const ownedOfChannels = (
 	owned: readonly string[],
@@ -174,11 +172,11 @@ const ownedOfChannels = (
 			invalid('the backup holds a conversion output of no channel');
 };
 /**
- * One funding, one locator (#2151 T7a): no two locator rows of a channel,
- * an opening's and a conversion's or two conversions', name one funding,
- * since a restored claim on it would then read either era's owner. Checked
- * after every row has read, so a version 1 backup that holds a row twice
- * keeps its own text.
+ * One funding, one locator: no two locator rows of a channel, an opening's
+ * and a conversion's or two conversions', name one funding, since a
+ * restored claim on it would then read either era's owner. Checked after
+ * every row has read, so a version 1 backup that holds a row twice keeps
+ * its own text.
  */
 const oneFunding = (
 	locators: readonly { channelId: string; outpoint: string }[]
@@ -195,14 +193,14 @@ const oneFunding = (
  * Exactly the rows of `store` that are safe to carry in a backup: the
  * carried scopes, then the opening locators the store's openings project,
  * then the era locators its conversions to an asset project, sorted by
- * key (#2151 T7a), then the owned outputs its giver conversions project,
- * sorted by key (#2151 T7b). A projected row equal to a carried one is
- * dropped, and one that differs refuses. The version follows the content:
- * 2 with any era locator or owned output, carried or projected, else 1
- * with exactly the rows a version 1 backup always held, so a store with
- * no conversion that gave it an output and none to an asset backs up as
- * before, byte for byte, and an earlier build restores it. A primary's
- * store whose one conversion is one it gave to bitcoin is version 2.
+ * key, then the owned outputs its giver conversions project, sorted by
+ * key. A projected row equal to a carried one is dropped, and one that
+ * differs refuses. The version follows the content: 2 with any era locator
+ * or owned output, carried or projected, else 1 with exactly the rows a
+ * version 1 backup always held, so a store with no conversion that gave it
+ * an output and none to an asset backs up as before, byte for byte, and an
+ * earlier build restores it. A primary's store whose one conversion is one
+ * it gave to bitcoin is version 2.
  */
 export const assetLightningBackup = (
 	store: lightning.LightningStore
@@ -225,7 +223,7 @@ export const assetLightningBackup = (
 		if (!rows.some(version2Row)) return { version: 1, rows };
 		// The restore's own checks, so a store fault shows at the backup,
 		// never first on the day of the restore: each owned row through its
-		// strict reader, and beside a locator of its channel (#2151 T7b).
+		// strict reader, and beside a locator of its channel.
 		const locators = rows.flatMap((row) => locatorAt(row) ?? []);
 		oneFunding(locators);
 		ownedOfChannels(
@@ -242,11 +240,11 @@ export const assetLightningBackup = (
  * All of them are written, or none, and those conversion rows stay as
  * they are.
  *
- * A version 2 backup holds a converted channel's era locators (#2151
- * T7a), or a giver's owned conversion outputs (#2151 T7b), and restores
- * only with `assetConversion`, the host that claims and imports them being
- * created with `dualFunding.assetConversion` on. Version 1 restores as
- * before, with the option or without it.
+ * A version 2 backup holds a converted channel's era locators, or a
+ * giver's owned conversion outputs, and restores only with
+ * `assetConversion`, the host that claims and imports them being created
+ * with `dualFunding.assetConversion` on. Version 1 restores as before,
+ * with the option or without it.
  *
  * The store is then one to bring assets home with, and nothing more: it
  * knows the channels and holds no state to run one. Each channel is listed
@@ -257,10 +255,10 @@ export const restoreAssetLightningBackup = (
 	backup: AssetLightningBackup,
 	options: { now?: () => bigint; assetConversion?: boolean } = {}
 ): number => {
-	// In this order (#2151 T7a, contract v1.1 N8): the shape and the
-	// version, the option, then each row. So a version 2 backup without the
-	// option is refused with the option's text whatever its rows hold, and a
-	// version 1 backup is checked as before, with the option or without it.
+	// In this order: the shape and the version, the option, then each row.
+	// So a version 2 backup without the option is refused with the option's
+	// text whatever its rows hold, and a version 1 backup is checked as
+	// before, with the option or without it.
 	if (
 		!backup ||
 		(backup.version !== 1 && backup.version !== 2) ||

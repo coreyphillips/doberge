@@ -31,8 +31,8 @@ import { hex } from './lightning-dual-funding-data';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 
 /*
- * The late settle (#2151 T4b3, contract v1.1): a `'conflict'` revert
- * releases the giver's coins and units on the engine's word, 6 deep, and a
+ * The late settle (beignet#2151): a `'conflict'` revert releases the
+ * giver's coins and units on the engine's word, 6 deep, and a
  * reorganisation deeper than that can still confirm the candidate. The
  * engine then holds the channel and never adopts it, so no lock member
  * comes: the host imports what the conversion moved, at the trade's
@@ -69,7 +69,7 @@ const atBlock = (s: ConversionSettle, c: ConversionAnchorBlock): boolean =>
 	s.blockHash === c.blockHash && s.blockHeight === c.blockHeight;
 
 /**
- * The context rebuilt from the revert row (S3): every field the engine told
+ * The context rebuilt from the revert row: every field the engine told
  * there that the reader compares, the attempt's id as the bytes it reads.
  */
 const contextOf = (row: ConversionRevertRow): ConversionAttemptContext => ({
@@ -84,9 +84,9 @@ const contextOf = (row: ConversionRevertRow): ConversionAttemptContext => ({
 
 /**
  * The settle pass over the revert rows of `held`, the channels `resume()`
- * cued (section 1), one row at a time: a detach stops it between rows, as
- * the revert pass. A row's failure is said once per process and the row
- * waits for the next pass. Never rejects.
+ * cued, one row at a time: a detach stops it between rows, as the revert
+ * pass. A row's failure is said once per process and the row waits for the
+ * next pass. Never rejects.
  */
 export async function settleConversions(
 	io: RevertPass,
@@ -115,9 +115,9 @@ export async function settleConversions(
 }
 
 /**
- * One revert row (sections 1 and 2): the rows the pass takes, then the
- * checks in their order, every chain read outside the wallet lock, then
- * the writes under it (section 4). A skip writes nothing.
+ * One revert row: the rows the pass takes, then the checks in their order,
+ * every chain read outside the wallet lock, then the writes under it. A
+ * skip writes nothing.
  */
 const settleRow = async (
 	io: RevertPass,
@@ -138,9 +138,9 @@ const settleRow = async (
 	if (typeof channel === 'string' && !channels.has(channel)) return;
 	const row = store.transaction((tx) => readConversionRevert(tx, digest));
 	if (!row || !channels.has(row.channelId)) return;
-	// Only a conflict revert can confirm late and be watched for it (fact 1).
-	// The gate is T4b2's `assets`, which says its pass has seen the row, and
-	// not `done` (S2): the settle touches no coin, its quarantine and the
+	// Only a conflict revert can confirm late and be watched for it. The
+	// gate is the row's `assets`, which says the revert's pass has seen it,
+	// and not `done`: the settle touches no coin, its quarantine and the
 	// pass's `releaseAssets(tag)` commute (the one keeps `reservedBy`, the
 	// other `spentExternally`), and `done` never comes while a cancel part
 	// this build cannot read keeps both tags.
@@ -156,20 +156,20 @@ const settleRow = async (
 	// one settles nothing rather than wait.
 	if (typeof chain.transactionStatus !== 'function')
 		return skip('transactionStatus');
-	// Confirm's scope rules (N6): it refuses both, so the settle does.
+	// Confirm's scope rules: it refuses both, so the settle does.
 	if (wallet.network !== 'regtest') return skip('regtest');
 	if (restoredFundingLocator(store, row.channelId)) return skip('restored');
-	// 1. The scope by `readConversionByAttempt` over the row's own context
-	// (S3), never the parts by hand: it ties the row to the record (its
-	// channel, peer, direction and final digest) and to `final` (the
-	// candidate's txid and output), requires `signed`, and reads every part
-	// the core reads. So the depth read, the block and the files all come
-	// from the one transaction `final` keeps. No lock, no chain.
+	// 1. The scope by `readConversionByAttempt` over the row's own context,
+	// never the parts by hand: it ties the row to the record (its channel,
+	// peer, direction and final digest) and to `final` (the candidate's txid
+	// and output), requires `signed`, and reads every part the core reads.
+	// So the depth read, the block and the files all come from the one
+	// transaction `final` keeps. No lock, no chain.
 	let s: ConversionLockScope;
 	let depth: number;
 	try {
 		s = readConversionByAttempt(store, contextOf(row));
-		// The depth the revert itself counted as final (Q5), over a lock depth
+		// The depth the revert itself counted as final, over a lock depth
 		// that is a whole number of at least 1, which the core's file moves
 		// wait for too.
 		const lock = s.binding.minimumDepth;
@@ -212,18 +212,18 @@ const settleRow = async (
 		blockHash: display(proof.blockHash(b.header)),
 		blockHeight: b.height
 	};
-	// 5. The core at that block (section 3): the inclusion check, to
-	// bitcoin the joint records, then the files re-anchored there. No lock
-	// check: there is no engine lock for a reverted candidate.
+	// 5. The core at that block: the inclusion check, to bitcoin the joint
+	// records, then the files re-anchored there. No lock check: there is no
+	// engine lock for a reverted candidate.
 	const checked = await conversionFundingCore(wallet, s, c, b);
 	await wallet.lock('wallet', () => settleWrites(io, row, s, c, checked));
 };
 
 /**
- * Section 4, inside the wallet lock: no chain read here, only the store,
- * which every write checks again in its own step. A crash between any two
- * steps is repaired by the next pass: a staged settle runs again with its
- * stored lists, and every asset-store write is idempotent.
+ * Inside the wallet lock: no chain read here, only the store, which every
+ * write checks again in its own step. A crash between any two steps is
+ * repaired by the next pass: a staged settle runs again with its stored
+ * lists, and every asset-store write is idempotent.
  */
 const settleWrites = async (
 	io: RevertPass,
@@ -237,8 +237,8 @@ const settleWrites = async (
 	const attempt = s.attempt;
 	// 1. The row read again: another pass may have settled it while this one
 	// read the chain. A `digest/` row means a confirm ran for this candidate,
-	// which a conflict revert never meets (fact 3): settling over it would
-	// import twice, so it stops here, said, with nothing written.
+	// which a conflict revert never meets: settling over it would import
+	// twice, so it stops here, said, with nothing written.
 	const read = store.transaction((tx) => {
 		const row = readConversionRevert(tx, digest);
 		if (!row) throw Error(X.unreadable);
@@ -261,8 +261,8 @@ const settleWrites = async (
 			: !wallet.stores.commitAssetTransition
 	)
 		no(L.storage);
-	// 3. The per-block rule and its re-stage (N4). A settle staged at this
-	// block goes on. One staged at another block is off the best chain: this
+	// 3. The per-block rule and its re-stage. A settle staged at this block
+	// goes on. One staged at another block is off the best chain: this
 	// pass's block is the best chain's at the depth read's height, from a
 	// header `buriedBlock` checked. It is followed to this block only when
 	// the records this pass made compare equal to the staged ones: a record's
@@ -283,15 +283,15 @@ const settleWrites = async (
 				blockHeight: read.settle.blockHeight
 			})
 		);
-	// To an asset, the giver's selected anchors (N2, Q7): the revert released
-	// them, and the candidate spent them, so a transition would refuse them,
-	// and reserving them again races any parcel. They are quarantined by
-	// anchor, as the freighter marks a spent anchor (`markSpentExternally`):
-	// every record the store holds unspent and not watch-only at each
-	// selected outpoint, not only propose's copies, so a record propose
-	// skipped there leaves the balance too. A selected record the store
-	// holds spent is a wallet send after the release that this confirmation
-	// evicted: said once, its outputs the freighter's to find spent.
+	// To an asset, the giver's selected anchors: the revert released them,
+	// and the candidate spent them, so a transition would refuse them, and
+	// reserving them again races any parcel. They are quarantined by anchor,
+	// as the freighter marks a spent anchor (`markSpentExternally`): every
+	// record the store holds unspent and not watch-only at each selected
+	// outpoint, not only propose's copies, so a record propose skipped there
+	// leaves the balance too. A selected record the store holds spent is a
+	// wallet send after the release that this confirmation evicted: said
+	// once, its outputs the freighter's to find spent.
 	let quarantined: tapgarden.OwnedAssetRecord[] = [];
 	let evicted: string[] = [];
 	if (!read.settle && s.toAsset && s.giver) {
@@ -312,7 +312,7 @@ const settleWrites = async (
 	// 4. Staged once, in one transaction with confirm's own checks of the
 	// record, and kept on a repeat. A re-stage keeps the staged lists and
 	// moves the block. Each write puts back the row read again, with only
-	// `settle` replaced, so T4b2's fields and a later build's stay.
+	// `settle` replaced, so the revert's fields and a later build's stay.
 	const staged = store.transaction((tx): ConversionSettle => {
 		const record = requireLiveConversion(tx, attempt);
 		if (record?.state !== 'signed') no(L.differs);
@@ -336,11 +336,11 @@ const settleWrites = async (
 		);
 		return next;
 	});
-	// The repeat compare (N3), as confirm's: the records this pass made must
-	// be the staged ones by `sameRecords`, which never reads
-	// `spentExternally`. `spends` and `quarantined` are not compared: the
-	// transition marks the joint records `spentExternally`, so a compare
-	// would refuse every repeat. Every write below uses the staged lists.
+	// The repeat compare, as confirm's: the records this pass made must be
+	// the staged ones by `sameRecords`, which never reads `spentExternally`.
+	// `spends` and `quarantined` are not compared: the transition marks the
+	// joint records `spentExternally`, so a compare would refuse every
+	// repeat. Every write below uses the staged lists.
 	if (staged.status !== 'staged' || !sameRecords(staged.imports, made))
 		no(L.conflicts);
 	if (evicted.length)
@@ -348,10 +348,10 @@ const settleWrites = async (
 			'settle/' + digest + '/selected',
 			said(X.differs, first, { part: 'selected', outpoints: evicted })
 		);
-	// 5. The asset store, by direction and role (Q7), with this run's
-	// re-anchored files, under the attempt's own reservation. No coin call
-	// but `protectAnchor` (N7): the revert released the coins, and the
-	// candidate spent the giver's.
+	// 5. The asset store, by direction and role, with this run's re-anchored
+	// files, under the attempt's own reservation. No coin call but
+	// `protectAnchor`: the revert released the coins, and the candidate
+	// spent the giver's.
 	const files = new Map(checked.imports.map((i) => [key(i.record), i.file]));
 	const outputs = staged.imports.map((record) => ({
 		record,

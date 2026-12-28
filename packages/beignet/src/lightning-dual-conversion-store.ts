@@ -4,8 +4,8 @@ import { unbytes, unpack } from './lightning-dual-funding-data';
 import type { IAssetConversionContext } from './lightning-engine';
 
 /**
- * Where the conversion's rows live, beside `spliceNamespace`. A new
- * namespace needs no migration; an incompatible change takes
+ * Where a conversion's rows live (beignet#2151), beside `spliceNamespace`.
+ * A new namespace needs no migration; an incompatible change takes
  * `dual-conversion/v2/` with one at host creation.
  */
 export const conversionNamespace = 'dual-conversion/v1/';
@@ -14,10 +14,10 @@ export const conversionNamespace = 'dual-conversion/v1/';
  * An attempt's states, each from the one before, and `abandoned` from any
  * of them or from none. Later members advance an attempt along this list;
  * the pass at a start finds the records it settles by it. `signed` means
- * answered (#2151 T4a1): sign writes it before it answers the engine,
- * whether with the giver's witnesses or with the taker's `[]`, and it stays
- * the last attempt state, since a build that reads one it does not know
- * refuses the row.
+ * answered: sign writes it before it answers the engine, whether with the
+ * giver's witnesses or with the taker's `[]`, and it stays the last
+ * attempt state, since a build that reads one it does not know refuses the
+ * row.
  */
 export const CONVERSION_STATES = [
 	'verified',
@@ -68,8 +68,8 @@ export interface ConversionAttemptRecord {
 	 */
 	takerUnits?: string;
 	/**
-	 * From `retained` on (#2151 T3b): the engine's final digest, 64 hex,
-	 * which the exits were retained under and the funding signature binds.
+	 * From `retained` on: the engine's final digest, 64 hex, which the exits
+	 * were retained under and the funding signature binds.
 	 */
 	finalDigest?: string;
 }
@@ -87,16 +87,15 @@ export const conversionReleaseKey = (attempt: string): string =>
 export const conversionTermsKey = (attempt: string): string =>
 	conversionAttemptKey(attempt) + '/terms';
 /**
- * A part an attempt's later steps write once, from `prepared` on (#2151
- * T2b): `paired` and `binding` with the state, to bitcoin the enrolled
- * `parent` (T3a), then the plan's `consent`, `auth` and `final`, then the
- * exits' `exit-share` and `exit-evidence` (T3a), then `exits`, the receipt
- * retain keeps with the record `retained` (T3b), then `funding`, what sign
- * answered, kept with the record `signed` (T4a1). The one exception is
- * `cancel` (T4b1), the giver's last cancel answer with the record still
- * `signed`: a re-ask proves the engine never recorded it, so a re-sign
- * removes it before it writes the next. An abandon deletes them with every
- * other part.
+ * A part an attempt's later steps write once, from `prepared` on: `paired`
+ * and `binding` with the state, to bitcoin the enrolled `parent`, then the
+ * plan's `consent`, `auth` and `final`, then the exits' `exit-share` and
+ * `exit-evidence`, then `exits`, the receipt retain keeps with the record
+ * `retained`, then `funding`, what sign answered, kept with the record
+ * `signed`. The one exception is `cancel`, the giver's last cancel answer
+ * with the record still `signed`: a re-ask proves the engine never
+ * recorded it, so a re-sign removes it before it writes the next. An
+ * abandon deletes them with every other part.
  */
 export const conversionPartKey = (
 	attempt: string,
@@ -114,9 +113,9 @@ export const conversionPartKey = (
 		| 'cancel'
 ): string => conversionAttemptKey(attempt) + '/' + part;
 /**
- * A part that holds proofs (`final`, `parent`, `exits`), as written (#2151 T3a):
- * plain JSON, read back by `readConversionJson`. Never `pack`'s form, whose
- * 4 MiB bound a parent bundle as hex or the codec bytes as base64 would
+ * A part that holds proofs (`final`, `parent`, `exits`), as written: plain
+ * JSON, read back by `readConversionJson`. Never `pack`'s form, whose 4
+ * MiB bound a parent bundle as hex or the codec bytes as base64 would
  * pass, though the engine admits 4 MiB of either's bytes.
  */
 export const conversionJson = (value: unknown): string => JSON.stringify(value);
@@ -136,25 +135,28 @@ export interface ConversionFinalPart {
 	fundingIndex: number;
 	/** To an asset only. */
 	root?: string;
-	/** To an asset the bundle; to bitcoin the core's codec bytes, for the receipts (T3). */
+	/**
+	 * To an asset the bundle; to bitcoin the core's codec bytes, for the
+	 * receipts.
+	 */
 	proofs: string;
 	proofDigest: string;
 	layoutDigest: string;
 	/**
-	 * The sha256 of each authorization, initiator first (#2151 T3a): with
-	 * this side's own, the engine's final digest needs the peer's, which no
-	 * other part keeps. A part T2b's code wrote has none.
+	 * The sha256 of each authorization, initiator first: with this side's
+	 * own, the engine's final digest needs the peer's, which no other part
+	 * keeps. A part an earlier build wrote has none.
 	 */
 	authorizations?: [string, string];
 }
 
 /**
- * The `final` part in either form (#2151 T3a): plain JSON from T3a's
- * finalize on, or T2b's `base64(pack(...))`, which never starts with `{`,
- * so a part an earlier build wrote reads and answers as before. Every
- * later reader of `final` reads it here, never through `unpack` alone.
- * Kept here, beside `readConversionJson`, since #2151 T5b1: the era module
- * reads it, and the plan module, which imports the era module, re-exports it.
+ * The `final` part in either form: plain JSON, or an earlier build's
+ * `base64(pack(...))`, which never starts with `{`, so a part such a build
+ * wrote reads and answers as before. Every later reader of `final` reads
+ * it here, never through `unpack` alone. Kept here, beside
+ * `readConversionJson`: the era module reads it, and the plan module,
+ * which imports the era module, re-exports it.
  */
 export const readConversionFinal = (raw: string): ConversionFinalPart =>
 	raw.startsWith('{')
@@ -163,8 +165,8 @@ export const readConversionFinal = (raw: string): ConversionFinalPart =>
 /**
  * The attempt a conversion quote was used by: a quote starts one attempt
  * only. The row stays while the core book holds its quote; once the book
- * has let the quote go, the prune takes it (#2151 T7c), since every reader
- * but a verify in flight, which the prune spares, reads the book first.
+ * has let the quote go, the prune takes it, since every reader but a
+ * verify in flight, which the prune spares, reads the book first.
  */
 export const conversionQuoteUseKey = (peer: string, quoteId: string): string =>
 	conversionNamespace + 'quote/' + peer + '/' + quoteId;
@@ -192,47 +194,46 @@ export const conversionLastKey = (channelId: string): string =>
 export const conversionToldKey = (channelId: string): string =>
 	conversionNamespace + 'told/' + channelId;
 /**
- * A converted channel's era head (#2151 T4a2): the newest conversion this
- * host confirmed on the channel, which `confirmConversionFunding` writes in
+ * A converted channel's era head: the newest conversion this host
+ * confirmed on the channel, which `confirmConversionFunding` writes in
  * both directions and a retraction of that conversion marks `reconciling`.
- * The era module reads it first for the channel's current era (#2151
- * T5b1); the terms and start still read only whether it exists, as the
- * guard that keeps a converted channel from converting back until the
- * sites that convert read the era. Never deleted.
+ * The era module reads it first for the channel's current era; the terms
+ * and start still read only whether it exists, as the guard that keeps a
+ * converted channel from converting back until the sites that convert read
+ * the era. Never deleted.
  */
 export const conversionEraKey = (channelId: string): string =>
 	conversionNamespace + 'era/' + channelId;
 /**
- * A conversion's funding at its confirming block (#2151 T4a2), keyed by the
- * final digest: what confirm staged, imported and confirmed there, and a
+ * A conversion's funding at its confirming block, keyed by the final
+ * digest: what confirm staged, imported and confirmed there, and a
  * retraction's mark, which keeps whether confirm came. Written for one
  * block only and never deleted.
  */
 export const conversionDigestKey = (finalDigest: string): string =>
 	conversionNamespace + 'digest/' + finalDigest;
 /**
- * A conversion's revert (#2151 T4b2, contract v1.2 section 2), keyed by the
- * final digest: what the engine told, written once by
- * `revertConversionFunding`, then the pass's asset half and its end, each
- * once, and a late confirm's settle (T4b3). Never deleted, and its parts
- * are never deleted either: the settle reads both, the withdrawal receipts
- * above all.
+ * A conversion's revert, keyed by the final digest: what the engine told,
+ * written once by `revertConversionFunding`, then the pass's asset half
+ * and its end, each once, and a late confirm's settle. Never deleted, and
+ * its parts are never deleted either: the settle reads both, the
+ * withdrawal receipts above all.
  */
 export const conversionRevertKey = (finalDigest: string): string =>
 	conversionNamespace + 'revert/' + finalDigest;
 /**
- * A revert's wallet half is owed (#2151 T4b2): the coins, the units and the
- * asset store's quarantine. Written with the revert row, and deleted only
- * in the transaction that writes the row's end. Its key differs from the
- * row's at its seventh character, so neither prefix lists the other.
+ * A revert's wallet half is owed: the coins, the units and the asset
+ * store's quarantine. Written with the revert row, and deleted only in the
+ * transaction that writes the row's end. Its key differs from the row's at
+ * its seventh character, so neither prefix lists the other.
  */
 export const conversionRevertedKey = (finalDigest: string): string =>
 	conversionNamespace + 'reverted/' + finalDigest;
 /**
- * The giver's cancel tag is owed a release (#2151 T4b2, section 6), written
- * by confirm with its `digest/` and `era/` rows and taken by the release
- * after its commit, or by the revert pass when that release did not land.
- * `release/` is not a prefix of it.
+ * The giver's cancel tag is owed a release, written by confirm with its
+ * `digest/` and `era/` rows and taken by the release after its commit, or
+ * by the revert pass when that release did not land. `release/` is not a
+ * prefix of it.
  */
 export const conversionCancelReleaseKey = (attempt: string): string =>
 	conversionNamespace + 'cancel-release/' + attempt;
@@ -243,10 +244,10 @@ export const conversionCancelReleaseKey = (attempt: string): string =>
 export const conversionReservation = (attempt: string): string =>
 	'dual-conversion/' + attempt;
 /**
- * The tag a conversion cancel's added wallet coins are reserved under
- * (#2151 T4b1), beside the attempt's own, which keeps only its proposal's
- * coins. Its prefix is not `dual-conversion/`, so a prefix scan of the
- * conversion's tag never takes it.
+ * The tag a conversion cancel's added wallet coins are reserved under,
+ * beside the attempt's own, which keeps only its proposal's coins. Its
+ * prefix is not `dual-conversion/`, so a prefix scan of the conversion's
+ * tag never takes it.
  */
 export const conversionCancelReservation = (attempt: string): string =>
 	'dual-conversion-cancel/' + attempt;
@@ -506,9 +507,9 @@ export const quotedConversionCoins = (
 };
 
 /**
- * The `digest/<finalDigest>` row (#2151 T4a2), in plain JSON with the
- * canonical check: `staged` before confirm's asset-store write, `confirmed`
- * with the era head, `retracted` by a retraction, which keeps `from`.
+ * The `digest/<finalDigest>` row, in plain JSON with the canonical check:
+ * `staged` before confirm's asset-store write, `confirmed` with the era
+ * head, `retracted` by a retraction, which keeps `from`.
  */
 export interface ConversionDigestRow {
 	version: 1;
@@ -523,7 +524,7 @@ export interface ConversionDigestRow {
 	/** To bitcoin: the parent's joint records, as read before the transition. */
 	spends: tapgarden.OwnedAssetRecord[];
 }
-/** The `era/<channelId>` head (#2151 T4a2), in plain JSON with the canonical check. */
+/** The `era/<channelId>` head, in plain JSON with the canonical check. */
 export interface ConversionEraRow {
 	version: 1;
 	/** 1 for a channel's first conversion this host confirmed, then the previous head's plus 1. */
@@ -544,11 +545,11 @@ export interface ConversionEraRow {
 	/** A retraction of this conversion left it held on a funding off the chain. */
 	reconciling?: true;
 	/**
-	 * The engine reverted this conversion after its confirm (#2151 T4b2, Q8):
-	 * only a stuck revert meets a head that names its attempt. The reader
-	 * does not check it, as a T4a2 build does not, so a later build's own
+	 * The engine reverted this conversion after its confirm: only a stuck
+	 * revert meets a head that names its attempt. The reader does not check
+	 * it, as a build from before the revert does not, so a later build's own
 	 * mark reads here too, for the lock and the revert. The era module
-	 * checks it strictly after this reader (#2151 T5b1).
+	 * checks it strictly after this reader.
 	 */
 	ended?: 'stuck';
 }
@@ -632,9 +633,15 @@ export function readConversionEra(
 	);
 }
 
-/** What the revert says and refuses with (#2151 T4b2, contract v1.2 section 7), all `ConversionRefused` where thrown. */
+/**
+ * What the revert says and refuses with, all `ConversionRefused` where
+ * thrown.
+ */
 export const CONVERSION_REVERT_TEXTS = {
-	/** The members of section 5, thrown. */
+	/**
+	 * Thrown by sign, cancel, verify and confirm, once a revert row is on
+	 * disk.
+	 */
 	reverted: 'Asset conversion attempt was reverted',
 	/** Reported only: a record of another context, over which nothing is written. */
 	differs: 'Asset conversion revert differs from the attempt',
@@ -647,7 +654,7 @@ export const CONVERSION_REVERT_TEXTS = {
 	unreadable: 'Unreadable asset conversion revert'
 } as const;
 
-/** The `digest/` state the revert's asset half found (#2151 T4b2). */
+/** The `digest/` state the revert's asset half found. */
 export type ConversionRevertDigest =
 	| 'none'
 	| 'staged'
@@ -665,10 +672,10 @@ const REVERT_DIGESTS: readonly ConversionRevertDigest[] = [
 ];
 
 /**
- * The `revert/<finalDigest>` row (#2151 T4b2, contract v1.2 section 2), in
- * plain JSON with the canonical check: the context the engine told, and the
- * class the attempt's record had then. The pass adds `assets` once, when
- * its asset half completes, and `done` once, at the end.
+ * The `revert/<finalDigest>` row, in plain JSON with the canonical check:
+ * the context the engine told, and the class the attempt's record had
+ * then. The pass adds `assets` once, when its asset half completes, and
+ * `done` once, at the end.
  */
 export interface ConversionRevertRow {
 	version: 1;
@@ -687,9 +694,12 @@ export interface ConversionRevertRow {
 	conflictHeight: number;
 	inputIndex: number;
 	localInput: boolean;
-	/** What the member found under the attempt's id (N1). */
+	/** What the member found under the attempt's id. */
 	record: 'present' | 'missing' | 'unreadable' | 'abandoned';
-	/** The asset half (S2), written once: the tip then, the `digest/` state found, and outpoints. */
+	/**
+	 * The asset half, written once: the tip then, the `digest/` state found,
+	 * and outpoints.
+	 */
 	assets?: {
 		at: number;
 		digest: ConversionRevertDigest;
@@ -706,17 +716,17 @@ export interface ConversionRevertRow {
 	 */
 	done?: { at: number; released: string[]; kept: string[]; broadcast?: string };
 	/**
-	 * The late settle (#2151 T4b3), read only by `readConversionSettle`:
-	 * `readConversionRevert` does not check it, so a T4b2 build reads the
-	 * row, and its later writes keep it by their spread.
+	 * The late settle, read only by `readConversionSettle`:
+	 * `readConversionRevert` does not check it, so a build from before the
+	 * settle reads the row, and its later writes keep it by their spread.
 	 */
 	settle?: ConversionSettle;
 }
 
 /**
- * A late confirm's settle on its revert row (#2151 T4b3, contract v1.1
- * section 5): `staged` before the asset store's writes, `settled` after
- * them, each written once with the rest of the row as read again.
+ * A late confirm's settle on its revert row: `staged` before the asset
+ * store's writes, `settled` after them, each written once with the rest of
+ * the row as read again.
  */
 export interface ConversionSettle {
 	status: 'staged' | 'settled';
@@ -731,7 +741,7 @@ export interface ConversionSettle {
 	quarantined: tapgarden.OwnedAssetRecord[];
 }
 
-/** What the late settle says (#2151 T4b3, contract v1.1 section 7), all `ConversionRefused`. */
+/** What the late settle says, all `ConversionRefused`. */
 export const CONVERSION_SETTLE_TEXTS = {
 	/** The settle's own reader, in the pass only. */
 	unreadable: 'Unreadable asset conversion settle',
@@ -741,10 +751,10 @@ export const CONVERSION_SETTLE_TEXTS = {
 } as const;
 
 /**
- * A revert row's `settle`, or undefined when it has none (#2151 T4b3,
- * section 5). Strict when present: a settle this build cannot read throws,
- * and the pass imports and quarantines nothing over it. Its records read
- * as a `digest/` row's do.
+ * A revert row's `settle`, or undefined when it has none. Strict when
+ * present: a settle this build cannot read throws, and the pass imports
+ * and quarantines nothing over it. Its records read as a `digest/` row's
+ * do.
  */
 export function readConversionSettle(
 	row: Pick<ConversionRevertRow, 'settle'>
@@ -772,11 +782,12 @@ const index = (value: unknown): boolean =>
 	Number.isSafeInteger(value) && (value as number) >= 0;
 
 /**
- * A final digest's revert row, or undefined when there is none (#2151 T4b2).
- * Strict in the fields it knows, and blind to others as `readRow` is, so a
- * later build's own field (T4b3's settle) reads here. A row that does not
- * read throws, and the pass writes nothing over it. The member never uses
- * this reader: its repeat compares the raw row (M3).
+ * A final digest's revert row, or undefined when there is none. Strict in
+ * the fields it knows, and blind to others as `readRow` is, so a later
+ * build's own field reads here, as the late settle's does in a build
+ * without it. A row that does not read throws, and the pass writes nothing
+ * over it. The member never uses this reader: its repeat compares the raw
+ * row.
  */
 export function readConversionRevert(
 	tx: lightning.LightningStoreTransaction,
@@ -827,8 +838,8 @@ export function readConversionRevert(
 }
 
 /**
- * Whether a revert row is on disk for `finalDigest` (#2151 T4b2, section 5):
- * the members that follow a revert refuse once one exists, readable or not.
+ * Whether a revert row is on disk for `finalDigest`: the members that
+ * follow a revert refuse once one exists, readable or not.
  */
 export const conversionReverted = (
 	tx: lightning.LightningStoreTransaction,

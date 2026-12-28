@@ -62,14 +62,13 @@ export interface StoredHtlc {
 	allocations: { assetId: string; units: string }[];
 }
 /**
- * A conversion era's seed as its rounds learn it (#2151 T5b3, contract
- * v1.2 section 3): the digest its first round bound as its prior, and each
- * side's first HTLC id in the era. The seed continues the old ledger's
- * HTLC ids, which this host reads from no context (Beignet 0.47.8's
- * confirm context names them, beignet#2279), and the engine
- * checks every add's id against the seed's before any host call sees the
- * round, so each side's first add the engine passed names that side's
- * seed id. Once both are known the digest is checked against them.
+ * A conversion era's seed as its rounds learn it: the digest its first
+ * round bound as its prior, and each side's first HTLC id in the era. The
+ * seed continues the old ledger's HTLC ids, which this host reads from no
+ * context (Beignet 0.47.8's confirm context names them, beignet#2279), and
+ * the engine checks every add's id against the seed's before any host call
+ * sees the round, so each side's first add the engine passed names that
+ * side's seed id. Once both are known the digest is checked against them.
  */
 export interface SeedLedger {
 	/** The first round's prior digest, hex: the engine's seed digest. */
@@ -111,8 +110,8 @@ function record<T>(value: T | undefined): T {
 }
 /**
  * A channel's current asset era on this device, with this side's plan of
- * it: an opening's, or a conversion's (#2151 T5b3), whose `local` is the
- * channel opener's role at generation 5.
+ * it: an opening's, or a conversion's, whose `local` is the channel
+ * opener's role at generation 5.
  */
 export interface EnrolledEra {
 	era: OpeningEra | ConversionEra;
@@ -143,18 +142,16 @@ export const participantBalances = (
 	}));
 };
 /**
- * A conversion era's base funding as a round covers it (#2151 T5b3,
- * contract v1.2 section 2): the era's own, with its `final` built as the
- * conversion's candidate round built its own (CEX:552-559), so each
- * receipt carries what a claim above the seed compares: the part's output
- * index, proofs (base64) and digest (hex) as it keeps them, the binding's
- * lock depth, the candidate with no witnesses, and the era's root. Keys
- * and payouts are the pair's in this side's order, from `participants()`
- * in the channel opener's order, and the balances are the seed's units.
- * It reads no splice row: the era's own children come from
- * `conversionChildren` (#2151 T5b4a), and an earlier era's splice rows
- * never become its root. A member that does not read refuses as a missing
- * record.
+ * A conversion era's base funding as a round covers it: the era's own,
+ * with its `final` built as the conversion's candidate round built its
+ * own, so each receipt carries what a claim above the seed compares: the
+ * part's output index, proofs (base64) and digest (hex) as it keeps them,
+ * the binding's lock depth, the candidate with no witnesses, and the era's
+ * root. Keys and payouts are the pair's in this side's order, from
+ * `participants()` in the channel opener's order, and the balances are the
+ * seed's units. It reads no splice row: the era's own children come from
+ * `conversionChildren`, and an earlier era's splice rows never become its
+ * root. A member that does not read refuses as a missing record.
  */
 function conversionFunding(
 	era: ConversionEra,
@@ -182,11 +179,11 @@ function conversionFunding(
 	};
 }
 /**
- * A conversion era's splice children as a round and the view cover them
- * (#2151 T5b4a, contract v1.2 section 2), the one reader of them, which
- * `liveFundings` and the profile view's `conversionFundings` share, so the
- * view never lists a funding the rounds do not cover, nor misses one they
- * do. The caller builds the base (the era's own funding) apart; this reads:
+ * A conversion era's splice children as a round and the view cover them,
+ * the one reader of them, which `liveFundings` and the profile view's
+ * `conversionFundings` share, so the view never lists a funding the rounds
+ * do not cover, nor misses one they do. The caller builds the base (the
+ * era's own funding) apart; this reads:
  * - the root: the era's own splice head's outpoint (`eraSpliceHead`), else
  *   `base`, never era 0's `active/` row, which on asset, plain, asset still
  *   stands and names era 0's child. A reconciling era head refuses with the
@@ -203,8 +200,8 @@ function conversionFunding(
  *   (`[inv.keys[mi], inv.keys[1 - mi]]`, `mi` this side's splice role) and
  *   `local.joint`, which a round over the child signs with; the era pair's
  *   payout keys, `[mine, other]` by the opener role, the only keys a child
- *   carries over (SX:363); and the inventory's balances by the splice role,
- *   its first-state units.
+ *   carries over; and the inventory's balances by the splice role, its
+ *   first-state units.
  * `root` is the root's outpoint; `children` holds the root when it is an
  * adopted child, and each pending child; `pending` the pending children's
  * outpoints, in key order.
@@ -305,7 +302,7 @@ export function conversionChildren(
  * whose Bitcoin witnesses are kept, root first. A splice not yet witnessed
  * is not among them. This side is the plan's owner. A conversion era's are
  * its base (`conversionFunding`) and its own splice children, by
- * `conversionChildren` (#2151 T5b4a), the root its own head's.
+ * `conversionChildren`, the root its own head's.
  */
 export function liveFundings(
 	store: lightning.LightningStore,
@@ -419,8 +416,8 @@ export function updateFunding(
 	return updateEra(store, r).fundings;
 }
 /**
- * `updateFunding` with the era it read (#2151 T5b3): a round's own checks
- * read the era's kind and seed for its first round and its seed's ids.
+ * `updateFunding` with the era it read: a round's own checks read the
+ * era's kind and seed for its first round and its seed's ids.
  */
 export function updateEra(
 	store: lightning.LightningStore,
@@ -550,11 +547,11 @@ export function advanceLedger(
 			const h = htlcRow(c.htlc);
 			// A conversion era's side that has not added in the era yet takes
 			// this add's id as its seed's next id (beignet#2279): the engine
-			// checked it against the seed (ASB:261-277) before any host call
-			// saw the round, and every member signs from the batch's own next
-			// ids (ASB:708-725), so it is the engine's checked id. Its `next`
-			// of '0' is a placeholder and is never compared. Only an add
-			// learns, and only once; every later add of the side is checked.
+			// checked it against the seed before any host call saw the round,
+			// and every member signs from the batch's own next ids, so it is
+			// the engine's checked id. Its `next` of '0' is a placeholder and
+			// is never compared. Only an add learns, and only once; every
+			// later add of the side is checked.
 			const seed = l.seed;
 			if (seed && seed.ids[h.offeredBy] === undefined)
 				seed.ids[h.offeredBy] = h.id;

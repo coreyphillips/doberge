@@ -2,7 +2,7 @@ import type { lightning, tapgarden } from 'ts-tap';
 import { bytes, unbytes } from './lightning-dual-funding-data';
 
 /**
- * Where a cooperative close's rows live (#202 TC2), beside the splice's and
+ * Where a cooperative close's rows live (#202), beside the splice's and
  * the conversion's. A backup carries none of them.
  */
 export const closeNamespace = 'dual-close/v1/';

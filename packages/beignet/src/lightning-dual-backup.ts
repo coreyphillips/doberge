@@ -21,21 +21,20 @@ import type { WalletFundingHop } from './lightning-engine';
 
 export const dualRecoveryPrefix = 'tap/recovery/v1/dual-opening/';
 /**
- * The backup's conversion locators (#2151 T7a, contract v1.1 section 1.1
- * and S1): `<channelId>/<finalDigest>`, one row per conversion to an asset
- * of the channel, both 64 lowercase hex. It sits under the recovery
- * scopes beside the opening's locators and shares no prefix with the
- * conversion's own rows, which a backup never carries: such a row could
- * sign, publish or settle something that is no longer true.
+ * The backup's conversion locators: `<channelId>/<finalDigest>`, one row
+ * per conversion to an asset of the channel, both 64 lowercase hex. It
+ * sits under the recovery scopes beside the opening's locators and shares
+ * no prefix with the conversion's own rows, which a backup never carries:
+ * such a row could sign, publish or settle something that is no longer
+ * true.
  */
 export const conversionRecoveryPrefix = 'tap/recovery/v1/conversion-locator/';
 /**
- * The backup's owned conversion outputs (#2151 T7b, contract v1.2 section
- * 1): `<channelId>/<finalDigest>`, one row per conversion that gave this
- * side, a primary and always the giver, an output of its own, its
- * withdrawal to bitcoin or its change to an asset. A scope of its own,
- * never under the era locators', so a scan of those still reads era rows
- * alone.
+ * The backup's owned conversion outputs: `<channelId>/<finalDigest>`, one
+ * row per conversion that gave this side, a primary and always the giver,
+ * an output of its own, its withdrawal to bitcoin or its change to an
+ * asset. A scope of its own, never under the era locators', so a scan of
+ * those still reads era rows alone.
  */
 export const conversionOutputPrefix = 'tap/recovery/v1/conversion-output/';
 const openingPrefix = 'dual-opening/v1/';
@@ -46,12 +45,12 @@ const RESTORED = 'tap/channel/v1/restored';
 export const RESTORED_FUNDING_TEXT =
 	'A restored payout locator cannot confirm or adopt channel funding';
 /**
- * Restored mode for `channelId` inside `tx` (#2151 T7a, contract v1.1
- * section 3.1): the restore's marker, and a locator row of the channel
- * from a backup, its opening's or any of its conversion eras'. A channel
- * opened plain and converted holds conversion rows only, and is as
- * restored as one opened with an asset. Only the rows' presence is read:
- * each claim reads the rows themselves through `restoredOwner`.
+ * Restored mode for `channelId` inside `tx`: the restore's marker, and a
+ * locator row of the channel from a backup, its opening's or any of its
+ * conversion eras'. A channel opened plain and converted holds conversion
+ * rows only, and is as restored as one opened with an asset. Only the
+ * rows' presence is read: each claim reads the rows themselves through
+ * `restoredOwner`.
  */
 export const restoredChannel = (
 	tx: lightning.LightningStoreTransaction,
@@ -63,19 +62,17 @@ export const restoredChannel = (
 /**
  * Restored mode for `channelId`: a restored wallet that holds a payout
  * locator of the channel from a backup, and confirms or adopts no channel
- * funding (the splice members, and the conversion's verify and confirm
- * from #2151 T4a2).
+ * funding (the splice members, and the conversion's verify and confirm).
  */
 export const restoredFundingLocator = (
 	store: lightning.LightningStore,
 	channelId: string
 ): boolean => store.transaction((tx) => restoredChannel(tx, channelId));
 /**
- * A store restored from a backup with any locator row (#2151 T7a,
- * contract v1.1 section 3.1): recovery only. It opens no channel and
- * converts none, whichever kind of locator it holds. A store restored from
- * a backup with no locator row (every channel plain at the backup) is not
- * one, and opens and converts as before.
+ * A store restored from a backup with any locator row: recovery only. It
+ * opens no channel and converts none, whichever kind of locator it holds.
+ * A store restored from a backup with no locator row (every channel plain
+ * at the backup) is not one, and opens and converts as before.
  */
 export const restoredStore = (store: lightning.LightningStore): boolean =>
 	store.transaction(
@@ -93,13 +90,13 @@ export interface DualRecoveryLocator {
 	peerPayoutKey?: string;
 }
 /**
- * A conversion era's locator as the backup carries it (#2151 T7a,
- * contract v1.1 section 1.1): the opening locator's form at generation 5,
- * its `openingOutpoint` the era's own funding, and three fields a restored
- * claim needs that a record would give the original device: the row's
- * kind, which is the import's conversion flag; the conversion's final
- * digest, which names the row; and this side's role as the channel's
- * opener, which the candidate rule binds the engine's context to.
+ * A conversion era's locator as the backup carries it: the opening
+ * locator's form at generation 5, its `openingOutpoint` the era's own
+ * funding, and three fields a restored claim needs that a record would
+ * give the original device: the row's kind, which is the import's
+ * conversion flag; the conversion's final digest, which names the row; and
+ * this side's role as the channel's opener, which the candidate rule binds
+ * the engine's context to.
  */
 export interface ConversionRecoveryLocator extends DualRecoveryLocator {
 	walletGeneration: 5;
@@ -109,9 +106,9 @@ export interface ConversionRecoveryLocator extends DualRecoveryLocator {
 	isOpener: boolean;
 }
 /**
- * The owner of a claim and its conversion flag, from one read (#2151 T7a,
- * contract v1.1 section 3.3, Q9): the flag goes beside the owner, never
- * on an object identity a new caller could miss.
+ * The owner of a claim and its conversion flag, from one read: the flag
+ * goes beside the owner, never on an object identity a new caller could
+ * miss.
  */
 export interface RecoveryOwner {
 	owner: DualRecoveryLocator;
@@ -159,17 +156,17 @@ export function readDualRecoveryLocator(
 }
 
 /**
- * The strict reader of a conversion locator row (#2151 T7a, contract v1.1
- * section 1.1 and N12), its channel and final digest taken from its key.
- * A row is public data only: a payout key record, a peer's payout key, a
- * funding outpoint, a digest and a role, never a signing transcript. So
- * the value is at most 1024 bytes, an object of exactly nine keys, of
- * kind `conversion`, naming the key's digest, with a boolean role, at
- * generation 5; the six fields it shares with an opening locator then pass
- * every check of the opening's reader unchanged, its own 512-byte bound
- * among them. Every malformed value, JSON that does not parse and a value
- * that is not an object included, throws this reader's one text, which
- * is never an app's: the restore and the backup say their own.
+ * The strict reader of a conversion locator row, its channel and final
+ * digest taken from its key. A row is public data only: a payout key
+ * record, a peer's payout key, a funding outpoint, a digest and a role,
+ * never a signing transcript. So the value is at most 1024 bytes, an
+ * object of exactly nine keys, of kind `conversion`, naming the key's
+ * digest, with a boolean role, at generation 5; the six fields it shares
+ * with an opening locator then pass every check of the opening's reader
+ * unchanged, its own 512-byte bound among them. Every malformed value,
+ * JSON that does not parse and a value that is not an object included,
+ * throws this reader's one text, which is never an app's: the restore and
+ * the backup say their own.
  */
 export function readConversionRecoveryLocator(
 	channelId: string,
@@ -232,26 +229,25 @@ const OUTPUT_FIELDS = [
 const MAX_OUTPUT_ROW = 2 * MAX_CONVERSION_PROOFS + 65_536;
 
 /**
- * The strict reader of an owned output row (#2151 T7b, contract v1.2
- * section 1, M4, M5, S5 and N8), its channel and final digest taken from
- * its key. A restored import brings home what this row names into the
- * wallet's asset records, which the wallet then spends, so every field
- * that the import trusts is bound here, before any chain read:
+ * The strict reader of an owned output row, its channel and final digest
+ * taken from its key. A restored import brings home what this row names
+ * into the wallet's asset records, which the wallet then spends, so every
+ * field that the import trusts is bound here, before any chain read:
  * - the length before any parse, then an object of exactly the row's
  *   fields, version 1, of kind `withdrawal` or `change`, naming the key's
  *   channel and digest, its hex even-length hex, the candidate a
  *   transaction in its witness-less form, a positive depth;
- * - the keys (M4): `script` and `anchor` key records of exactly a
- *   compressed point, family 212 and an index below 2^31, as the opening
- *   locator's payout is read, and every entry at exactly those keys, so a
- *   row cannot name keys its entries do not;
- * - the candidate's own inputs (M5): it spends `parent` and every input's
+ * - the keys: `script` and `anchor` key records of exactly a compressed
+ *   point, family 212 and an index below 2^31, as the opening locator's
+ *   payout is read, and every entry at exactly those keys, so a row cannot
+ *   name keys its entries do not;
+ * - the candidate's own inputs: it spends `parent` and every input's
  *   anchor, no input twice, and a withdrawal has none, so the import's
  *   ending and quarantine read only what the candidate spends;
  * - the entries: at least one, positive decimal units, no output and
  *   issuance twice, all at one output;
- * - the files (S5): each a proof file whose last proof is at an entry's
- *   output and issuance with the witness-less candidate as its anchor
+ * - the files: each a proof file whose last proof is at an entry's output
+ *   and issuance with the witness-less candidate as its anchor
  *   transaction, exactly one per entry, their bytes at most the engine's
  *   4 MiB, so a row the import would refuse at every pass is refused here,
  *   at the backup and at the restore.
@@ -305,7 +301,7 @@ const exactly = (
 /** An output index of a transaction. */
 const isIndex = (v: unknown): v is number =>
 	Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 0xffffffff;
-/** A key record as the opening locator's payout is read (M4). */
+/** A key record as the opening locator's payout is read. */
 const keyRecordOf = (v: unknown): tapgarden.KeyRecord => {
 	if (
 		!exactly(v, ['pubKey', 'family', 'index']) ||
@@ -353,7 +349,7 @@ const outputRow = (
 			point(i.prevOut as { hash: Buffer; index: number })
 		)
 	);
-	// M5: the parent and every input anchor are the candidate's own inputs.
+	// The parent and every input anchor are the candidate's own inputs.
 	const parent = row.parent;
 	if (
 		!exactly(parent, ['txid', 'outputIndex']) ||
@@ -380,7 +376,7 @@ const outputRow = (
 		if (inputs.has(id)) throw Error('input twice');
 		inputs.add(id);
 	}
-	// M4: the entries are exactly the row's own keys.
+	// The entries are exactly the row's own keys.
 	const script = hex(ownedScript(keyRecordOf(row.script)));
 	const internal = hex(tapgarden.keyFromRecord(keyRecordOf(row.anchor)).pubKey);
 	const entries = new Map<string, number>();
@@ -399,7 +395,7 @@ const outputRow = (
 			('group' in e && !isHex(e.group, 33))
 		)
 			throw Error('entry');
-		// S5: every entry of a row is at one output, each issuance once.
+		// Every entry of a row is at one output, each issuance once.
 		if (output !== undefined && e.outputIndex !== output)
 			throw Error('outputs');
 		output = e.outputIndex;
@@ -407,8 +403,8 @@ const outputRow = (
 		if (entries.has(at)) throw Error('entry twice');
 		entries.set(at, 0);
 	}
-	// S5: each file's last proof at an entry's output and issuance, anchored
-	// in the candidate; exactly one per entry; at most the engine's bound.
+	// Each file's last proof at an entry's output and issuance, anchored in
+	// the candidate; exactly one per entry; at most the engine's bound.
 	let total = 0;
 	for (const f of row.files as unknown[]) {
 		if (!isHex(f) || !f.length) throw Error('file');
@@ -440,14 +436,14 @@ function recorded<T>(value: T | undefined): T {
 }
 
 /**
- * A conversion era's locator (#2151 T5b2), in the opening locator's form:
- * this side's payout and its peer's payout key, in the channel opener's
- * order, and as `openingOutpoint` the era's own funding, not the
- * channel's opening. Every payout file of the era holds a proof at that
- * outpoint, since its funding history ends there, so a restored receipt
- * descends from it with no walk across the conversion's plain parent,
- * which a channel opened plain never showed this host. A part that does
- * not read gives no locator, so the claim's gate keeps its text.
+ * A conversion era's locator, in the opening locator's form: this side's
+ * payout and its peer's payout key, in the channel opener's order, and as
+ * `openingOutpoint` the era's own funding, not the channel's opening.
+ * Every payout file of the era holds a proof at that outpoint, since its
+ * funding history ends there, so a restored receipt descends from it with
+ * no walk across the conversion's plain parent, which a channel opened
+ * plain never showed this host. A part that does not read gives no
+ * locator, so the claim's gate keeps its text.
  */
 function conversionLocator(
 	era: ConversionEra,
@@ -477,12 +473,12 @@ function conversionLocator(
 
 /**
  * The channel's recovery locator. With `claimed`, the locator of the era
- * a claim on that funding belongs to (#2151 T5b2), which the receipt
- * members and an HTLC claim read; without one, which is the backup's
- * call, the opening's, as before claims found their era by funding.
- * `kind` (#2151 T5b4b) hears the era's kind beside the locator, from the
- * same one read in this transaction, so the import of a confirmed claim
- * takes its conversion flag from the very era its locator names.
+ * a claim on that funding belongs to, which the receipt members and an
+ * HTLC claim read; without one, which is the backup's call, the opening's,
+ * as before claims found their era by funding. `kind` hears the era's kind
+ * beside the locator, from the same one read in this transaction, so the
+ * import of a confirmed claim takes its conversion flag from the very era
+ * its locator names.
  */
 export function originalDualRecoveryLocator(
 	tx: lightning.LightningStoreTransaction,
@@ -535,13 +531,12 @@ export function originalDualRecoveryLocator(
 }
 
 /**
- * The conversion locator rows a backup projects (#2151 T7a, contract v1.1
- * section 1.2, S5 and N6): one per conversion to an asset of every
- * channel, a channel opened plain included, from exactly the roots a
- * claim reads (`conversionRoots`, with the claims' root rule), so a held,
- * stuck, reverted-late or never-adopted era keeps its row: the head is
- * never read. A to-bitcoin root gives no row: its branch is the engine's.
- * Sorted by key.
+ * The conversion locator rows a backup projects: one per conversion to an
+ * asset of every channel, a channel opened plain included, from exactly
+ * the roots a claim reads (`conversionRoots`, with the claims' root rule),
+ * so a held, stuck, reverted-late or never-adopted era keeps its row: the
+ * head is never read. A to-bitcoin root gives no row: its branch is the
+ * engine's. Sorted by key.
  *
  * Never a backup that silently drops an era: a record that does not read
  * refuses it ("Unreadable asset conversion record"), since such a record
@@ -589,10 +584,9 @@ export function conversionRecoveryLocators(
 }
 
 /**
- * The owned output rows a backup projects (#2151 T7b, contract v1.2
- * section 2): the era module's projection of each giver conversion's own
- * outputs, keyed by channel and final digest, sorted by key. The backup
- * writes them after the era locators.
+ * The owned output rows a backup projects: the era module's projection of
+ * each giver conversion's own outputs, keyed by channel and final digest,
+ * sorted by key. The backup writes them after the era locators.
  */
 export function conversionOutputRows(
 	tx: lightning.LightningStoreTransaction
@@ -610,8 +604,8 @@ export function conversionOutputRows(
 }
 
 /**
- * The owner of a restored claim of `channelId` on `funding` (#2151 T7a,
- * contract v1.1 section 3.2, S8), read inside `tx` from the backup's rows:
+ * The owner of a restored claim of `channelId` on `funding`, read inside
+ * `tx` from the backup's rows:
  * 1. the conversion row whose `openingOutpoint` is `funding`, the era's own
  *    funding: the seed, every round, and the candidate before its lock;
  * 2. else the conversion row whose `openingOutpoint` is the funding of

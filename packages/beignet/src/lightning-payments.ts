@@ -134,19 +134,18 @@ const PROFILE_UNREADABLE =
 
 /**
  * Whether a payment may take a channel of the profile by `view`: one that
- * reads and is not held (#2151 T5b1, contract v1.2 M3 and R1). A converted
- * channel's view pays as any other's (#2151 T5b3): its rounds are checked
- * over its era's funding and seed. A held era's never pays, since the
- * engine holds the channel on its funding, a hold no `era/` head names
- * included, and neither does a conversion era whose seed was found to
- * differ, which reads unreadable. Every reader of the view in the payments
- * and the service asks this, but the listing row, which shows it, and
- * `profileChannel`, which returns it.
+ * reads and is not held. A converted channel's view pays as any other's:
+ * its rounds are checked over its era's funding and seed. A held era's
+ * never pays, since the engine holds the channel on its funding, a hold no
+ * `era/` head names included, and neither does a conversion era whose seed
+ * was found to differ, which reads unreadable. Every reader of the view in
+ * the payments and the service asks this, but the listing row, which shows
+ * it, and `profileChannel`, which returns it.
  */
 export const payableView = (
 	view: AssetProfileChannelView | undefined
 ): view is AssetProfileChannelView =>
-	// A converted view is payable, and a held one never (#2151 T5b3).
+	// A converted view is payable, and a held one never.
 	!!view && !view.unreadable && !view.held;
 
 /**
@@ -2411,7 +2410,7 @@ export class AssetPayments {
 	 * The group of each asset ID a leg of the private splice profile names:
 	 * the group of the channel's view, once every ID is among the view's
 	 * issuances. A channel of the profile names issuances only, so there is
-	 * no group-key form of an ID. Its ledger must read (T10).
+	 * no group-key form of an ID. Its ledger must read.
 	 */
 	private profileLegGroup(
 		channelId: Buffer,
@@ -3384,15 +3383,15 @@ export class AssetPayments {
 	}
 
 	/**
-	 * A conversion quote of `peer` for `channelId` (#2151 T1b): a buy quote
-	 * to an asset, a sell quote to bitcoin, at the funding feerate the
-	 * conversion's flat fee is priced at. It asks for the most the peer
-	 * fills, so the accept's fill is the peer's cap for the channel, and
-	 * refuses an accept that names none (`ERR_BEIGNET_LN_NO_QUOTE`): the
-	 * session would read that as the request's maximum. To an asset it also
-	 * asks for as many units beside the sale as the peer offers, so that this
-	 * wallet can be paid right after it. The quote is kept as the peer's, and
-	 * its ID is the agreement's reference.
+	 * A conversion quote of `peer` for `channelId`: a buy quote to an asset,
+	 * a sell quote to bitcoin, at the funding feerate the conversion's flat
+	 * fee is priced at. It asks for the most the peer fills, so the accept's
+	 * fill is the peer's cap for the channel, and refuses an accept that
+	 * names none (`ERR_BEIGNET_LN_NO_QUOTE`): the session would read that as
+	 * the request's maximum. To an asset it also asks for as many units
+	 * beside the sale as the peer offers, so that this wallet can be paid
+	 * right after it. The quote is kept as the peer's, and its ID is the
+	 * agreement's reference.
 	 */
 	async askConversionQuote(params: {
 		peer: Buffer;
@@ -6694,14 +6693,14 @@ export const primaryNodePrice = (
 		);
 	};
 	/**
-	 * A conversion quote (#2151 T1b) for the channel its request names,
-	 * with `conversions`: refused before any await for what the request and
-	 * the channel's row show, then priced by the policy's entry for the
-	 * asset ID or its group, with the book, the priced map and the clock
-	 * read afresh after the wallet's records. To an asset at the bid, to bitcoin
-	 * at the ask, without the payments' carrier adjustment, since no HTLC
-	 * carries a conversion; its fill the cap no payment of the channel
-	 * passes. One live, unused conversion quote per channel, and
+	 * A conversion quote for the channel its request names, with
+	 * `conversions`: refused before any await for what the request and the
+	 * channel's row show, then priced by the policy's entry for the asset ID
+	 * or its group, with the book, the priced map and the clock read afresh
+	 * after the wallet's records. To an asset at the bid, to bitcoin at the
+	 * ask, without the payments' carrier adjustment, since no HTLC carries a
+	 * conversion; its fill the cap no payment of the channel passes. One
+	 * live, unused conversion quote per channel, and
 	 * `CONVERSION_QUOTES_PER_DAY` a UTC day. Last, and so at most as often as
 	 * the day has quotes, the node's own units and coins are held against the
 	 * conversion: one it could not fund now is not quoted, and frees the
@@ -6764,9 +6763,9 @@ export const primaryNodePrice = (
 		/** To bitcoin, every unit of the asset the channel holds. */
 		let held = 0n;
 		let viewGroup: string | undefined;
-		// The current era's ledger (#2151 T5b4c): a converted channel's
-		// units are its era's. A held one prices nothing, after the read
-		// check and before the issuances, as the build refuses it.
+		// The current era's ledger: a converted channel's units are its
+		// era's. A held one prices nothing, after the read check and before
+		// the issuances, as the build refuses it.
 		const ledger = toAsset
 			? undefined
 			: host.conversionLedger(marker.channelId);

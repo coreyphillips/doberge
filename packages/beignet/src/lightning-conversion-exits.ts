@@ -68,16 +68,20 @@ import {
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 
 /*
- * The conversion's exits (#2151 T3): the scope every exit member checks its
- * views against, the share each host signs and the evidence each verifies
- * (T3a), and the receipt retain keeps (T3b). To an asset both hosts co-sign
- * the candidate's first commitment at the channel's state N with the fresh
- * joint keys and revocable payouts; to bitcoin nothing new is signed, since
- * the candidate is plain and the withdrawal transfer was signed at
- * authorize, and the buyer keeps one receipt per withdrawal movement.
+ * The conversion's exits (beignet#2151): the scope every exit member
+ * checks its views against, the share each host signs and the evidence
+ * each verifies, and the receipt retain keeps. To an asset both hosts
+ * co-sign the candidate's first commitment at the channel's state N with
+ * the fresh joint keys and revocable payouts; to bitcoin nothing new is
+ * signed, since the candidate is plain and the withdrawal transfer was
+ * signed at authorize, and the buyer keeps one receipt per withdrawal
+ * movement.
  */
 
-/** What the exit members refuse with, beside T2's texts. */
+/**
+ * What the exit members refuse with, beside the proposal's and the plan's
+ * texts.
+ */
 export const CONVERSION_EXIT_TEXTS = {
 	frozen: 'Asset conversion exits need the frozen funding',
 	funding: 'Asset conversion exit views differ from the frozen funding',
@@ -109,7 +113,7 @@ export const EXIT_STATES: readonly ConversionState[] = [
 /** The engine's `MAX_MINIMUM_DEPTH`, which it applies to the opening record a depth comes from. */
 const MAX_MINIMUM_DEPTH = 144;
 
-/** The `binding` part prepare writes (#2151 T2b). */
+/** The `binding` part prepare writes. */
 export interface ConversionBinding {
 	version: 1;
 	layoutDigest: string;
@@ -122,11 +126,11 @@ export interface ConversionBinding {
 }
 
 /**
- * The engine's final digest (LAY:824-850): sha256 of its domain, the
- * layout digest, sha256 of the target type's bytes (never its hex text),
- * the candidate's hash in wire order, its root to an asset or 32 zero
- * bytes to bitcoin (never the parent's), both authorizations' sha256,
- * initiator first, and the proof digest.
+ * The engine's final digest: sha256 of its domain, the layout digest,
+ * sha256 of the target type's bytes (never its hex text), the candidate's
+ * hash in wire order, its root to an asset or 32 zero bytes to bitcoin
+ * (never the parent's), both authorizations' sha256, initiator first, and
+ * the proof digest.
  */
 export function conversionFinalDigest(input: {
 	layoutDigest: Buffer;
@@ -151,9 +155,9 @@ export function conversionFinalDigest(input: {
 }
 
 /**
- * What the shared part reader gives (#2151 T4a1): the attempt's record and
- * the parts every member reads, decoded, with `exits`, `funding` and
- * `cancel` as stored, which only the member that reads one decodes.
+ * What the shared part reader gives: the attempt's record and the parts
+ * every member reads, decoded, with `exits`, `funding` and `cancel` as
+ * stored, which only the member that reads one decodes.
  */
 export interface ConversionParts {
 	attempt: string;
@@ -169,11 +173,11 @@ export interface ConversionParts {
 	final: ConversionFinalPart;
 	/** To bitcoin: the enrolled parent at N. */
 	parent?: ConversionParentPart;
-	/** The receipt retain kept (T3b), as stored. */
+	/** The receipt retain kept, as stored. */
 	exits?: string;
-	/** What sign answered (T4a1), as stored. */
+	/** What sign answered, as stored. */
 	funding?: string;
-	/** The giver's last cancel answer (T4b1), as stored. */
+	/** The giver's last cancel answer, as stored. */
 	cancel?: string;
 }
 
@@ -184,9 +188,9 @@ export interface ExitScope extends ConversionParts {
 }
 
 /**
- * The context check of the shared part reader (#2151 T4a1, T3a's scope
- * check): the record is this context's in every field it keeps, else the
- * context text, also when there is none.
+ * The context check of the shared part reader: the record is this
+ * context's in every field it keeps, else the context text, also when
+ * there is none.
  */
 export const conversionContextRecord =
 	(ctx: IAssetConversionContext) =>
@@ -213,15 +217,15 @@ export const conversionContextRecord =
 	};
 
 /**
- * The shared part reader (#2151 T4a1, factored from T3a's scope): in one
- * transaction the record, which `named` checks first (the context check, or
- * T4a2's by attempt id), then live and in one of `states`, else `text`;
- * then every part the members read, any missing or unreadable one `text`
- * too: the terms by their digest, the pair, `final` through the one
- * two-form reader with both authorizations' digests (a part T2b's code
- * wrote has none), the local plan, the binding and, to bitcoin, the
- * `parent` part. `exits`, `funding` and `cancel` come back as stored;
- * `exit-share` and `exit-evidence` are not read.
+ * The shared part reader: in one transaction the record, which `named`
+ * checks first (the context check, or the lock members' by attempt id),
+ * then live and in one of `states`, else `text`; then every part the
+ * members read, any missing or unreadable one `text` too: the terms by
+ * their digest, the pair, `final` through the one two-form reader with
+ * both authorizations' digests (a part an earlier build wrote has none),
+ * the local plan, the binding and, to bitcoin, the `parent` part. `exits`,
+ * `funding` and `cancel` come back as stored; `exit-share` and
+ * `exit-evidence` are not read.
  */
 export const readConversionParts = (
 	store: lightning.LightningStore,
@@ -361,21 +365,20 @@ const keyIndex = (n: unknown): boolean =>
 
 /**
  * The scope every exit member checks before any work and before any
- * replay answer (#2151 T3a, section 2): the attempt's parts, then the
- * views against them. The final digest is the engine's formula over the
- * parts; the candidate's funding is `final`'s transaction under the
- * binding's keys and, to an asset, `final`'s root; the parent's is the
- * context's outpoint, to bitcoin the `parent` part's funding under its
- * root; the terms, the roles, the depths the views name and every holder's
- * form are the attempt's. Refuses with the frozen-funding text (digests,
- * fundings, keys, roots, types) or the terms text (feerates, dusts,
- * balances, points, depths, roles, holder forms). To bitcoin from a
- * converted era's record member at its seed (#2151 T5b4c), each stored seed
- * exit's own delayed keys too, refused with "Signed opening exit differs
- * from the agreed owner and issuance"; the era is read through `spliceEra`
- * then, so a held era refuses with the held text, a seed-mismatched one
- * with its own, and an `era/` head that does not read with "Unreadable
- * asset conversion era".
+ * replay answer: the attempt's parts, then the views against them. The
+ * final digest is the engine's formula over the parts; the candidate's
+ * funding is `final`'s transaction under the binding's keys and, to an
+ * asset, `final`'s root; the parent's is the context's outpoint, to
+ * bitcoin the `parent` part's funding under its root; the terms, the
+ * roles, the depths the views name and every holder's form are the
+ * attempt's. Refuses with the frozen-funding text (digests, fundings,
+ * keys, roots, types) or the terms text (feerates, dusts, balances,
+ * points, depths, roles, holder forms). To bitcoin from a converted era's
+ * record member at its seed, each stored seed exit's own delayed keys too,
+ * refused with "Signed opening exit differs from the agreed owner and
+ * issuance"; the era is read through `spliceEra` then, so a held era
+ * refuses with the held text, a seed-mismatched one with its own, and an
+ * `era/` head that does not read with "Unreadable asset conversion era".
  */
 export function exitScope(
 	store: lightning.LightningStore,
@@ -522,8 +525,8 @@ export function exitScope(
 			)
 				throw Error('parent holder');
 		}
-		// The depths, where the views name them (N7): the parent's within
-		// the engine's bound, the candidate's the binding's lock depth.
+		// The depths, where the views name them: the parent's within the
+		// engine's bound, the candidate's the binding's lock depth.
 		if (
 			p.minimumDepth !== undefined &&
 			(!Number.isSafeInteger(p.minimumDepth) ||
@@ -534,19 +537,19 @@ export function exitScope(
 		if (c.minimumDepth !== undefined && c.minimumDepth !== binding.minimumDepth)
 			throw Error('candidate depth');
 	});
-	// To bitcoin, a converted era's record member at its seed (#2151 T5b4c,
-	// contract v1.2 section 3): the parent's exits are the record's stored
-	// seed exits, whose holders' own delayed keys the conversion's splice
-	// loader leaves to the exit members, since no conversion part keeps a
-	// holder's revocation key. The engine's own checks compare those exits
-	// with the member its record writer built from the same stored bytes, so
-	// this is the host's one check that each unit on a holder's own `to_local`
-	// is locked to its payout key under the remedy at N; without it the host
-	// would sign a funding whose parent, at N, pays its units to a key it
-	// does not hold. It runs to bitcoin only: to an asset the parent is plain
-	// and no era is read, as before. It sits outside the two blocks above, so
-	// its text is the check's own and never theirs. A parent above the seed
-	// keeps its round's checks, and an in-era child its splice's.
+	// To bitcoin, a converted era's record member at its seed: the parent's
+	// exits are the record's stored seed exits, whose holders' own delayed
+	// keys the conversion's splice loader leaves to the exit members, since
+	// no conversion part keeps a holder's revocation key. The engine's own
+	// checks compare those exits with the member its record writer built
+	// from the same stored bytes, so this is the host's one check that each
+	// unit on a holder's own `to_local` is locked to its payout key under
+	// the remedy at N; without it the host would sign a funding whose
+	// parent, at N, pays its units to a key it does not hold. It runs to
+	// bitcoin only: to an asset the parent is plain and no era is read, as
+	// before. It sits outside the two blocks above, so its text is the
+	// check's own and never theirs. A parent above the seed keeps its
+	// round's checks, and an in-era child its splice's.
 	if (!toAsset) {
 		const era = spliceEra(store, ctx.channelId);
 		if (
@@ -581,10 +584,10 @@ export function exitScope(
 
 /**
  * The parts of a conversion to an asset that its seed's commitments are
- * built from (#2151 T5b4b, contract v1.2 section 2): `final`, the pair
- * (initiator first, as the part keeps it), the terms' units, the
- * binding's lock depth and this side's fresh joint key. A conversion's
- * scope is one; a converted era gives its own through `seedParts()`.
+ * built from: `final`, the pair (initiator first, as the part keeps it),
+ * the terms' units, the binding's lock depth and this side's fresh joint
+ * key. A conversion's scope is one; a converted era gives its own through
+ * `seedParts()`.
  */
 export interface SeedParts {
 	final: Pick<
@@ -619,15 +622,14 @@ export interface SeedViews {
 }
 
 /**
- * The seed's two holder requests over `views` (#2151 T5b4b, contract v1.2
- * section 2, factored out of `candidateRequests`, which calls it with the
- * conversion's own candidate views, unchanged byte for byte). No part
- * keeps the conversion's engine views or its template txids, so a splice
- * at a seed N >= 1 rebuilds its parent's templates here from the splice's
- * own parent views: `updateRequest` checks each view's keys and delay
- * against the terms at its point, and each output's script against its
- * leafless tree, before the view's own transaction is taken as the
- * template. A view it refuses refuses the splice with its text.
+ * The seed's two holder requests over `views`; `candidateRequests` asks
+ * for them with the conversion's own candidate views. No part keeps the
+ * conversion's engine views or its template txids, so a splice at a seed N
+ * >= 1 rebuilds its parent's templates here from the splice's own parent
+ * views: `updateRequest` checks each view's keys and delay against the
+ * terms at its point, and each output's script against its leafless tree,
+ * before the view's own transaction is taken as the template. A view it
+ * refuses refuses the splice with its text.
  */
 export const seedRequests = (
 	parts: SeedParts,
@@ -743,12 +745,12 @@ type ExitShare =
 	| { version: 1; kind: 'withdrawals'; digest: string; proofDigest: string };
 
 /**
- * This side's share (#2151 T3a, section 3). To an asset, each candidate
- * holder's joint commitment digests, in initiator-holder order, signed by
- * this side's fresh joint key and checked against it. To bitcoin nothing is
- * signed: the candidate is plain, the parent's exits at N are the enrolled
- * ones, and the withdrawal transfer was signed at authorize and bound by
- * the proof digest, so the share is an acknowledgment, equal at both hosts.
+ * This side's share. To an asset, each candidate holder's joint commitment
+ * digests, in initiator-holder order, signed by this side's fresh joint
+ * key and checked against it. To bitcoin nothing is signed: the candidate
+ * is plain, the parent's exits at N are the enrolled ones, and the
+ * withdrawal transfer was signed at authorize and bound by the proof
+ * digest, so the share is an acknowledgment, equal at both hosts.
  */
 export async function exitShare(
 	s: ExitScope,
@@ -793,13 +795,13 @@ const publicLeaf = (
 	l && { script: hex(l.script), leafVersion: l.leafVersion };
 
 /**
- * The evidence of both shares (#2151 T3a, section 4). To an asset each
- * candidate holder's commitment completed from both shares' signatures,
- * ours first, its output values unmoved; the parent written as `null`, as
- * the engine needs a plain branch's evidence. To bitcoin both shares are
- * this side's own bytes, and the evidence is the enrolled parent's exits,
- * the candidate written as `null`. A share that does not complete is
- * refused, never answered.
+ * The evidence of both shares. To an asset each candidate holder's
+ * commitment completed from both shares' signatures, ours first, its
+ * output values unmoved; the parent written as `null`, as the engine needs
+ * a plain branch's evidence. To bitcoin both shares are this side's own
+ * bytes, and the evidence is the enrolled parent's exits, the candidate
+ * written as `null`. A share that does not complete is refused, never
+ * answered.
  */
 export function exitEvidence(
 	s: ExitScope,
@@ -871,7 +873,7 @@ export interface ExitEvidencePart {
 	evidence: IAssetConversionExitEvidence;
 }
 
-/** The two shares' digests a stored `exit-evidence` is bound to (N3). */
+/** The two shares' digests a stored `exit-evidence` is bound to. */
 export const shareDigests = (
 	shares: AssetOpenPair<Buffer>
 ): [string, string] => [
@@ -886,10 +888,10 @@ export type ConversionExactCommitments = Record<
 >;
 
 /**
- * The plain parent's minimum depth where the engine's views name none
- * (#2151 T3b, section 14): the depth every released Beignet accepted
- * with. A foreign acceptor's other depth makes the engine refuse the
- * receipt before any funding signature, and the abandon releases.
+ * The plain parent's minimum depth where the engine's views name none: the
+ * depth every released Beignet accepted with. A foreign acceptor's other
+ * depth makes the engine refuse the receipt before any funding signature,
+ * and the abandon releases.
  */
 const ASSUMED_PLAIN_DEPTH = 3;
 
@@ -905,10 +907,10 @@ const fundingReference = (
 });
 
 /**
- * A holder view with the outputs its exit's proofs anchor (as DSX:476-490
- * reads them): the proofs' one anchor spends the branch's funding output
- * and has the view's outputs, values unmoved; their scripts replace the
- * view's leafless ones.
+ * A holder view with the outputs its exit's proofs anchor (as the splice's
+ * exits read them): the proofs' one anchor spends the branch's funding
+ * output and has the view's outputs, values unmoved; their scripts replace
+ * the view's leafless ones.
  */
 const anchoredView = (
 	view: UpdateHolder,
@@ -962,15 +964,15 @@ export const exactHex = (
 	});
 
 /**
- * `exact`, copied and checked (#2151 T3b, section 5 with N6): each of the
- * four spends its branch's funding outpoint; a remote one has no witness;
- * a local one, of either type, one 64-byte Schnorr signature its funding
- * output's key verifies (the parent's on the views' funding, the
- * candidate's on `final`'s); an asset branch's are its holder views with
- * the outputs its evidence's proofs anchor, which to an asset are
- * `updateOutputs`' own, since verify made those proofs from them; and to
- * bitcoin the parent's are the enrolled receipt's commitments where the
- * part has them. Else the commitments text.
+ * `exact`, copied and checked: each of the four spends its branch's
+ * funding outpoint; a remote one has no witness; a local one, of either
+ * type, one 64-byte Schnorr signature its funding output's key verifies
+ * (the parent's on the views' funding, the candidate's on `final`'s); an
+ * asset branch's are its holder views with the outputs its evidence's
+ * proofs anchor, which to an asset are `updateOutputs`' own, since verify
+ * made those proofs from them; and to bitcoin the parent's are the
+ * enrolled receipt's commitments where the part has them. Else the
+ * commitments text.
  */
 export function exactCommitments(
 	s: ExitScope,
@@ -1073,9 +1075,8 @@ const branchBase = (
 };
 
 /**
- * A plain branch in the engine's form (SIG:294-338, :717-794): each
- * holder's point and balances from its view, at the terms' commitment
- * feerate, with no HTLC.
+ * A plain branch in the engine's form: each holder's point and balances
+ * from its view, at the terms' commitment feerate, with no HTLC.
  */
 const plainBranch = (
 	s: ExitScope,
@@ -1113,11 +1114,11 @@ const plainBranch = (
 };
 
 /**
- * An asset branch in the engine's form (SIG:766-768, SQL:3692-3777): each
- * holder's point and balances from its view, its leaves from the
- * evidence, and its own balance output from the view's map whether or not
- * it holds units, as the engine names it on every asset branch it stores
- * (a giver with no unit on the candidate still names its `to_local`).
+ * An asset branch in the engine's form: each holder's point and balances
+ * from its view, its leaves from the evidence, and its own balance output
+ * from the view's map whether or not it holds units, as the engine names
+ * it on every asset branch it stores (a giver with no unit on the
+ * candidate still names its `to_local`).
  */
 const assetBranch = (
 	s: ExitScope,
@@ -1173,19 +1174,19 @@ const assetBranch = (
 };
 
 /**
- * To bitcoin, the buyer's withdrawal receipts (#2151 T3b, section 6 with
- * N4), checked before any write. The codec bytes are `final`'s, the ones
- * the proof digest binds, and name this attempt. Every withdrawal of the
- * views names the giver's one withdrawal (its serial and that serial's
- * place in the frozen funding), its owner by that serial, and one side's
- * whole units at N in the `parent` part, one entry per side that holds
- * any, so the entries add up to both sides' units. Each owned movement's
- * output and issuance has a codec file whose last proof sits in the
- * frozen funding at that output, holds the owned movements' units there,
- * and pays the asset script key and anchor internal key of this side's
- * withdrawal, which its import will claim with. One receipt per owned
- * movement, two into one output and issuance carrying the same file; the
- * taker owns none and answers `[]`. Else the withdrawals text.
+ * To bitcoin, the buyer's withdrawal receipts, checked before any write.
+ * The codec bytes are `final`'s, the ones the proof digest binds, and name
+ * this attempt. Every withdrawal of the views names the giver's one
+ * withdrawal (its serial and that serial's place in the frozen funding),
+ * its owner by that serial, and one side's whole units at N in the
+ * `parent` part, one entry per side that holds any, so the entries add up
+ * to both sides' units. Each owned movement's output and issuance has a
+ * codec file whose last proof sits in the frozen funding at that output,
+ * holds the owned movements' units there, and pays the asset script key
+ * and anchor internal key of this side's withdrawal, which its import will
+ * claim with. One receipt per owned movement, two into one output and
+ * issuance carrying the same file; the taker owns none and answers `[]`.
+ * Else the withdrawals text.
  */
 export function withdrawalReceipts(
 	s: ExitScope,
@@ -1277,12 +1278,12 @@ export function withdrawalReceipts(
 }
 
 /**
- * The receipt retain keeps and answers (#2151 T3b, section 5): both
- * branches built to the engine's forms from the views, `exact`, the
- * evidence and the parts, never from the engine's store, at the terms'
- * commitment feerate, which the engine takes for both candidates and the
- * asset parent; the candidate at the lock depth, an asset parent at the
- * `parent` part's, a plain parent at the depth the views name, else 3.
+ * The receipt retain keeps and answers: both branches built to the
+ * engine's forms from the views, `exact`, the evidence and the parts,
+ * never from the engine's store, at the terms' commitment feerate, which
+ * the engine takes for both candidates and the asset parent; the candidate
+ * at the lock depth, an asset parent at the `parent` part's, a plain
+ * parent at the depth the views name, else 3.
  */
 export function exitReceipt(
 	s: ExitScope,

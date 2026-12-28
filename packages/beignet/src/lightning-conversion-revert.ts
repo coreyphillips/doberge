@@ -36,13 +36,13 @@ import { BeignetLightningErrorCode } from './lightning-errors';
 import type { AssetLightningWallet } from './lightning-service';
 
 /*
- * The conversion's revert (#2151 T4b2, contract v1.2): what the host gives
- * back when a released conversion ends without adopting. The engine's tell
- * is answered from the store alone (section 3), since it comes before
- * `start()` and within 15 s, and a throw waits for the next process. The
- * wallet's half is a pass under the wallet lock (section 4): the asset store
- * by the `digest/` state, then the coins, then the end. Nothing here deletes
- * a part: the withdrawal receipts stay for the late settle (T4b3).
+ * The conversion's revert (beignet#2151): what the host gives back when a
+ * released conversion ends without adopting. The engine's tell is answered
+ * from the store alone, since it comes before `start()` and within 15 s,
+ * and a throw waits for the next process. The wallet's half is a pass
+ * under the wallet lock: the asset store by the `digest/` state, then the
+ * coins, then the end. Nothing here deletes a part: the withdrawal
+ * receipts stay for the late settle.
  */
 
 const X = CONVERSION_REVERT_TEXTS;
@@ -51,9 +51,9 @@ const CODE = BeignetLightningErrorCode.ConversionRefused;
 export const REVERTED = conversionNamespace + 'reverted/';
 export const CANCEL_RELEASES = conversionNamespace + 'cancel-release/';
 /**
- * The depth the revert itself counts as final (`SPLICE_CONFLICT_DEPTH`, the
- * survey's Q5): a kept cancel's freeze ends at the larger of this and the
- * binding's lock depth.
+ * The depth the revert itself counts as final (the engine's
+ * `SPLICE_CONFLICT_DEPTH`): a kept cancel's freeze ends at the larger of
+ * this and the binding's lock depth.
  */
 export const REVERT_DEPTH = 6;
 const MARKER = JSON.stringify({ version: 1 });
@@ -64,14 +64,14 @@ const index = (value: unknown): value is number =>
 	Number.isSafeInteger(value) && (value as number) >= 0;
 const CAUSES: readonly string[] = ['conflict', 'parent-close', 'stuck'];
 
-/** The revert's context as checked and copied (section 3 step 1). */
+/** The revert's context as checked and copied. */
 export type ConversionRevertContext = Omit<ConversionRevertRow, 'record'>;
 
 /**
- * Section 3 step 1: every field the engine hands, copied, else the context
- * text. The engine builds each from its own rows (ACT:2987-3006), so this
- * refuses only what it never sends. The direction takes the members' one
- * spelling, as every other member's context check maps it.
+ * Every field the engine hands, copied, else the context text. The engine
+ * builds each from its own rows, so this refuses only what it never sends.
+ * The direction takes the members' one spelling, as every other member's
+ * context check maps it.
  */
 export function conversionRevertContext(
 	src: IAssetConversionRevert
@@ -114,7 +114,7 @@ export function conversionRevertContext(
 	};
 }
 
-/** The fields a telling carries, which a repeat compares (M3). */
+/** The fields a telling carries, which a repeat compares. */
 const TOLD = [
 	'finalDigest',
 	'attempt',
@@ -149,11 +149,11 @@ export interface RevertTold {
 }
 
 /**
- * Section 3 step 2, the member's one transaction. Synchronous, so it awaits
- * nothing before or inside it and answers before `start()`, within any
- * bound and while the wallet lock is held. Its reports are returned and
- * said by the caller after the commit (M3): a reporter that throws there
- * changes no answer, and one inside would abort the write.
+ * The member's one transaction. Synchronous, so it awaits nothing before
+ * or inside it and answers before `start()`, within any bound and while
+ * the wallet lock is held. Its reports are returned and said by the caller
+ * after the commit: a reporter that throws there changes no answer, and
+ * one inside would abort the write.
  */
 export function tellRevert(
 	store: lightning.LightningStore,
@@ -169,7 +169,7 @@ export function tellRevert(
 			// compared without the strict reader, inside a try, in the fields
 			// a telling carries only: a row a later build wrote, or one this
 			// build cannot read, must never make the member throw, since the
-			// engine would then ask again at every start for good (F3).
+			// engine would then ask again at every start for good.
 			let same = false;
 			try {
 				const stored = JSON.parse(was) as Record<string, unknown> | null;
@@ -182,10 +182,10 @@ export function tellRevert(
 			}
 			return { reports: same ? [] : [said(X.telling, c)], owed: owed() };
 		}
-		// The record classes (N1). An abandoned one is that whatever its
-		// fields: abandon already released its tags. One of another channel,
-		// peer, direction or final digest writes nothing, and its answer is
-		// final (the engine asks only until one resolves), so the host never
+		// The record classes. An abandoned one is that whatever its fields:
+		// abandon already released its tags. One of another channel, peer,
+		// direction or final digest writes nothing, and its answer is final
+		// (the engine asks only until one resolves), so the host never
 		// releases an attempt's coins on another context's word. A matching
 		// record in a state other than `signed` is a fault, taken as missing.
 		let record: ConversionAttemptRecord | undefined;
@@ -211,8 +211,8 @@ export function tellRevert(
 			};
 		else kind = record.state === 'signed' ? 'present' : 'missing';
 		// The revert row is the end of the record's story: its state stays
-		// `signed`, which every older build reads (F12), and nothing else of
-		// the attempt is touched here.
+		// `signed`, which every older build reads, and nothing else of the
+		// attempt is touched here.
 		const row: ConversionRevertRow = { ...c, record: kind };
 		tx.put(key, conversionJson(row));
 		tx.put(conversionRevertedKey(c.finalDigest), MARKER);
@@ -227,7 +227,10 @@ export function tellRevert(
 export interface RevertPass {
 	wallet: AssetLightningWallet;
 	store: lightning.LightningStore;
-	/** Says `error` once in this process for `key` (S1): a later pass of the same key says nothing. */
+	/**
+	 * Says `error` once in this process for `key`: a later pass of the same
+	 * key says nothing.
+	 */
 	once(key: string, error: unknown): void;
 	/** Says `error`, for a report its own write makes happen once. */
 	say(error: unknown): void;
@@ -235,7 +238,7 @@ export interface RevertPass {
 
 /**
  * The tip, read once a marker's pass needs it and kept for the rest of it.
- * A read that answers now: the pass never waits on the chain (M1, R2).
+ * A read that answers now: the pass never waits on the chain.
  */
 const tipOnce = (wallet: AssetLightningWallet): (() => Promise<number>) => {
 	let tip: Promise<number> | undefined;
@@ -245,7 +248,7 @@ const tipOnce = (wallet: AssetLightningWallet): (() => Promise<number>) => {
 /**
  * The attempt's record as the pass reads it for its role: only when the
  * member found one and it still names the row's channel and peer. A
- * record the member found missing or unreadable gives no role (N7).
+ * record the member found missing or unreadable gives no role.
  */
 const recordFor = (
 	tx: lightning.LightningStoreTransaction,
@@ -276,7 +279,7 @@ const outpointsOf = (
 
 /**
  * To bitcoin, the parent output the joint records sit at, from the
- * `parent` part's own funding transaction (N3, as T4b1's R6 reads it): its
+ * `parent` part's own funding transaction, as the cancel reads it: its
  * output at the record's parent index, the record's parent txid checked
  * against it. With no record, the part's own funding output. Undefined
  * when the part is missing or does not read.
@@ -309,12 +312,12 @@ const parentOutput = (
 
 /**
  * Step 1, the asset store by the `digest/` state, never by the cause: only
- * `'stuck'` can meet a row (fact 4), and the row says what confirm and
- * retract wrote. The quarantine is T4a2's, idempotent; the un-suspend
- * writes the pre-image and cannot un-spend (MEM:53-61). It ends with one
+ * `'stuck'` can meet a row, and the row says what confirm and retract
+ * wrote. The quarantine is the lock members' own, idempotent; the
+ * un-suspend writes the pre-image and cannot un-spend. It ends with one
  * transaction that writes `assets` and, after a confirm, the era head's
- * `ended`: a row with `assets` skips this step for good (S2, R6), so the
- * mark must land with it. Its reports come after that commit.
+ * `ended`: a row with `assets` skips this step for good, so the mark must
+ * land with it. Its reports come after that commit.
  */
 export async function revertAssets(
 	io: RevertPass,
@@ -353,7 +356,7 @@ export async function revertAssets(
 	// None, or retracted from none: confirm wrote nothing, so nothing is due.
 	if (d && state !== 'retracted-from-none') {
 		// The imports retract would quarantine: from a confirmed row all of
-		// them, from a staged one only those step 4 wrote, by retract's own
+		// them, from a staged one only those confirm wrote, by retract's own
 		// rule and its all-or-none refusal. A record this host cannot find
 		// gives no role, and its staged row is taken as the taker's.
 		quarantined = fromConfirmed
@@ -391,17 +394,17 @@ export async function revertAssets(
 			row.direction === 'to-asset' &&
 			(fromConfirmed || quarantined.length > 0)
 		) {
-			// The stranded case (Q2, ts-tap #218): a `selected` anchor that
-			// confirm's transition spent cannot come back in this version, as
-			// the core never clears `spent`. It is listed and said once, and
-			// never imported again (its identity is its outpoint). Its units
-			// stay on chain under the giver's keys with their proof files,
-			// out of every balance (FRT:992-1008, WAL:1100-1104): a core
-			// un-spend is comfort, not safety. One still reserved and unspent
-			// is left to step 2's release by the tag. Only a row whose step 4
-			// wrote can have one, since the transition writes its outputs and
-			// spends its inputs in one write: an anchor that step 2 released
-			// at an earlier pass, and an ordinary send spent since, is not.
+			// The stranded case (#218): a `selected` anchor that confirm's
+			// transition spent cannot come back in this version, as the core
+			// never clears `spent`. It is listed and said once, and never
+			// imported again (its identity is its outpoint). Its units stay on
+			// chain under the giver's keys with their proof files, out of
+			// every balance: a core un-spend is comfort, not safety. One still
+			// reserved and unspent is left to step 2's release by the tag.
+			// Only a row whose confirm wrote its transition can have one,
+			// since the transition writes its outputs and spends its inputs in
+			// one write: an anchor that step 2 released at an earlier pass,
+			// and an ordinary send spent since, is not.
 			const held = new Map(
 				(await wallet.stores.assets.listAssets()).map((r) => [
 					tapgarden.transitionAssetKey(r),
@@ -428,11 +431,11 @@ export async function revertAssets(
 		const now = readConversionRevert(tx, row.finalDigest);
 		if (!now) throw Error(X.unreadable);
 		if (now.assets) return false;
-		// The era head after a stuck revert (Q8, N13), read only for a
-		// confirmed row (S1): only confirm's step 6 writes a head that names
-		// an attempt, and a head this build cannot read must not hold the
-		// step for any other row. T4a2's reader ignores the field, and
-		// retract's mark spreads the head, so it survives (LCL:846-850).
+		// The era head after a stuck revert, read only for a confirmed row:
+		// only confirm writes a head that names an attempt, and a head this
+		// build cannot read must not hold the step for any other row.
+		// `readConversionEra` ignores the field, and retract's mark spreads
+		// the head, so it survives.
 		if (fromConfirmed) {
 			const head = readConversionEra(tx, row.channelId);
 			if (head?.attempt === row.attempt)
@@ -459,15 +462,15 @@ interface CoinsEnd {
 }
 
 /**
- * Step 2, the coins (S1): the record's role is not needed, only the
- * `binding` and `cancel` parts, each by its own reader (S1, S3). It runs
- * whatever step 1 did. The units go back at every pass: `releaseAssets`
- * touches only records still reserved under the tag, so at the giver it
- * releases them at the first pass whatever the cancel's state, and after a
- * confirm it finds none (the transition cleared them). No per-coin release
- * is needed (N6): the cancel spends every coin frozen under the
- * conversion's tag, so keeping the cancel's coins is keeping both tags.
- * Undefined while the freeze is kept: the marker waits for the next pass.
+ * Step 2, the coins: the record's role is not needed, only the `binding`
+ * and `cancel` parts, each by its own reader. It runs whatever step 1 did.
+ * The units go back at every pass: `releaseAssets` touches only records
+ * still reserved under the tag, so at the giver it releases them at the
+ * first pass whatever the cancel's state, and after a confirm it finds
+ * none (the transition cleared them). No per-coin release is needed: the
+ * cancel spends every coin frozen under the conversion's tag, so keeping
+ * the cancel's coins is keeping both tags. Undefined while the freeze is
+ * kept: the marker waits for the next pass.
  */
 export async function revertCoins(
 	io: RevertPass,
@@ -497,8 +500,8 @@ export async function revertCoins(
 		part = readConversionCancelPart(read.cancel);
 		if (part.finalDigest !== row.finalDigest) throw Error('cancel');
 	} catch (error) {
-		// A cancel that may still confirm (S1): both tags stay, and a later
-		// build reads it. Said as the cancel says an unreadable part.
+		// A cancel that may still confirm: both tags stay, and a later build
+		// reads it. Said as the cancel says an unreadable part.
 		io.once(
 			row.finalDigest + '/cancel',
 			said(CONVERSION_CANCEL_TEXTS.differs, row, { part: 'cancel' }, error)
@@ -508,9 +511,9 @@ export async function revertCoins(
 	// The conflict is the stored cancel: it won, and its inputs are spent by
 	// a transaction that pays this wallet.
 	if (part.txid === row.conflictTxid) return { kept: [] };
-	// Another conflict ended the conversion (Q3), so the stored cancel may
-	// still be valid: the engine may have sent it, and it stays valid while
-	// its inputs are unspent (ACS:275).
+	// Another conflict ended the conversion, so the stored cancel may still
+	// be valid: the engine may have sent it, and it stays valid while its
+	// inputs are unspent.
 	let depth = REVERT_DEPTH;
 	try {
 		const binding = unpack<ConversionBinding>(unbytes(read.binding!));
@@ -519,7 +522,7 @@ export async function revertCoins(
 	} catch {
 		// Without a readable binding (a record the member could not find,
 		// whose cancel part still reads), the revert's own finality, said
-		// once; the pass does not fail on it (R7).
+		// once; the pass does not fail on it.
 		io.once(
 			row.finalDigest + '/binding',
 			said(X.differs, row, { part: 'binding', depth })
@@ -529,14 +532,14 @@ export async function revertCoins(
 }
 
 /**
- * Section 4's kept cancel, at each pass in this order (M1, R1, R3): the
- * cancel buried, an input spent by another transaction, otherwise the
- * stored cancel sent. Every read answers now: a depth is
- * `currentHeight() - height + 1` from a height of at least 1, a height of
- * 0 (`spender`'s while unconfirmed) gives none, and no `buriedBlock` or
- * `waitForConfirmation` is called. The latter polls for up to 600 s, under
- * the wallet lock that sign, the cancel and abandon wait on within 15 s; no
- * proof is built from this depth, so the history's height is its test.
+ * The kept cancel, at each pass in this order: the cancel buried, an input
+ * spent by another transaction, otherwise the stored cancel sent. Every
+ * read answers now: a depth is `currentHeight() - height + 1` from a
+ * height of at least 1, a height of 0 (`spender`'s while unconfirmed)
+ * gives none, and no `buriedBlock` or `waitForConfirmation` is called. The
+ * latter polls for up to 600 s, under the wallet lock that sign, the
+ * cancel and abandon wait on within 15 s; no proof is built from this
+ * depth, so the history's height is its test.
  */
 const keptCancel = async (
 	io: RevertPass,
@@ -605,10 +608,10 @@ const keptCancel = async (
 	if (reads.some((r) => !r.unspent && !r.spend)) {
 		// Read spent with no spender named: the unspent listing and the
 		// history can disagree for a moment, so nothing is sent and the
-		// marker waits (R3). A port that cannot name a spender ends the
-		// freeze only where nothing can be read: with the cancel absent, or
-		// with no status read at all; said, since a send in between could
-		// meet a cancel this host cannot see.
+		// marker waits. A port that cannot name a spender ends the freeze
+		// only where nothing can be read: with the cancel absent, or with no
+		// status read at all; said, since a send in between could meet a
+		// cancel this host cannot see.
 		if (spender) return undefined;
 		if (status)
 			return seen === 'absent'
@@ -618,10 +621,9 @@ const keptCancel = async (
 	}
 	// 3. Every input unspent or spent by the cancel: the stored cancel is
 	// sent at each pass, since nothing else sends it again (the engine
-	// dropped it at the revert, ACT:2050-2061, :2823-2830, CM:2408-2424) and
-	// a mempool can drop it. Its stored fee was accepted when it was
-	// signed. A known identical transaction counts as sent; a refusal is
-	// said once per process and the marker waits.
+	// dropped it at the revert) and a mempool can drop it. Its stored fee
+	// was accepted when it was signed. A known identical transaction counts
+	// as sent; a refusal is said once per process and the marker waits.
 	try {
 		await wallet.anchor.broadcast(
 			proof.decodeTx(Buffer.from(part.transaction, 'hex'))
@@ -633,14 +635,14 @@ const keptCancel = async (
 };
 
 /**
- * One `reverted/` marker's pass, inside the wallet lock (section 4). The
- * marker is read again here, as `release` does, since another pass may have
- * ended it while this one waited. Step 1 runs unless the row has `assets`,
- * and a failure there is said once and tried again at the next pass, while
- * step 2 still runs now (S1). The end is one transaction: `done`, the
- * marker and any `cancel-release/` marker, and only once both steps are
- * done. A crash between any two steps is repaired by the next pass, since
- * every release and write back here is idempotent.
+ * One `reverted/` marker's pass, inside the wallet lock. The marker is
+ * read again here, as `release` does, since another pass may have ended it
+ * while this one waited. Step 1 runs unless the row has `assets`, and a
+ * failure there is said once and tried again at the next pass, while step
+ * 2 still runs now. The end is one transaction: `done`, the marker and any
+ * `cancel-release/` marker, and only once both steps are done. A crash
+ * between any two steps is repaired by the next pass, since every release
+ * and write back here is idempotent.
  */
 export async function revertMarker(
 	io: RevertPass,
@@ -727,11 +729,10 @@ const revertOwed = (
 };
 
 /**
- * One `cancel-release/` marker, inside the wallet lock (section 6): a
- * confirm's release of the giver's cancel tag that did not land. With a
- * revert owed for the attempt it is left to that pass, which keeps the
- * tag while a stored cancel may still confirm and deletes this marker at
- * its end.
+ * One `cancel-release/` marker, inside the wallet lock: a confirm's
+ * release of the giver's cancel tag that did not land. With a revert owed
+ * for the attempt it is left to that pass, which keeps the tag while a
+ * stored cancel may still confirm and deletes this marker at its end.
  */
 export async function cancelReleaseMarker(
 	io: RevertPass,

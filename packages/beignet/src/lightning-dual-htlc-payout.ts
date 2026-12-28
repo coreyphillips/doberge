@@ -141,8 +141,8 @@ function witnessSignature(
 
 /**
  * The claim's coordinates, each checked against the commitment, the
- * locator and the template. `conversion` (#2151 T5b3): the commitment
- * spends a conversion era's funding, which that era's locator names as its
+ * locator and the template. `conversion`: the commitment spends a
+ * conversion era's funding, which that era's locator names as its
  * `openingOutpoint`, so the engine's candidate, the channel's opening, is
  * not checked against it here; the funding wallet checked the candidate
  * by the era. Every other check stands, and an opening's claim keeps this
@@ -420,9 +420,9 @@ export async function recoverHtlcPayout(
 		)
 	)
 		throw Error('HTLC recovery differs from its signed asset allocations');
-	// A payout record's lineage tail names the era its receipt gate reads
-	// (#2151 T5b2), so a lineage that ends anywhere but at the funding the
-	// commitment spends is refused before the record is written.
+	// A payout record's lineage tail names the era its receipt gate reads,
+	// so a lineage that ends anywhere but at the funding the commitment
+	// spends is refused before the record is written.
 	let tail: string | undefined;
 	try {
 		tail = lineageFunding(ctx.fundingLineage);
@@ -443,7 +443,7 @@ export async function recoverHtlcPayout(
 		// A conversion era's locator names the era's own funding, and the
 		// engine's lineage starts at the conversion's parent: an issuance a
 		// child's splice brought in holds no proof at the era's funding, so
-		// the walk takes the era's own record edge as verified (#2151 T5b4a).
+		// the walk takes the era's own record edge as verified.
 		conversion
 	);
 	const payoutKey =

@@ -72,9 +72,9 @@ function stableHtlcs(h: UpdateHolder['htlcs']) {
  * Side `s`'s view of round `r` over member `m`, as the members sign it.
  * `sponsored` is the host's payments opt-in. With it, the engine pays from
  * a wallet coin each claim of the channel's asset HTLCs that the carrier
- * cannot, and keeps the carrier whole in the claim's output (#2187,
- * decision 6), so an HTLC output need only be P2TR dust. A profile HTLC
- * carries just above the dust limit, which no claim of its own could pay.
+ * cannot, and keeps the carrier whole in the claim's output, so an HTLC
+ * output need only be P2TR dust. A profile HTLC carries just above the
+ * dust limit, which no claim of its own could pay.
  */
 export function updateRequest(
 	r: UpdateRound,

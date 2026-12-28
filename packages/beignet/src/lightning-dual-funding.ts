@@ -142,9 +142,9 @@ export interface FinalOpeningFunding {
 	proofDigest: string;
 }
 /**
- * A retained candidate branch as a splice claim matches it (#2151 T5b4a):
- * an in-era child's receipt or a conversion's `exits`, each keeping its
- * funding proofs in hex.
+ * A retained candidate branch as a splice claim matches it: an in-era
+ * child's receipt or a conversion's `exits`, each keeping its funding
+ * proofs in hex.
  */
 interface SpliceBranch {
 	fundingTxid: string;
@@ -271,9 +271,9 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		);
 	}
 	/**
-	 * A store restored from a backup with any locator row (#2151 T7a): an
-	 * opening's or a conversion era's, so a store restored for a channel
-	 * opened plain and converted opens nothing either.
+	 * A store restored from a backup with any locator row: an opening's or a
+	 * conversion era's, so a store restored for a channel opened plain and
+	 * converted opens nothing either.
 	 */
 	private recoveryOnly(): boolean {
 		return restoredStore(this.store);
@@ -891,16 +891,16 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 				});
 	}
 	/**
-	 * The locator of the era a claim on `funding` belongs to (#2151 T5b2),
-	 * or with no funding the opening's, which is today's for a payout that
-	 * names none, with its conversion flag beside it, both from one read
-	 * (#2151 T7a, contract v1.1 section 3.3). On the original device the
-	 * locator and the flag are the era's that the claim's funding names
-	 * (`originalDualRecoveryLocator` and its `kind`). In restored mode,
-	 * read in the same transaction as the pick, they are the backup row
-	 * `restoredOwner` picks by the funding and `lineage`'s first edge, the
-	 * flag that row's kind, and `restored` names the opening row's funding
-	 * the candidate rule binds to. A pick of no row keeps today's text.
+	 * The locator of the era a claim on `funding` belongs to, or with no
+	 * funding the opening's, which is today's for a payout that names none,
+	 * with its conversion flag beside it, both from one read. On the
+	 * original device the locator and the flag are the era's that the
+	 * claim's funding names (`originalDualRecoveryLocator` and its `kind`).
+	 * In restored mode, read in the same transaction as the pick, they are
+	 * the backup row `restoredOwner` picks by the funding and `lineage`'s
+	 * first edge, the flag that row's kind, and `restored` names the opening
+	 * row's funding the candidate rule binds to. A pick of no row keeps
+	 * today's text.
 	 */
 	private recoveryOwner(
 		channelId: string,
@@ -938,13 +938,13 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		return pick;
 	}
 	/**
-	 * The candidate rule of a restored conversion row (#2151 T7a, contract
-	 * v1.1 section 3.3 and S4), in place of the original device's, which
-	 * reads the conversion's record that no backup carries: the engine names
-	 * the channel's opening candidate in every era's claim, so it must name
-	 * the row's channel, with `isInitiator` this side's opener role as the
-	 * row keeps it, and, on a channel opened with an asset, whose opening row
-	 * the backup holds, the opening's funding. A restored claim's text.
+	 * The candidate rule of a restored conversion row, in place of the
+	 * original device's, which reads the conversion's record that no backup
+	 * carries: the engine names the channel's opening candidate in every
+	 * era's claim, so it must name the row's channel, with `isInitiator`
+	 * this side's opener role as the row keeps it, and, on a channel opened
+	 * with an asset, whose opening row the backup holds, the opening's
+	 * funding. A restored claim's text.
 	 */
 	private restoredCandidate(
 		c: IOpeningCandidate,
@@ -966,10 +966,10 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 	/**
 	 * The engine asks this before it publishes any generation 5 claim, and
 	 * names no funding. The payout record it answers for does: its lineage
-	 * ends at the funding the claim was built for (#2151 T5b2), so the gate
-	 * is that era's locator, a conversion era's included, which a channel
-	 * opened plain has no opening for. A record with no lineage is the
-	 * opening's own, and none at all keeps today's answer and text.
+	 * ends at the funding the claim was built for, so the gate is that era's
+	 * locator, a conversion era's included, which a channel opened plain has
+	 * no opening for. A record with no lineage is the opening's own, and
+	 * none at all keeps today's answer and text.
 	 */
 	outputRecoveryReceipt(
 		channelId: string,
@@ -995,9 +995,9 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 	 * A restore's receipt names its funding as a record does, by its
 	 * lineage's tail, read as the restore parses it (which reads only the
 	 * channel of a locator) before anything verifies it, and in restored
-	 * mode by its lineage's first edge too (#2151 T7a). A receipt that does
-	 * not parse takes the opening's locator here, and the restore refuses
-	 * it as before.
+	 * mode by its lineage's first edge too. A receipt that does not parse
+	 * takes the opening's locator here, and the restore refuses it as
+	 * before.
 	 */
 	async restoreOutputReceipt(
 		channelId: string,
@@ -1027,16 +1027,15 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		);
 	}
 	/**
-	 * The import of a confirmed claim's receipt under `owner` (#2151
-	 * T5b4b, contract v1.2 section 4). On the original device, for a
-	 * conversion era's locator, the descent check takes the conversion
-	 * flag, HP's first-edge rule: the lineage's first edge is the era's
-	 * record edge into the era's own funding, which the locator names, and
-	 * an in-era child's issuance its splice brought in from a wallet coin
-	 * has no history at that funding to answer for it. The flag comes from
-	 * the locator's own read (`recoveryOwner`), so it never names another
-	 * era than the locator: on a restored device a conversion row's kind
-	 * (#2151 T7a), and never an opening row's.
+	 * The import of a confirmed claim's receipt under `owner`. On the
+	 * original device, for a conversion era's locator, the descent check
+	 * takes the conversion flag, as for an HTLC claim: the lineage's first
+	 * edge is the era's record edge into the era's own funding, which the
+	 * locator names, and an in-era child's issuance its splice brought in
+	 * from a wallet coin has no history at that funding to answer for it.
+	 * The flag comes from the locator's own read (`recoveryOwner`), so it
+	 * never names another era than the locator: on a restored device a
+	 * conversion row's kind, and never an opening row's.
 	 */
 	private restoreOutput(
 		{ owner, conversion }: RecoveryOwner,
@@ -1057,16 +1056,16 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 	/**
 	 * An HTLC claim's era is its commitment's funding, `virtualPayout`'s,
 	 * which the claim holds equal to the commitment's input. A conversion
-	 * era's HTLCs come with its rounds (#2151 T5b3): its locator names the
-	 * era's own funding as `openingOutpoint`, which the engine's candidate,
-	 * the channel's opening, never is, so the HTLC payout's check of the
+	 * era's HTLCs come with its rounds: its locator names the era's own
+	 * funding as `openingOutpoint`, which the engine's candidate, the
+	 * channel's opening, never is, so the HTLC payout's check of the
 	 * candidate against the locator is skipped for that era alone, and the
 	 * era's own candidate rule takes its place: the opening's candidate
 	 * where this device holds one, the channel and this side's opener role
 	 * on either shape. An opening's claim keeps that check. In restored mode
-	 * (#2151 T7a) no era is read: the backup's row picked by the claim's
-	 * funding and lineage is the owner, and a conversion row's candidate
-	 * rule is the row's own, its flag the row's kind.
+	 * no era is read: the backup's row picked by the claim's funding and
+	 * lineage is the owner, and a conversion row's candidate rule is the
+	 * row's own, its flag the row's kind.
 	 */
 	async recoverHtlc(ctx: IAssetOpeningHtlcPayout): Promise<Transaction | null> {
 		const scope = ctx.virtualPayout;
@@ -1106,11 +1105,11 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 	}
 
 	/**
-	 * A conversion era's owner of its claims (#2151 T5b2): this side's
-	 * payout from the conversion's plan, generation 5, its peer's payout key
-	 * by the channel opener's order, as the era gives the pair, and the
-	 * conversion's attempt. `missing` is the branch's text for an era whose
-	 * plan or pair does not read.
+	 * A conversion era's owner of its claims: this side's payout from the
+	 * conversion's plan, generation 5, its peer's payout key by the channel
+	 * opener's order, as the era gives the pair, and the conversion's
+	 * attempt. `missing` is the branch's text for an era whose plan or pair
+	 * does not read.
 	 */
 	private conversionOwner(
 		ctx: IAssetOpeningPayout,
@@ -1131,11 +1130,11 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		};
 	}
 	/**
-	 * The engine names the channel's opening candidate in every era's claim
-	 * (#2151 T5b2): it is checked against the opening when this device has
-	 * one, never against the conversion's attempt, whose rows are not an
-	 * opening's, and on either shape it must name the conversion's channel
-	 * and this side's role as the channel's opener.
+	 * The engine names the channel's opening candidate in every era's claim:
+	 * it is checked against the opening when this device has one, never
+	 * against the conversion's attempt, whose rows are not an opening's, and
+	 * on either shape it must name the conversion's channel and this side's
+	 * role as the channel's opener.
 	 */
 	private conversionCandidate(c: IOpeningCandidate, era: ConversionEra): void {
 		const opening = openingAttempt(storeRows(this.store), c.channelId);
@@ -1144,13 +1143,13 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 			throw Error('Unexpected dual funding candidate');
 	}
 	/**
-	 * (ii) A commitment on a conversion era's funding (#2151 T5b2, contract
-	 * v1.2 section 2, row 11), with the era's owner and candidate rule:
-	 * - above the seed (#2151 T5b3, contract v1.2 section 6): a round's, read
-	 *   as era 0's update branch reads one (`roundPayout`), the secured
-	 *   receipt for holder local, and for holder remote the secured receipt
-	 *   or else the peer's copy kept before this device signed it, which the
-	 *   peer can publish first. Every payment a round makes is claimable;
+	 * A commitment on a conversion era's funding, with the era's owner and
+	 * candidate rule:
+	 * - above the seed: a round's, read as era 0's update branch reads one
+	 *   (`roundPayout`), the secured receipt for holder local, and for
+	 *   holder remote the secured receipt or else the peer's copy kept
+	 *   before this device signed it, which the peer can publish first.
+	 *   Every payment a round makes is claimable;
 	 * - at the seed: the update branch's checks over the conversion's
 	 *   `exits` receipt, whose candidate is the seed's one member. State N
 	 *   and the receipt's commitment name one commitment, so the round
@@ -1218,26 +1217,25 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		});
 	}
 	/**
-	 * A splice branch's claim on a conversion era (#2151 T5b2, contract v1.2
-	 * section 2, row 12; #2151 T5b4a, contract v1.2 section 3), with the
-	 * era's owner and candidate rule, which stay before the dispatch: a
-	 * child's claim whose engine candidate names the other opener role, or
-	 * another opening, is refused there whatever its digest. The digest is
-	 * dispatched before any receipt is read:
-	 * - (a) the conversion's own digest, (i): a commitment on the
-	 *   conversion's candidate before its lock, or never adopted, checked
-	 *   over the conversion's `exits` receipt and its `binding` depth, never
-	 *   SX's splice loaders, at the conversion's own state. Only the
+	 * A splice branch's claim on a conversion era, with the era's owner and
+	 * candidate rule, which stay before the dispatch: a child's claim whose
+	 * engine candidate names the other opener role, or another opening, is
+	 * refused there whatever its digest. The digest is dispatched before any
+	 * receipt is read:
+	 * - (a) the conversion's own digest: a commitment on the conversion's
+	 *   candidate before its lock, or never adopted, checked over the
+	 *   conversion's `exits` receipt and its `binding` depth, never the
+	 *   splice's own loaders, at the conversion's own state. Only the
 	 *   candidate generation is a conversion's (its parent is the plain
 	 *   branch, or the asset era's own);
-	 * - (b) (iii), an in-era child at its splice's own state: a receipt of
-	 *   the channel that reads, whose candidate is the claimed funding, which
-	 *   is not the era's record funding. By the claim era's walk that is the
+	 * - (b) an in-era child at its splice's own state: a receipt of the
+	 *   channel that reads, whose candidate is the claimed funding, which is
+	 *   not the era's record funding. By the claim era's walk that is the
 	 *   receipt the walk started from. Its candidate branch is matched as an
-	 *   era 0 splice's is, with SX's depth, and no conversion `exits` part is
-	 *   read;
+	 *   era 0 splice's is, with the splice's own depth, and no conversion
+	 *   `exits` part is read;
 	 * - (c) anything else, the era's record funding included: refused with
-	 *   the match's text, no SX loader called, so a digest that names no
+	 *   the match's text, no splice loader called, so a digest that names no
 	 *   receipt keeps the text it always had.
 	 */
 	private recoverCandidate(
@@ -1297,7 +1295,8 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		// (b) The walk's roots are the eras' own fundings, so the record
 		// funding is never a child's: tested against it, never against the
 		// era's live funding, which an adopted child is. Only the digest's
-		// pointer and receipt are read, never an SX loader, until it matches.
+		// pointer and receipt are read, never a splice loader, until it
+		// matches.
 		const funding = fundingTxid + ':' + fundingOutputIndex;
 		const child =
 			funding === era.funding()?.outpoint
@@ -1333,12 +1332,12 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 
 	/**
 	 * A commitment of a round over `fundingPoint`: era 0's update branch,
-	 * and a conversion era's above its seed (#2151 T5b3), with the era's
-	 * owner. The peer can publish its commitment once it has our signature,
-	 * before this device secures the round, so holder remote's side may come
-	 * from the pending copy. The receipt names this holder's proofs and
-	 * commitment, and the funding's proofs in base64 and depth as the
-	 * round's funding kept them.
+	 * and a conversion era's above its seed, with the era's owner. The peer
+	 * can publish its commitment once it has our signature, before this
+	 * device secures the round, so holder remote's side may come from the
+	 * pending copy. The receipt names this holder's proofs and commitment,
+	 * and the funding's proofs in base64 and depth as the round's funding
+	 * kept them.
 	 */
 	private roundPayout(
 		ctx: IAssetOpeningPayout,
@@ -1401,11 +1400,11 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 	}
 
 	recoverOutput(ctx: IAssetOpeningPayout): Promise<Transaction | null> {
-		// Restored mode (#2151 T7a, contract v1.1 section 3.3): the backup's
-		// row the claim's funding and lineage pick, in one transaction with
-		// the mode's own read. The claim's funding is its member's, else at
-		// state 0 its candidate's; one that does not parse picks by the
-		// lineage only, and the payout wallet refuses it as before.
+		// Restored mode: the backup's row the claim's funding and lineage
+		// pick, in one transaction with the mode's own read. The claim's
+		// funding is its member's, else at state 0 its candidate's; one that
+		// does not parse picks by the lineage only, and the payout wallet
+		// refuses it as before.
 		const member = ctx.update ?? ctx.splice;
 		const restored = this.store.transaction((tx) => {
 			const channelId = ctx.candidate.channelId;
@@ -1428,7 +1427,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		if (restored?.pick) {
 			const { owner, conversion, opening } = restored.pick;
 			if (conversion) {
-				// The original device's lineage refusal (S3): a conversion era's
+				// The original device's lineage refusal: a conversion era's
 				// claim names a lineage that ends at its own funding, so the
 				// stored record's tail is the claim's, and the receipt gate's pick
 				// of that record is the claim's row.
@@ -1462,12 +1461,11 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 			};
 		};
 		// The payout record's lineage tail names the era its receipt gate
-		// reads (#2151 T5b2), so a claim whose lineage ends anywhere but at
-		// the funding it claims is refused, and on a conversion era, whose
-		// lineage starts at the conversion's parent, one with none. It sits
-		// after the restored branch, which claims by the backup's locator,
-		// and after the era is found, so a funding that names no era keeps
-		// its own text.
+		// reads, so a claim whose lineage ends anywhere but at the funding it
+		// claims is refused, and on a conversion era, whose lineage starts at
+		// the conversion's parent, one with none. It sits after the restored
+		// branch, which claims by the backup's locator, and after the era is
+		// found, so a funding that names no era keeps its own text.
 		const lineageEnds = (era: AssetEra['kind'], funding: string): void => {
 			if (ctx.walletGeneration !== 5) return;
 			let tail: string | undefined;
@@ -1521,8 +1519,8 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 			const fundingPoint = fundingTxid + ':' + fundingOutputIndex;
 			// As above: the claimed commitment's era, the opening's for an era
 			// 0 splice's candidate or parent, a conversion's for its candidate
-			// before the lock or never adopted, and for its own splice children
-			// (#2151 T5b4a), which the claim era walks back to that era.
+			// before the lock or never adopted, and for its own splice
+			// children, which the claim era walks back to that era.
 			const era = claimEra(
 				storeRows(this.store),
 				storeKeys(this.store),

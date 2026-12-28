@@ -192,10 +192,10 @@ export class PayoutWallet {
 	}
 
 	/**
-	 * `conversion` (#2151 T5b3): the claim is on a conversion era's funding,
-	 * whose locator names that funding, not the channel's opening, so the
-	 * HTLC payout skips its check of the engine's candidate against the
-	 * locator; the funding wallet has checked the candidate by the era.
+	 * `conversion`: the claim is on a conversion era's funding, whose
+	 * locator names that funding, not the channel's opening, so the HTLC
+	 * payout skips its check of the engine's candidate against the locator;
+	 * the funding wallet has checked the candidate by the era.
 	 */
 	async recoverHtlc(
 		source: IAssetOpeningHtlcPayout,
@@ -234,11 +234,11 @@ export class PayoutWallet {
 
 	/**
 	 * The funding the record `outputRecoveryReceipt` answers for was built
-	 * for (#2151 T5b2), read before its receipt gate, at the key that
-	 * member reads: its lineage's tail, or undefined with no record, no
-	 * lineage, or a payout or record that member itself refuses after the
-	 * gate. Undefined is the opening's funding, so such a member keeps its
-	 * answer and its text. A storage error is thrown.
+	 * for, read before its receipt gate, at the key that member reads: its
+	 * lineage's tail, or undefined with no record, no lineage, or a payout
+	 * or record that member itself refuses after the gate. Undefined is the
+	 * opening's funding, so such a member keeps its answer and its text. A
+	 * storage error is thrown.
 	 */
 	recordFunding(
 		channelId: string,
@@ -259,10 +259,10 @@ export class PayoutWallet {
 		}
 	}
 	/**
-	 * That record's lineage as it is kept (#2151 T7a), whose first edge a
-	 * restored gate picks an in-era child's row by: undefined as for
-	 * `recordFunding`, and never checked here, so a reader takes an edge
-	 * only from an array. A storage error is thrown.
+	 * That record's lineage as it is kept, whose first edge a restored gate
+	 * picks an in-era child's row by: undefined as for `recordFunding`, and
+	 * never checked here, so a reader takes an edge only from an array. A
+	 * storage error is thrown.
 	 */
 	recordLineage(
 		channelId: string,
@@ -557,12 +557,12 @@ export class PayoutWallet {
 
 	/**
 	 * A restored locator needs the original engine's scoped sweep signer and
-	 * a mined exit. With `conversion` (#2151 T7a), `owner` is a conversion
-	 * era's row, whose outpoint is the era's own funding, never the engine's
-	 * candidate (the channel's opening): the funding wallet ran the row's
-	 * candidate rule in place of the outpoint check, and the descent from
-	 * the row's outpoint takes the first-edge rule, as the era's HTLC claims
-	 * and imports do. The candidate's own output is checked still.
+	 * a mined exit. With `conversion`, `owner` is a conversion era's row,
+	 * whose outpoint is the era's own funding, never the engine's candidate
+	 * (the channel's opening): the funding wallet ran the row's candidate
+	 * rule in place of the outpoint check, and the descent from the row's
+	 * outpoint takes the first-edge rule, as the era's HTLC claims and
+	 * imports do. The candidate's own output is checked still.
 	 */
 	async recoverConfirmed(
 		ctx: IAssetOpeningPayout,
