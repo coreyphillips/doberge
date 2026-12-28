@@ -2562,10 +2562,18 @@ describe('a host that forwards', () => {
 			}
 		});
 
-		it('is no word for a payment of the wallet, which the side of the wallet holds too few units for', async () => {
-			expect(
-				await connected().answers(asking(1, { sell: true, msat: 200_000_000n }))
-			).to.deep.equal(['ERR_BEIGNET_LN_INSUFFICIENT_INBOUND', USUAL]);
+		it('is the same word for a payment of more units than the side of the wallet holds, whatever limit it passes, and none where no channel takes a payment', async () => {
+			const pays = asking(1, { sell: true, msat: 200_000_000n });
+			const code = 'ERR_BEIGNET_LN_INSUFFICIENT_INBOUND';
+			for (const maxUnitsIn of [undefined, 1n, 0n])
+				expect(
+					await connected(
+						maxUnitsIn === undefined ? {} : { maxUnitsIn }
+					).answers(pays)
+				).to.deep.equal([code, 'channel-short']);
+			const away = connected();
+			away.node.channels = [fakeChannel(1, walletPeer, 'SHUTTING_DOWN', 200n)];
+			expect(await away.answers(pays)).to.deep.equal([code, USUAL]);
 		});
 	});
 

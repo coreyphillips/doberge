@@ -209,6 +209,18 @@ describe('a wallet and its primary, both by @ts-tap/beignet/extension', function
 
 			await p.offer(offerOf(limits(units - 1)));
 			await refused('PRIMARY_LIMIT', 'PRIMARY_SHORT');
+			// More than the wallet has goes before any limit of the primary's.
+			if (name === 'to pay') {
+				joined(both);
+				const { code } = await wallet.refused('/send/quote', {
+					request: invoiceFor(
+						{ clock: { ms: p.clock.now } },
+						500_000_000n,
+						0x42
+					).bolt11
+				});
+				expect(code).to.equal('INSUFFICIENT_OUTBOUND');
+			}
 
 			await p.offer(offerOf(limits(0)));
 			await refused('PEER_GAVE_NO_PRICE');
