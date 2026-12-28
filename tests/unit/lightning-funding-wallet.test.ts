@@ -52,12 +52,14 @@ import {
 
 const reject = async (
 	operation: Promise<unknown>,
-	message: string
+	message: string | RegExp
 ): Promise<void> => {
 	try {
 		await operation;
 	} catch (error) {
-		expect((error as Error).message).to.contain(message);
+		const said = (error as Error).message;
+		if (typeof message === 'string') expect(said).to.contain(message);
+		else expect(said).to.match(message);
 		return;
 	}
 	expect.fail('operation unexpectedly succeeded');
@@ -637,6 +639,24 @@ describe('native funding wallet', () => {
 			flow.request = JSON.stringify(request);
 			tx.put(key, JSON.stringify(flow));
 		});
+	it('makes the packets of an open stored before it had any, whose terms name no split tree', async () => {
+		const env = await setup();
+		const { chain } = env.cfg;
+		const unspent = chain.isAnchorUnspent.bind(chain);
+		chain.isAnchorUnspent = async (): Promise<boolean> => {
+			throw new Error('the server is away');
+		};
+		const older = new FundingWallet(env.cfg);
+		await reject(older.prepare(env.request), 'the server is away');
+		chain.isAnchorUnspent = unspent;
+		expect(older.get(pid).stage).to.equal('queued');
+		storedByOlderVersion(env);
+		const funding = new FundingWallet(env.cfg);
+		await funding.prepare(env.request);
+		await env.controller.markNegotiated(pid, env.negotiation());
+		await env.receiver.markNegotiated(pid, env.negotiation());
+		expect((await funding.fund(pid)).stage).to.equal('offered');
+	});
 	it('goes on with an open whose stored terms name no split tree', async () => {
 		const env = await setup();
 		await new FundingWallet(env.cfg).prepare(env.request);
@@ -1343,9 +1363,10 @@ describe('a funding of a wallet with units left in the older proof format', () =
 		it(`takes what an upgraded peer verifies, ${marked ? 'with the rest marked' : 'and finds the rest by itself'}`, async () => {
 			const { env, prepare } = await left();
 			if (marked) await env.freighter.reconcile();
+			// Of what is refused itself nobody is told that it can be spent yet.
 			await reject(
 				prepare('funding-primary', 401n),
-				'insufficient spendable assets for channel funding'
+				/insufficient spendable assets for channel funding$/
 			);
 			expect(await prepare('funding-primary', 300n)).to.deep.equal(['400']);
 		});

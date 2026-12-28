@@ -595,9 +595,9 @@ state, and `advance` on it throws `ERR_TAPFREIGHTER_PARCEL_CANCELLED`. Cancellin
 at or after `Broadcast` throws `ERR_TAPFREIGHTER_NOT_CANCELLABLE`, except for
 [a send of an earlier version that is not
 out](#units-in-the-older-proof-format), and for the one of two sends of the
-same units that such a cancel leaves without a chance to confirm. Cancelling
-twice is harmless, and repeats the releases if a crash interrupted the first
-call.
+same units or fee coin that such a cancel leaves without a chance to confirm.
+Cancelling twice is harmless, and repeats the releases if a crash interrupted
+the first call.
 
 `freighter.resume()` and `minter.resume()` advance every unfinished parcel or
 batch at the same time, so one confirmation wait does not hold up another.
@@ -665,11 +665,11 @@ change among it.
   `reconcile()` puts the parcel back to `WaitTxConf`, and `resume()` follows it
   to its end. So an app that keeps a row of its own for each transfer keeps
   that of a cancelled one, and goes on with it when its state changes.
-- If its units were sent again in the meantime, only one of the two can
-  confirm. Once it has, the other fails with
-  `ERR_TAPFREIGHTER_PARCEL_OVERTAKEN`, with the id of the one that confirmed in
-  `details.by`. `cancel(id)` takes it and frees what else it held, and an app
-  can do that without asking.
+- It gives the fee coin free as well. If another send took the same units or
+  the same coin in the meantime, only one of the two can confirm. Once it has,
+  the other fails with `ERR_TAPFREIGHTER_PARCEL_OVERTAKEN`, with the id of the
+  one that confirmed in `details.by`. `cancel(id)` takes it and frees what else
+  it held, and an app can do that without asking.
 - One whose transaction is out is followed to its end, not broadcast again, and
   what it left is marked. While the chain server does not answer, nothing is
   sent and nothing is cancelled.

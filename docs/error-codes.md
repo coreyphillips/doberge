@@ -483,7 +483,7 @@ the module that throws it. Branch on the code, not the message.
 | `ERR_TAPFREIGHTER_KEY_REUSED` | `KeyReused` | The key ring returned a key that already identifies a stored record. |
 | `ERR_TAPFREIGHTER_PARCEL_CANCELLED` | `ParcelCancelled` | The parcel was cancelled and will never be sent. |
 | `ERR_TAPFREIGHTER_NOT_CANCELLABLE` | `NotCancellable` | The parcel reached Broadcast, so its transaction may be on the network. |
-| `ERR_TAPFREIGHTER_PARCEL_OVERTAKEN` | `ParcelOvertaken` | Another transfer of this wallet spent the same units and is confirmed, so this one never can. cancel() takes it. |
+| `ERR_TAPFREIGHTER_PARCEL_OVERTAKEN` | `ParcelOvertaken` | Another transfer of this wallet spent the same units or fee coin and is confirmed, so this one never can. cancel() takes it. |
 | `ERR_TAPFREIGHTER_INPUT_UNAVAILABLE` | `InputUnavailable` | An input the caller named cannot be spent. The detail says which and why. |
 | `ERR_TAPFREIGHTER_LEASE_EXPIRED` | `LeaseExpired` | Another send took the inputs after this parcel's reservation expired. |
 

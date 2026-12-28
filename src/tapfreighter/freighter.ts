@@ -1640,15 +1640,11 @@ export class Freighter {
 			return undefined;
 		return (await this.spentAnchor(packets)) ? 'out' : 'unsent';
 	}
-	/** Parcels whose transaction got a block and spent one of `anchors`. */
-	private async spentBy(anchors: Set<string>): Promise<SendParcel[]> {
+	/** Every parcel over one of `anchors`, whatever its state. */
+	private async parcelsOver(anchors: Set<string>): Promise<SendParcel[]> {
 		if (!anchors.size) return [];
-		return (await this.parcelsWhere({})).filter(
-			(x) =>
-				x.block &&
-				(x.inputs ?? x.inputLocators)?.some((a) =>
-					anchors.has(a.anchorOutPoint)
-				)
+		return (await this.parcelsWhere({})).filter((x) =>
+			(x.inputs ?? x.inputLocators)?.some((a) => anchors.has(a.anchorOutPoint))
 		);
 	}
 	/**
@@ -1662,14 +1658,36 @@ export class Freighter {
 		const spent = new Set<string>();
 		for (const a of p.inputs ?? [])
 			if (!a.spent && (await this.asset(a))?.spent) spent.add(a.anchorOutPoint);
-		for (const x of await this.spentBy(spent))
-			if (await this.buried(x.block!)) return x.id;
+		for (const x of await this.parcelsOver(spent))
+			if (x.block && (await this.buried(x.block))) return x.id;
+		return undefined;
+	}
+	/**
+	 * As `overtakenBy`, by every input of the two transactions, their fee coins
+	 * too: a cancel at or past Broadcast gives those free as well, and the next
+	 * send may take the same coin for other units. It reads every parcel, so it
+	 * is asked only where a send goes no further.
+	 */
+	private async excludedBy(p: SendParcel): Promise<string | undefined> {
+		if (p.state > SendState.WaitTxConf) return undefined;
+		const points = ({ signedTx }: SendParcel): string[] =>
+			signedTx
+				? decodeTx(unhex(signedTx)).txIn.map((i) => formatOutPoint(i.prevOut))
+				: [];
+		const own = new Set(points(p));
+		for (const x of await this.parcelsWhere({}))
+			if (
+				x.block &&
+				points(x).some((op) => own.has(op)) &&
+				(await this.buried(x.block))
+			)
+				return x.id;
 		return undefined;
 	}
 	/** Whether cancel() takes a parcel at or past Broadcast. */
 	private async cancellable(p: SendParcel): Promise<boolean> {
 		return (
-			(await this.overtakenBy(p)) !== undefined ||
+			(await this.excludedBy(p)) !== undefined ||
 			(await this.outdated(p)) === 'unsent'
 		);
 	}
@@ -1888,13 +1906,14 @@ export class Freighter {
 	 */
 	private async broadcast(p: SendParcel): Promise<void> {
 		const tx = decodeTx(unhex(p.signedTx ?? fail(E.InvalidState)));
-		const by = await this.overtakenBy(p);
-		if (by)
-			throw new TapError(
+		const overtaken = (by: string): TapError =>
+			new TapError(
 				E.ParcelOvertaken,
-				`transfer ${by} spent the same units and is confirmed, so ${p.id} never can: cancel it`,
+				`transfer ${by} spent the same units or fee coin and is confirmed, so ${p.id} never can: cancel it`,
 				{ details: { by } }
 			);
+		const by = await this.overtakenBy(p);
+		if (by) throw overtaken(by);
 		const outdated = await this.outdated(p);
 		if (outdated === 'unsent')
 			throw new TapError(
@@ -1906,7 +1925,8 @@ export class Freighter {
 				await this.cfg.wallet.broadcast(tx);
 			} catch (err) {
 				await this.protect(p, tx).catch(() => undefined);
-				throw err;
+				const other = await this.excludedBy(p).catch(() => undefined);
+				throw other ? overtaken(other) : err;
 			}
 		await this.protect(p, tx);
 	}
@@ -2165,7 +2185,7 @@ export class Freighter {
 				.filter((a, i) => a.spent && !p.inputs![i].spent)
 				.map((a) => a.anchorOutPoint)
 		);
-		for (const x of await this.spentBy(before))
+		for (const x of await this.parcelsOver(before))
 			for (const f of x.proofs ?? [])
 				await this.markSpentExternally(f.locator.anchorOutPoint, true);
 		for (const a of inputs)

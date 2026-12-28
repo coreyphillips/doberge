@@ -27,8 +27,8 @@ export const TapfreighterErrorCode = {
 	/** The parcel reached Broadcast, so its transaction may be on the network. */
 	NotCancellable: 'ERR_TAPFREIGHTER_NOT_CANCELLABLE',
 	/**
-	 * Another transfer of this wallet spent the same units and is confirmed, so
-	 * this one never can. cancel() takes it.
+	 * Another transfer of this wallet spent the same units or fee coin and is
+	 * confirmed, so this one never can. cancel() takes it.
 	 */
 	ParcelOvertaken: 'ERR_TAPFREIGHTER_PARCEL_OVERTAKEN',
 	/** An input the caller named cannot be spent. The detail says which and why. */

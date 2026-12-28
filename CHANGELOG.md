@@ -26,10 +26,10 @@ published yet; both packages are at 0.0.1 and marked private.
   transfer past `Broadcast` too, and `reclaimFundingInputs()` the funding, and
   the units can be sent again. Such a cancel is not final: should the
   transaction come out after all, `reconcile()` takes the transfer up again.
-  If its units were sent again before that, the one of the two that can no
-  longer confirm fails with `ERR_TAPFREIGHTER_PARCEL_OVERTAKEN`, and
-  `cancel(id)` takes it. An app must not broadcast a parcel's `signedTx`
-  itself, which passes over all this
+  If another send took its units or its fee coin before that, the one of the
+  two that can no longer confirm fails with
+  `ERR_TAPFREIGHTER_PARCEL_OVERTAKEN`, and `cancel(id)` takes it. An app must
+  not broadcast a parcel's `signedTx` itself, which passes over all this
   ([what an app shows](docs/beignet.md#units-in-the-older-proof-format)). A
   store of your own can ignore the new `mayBeOutOnly` filter of
   `listParcels()`.
