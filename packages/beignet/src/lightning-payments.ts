@@ -6777,6 +6777,8 @@ export const primaryNodePrice = (
 			refuse(refused, 'A conversion of this channel is in progress');
 		/** To bitcoin, every unit of the asset the channel holds. */
 		let held = 0n;
+		/** The wallet's own of them now: with none, the switch buys none. */
+		let theirs = 0n;
 		let viewGroup: string | undefined;
 		// The current era's ledger (#2151 T5b4c): a converted channel's
 		// units are its era's. A held one prices nothing, after the read
@@ -6798,8 +6800,10 @@ export const primaryNodePrice = (
 				refuse(refused, CONVERSION_TERMS_TEXTS.another);
 			const root = view.fundings[0];
 			for (const balance of root?.balances ?? [])
-				if (balance.assetId.equals(assetId))
+				if (balance.assetId.equals(assetId)) {
 					held += balance.local + balance.peer;
+					theirs += balance.peer;
+				}
 			for (const htlc of root?.htlcs ?? [])
 				for (const item of htlc.allocations)
 					if (item.assetId.equals(assetId)) held += item.units;
@@ -6878,12 +6882,16 @@ export const primaryNodePrice = (
 		};
 		// The fill as the builder computes it: to an asset the units the
 		// channel's whole capacity buys, to bitcoin what all its units fetch.
+		// From a wallet without a unit it buys none: the quote is good for the
+		// least that an accept can name, so that none can be sold on it either,
+		// and holds nothing of what the node buys.
 		let fill = 0n;
 		let units = 0n;
 		if (rate.coefficient > 0n) {
 			if (toAsset)
 				units = fill = mostUnitsWithin(1000n * row.fundingSatoshis, rate);
-			else if (held > 0n) {
+			else if (!theirs) fill = held && 1n;
+			else {
 				fill = unitsWorthMsat(held, rate);
 				units = rfq.scaleFixedPoint(
 					rfq.milliSatoshiToUnits(fill, rate),
@@ -6896,7 +6904,7 @@ export const primaryNodePrice = (
 				BeignetLightningErrorCode.RateTooCoarse,
 				'at this rate the channel converts no unit'
 			);
-		requireLimit(book, now, entry, toAsset, units);
+		if (units) requireLimit(book, now, entry, toAsset, units);
 		payments.quotes.requirePlace(peer);
 		const smaller = (a: bigint, b: bigint): bigint => (a < b ? a : b);
 		const lifetime = Math.min(

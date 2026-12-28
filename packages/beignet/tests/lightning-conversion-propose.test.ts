@@ -282,7 +282,7 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 						unbytes(proposal.inputs[0].assets[0].proof)
 					);
 					expect(ownership.challengeWitness?.length).to.equal(1);
-					expect(w.terms.units.issuances[0].amount).to.equal('582');
+					expect(w.terms.units.issuances[0].amount).to.equal('579');
 				}
 				// The record and the plan, written together.
 				expect(recordOf(w.giver, w.attempt).state).to.equal('proposed');
@@ -382,11 +382,12 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 		});
 
 		it('the asset change is left out when the units sold are all the selected units', async () => {
-			// 617,594,000 msat buy exactly the 600 units the giver holds, above
-			// the keep with its room for ten asset payments (TF2).
+			// 620,594,000 msat buy exactly the 600 units the giver holds, above
+			// the keep with its room for ten asset payments (TF2) and the fee of
+			// one way back.
 			const w = await conversionWorld({
 				toAsset: true,
-				facts: { balanceMsat: { opener: '617594000', acceptor: '382406000' } }
+				facts: { balanceMsat: { opener: '620594000', acceptor: '379406000' } }
 			});
 			expect(w.terms.units.issuances[0].amount).to.equal('600');
 			const p = decoded(await w.giver.propose());
@@ -415,19 +416,19 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 				fee: BigInt(local.fee!)
 			};
 		};
-		// 582 sold of the 600 its one coin holds.
+		// 579 sold of the 600 its one coin holds.
 		const without = await proposed();
-		expect(without.issuance).to.equal('582');
+		expect(without.issuance).to.equal('579');
 		expect(without.outputs.map((o) => o.role)).to.deep.equal([
 			'asset-change',
 			'bitcoin'
 		]);
-		for (const room of [1n, 17n])
+		for (const room of [1n, 20n])
 			expect(await proposed(room), String(room)).to.deep.equal({
 				...without,
-				issuance: String(582n + room)
+				issuance: String(579n + room)
 			});
-		const all = await proposed(18n);
+		const all = await proposed(21n);
 		expect(all.issuance).to.equal('600');
 		expect(all.outputs.map((o) => o.role)).to.deep.equal(['bitcoin']);
 		// It keeps the change's 1,000 sats and pays for the smaller weight.
@@ -445,7 +446,7 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 			counted: ('own' | 'second')[] = [],
 			later = 0n
 		): Promise<string> => {
-			const w = await conversionWorld({ toAsset: true, room: amount - 582n });
+			const w = await conversionWorld({ toAsset: true, room: amount - 579n });
 			const { assets, proofs } = w.giver.wallet.stores;
 			const { record } = w.minted;
 			const second = {
@@ -1913,8 +1914,8 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
  * payments (TF2); the to-bitcoin pair, whose giver accepted, did not.
  */
 const GOLDENS: string[] = [
-	'fc29758829531b70efad6d5a6fa90e5d0818703f30c393850d48dd56f2170110',
-	'050e336d4e4878b0691fbe8e78426c3165d2dbb5f2ebb52a42ed7ecde123e35f',
+	'f32095c1d7133d23b416707f5cd901bffadf366332dc308a77a5055b5fc9e3ac',
+	'43f4d5bf1e8e221bf0025afe2b4820d40960fe0cbe66c52c1ddd840800dfd25c',
 	'04ec229550c11fe15743d17a42bd2bf05b76f29bfabbf681da5f2d259131cd7f',
 	'64a8f8b89842e64a44af0c09cffbdd80f5de5ffce0b939d007d6797a4bae3874'
 ];

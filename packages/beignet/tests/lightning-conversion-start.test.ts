@@ -340,10 +340,15 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				expect(other.asked).to.deep.equal([]);
 			}
 			// Named by none, the asset is the one the ledger holds. The
-			// estimate is the builder's, after the ask: a unit worth less than
-			// the fee trades nothing, and the quote is not given.
+			// estimate is the builder's, after the ask: what a unit is worth and
+			// the wallet's bitcoin above what the channel keeps, 10,948 sats, pay
+			// less than the fee of 3,000, and the quote is not given.
 			const one = track(await converting({ toAsset: false, ledger: false }));
 			ledger(one, [{ assetId: OTHER_ASSET, local: 1n, peer: 0n }]);
+			Object.assign(one.rows[0], {
+				localBalanceMsat: 13_946_000n,
+				remoteBalanceMsat: 986_054_000n
+			});
 			expect(
 				await outcome(() =>
 					one.made.service.quoteConversion({
@@ -351,7 +356,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 						feeRate: 4
 					})
 				)
-			).to.equal(`${R} Asset conversion has nothing to trade`);
+			).to.equal(`${R} Asset conversion has too little to pay its fee`);
 			expect(one.asked).to.have.length(1);
 			expect(one.asked[0].outAsset).to.deep.equal({ assetId: OTHER_ASSET });
 		});
@@ -386,19 +391,32 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 			expect(c.asked).to.deep.equal([]);
 		});
 
-		it('quoteConversion refuses before the ask what no rate makes worth trading: to bitcoin no unit on this side, to an asset a balance short of its keep and the fee', async () => {
+		it('quoteConversion refuses before the ask what no rate makes possible: to bitcoin no unit on this side and too little bitcoin for the fee, to an asset a balance short of its keep and the fee', async () => {
 			const NOTHING = `${R} Asset conversion has nothing to trade`;
 			const empty = track(await converting({ toAsset: false, ledger: false }));
 			ledger(empty, [{ assetId: ASSET, local: 0n, peer: 100_000n }]);
-			expect(
-				await outcome(() =>
+			const back = (): Promise<string> =>
+				outcome(() =>
 					empty.made.service.quoteConversion({
 						channelId: CHANNEL_ID,
 						feeRate: 4
 					})
-				)
-			).to.equal(NOTHING);
+				);
+			// It keeps 10,948 sats, and the fee is 3,000.
+			Object.assign(empty.rows[0], {
+				localBalanceMsat: 13_947_999n,
+				remoteBalanceMsat: 986_052_001n
+			});
+			expect(await back()).to.equal(
+				`${R} Asset conversion has too little to pay its fee`
+			);
 			expect(empty.asked).to.deep.equal([]);
+			Object.assign(empty.rows[0], {
+				localBalanceMsat: 13_948_000n,
+				remoteBalanceMsat: 986_052_000n
+			});
+			expect(await back()).to.equal('answered');
+			expect(empty.asked).to.have.length(1);
 			// To an asset the opener keeps 14,498,000 msat at 1,000,000 sats
 			// and 253 sat/kw, the room for ten asset payments and the fee with
 			// one HTLC included (TF2), and the fee at 4 sat/vB is 3,000 sats.
@@ -686,8 +704,8 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				// the commitment fee at 253 sat/kw with one HTLC and the
 				// anchors, 948: 14,498,000 msat; TF2) and the fee for units at
 				// one a sat; to bitcoin it sells its 500,000 units less the fee.
-				const units = toAsset ? 582_502n : 500_000n;
-				const bitcoinMsat = toAsset ? 585_502_000n : 497_000_000n;
+				const units = toAsset ? 579_502n : 500_000n;
+				const bitcoinMsat = toAsset ? 582_502_000n : 497_000_000n;
 				expect(quoted).to.deep.equal({
 					quoteId: asked.id,
 					peer: KEY,
@@ -814,7 +832,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				expect(terms.firstCommitment.units).to.deep.equal([
 					{
 						assetId: ASSET.toString('hex'),
-						opener: '582502',
+						opener: '579502',
 						acceptor: String(room ?? 0n)
 					}
 				]);
@@ -834,13 +852,13 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 
 		it("the quote says 0 where the channel would be too small for the peer's units at the quote's own feerate and the listing names none, and the start says what the channel's own feerate gives", async () => {
 			// The wallet holds the channel but for the peer's reserve. For units
-			// on both sides it takes 9,320 sats at 253 sat/kw and 10,784 at the
+			// on both sides it takes 9,392 sats at 253 sat/kw and 10,890 at the
 			// quote's 1,000.
 			for (const [sats, named, shown] of [
-				[10_783n, 'by none', 0n],
-				[10_784n, 'by none', 5_000n],
-				[10_783n, 'by the listing', 5_000n],
-				[10_783n, 'by the node', 5_000n]
+				[10_889n, 'by none', 0n],
+				[10_890n, 'by none', 5_000n],
+				[10_889n, 'by the listing', 5_000n],
+				[10_889n, 'by the node', 5_000n]
 			] as const) {
 				const at = `${sats} ${named}`;
 				const c = track(await converting({ room: 5_000n }));
@@ -858,8 +876,10 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 					feeRate: 4
 				});
 				expect(quoted.receiveUnits, at).to.equal(shown);
-				// The estimate is at the listing's facts, as before.
-				expect(quoted.estimate.units, at).to.equal(held - 5_134n - 3_000n);
+				// The estimate is at the listing's facts, as before: a tenth of what
+				// is left to trade stays with the wallet.
+				const left = held - 5_134n - 3_000n;
+				expect(quoted.estimate.units, at).to.equal((9n * left) / 10n);
 				c.engine = engineStarts(c, true, {
 					facts: {
 						parentValueSats: String(sats),
@@ -888,7 +908,8 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				asset: ASSET,
 				feeRate: 20
 			});
-			expect(quoted.estimate.units).to.equal(66n);
+			// Of the 66 sats left to trade a tenth stays.
+			expect(quoted.estimate.units).to.equal(59n);
 			expect(quoted.receiveUnits).to.equal(0n);
 		});
 
@@ -1101,7 +1122,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				for (const late of [false, true]) {
 					const c = track(await converting({ toAsset }));
 					const quoted = await quote(c);
-					expect(shown(quoted)).to.equal(toAsset ? 585_502n : 500_000n);
+					expect(shown(quoted)).to.equal(toAsset ? 582_502n : 500_000n);
 					const kept = [...c.made.backend.rows];
 					engineReads(c);
 					const reads = c.engine!;
@@ -1114,7 +1135,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 							return reads(channelId, request);
 						};
 					else settles(c);
-					const now = toAsset ? 885_502n : 700_000n;
+					const now = toAsset ? 882_502n : 700_000n;
 					expect(
 						await start(c, quoted.quoteId, shown(quoted)),
 						`late ${late}`
@@ -1128,7 +1149,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 					);
 					expect(await start(c, quoted.quoteId, now)).to.deep.include(
 						toAsset
-							? { units: 882_502n, bitcoinMsat: 885_502_000n }
+							? { units: 879_502n, bitcoinMsat: 882_502_000n }
 							: { units: 700_000n, bitcoinMsat: 697_000_000n }
 					);
 					expect(c.made.errors).to.deep.equal([]);
@@ -1147,7 +1168,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 					}
 				});
 				expect(
-					await start(c, quoteId, toAsset ? 585_502n : 500_000n)
+					await start(c, quoteId, toAsset ? 582_502n : 500_000n)
 				).to.deep.equal({
 					refused: `${R} Asset conversion terms differ from the quote`,
 					details: { reason: 'failed' }
@@ -1155,14 +1176,14 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				expect([...c.made.backend.rows]).to.deep.equal(kept);
 				engineReads(c);
 				expect(
-					await start(c, quoteId, toAsset ? 885_502n : 700_000n)
+					await start(c, quoteId, toAsset ? 882_502n : 700_000n)
 				).to.have.property('units');
 			}
 		});
 
 		it('a sat or a unit more or less is another amount, and a part of a sat counts as a whole one', async () => {
 			for (const [toAsset, exact] of [
-				[true, 585_502n],
+				[true, 582_502n],
 				[false, 500_000n]
 			] as const)
 				for (const gives of [exact - 1n, exact + 1n, exact]) {
@@ -1172,7 +1193,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 					if (gives === exact) expect(got).to.have.property('units');
 					else expect(got).to.deep.equal(changed(exact));
 				}
-			// Three units a sat, and half a sat in the balance: 585,502.333 sats.
+			// Three units a sat, and half a sat in the balance: 582,502.333 sats.
 			const c = track(await converting());
 			Object.assign(c.rows[0], {
 				localBalanceMsat: 600_000_500n,
@@ -1182,19 +1203,19 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 			const quoteId = keptQuote(c, {
 				rate: { coefficient: 300_000_000n, scale: 0 }
 			});
-			expect(await start(c, quoteId, 585_502n)).to.deep.equal(
-				changed(585_503n)
+			expect(await start(c, quoteId, 582_502n)).to.deep.equal(
+				changed(582_503n)
 			);
-			expect(await start(c, quoteId, 585_503n)).to.deep.include({
-				units: 1_747_507n,
-				bitcoinMsat: 585_502_333n
+			expect(await start(c, quoteId, 582_503n)).to.deep.include({
+				units: 1_738_507n,
+				bitcoinMsat: 582_502_333n
 			});
 		});
 
 		it('a start that names the right amount answers and keeps the same as one that names none', async () => {
 			for (const toAsset of [true, false]) {
 				const ends = [];
-				for (const gives of [toAsset ? 585_502n : 500_000n, undefined]) {
+				for (const gives of [toAsset ? 582_502n : 500_000n, undefined]) {
 					const c = track(await converting({ toAsset }));
 					c.engine = engineStarts(c, toAsset);
 					const started = await c.made.service.startConversion({
@@ -1208,10 +1229,16 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 			}
 		});
 
-		it('takes a whole amount above 0 and nothing else, before anything is read', async () => {
+		it('takes a whole amount and nothing else, before anything is read, and none only to bitcoin', async () => {
+			const zero = track(await converting());
+			const quoteId = keptQuote(zero);
+			expect((await start(zero, quoteId, 0n)) as object).to.deep.include({
+				refused:
+					'ERR_BEIGNET_LN_INVALID a conversion gives a whole amount: sats above 0 to an asset, units or none to bitcoin'
+			});
 			const c = track(await converting());
 			c.rows.splice(0);
-			for (const gives of [0n, -1n, 585_502, '585502', null])
+			for (const gives of [-1n, 582_502, '582502', null])
 				expect(
 					await outcome(() =>
 						c.made.service.startConversion({
@@ -1222,16 +1249,16 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 					),
 					String(gives)
 				).to.equal(
-					'ERR_BEIGNET_LN_INVALID a conversion gives a whole amount above 0: sats to an asset, units to bitcoin'
+					'ERR_BEIGNET_LN_INVALID a conversion gives a whole amount: sats above 0 to an asset, units or none to bitcoin'
 				);
 		});
 
 		it('holds for the start that names it alone: a second call for the same quote is refused, and changes nothing for the first, also where only one of them names an amount', async () => {
 			for (const [gives, second, said] of [
-				[585_502n, 600_000n, { units: 582_502n }],
-				[600_000n, 585_502n, changed(585_502n)],
-				[600_000n, undefined, changed(585_502n)],
-				[undefined, 600_000n, { units: 582_502n }]
+				[582_502n, 600_000n, { units: 579_502n }],
+				[600_000n, 582_502n, changed(582_502n)],
+				[600_000n, undefined, changed(582_502n)],
+				[undefined, 600_000n, { units: 579_502n }]
 			] as const) {
 				const c = track(await converting());
 				const quoteId = keptQuote(c);
@@ -1270,7 +1297,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				if (gives === 600_000n) {
 					runs = 0;
 					expect(await start(c, quoteId), at).to.deep.include({
-						units: 582_502n
+						units: 579_502n
 					});
 				}
 			}
@@ -1291,16 +1318,16 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				return engineStarts(c, true)(channelId, request);
 			};
 			expect(await start(c, keptQuote(c), 600_000n)).to.deep.equal(
-				changed(585_502n)
+				changed(582_502n)
 			);
 			expect(another).to.equal('answered');
 		});
 
 		it("what a quote showed is at the channel's own commitment feerate, which the node tells where its listing does not", async () => {
 			for (const [feerate, exact] of [
-				[253, 585_502n],
-				[1_000, 584_650n],
-				[2_500, 582_940n]
+				[253, 582_502n],
+				[1_000, 581_650n],
+				[2_500, 579_940n]
 			] as const) {
 				const c = track(await converting());
 				delete c.rows[0].feeratePerKw;
@@ -1323,9 +1350,9 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				commitsAt(c, none);
 				engineReads(c, 1_000);
 				const quoted = await quote(c);
-				expect(shown(quoted)).to.equal(585_502n);
-				expect(await start(c, quoted.quoteId, 585_502n)).to.deep.equal(
-					changed(584_650n)
+				expect(shown(quoted)).to.equal(582_502n);
+				expect(await start(c, quoted.quoteId, 582_502n)).to.deep.equal(
+					changed(581_650n)
 				);
 				expect(c.made.errors).to.deep.equal([]);
 			}
@@ -1472,7 +1499,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 					trade: started.trade
 				}
 			});
-			expect(started.trade?.units).to.equal(582_502n);
+			expect(started.trade?.units).to.equal(579_502n);
 			// The record keeps the quote's rate: once the book has let the
 			// quote go, the trade still shows while the terms last (#2151 T2a).
 			c.made.clock.now += 200n;
@@ -1592,7 +1619,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				channelId: CHANNEL_ID,
 				quoteId
 			});
-			expect(started.trade?.units).to.equal(582_502n);
+			expect(started.trade?.units).to.equal(579_502n);
 			expect(spentOf(c, quoteId)).to.equal(true);
 			// A second start is refused as before: the quote was used.
 			expect(await start()).to.equal(NO_QUOTE);

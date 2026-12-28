@@ -386,14 +386,14 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					}
 			// The feerate moves the sale, in a small channel for either side.
 			expect(sales).to.deep.equal([
-				'253 1000000 false 576676',
-				'253 1000000 true 577615',
-				'253 100000 false 50986',
-				'253 100000 true 51925',
-				'5000 1000000 false 571319',
-				'5000 1000000 true 577615',
-				'5000 100000 false 43263',
-				'5000 100000 true 49559'
+				'253 1000000 false 573706',
+				'253 1000000 true 574645',
+				'253 100000 false 48016',
+				'253 100000 true 48955',
+				'5000 1000000 false 568349',
+				'5000 1000000 true 574645',
+				'5000 100000 false 40293',
+				'5000 100000 true 46589'
 			]);
 		});
 
@@ -1368,7 +1368,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 			const RECEIVER = OTHER;
 			const ELSEWHERE = 'ce'.repeat(32);
 			/** What the asking wallet sells: its 600,000 sats less what it keeps, at the bid. */
-			const SALE = 576_676n;
+			const SALE = 573_706n;
 			/** The least of a whole coin: a quarter of what the capacity buys beside the sale. */
 			const LEAST = SALE + 247_500n;
 			/** The most of one: half as many units as the capacity buys beside those. */
@@ -1787,7 +1787,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				const none = await holding([9_000_000n], {}, { maxUnitsIn: 600_000n });
 				const plain = none.request();
 				await none.serve(plain);
-				expect(await starts(none, plain, 800_000n, 1)).to.equal('774676');
+				expect(await starts(none, plain, 800_000n, 1)).to.equal('771706');
 			});
 
 			it('are looked up with the quote counted, which is until the book has it or has refused it', async () => {
@@ -1826,10 +1826,10 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				// fee. Where that is high a smaller wallet has nothing to sell.
 				for (const [listed, told, feeratePerKw, smallest, sells] of [
 					[253, undefined, 5_000, 20_682n, false],
-					[5_000, undefined, 253, 20_241n, true],
+					[5_000, undefined, 253, 20_867n, true],
 					[undefined, 253, 5_000, 20_682n, false],
-					[undefined, 5_000, 253, 20_241n, true],
-					[undefined, undefined, 253, 9_321n, true],
+					[undefined, 5_000, 253, 20_867n, true],
+					[undefined, undefined, 253, 9_642n, true],
 					[undefined, undefined, 5_000, 20_682n, false]
 				] as const)
 					for (const short of [0n, 1n]) {
@@ -1959,8 +1959,8 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						conversionTermsDigest(bytes).toString('hex')
 					)
 				).to.deep.equal([
-					'ce17335c16f81bec0657b6aa7ac8056ffe43619d74a80062a0f5c65327af3988',
-					'54324bf262de8b78b372e7bb8191c30d58abca92321e9c04eece4dd71e0f6e46'
+					'4b05c2a9591f3eadaf24ee4fb56791a6679cbe7e4200f015377ad340b17e2560',
+					'2c5ece7a966f07fa956ee6e6fd3f103aa9e4efa535943b56baaf82b5db26f141'
 				]);
 			});
 

@@ -303,6 +303,7 @@ describe('the reasons of a conversion', () => {
 		expect(ASSET_CONVERSION_REASONS).to.deep.equal([
 			'below-reserve',
 			'nothing',
+			'fee-short',
 			'busy',
 			'in-progress',
 			'offline',
@@ -394,6 +395,33 @@ describe('the reasons of a conversion', () => {
 					needs: { side: 'local', satoshis: 3_257n }
 				}
 			},
+			// It has spent its units, and keeps 10,948 sats on a bitcoin channel.
+			'fee-short': {
+				toAsset: false,
+				ledger: false,
+				when: (c) => {
+					ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }]);
+					Object.assign(c.rows[0], {
+						localBalanceMsat: 11_000_000n,
+						remoteBalanceMsat: 989_000_000n
+					});
+				},
+				check: no('fee-short', { side: 'local', satoshis: 707n }),
+				quote: {
+					...refused(
+						'fee-short',
+						'Asset conversion has too little to pay its fee'
+					),
+					needs: { side: 'local', satoshis: 2_948n }
+				},
+				start: {
+					...refused(
+						'fee-short',
+						'Asset conversion has too little to pay its fee'
+					),
+					needs: { side: 'local', satoshis: 707n }
+				}
+			},
 			busy: {
 				when: (c) => (c.rows[0].htlcCount = 1),
 				...same('busy', 'Asset conversion requires a channel with no HTLC')
@@ -436,18 +464,18 @@ describe('the reasons of a conversion', () => {
 					'Asset conversion requires a feerate estimate'
 				)
 			},
-			// It gave 585,501 sats by what the person was shown.
+			// It gave 582,501 sats by what the person was shown.
 			changed: {
 				when: () => undefined,
 				check: { ok: true },
 				quote: 'answered',
-				gives: 585_501n,
+				gives: 582_501n,
 				start: {
 					...refused(
 						'changed',
 						'Asset conversion would give another amount than was confirmed'
 					),
-					gives: 585_502n
+					gives: 582_502n
 				}
 			},
 			failed: {
@@ -851,6 +879,24 @@ describe('the reasons of a conversion', () => {
 					ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }])
 			},
 			{
+				name: 'no units on this side, and too little bitcoin for the fee',
+				toAsset: false,
+				ledger: false,
+				change: (c) => {
+					ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }]);
+					balances(11_706_000n, 988_294_000n)(c);
+				}
+			},
+			{
+				name: 'no units on this side, and just the fee in bitcoin',
+				toAsset: false,
+				ledger: false,
+				change: (c) => {
+					ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }]);
+					balances(11_707_000n, 988_293_000n)(c);
+				}
+			},
+			{
 				name: 'several issuances',
 				toAsset: false,
 				ledger: false,
@@ -917,6 +963,13 @@ describe('the reasons of a conversion', () => {
 			}
 		];
 		/** What the states above that are refused say, by name. */
+		/** To bitcoin, what this side holds above the 10,948 sats that it keeps then. */
+		const SPARE: Readonly<Record<string, bigint>> = {
+			'an asset channel': 589_052n,
+			'no units on this side': 589_052n,
+			'no units on this side, and just the fee in bitcoin': 759n,
+			'this side at its reserve': 0n
+		};
 		const SAID: Record<string, Partial<Refusal>> = {
 			'no peer': { reason: 'offline' },
 			SHUTTING_DOWN: { reason: 'unfit' },
@@ -945,7 +998,10 @@ describe('the reasons of a conversion', () => {
 			'{"outbox":1}': { reason: 'busy' },
 			'{"undelivered":1}': { reason: 'busy' },
 			'{"roundInProgress":true}': { reason: 'busy' },
-			'no units on this side': { reason: 'nothing' },
+			'no units on this side, and too little bitcoin for the fee': {
+				reason: 'fee-short',
+				needs: { side: 'local', satoshis: 1n }
+			},
 			'several issuances': { reason: 'unfit' },
 			'an asset channel of the other kind': { reason: 'unfit' },
 			'proofs that are too big': { reason: 'proofs-too-big' },
@@ -992,7 +1048,9 @@ describe('the reasons of a conversion', () => {
 				];
 				for (const check of checks)
 					expect(check).to.deep.equal(
-						said ? { ok: false, ...said } : { ok: true }
+						said
+							? { ok: false, ...said }
+							: { ok: true, ...(!toAsset && { spareSats: SPARE[state.name] }) }
 					);
 				// It asked nobody and left no trace.
 				c.made.wallet.stores.assets.reserveAssets = reserved;

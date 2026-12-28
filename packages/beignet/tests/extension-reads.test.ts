@@ -80,6 +80,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 		gets: null,
 		receiveUnits: null,
 		feeSats: null,
+		feeFromBalanceSats: null,
 		txid: null,
 		confirmations: null,
 		needed: 3,

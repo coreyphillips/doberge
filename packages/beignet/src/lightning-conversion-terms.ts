@@ -12,6 +12,7 @@ import type {
 	OpeningRole
 } from './lightning-engine';
 import { payoutFloorSats } from './lightning-dual-funding-data';
+import { refuseFor } from './lightning-conversion-reasons';
 import { BeignetLightningErrorCode } from './lightning-errors';
 import type { AssetProfileChannelView } from './lightning-profile-view';
 
@@ -37,12 +38,21 @@ export const CONVERSION_FEE_WEIGHT = 3_000;
  * rule needs a terms version or a negotiated bit.
  */
 export const CONVERSION_PAYMENT_ROOM = 10;
+/**
+ * A conversion to an asset keeps back the fee of one conversion to bitcoin at
+ * its own feerate, but at most this part of what is left to trade: a tenth.
+ * So the side that spends every unit can still pay its way back. A trade rule
+ * as the one above.
+ */
+const WAY_BACK_PART = 10n;
 /** The lock depth every conversion of this version names (the owner's call). */
 export const CONVERSION_LOCK_DEPTH = 3;
 
 /** What `conversionTermsOf` and the two members refuse with. */
 export const CONVERSION_TERMS_TEXTS = {
 	nothing: 'Asset conversion has nothing to trade',
+	/** To bitcoin: the units, and the bitcoin above what the channel keeps, are worth less than the fee. */
+	feeShort: 'Asset conversion has too little to pay its fee',
 	exceeds: 'Asset conversion exceeds its quote',
 	balances: 'Asset conversion parent balances do not add up',
 	reserve: "Asset conversion would breach the quote giver's reserve",
@@ -276,22 +286,26 @@ const byRole = <T>(
  * to-bitcoin ledger is read by the caller. Throws a refusal with its text,
  * in this order: the quote's room reads; the balances add up; to bitcoin,
  * the ledger is at the parent's state, the channel is not held, and it holds
- * exactly the quote's asset; there is something to trade, within the quote's
- * fill; to an asset, the giver keeps its reserve, its output could pay the
- * recovery of the units the taker's first payment brings it, and the units
- * of both sides fit an amount.
+ * exactly the quote's asset; to an asset there is something to trade; the
+ * trade is within the quote's fill; to an asset, the giver keeps its reserve,
+ * its output could pay the recovery of the units the taker's first payment
+ * brings it, and the units of both sides fit an amount; to bitcoin the taker
+ * can pay the fee.
  *
  * The giver is this side when the quote is `'local'` (this book issued
  * it) and the peer when it is `'peer'`. To an asset the taker pays its
  * whole balance less what it keeps, its units' carrier and the room for
- * its asset payments included, and the flat fee for the most units that
- * buys, at the quote's rate, and the giver funds the fee from its own
- * coin. The giver also brings the quote's room (`conversionRoomOf`), units
+ * its asset payments included, less the flat fee and less the fee of one way
+ * back (`WAY_BACK_PART`), for the most units that buys, at the quote's rate,
+ * and the giver funds the fee from its own coin. The fee of the way back is
+ * kept only where the trade works with it: one that would leave the taker no
+ * unit or the giver below its reserve is made without. The giver also brings the quote's room (`conversionRoomOf`), units
  * that stay its own and move no sat, or none where the sale leaves it less
  * than a side with units keeps. To bitcoin the taker sells every unit it
  * holds at the rate, less the fee, and the giver brings on chain only what
  * its balance cannot pay of the units' worth and its own keep; its own units
- * come home unpriced.
+ * come home unpriced. Units worth less than the fee, or none, leave the rest
+ * of it to the taker's bitcoin above what the channel keeps.
  */
 export function conversionTermsOf(
 	ctx: Pick<
@@ -337,33 +351,42 @@ export function conversionTermsOf(
 	let firstUnits: IAssetConversionTerms['firstCommitment']['units'];
 	let after: { opener: bigint; acceptor: bigint };
 	if (toAsset) {
-		// The most units the taker's balance buys above its keep and the fee.
-		// Its keep holds the carrier of the units it buys and the room for
-		// its asset payments; the giver keeps its plain reserve below, and the
-		// floor its first payment needs.
-		const units = mostUnitsWithin(
-			balance[t] - keep(t, parent, true) - 1000n * fee,
-			rate
-		);
+		// What the taker's balance has above its keep and the fee. Its keep
+		// holds the carrier of the units it buys and the room for its asset
+		// payments; the giver keeps its plain reserve below, and the floor its
+		// first payment needs.
+		const left = balance[t] - keep(t, parent, true) - 1000n * fee;
+		const F = facts.commitmentFeeratePerKw;
+		/** The trade that buys the most units for `msat`. */
+		const buying = (
+			msat: bigint
+		): { units: bigint; after: typeof after; short: boolean } => {
+			const units = mostUnitsWithin(msat, rate);
+			const paid = unitsWorthMsat(units, rate) + 1000n * fee;
+			const then = byRole(g, balance[g] + paid, balance[t] - paid);
+			// Once the taker's first payment settles the giver's output carries
+			// units, and must pay their recovery (TF2). The worst moment for a
+			// giver that opened the channel is the taker's next payment pending,
+			// its fee priced with that HTLC; for one that accepted it, the first
+			// settle. Each later payment only raises the output. The floor is the
+			// revoked form's, as the keep's.
+			const short =
+				then[g] < keep(g, parent) ||
+				then[g] +
+					carrierMsat(largerDust(facts)) -
+					(g === 'opener' ? 1000n * openerCostSats(F, 1) : 0n) <
+					1000n * carrierFloorSats(F);
+			return { units, after: then, short };
+		};
+		const back =
+			1000n * fee < left / WAY_BACK_PART ? 1000n * fee : left / WAY_BACK_PART;
+		let trade = buying(left - back);
+		if (trade.units < 1n || trade.short) trade = buying(left);
+		const { units } = trade;
 		if (units < 1n) refuse(x.nothing);
 		if (units > fill) refuse(x.exceeds);
-		const paid = unitsWorthMsat(units, rate) + 1000n * fee;
-		after = byRole(g, balance[g] + paid, balance[t] - paid);
-		if (after[g] < keep(g, parent)) refuse(x.reserve);
-		// Once the taker's first payment settles the giver's output carries
-		// units, and must pay their recovery (TF2). The worst moment for a
-		// giver that opened the channel is the taker's next payment pending,
-		// its fee priced with that HTLC; for one that accepted it, the first
-		// settle. Each later payment only raises the output. The floor is the
-		// revoked form's, as the keep's.
-		const F = facts.commitmentFeeratePerKw;
-		if (
-			after[g] +
-				carrierMsat(largerDust(facts)) -
-				(g === 'opener' ? 1000n * openerCostSats(F, 1) : 0n) <
-			1000n * carrierFloorSats(F)
-		)
-			refuse(x.reserve);
+		if (trade.short) refuse(x.reserve);
+		({ after } = trade);
 		// Units of the giver's own need what the taker keeps for its units. On
 		// a channel too small for both it brings none, at both sides alike.
 		const room = after[g] < keep(g, parent, true) ? 0n : offered;
@@ -383,8 +406,8 @@ export function conversionTermsOf(
 		const taken = g === mine ? peer : local;
 		const given = g === mine ? local : peer;
 		const worth = taken > 0n ? unitsWorthMsat(taken, rate) : 0n;
+		/** Below 0 where the taker's own bitcoin pays of the fee what the units do not. */
 		const paid = worth - 1000n * fee;
-		if (taken < 1n || paid < 1000n) refuse(x.nothing);
 		if (worth > fill) refuse(x.exceeds);
 		// The least the giver brings so that it keeps its reserve at the
 		// capacity its bringing makes, and when it opened the channel the
@@ -401,6 +424,19 @@ export function conversionTermsOf(
 			bring = need;
 		contributions = byRole(g, bring, 0n);
 		after = byRole(g, balance[g] - paid + 1000n * bring, balance[t] + paid);
+		// A trade that brings the taker no sat leaves it what it keeps on a
+		// bitcoin channel. One that does is the engine's to check, as before.
+		const lacks = keep(t, parent + bring) - after[t];
+		if (paid < 1000n && lacks > 0n)
+			refuseFor(
+				'fee-short',
+				BeignetLightningErrorCode.ConversionRefused,
+				x.feeShort,
+				{
+					side: t === mine ? 'local' : 'peer',
+					satoshis: (lacks + 999n) / 1000n
+				}
+			);
 		issuance = taken + given;
 		firstUnits = undefined;
 	}

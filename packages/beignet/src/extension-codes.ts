@@ -179,6 +179,11 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'There is nothing to switch: the channel is empty, or holds that already.'
 	},
+	SWITCH_FEE_SHORT: {
+		status: 409,
+		message:
+			'What the wallet has in the channel does not pay the fee of a switch back to bitcoin.'
+	},
 	SWITCH_BELOW_RESERVE: {
 		status: 409,
 		message: 'A side of the channel is below its reserve, so it cannot switch.'
@@ -395,6 +400,7 @@ export const SWITCH_CODES: Readonly<
 > = {
 	'below-reserve': 'SWITCH_BELOW_RESERVE',
 	nothing: 'SWITCH_NOTHING',
+	'fee-short': 'SWITCH_FEE_SHORT',
 	busy: 'SWITCH_BUSY',
 	'in-progress': 'SWITCH_IN_PROGRESS',
 	offline: 'PEER_UNREACHABLE',

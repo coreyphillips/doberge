@@ -88,6 +88,7 @@ import {
 	refusalText,
 	refuseFor,
 	rejecting,
+	type AssetConversionNeeds,
 	type AssetConversionReason
 } from './lightning-conversion-reasons';
 import {
@@ -392,10 +393,14 @@ export interface ConversionLink {
 	moved?: () => void;
 }
 
-/** A start under way: the amount that was confirmed for it, if one was, and then the one its terms give. */
+/**
+ * A start under way: the amount that was confirmed for it, if one was, and
+ * then the one its terms give, or the bitcoin that they miss.
+ */
 export interface ConversionStarting {
 	readonly gives?: bigint;
 	exact?: bigint;
+	needs?: AssetConversionNeeds;
 }
 
 /** The conversion quote a call names, read once. */
@@ -701,6 +706,11 @@ export class DualConversionHost {
 		ctx: Omit<IAssetConversionTermsContext, 'attempt'>,
 		request: { reference: Buffer }
 	): Promise<IAssetConversionTerms> {
+		const reference =
+			Buffer.isBuffer(request?.reference) && request.reference.length === 32
+				? request.reference.toString('hex')
+				: '';
+		const start = this.starts.get(reference);
 		try {
 			// A restored store only recovers (#2151 T7a, contract v1.1 section
 			// 3.4): first, inside the try, so the start keeps this text as it
@@ -708,14 +718,9 @@ export class DualConversionHost {
 			restoredConversion(this.store);
 			const { quotes } = this.ready();
 			this.requirePeerFormat(ctx.peer);
-			const reference =
-				Buffer.isBuffer(request?.reference) && request.reference.length === 32
-					? request.reference.toString('hex')
-					: '';
 			const named = this.namedQuote(quotes, ctx, reference);
 			const ledger = this.ledgerFor(ctx);
 			const terms = conversionTermsOf(ctx, ctx.facts, named.stored, ledger);
-			const start = this.starts.get(reference);
 			if (start?.gives !== undefined) {
 				start.exact = givenBy(ctx, terms, ledger);
 				if (start.exact !== start.gives)
@@ -727,6 +732,8 @@ export class DualConversionHost {
 			return terms;
 		} catch (error) {
 			this.kept.set(String(ctx?.channelId), refusalText(error));
+			if (start && error instanceof TapError)
+				start.needs = error.details?.needs as AssetConversionNeeds | undefined;
 			throw error;
 		}
 	}

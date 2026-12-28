@@ -292,9 +292,9 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 				TXID +
 				'","outputIndex":1,"stateNumber":"7"},"direction":"to-asset","targetType":"0000000000000000000000000000000000000000000000000000000000000400","giver":"acceptor","candidate":{"dustLimitSats":{"opener":"354","acceptor":"354"},"maxAcceptedHtlcs":{"opener":483,"acceptor":483}},"contributions":{"opener":"0","acceptor":"0"},"units":{"holder":"acceptor","issuances":[{"assetId":"' +
 				ASSET_HEX +
-				'","amount":"582502"}]},"firstCommitment":{"commitmentFeeratePerKw":253,"balanceMsat":{"opener":"14498000","acceptor":"985502000"},"units":[{"assetId":"' +
+				'","amount":"579502"}]},"firstCommitment":{"commitmentFeeratePerKw":253,"balanceMsat":{"opener":"17498000","acceptor":"982502000"},"units":[{"assetId":"' +
 				ASSET_HEX +
-				'","opener":"582502","acceptor":"0"}]},"fees":{"fundingPayer":"acceptor","budgets":{"opener":"0","acceptor":"3000"},"feeratePerKw":1000},"agreement":{"reference":"' +
+				'","opener":"579502","acceptor":"0"}]},"fees":{"fundingPayer":"acceptor","budgets":{"opener":"0","acceptor":"3000"},"feeratePerKw":1000},"agreement":{"reference":"' +
 				'31'.repeat(32) +
 				'","expiresAt":1120},"lockDepth":3}',
 			acceptor:
@@ -304,9 +304,9 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 				TXID +
 				'","outputIndex":1,"stateNumber":"7"},"direction":"to-asset","targetType":"0000000000000000000000000000000000000000000000000000000000000400","giver":"opener","candidate":{"dustLimitSats":{"opener":"354","acceptor":"354"},"maxAcceptedHtlcs":{"opener":483,"acceptor":483}},"contributions":{"opener":"0","acceptor":"0"},"units":{"holder":"opener","issuances":[{"assetId":"' +
 				ASSET_HEX +
-				'","amount":"383450"}]},"firstCommitment":{"commitmentFeeratePerKw":253,"balanceMsat":{"opener":"986450000","acceptor":"13550000"},"units":[{"assetId":"' +
+				'","amount":"380450"}]},"firstCommitment":{"commitmentFeeratePerKw":253,"balanceMsat":{"opener":"983450000","acceptor":"16550000"},"units":[{"assetId":"' +
 				ASSET_HEX +
-				'","opener":"0","acceptor":"383450"}]},"fees":{"fundingPayer":"opener","budgets":{"opener":"3000","acceptor":"0"},"feeratePerKw":1000},"agreement":{"reference":"' +
+				'","opener":"0","acceptor":"380450"}]},"fees":{"fundingPayer":"opener","budgets":{"opener":"3000","acceptor":"0"},"feeratePerKw":1000},"agreement":{"reference":"' +
 				'31'.repeat(32) +
 				'","expiresAt":1120},"lockDepth":3}'
 		};
@@ -456,64 +456,65 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 			});
 
 			it('refuses units of both sides past a u64, and takes them up to it', () => {
-				const most = built('opener', { room: MOST - 582_502n });
+				const most = built('opener', { room: MOST - 579_502n });
 				expect(most.units.issuances[0].amount).to.equal(String(MOST));
 				expect(
-					refusalOf(() => built('opener', { room: MOST - 582_501n }))
+					refusalOf(() => built('opener', { room: MOST - 579_501n }))
 				).to.equal(texts.tooMany);
 			});
 
 			it('on a channel too small for units on both sides the giver brings none and the switch is as without them, to the sat', () => {
-				// The taker holds every sat and buys at one unit a sat, so it
-				// lands at its keep and the giver at the rest. Both keep the
+				// The taker holds every sat and buys at one unit a sat, so the
+				// giver lands at the units and the fee of 759. Both keep the
 				// payout floor, 636 sats at 253 sat/kw and 3,390 at 5,000, and
 				// ten carriers of 355; the opener the fee with one HTLC and the
-				// anchors too, 948 and 6,360.
-				for (const [commitmentFeeratePerKw, smallest] of [
-					[253, 2 * (636 + 3_550) + 948],
-					[5_000, 2 * (3_390 + 3_550) + 6_360]
-				])
-					for (const takerRole of ['opener', 'acceptor'] as const) {
-						const row = `${commitmentFeeratePerKw} sat/kw, the taker the ${takerRole}`;
-						const at = (
-							sats: number,
-							options: ConversionQuoteOptions
-						): IAssetConversionTerms =>
-							built(
-								takerRole,
-								{ ...options, feeratePerKw: 253 },
-								{
-									commitmentFeeratePerKw,
-									parentValueSats: String(sats),
-									balanceMsat: {
-										[takerRole]: String(1_000 * sats),
-										[other(takerRole)]: '0'
-									} as { opener: string; acceptor: string }
-								}
-							);
-						const g = other(takerRole);
-						expect(
-							JSON.stringify(at(smallest - 1, { room: 7n })),
-							row
-						).to.equal(JSON.stringify(at(smallest - 1, {})));
-						const terms = at(smallest, { room: 7n });
-						expect(terms.firstCommitment.units![0][g], row).to.equal('7');
-						expect(BigInt(terms.firstCommitment.balanceMsat[g]), row).to.equal(
-							conversionKeepMsat(
-								g === 'opener',
-								BigInt(smallest),
-								facts({ commitmentFeeratePerKw }),
-								true
-							)
+				// anchors too, 948 and 6,360. The taker also keeps the fee of one
+				// way back, a tenth of what is left to trade where that is less.
+				for (const [commitmentFeeratePerKw, takerRole, smallest] of [
+					[253, 'opener', 5_134 + 759 + 3_808],
+					[253, 'acceptor', 4_186 + 759 + 4_862],
+					[5_000, 'opener', 13_300 + 759 + 6_868],
+					[5_000, 'acceptor', 6_940 + 759 + 12_541 + 759]
+				] as const) {
+					const row = `${commitmentFeeratePerKw} sat/kw, the taker the ${takerRole}`;
+					const at = (
+						sats: number,
+						options: ConversionQuoteOptions
+					): IAssetConversionTerms =>
+						built(
+							takerRole,
+							{ ...options, feeratePerKw: 253 },
+							{
+								commitmentFeeratePerKw,
+								parentValueSats: String(sats),
+								balanceMsat: {
+									[takerRole]: String(1_000 * sats),
+									[other(takerRole)]: '0'
+								} as { opener: string; acceptor: string }
+							}
 						);
-						expect(terms.firstCommitment.balanceMsat).to.deep.equal(
-							at(smallest, {}).firstCommitment.balanceMsat
-						);
-					}
+					const g = other(takerRole);
+					expect(JSON.stringify(at(smallest - 1, { room: 7n })), row).to.equal(
+						JSON.stringify(at(smallest - 1, {}))
+					);
+					const terms = at(smallest, { room: 7n });
+					expect(terms.firstCommitment.units![0][g], row).to.equal('7');
+					expect(BigInt(terms.firstCommitment.balanceMsat[g]), row).to.equal(
+						conversionKeepMsat(
+							g === 'opener',
+							BigInt(smallest),
+							facts({ commitmentFeeratePerKw }),
+							true
+						)
+					);
+					expect(terms.firstCommitment.balanceMsat).to.deep.equal(
+						at(smallest, {}).firstCommitment.balanceMsat
+					);
+				}
 			});
 		});
 
-		it('B1: to an asset, the taker buys the most units its balance pays for above its keep and the fee, built alike by either side in any role', () => {
+		it('B1: to an asset, the taker buys the most units its balance pays for above its keep, the fee and the fee of one way back, built alike by either side in any role', () => {
 			for (const takerRole of ['opener', 'acceptor'] as const) {
 				const t = takerRole;
 				const g = other(t);
@@ -539,9 +540,10 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 						);
 						const units = BigInt(terms.units.issuances[0].amount);
 						const paid = worth(units) + 1000n * B;
-						// The most: one unit more breaks the taker's keep.
-						expect(b[t] - paid >= keepT).to.equal(true);
-						expect(b[t] - (worth(units + 1n) + 1000n * B) < keepT).to.equal(
+						// The most: one unit more breaks into the fee of a way back.
+						const kept = keepT + 1000n * B;
+						expect(b[t] - paid >= kept).to.equal(true);
+						expect(b[t] - (worth(units + 1n) + 1000n * B) < kept).to.equal(
 							true
 						);
 						expect(terms.giver).to.equal(g);
@@ -594,11 +596,110 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 						ctx.facts,
 						true
 					) -
-					1000n * B;
+					2000n * B;
 				expect(units > 0n).to.equal(true);
 				expect(worth(units, rate) <= room).to.equal(true);
 				expect(worth(units + 1n, rate) > room).to.equal(true);
 			}
+		});
+
+		describe('to an asset, the fee of one way back', () => {
+			/** The units that the taker of `takerRole` buys, holding `sats` of 1,000,000, and what stays with it above its keep. */
+			const buys = (
+				takerRole: 'opener' | 'acceptor',
+				sats: bigint,
+				options: ConversionQuoteOptions = {}
+			): { units: bigint; back: bigint } => {
+				const f = facts({
+					balanceMsat: {
+						[takerRole]: String(1000n * sats),
+						[other(takerRole)]: String(1000n * (1_000_000n - sats))
+					} as { opener: string; acceptor: string }
+				});
+				const [mine, theirs] = (['taker', 'giver'] as const).map((side) =>
+					conversionTermsOf(
+						sideContext(takerRole, side),
+						f,
+						storedQuote(side === 'taker' ? 'peer' : 'local', options)
+					)
+				);
+				expect(JSON.stringify(theirs)).to.equal(JSON.stringify(mine));
+				return {
+					units: BigInt(mine.firstCommitment.units![0][takerRole]),
+					back:
+						BigInt(mine.firstCommitment.balanceMsat[takerRole]) -
+						conversionKeepMsat(takerRole === 'opener', 1_000_000n, f, true)
+				};
+			};
+
+			it('stays with the taker, but never more than a tenth of what is left to trade', () => {
+				// The fee at 1,000 sat/kw is 3,000 sats, and so is a tenth of 30,000.
+				for (const [takerRole, keep] of [
+					['opener', 14_498n],
+					['acceptor', 13_550n]
+				] as const)
+					for (const [left, units, back] of [
+						[400_000n, 397_000n, 3_000_000n],
+						[30_001n, 27_001n, 3_000_000n],
+						[30_000n, 27_000n, 3_000_000n],
+						[29_990n, 26_991n, 2_999_000n],
+						[10_000n, 9_000n, 1_000_000n],
+						[10n, 9n, 1_000n]
+					] as const)
+						expect(
+							buys(takerRole, keep + B + left),
+							`${takerRole} ${left}`
+						).to.deep.equal({ units, back });
+			});
+
+			it('never takes the last unit: what buys one buys it still, and a sat less buys none', () => {
+				// A unit is worth 1,000 sats at 100,000 units a bitcoin.
+				const rate = { coefficient: 100_000n, scale: 0 };
+				for (const [takerRole, keep] of [
+					['opener', 14_498n],
+					['acceptor', 13_550n]
+				] as const) {
+					const held = keep + B;
+					expect(buys(takerRole, held + 1_000n, { rate })).to.deep.equal({
+						units: 1n,
+						back: 0n
+					});
+					// Here a tenth would leave 999 sats to buy with.
+					expect(buys(takerRole, held + 1_110n, { rate })).to.deep.equal({
+						units: 1n,
+						back: 110_000n
+					});
+					expect(
+						refusalOf(() => buys(takerRole, held + 999n, { rate }))
+					).to.equal('Asset conversion has nothing to trade');
+				}
+			});
+
+			it('goes to the giver where only that puts the giver at its reserve, so the smallest channel that converted still does', () => {
+				const at = (sats: bigint): IAssetConversionTerms =>
+					conversionTermsOf(
+						sideContext('acceptor', 'taker'),
+						facts({
+							parentValueSats: String(sats),
+							balanceMsat: { opener: '0', acceptor: String(1000n * sats) }
+						}),
+						storedQuote('peer', { feeratePerKw: 253 })
+					);
+				// The giver needs 1,494 sats, the fee gives it 759: with a tenth kept
+				// back the units must be worth 735 out of 817 left.
+				for (const [sats, units, back] of [
+					[5_680n, '735', 0n],
+					[5_761n, '816', 0n],
+					[5_762n, '735', 82_000n]
+				] as const) {
+					const terms = at(sats);
+					expect(terms.units.issuances[0].amount, String(sats)).to.equal(units);
+					expect(
+						BigInt(terms.firstCommitment.balanceMsat.acceptor) - 4_186_000n,
+						String(sats)
+					).to.equal(back);
+				}
+			});
 		});
 
 		it('B2: to bitcoin, the taker sells every unit it holds less the fee, and the giver brings the least that keeps its reserve', () => {
@@ -694,6 +795,122 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 				});
 				expect(terms.fees.withdrawalPayer).to.equal('opener');
 			}
+		});
+
+		describe('to bitcoin, units worth less than the fee, or none', () => {
+			/** Both sides' terms for a taker of `takerRole` that holds `msat` of 1,000,000 sats and `taken` units. */
+			const back = (
+				takerRole: 'opener' | 'acceptor',
+				msat: bigint,
+				taken: bigint,
+				options: ConversionQuoteOptions = {}
+			): (() => IAssetConversionTerms)[] => {
+				const f = facts({
+					balanceMsat: {
+						[takerRole]: String(msat),
+						[other(takerRole)]: String(1_000_000_000n - msat)
+					} as { opener: string; acceptor: string }
+				});
+				return (['taker', 'giver'] as const).map(
+					(side) => () =>
+						conversionTermsOf(
+							sideContext(takerRole, side, { direction: 'to-plain' }),
+							f,
+							storedQuote(side === 'taker' ? 'peer' : 'local', {
+								toAsset: false,
+								...options
+							}),
+							sideLedger(side, taken, 100_000n)
+						)
+				);
+			};
+			/** What the taker keeps on a bitcoin channel: a hundredth, and as its opener 948 sats of the commitment's cost. */
+			const keeps = [
+				['opener', 10_948_000n],
+				['acceptor', 10_000_000n]
+			] as const;
+
+			it('leave the rest of the fee to the bitcoin above what the channel keeps, the same at both sides', () => {
+				for (const [takerRole, keep] of keeps)
+					for (const [taken, least] of [
+						// The fee is 3,000 sats, and a unit is worth one.
+						[0n, keep + 3_000_000n],
+						[1n, keep + 2_999_000n],
+						[2_999n, keep + 1_000n],
+						[3_000n, keep]
+					] as const) {
+						const row = `${takerRole} ${taken}`;
+						const [mine, theirs] = back(takerRole, least, taken).map((build) =>
+							build()
+						);
+						expect(JSON.stringify(theirs), row).to.equal(JSON.stringify(mine));
+						expect(mine.firstCommitment.balanceMsat, row).to.deep.equal({
+							[takerRole]: String(keep),
+							[other(takerRole)]: String(1_000_000_000n - keep)
+						});
+						// Every unit goes to the giver: its own, and the taker's if any.
+						expect(mine.units, row).to.deep.equal({
+							holder: other(takerRole),
+							issuances: [
+								{ assetId: ASSET_HEX, amount: String(100_000n + taken) }
+							]
+						});
+						expect(mine.contributions, row).to.deep.equal({
+							opener: '0',
+							acceptor: '0'
+						});
+						expect(mine.fees.budgets[other(takerRole)], row).to.equal('3000');
+						// A msat less, and each side says who misses how much.
+						for (const [index, side] of (['local', 'peer'] as const).entries())
+							for (const [missing, satoshis] of [
+								[1n, 1n],
+								[1_000n, 1n],
+								[1_001n, 2n]
+							]) {
+								const build = back(takerRole, least - missing, taken)[index];
+								expect(refusalOf(build), row).to.equal(
+									'Asset conversion has too little to pay its fee'
+								);
+								let refused: unknown;
+								try {
+									build();
+								} catch (error) {
+									refused = (error as TapError).details;
+								}
+								expect(refused, row).to.deep.equal({
+									reason: 'fee-short',
+									needs: { side, satoshis }
+								});
+							}
+					}
+			});
+
+			it('are held to that up to a sat past the fee; from there on the trade is as before, and the engine checks the reserve', () => {
+				// A unit is worth one msat.
+				const rate = { coefficient: 100_000_000_000n, scale: 0 };
+				for (const [takerRole, keep] of keeps) {
+					const at = (taken: bigint, msat: bigint): string | undefined =>
+						refusalOf(back(takerRole, msat, taken, { rate })[0]);
+					expect(at(3_000_999n, keep - 999n)).to.equal(undefined);
+					expect(at(3_000_999n, keep - 1_000n)).to.equal(
+						'Asset conversion has too little to pay its fee'
+					);
+					expect(at(3_001_000n, keep - 1_000n)).to.equal(undefined);
+					expect(at(3_001_000n, keep - 500_000n)).to.equal(undefined);
+				}
+			});
+
+			it('fit a quote that is good for nothing but them: one good for a msat takes no unit, and the least unit passes it', () => {
+				for (const [takerRole] of keeps)
+					for (const [taken, text] of [
+						[0n, undefined],
+						[1n, 'Asset conversion exceeds its quote']
+					] as const)
+						for (const build of back(takerRole, 500_000_000n, taken, {
+							fill: 1n
+						}))
+							expect(refusalOf(build), `${takerRole} ${taken}`).to.equal(text);
+			});
 		});
 
 		it("B2: to bitcoin, a taker the giver paid out of its own units sells more than the channel's sats, and the giver brings the rest, in either role", () => {
@@ -880,8 +1097,7 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 					seed: 0n
 				})
 			).to.equal(x.another);
-			// Nothing to trade: no unit to an asset, and no unit, or under a
-			// satoshi past the fee, to bitcoin.
+			// Nothing to trade: no unit to an asset.
 			expect(
 				toAsset(
 					facts({
@@ -896,16 +1112,11 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 					})
 				)
 			).to.equal(undefined);
-			expect(toBitcoin(sideLedger('taker', 0n, 100_000n))).to.equal(x.nothing);
-			expect(toBitcoin(sideLedger('taker', 3_000n, 100_000n))).to.equal(
-				x.nothing
-			);
-			expect(toBitcoin(sideLedger('taker', 3_001n, 100_000n))).to.equal(
-				undefined
-			);
+			// To bitcoin no unit is needed, only the fee.
+			expect(toBitcoin(sideLedger('taker', 0n, 100_000n))).to.equal(undefined);
 			// Past the fill, before the reserve.
-			expect(toAsset(facts(), { fill: 582_501n })).to.equal(x.exceeds);
-			expect(toAsset(facts(), { fill: 582_502n })).to.equal(undefined);
+			expect(toAsset(facts(), { fill: 579_501n })).to.equal(x.exceeds);
+			expect(toAsset(facts(), { fill: 579_502n })).to.equal(undefined);
 			expect(toBitcoin(ok, facts(), { fill: 499_999_999n })).to.equal(
 				x.exceeds
 			);
@@ -1164,8 +1375,8 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 
 		it('V1: a giver holds the units it sells and those it brings beside them, or declines with nothing written', async () => {
 			const terms = takerTerms({ room: 1_000n });
-			expect(terms.units.issuances[0].amount).to.equal('583502');
-			const holds = await giver({ room: 1_000n }, 583_502n);
+			expect(terms.units.issuances[0].amount).to.equal('580502');
+			const holds = await giver({ room: 1_000n }, 580_502n);
 			expect(
 				await holds.host.verifyConversionTerms(
 					giverContext(),
@@ -1174,7 +1385,7 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 				)
 			).to.equal(true);
 			expect(declined(holds)).to.deep.equal({ said: [], kept: undefined });
-			const short = await giver({ room: 1_000n }, 583_501n);
+			const short = await giver({ room: 1_000n }, 580_501n);
 			expect(
 				await short.host.verifyConversionTerms(
 					giverContext(),
@@ -1211,15 +1422,15 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 				);
 				return agreed ? terms.units.issuances[0].amount : String(kept);
 			};
-			expect(await says(583_502n, 1_000n)).to.equal('583502');
-			expect(await says(583_501n, 1_000n)).to.equal(exceeds);
+			expect(await says(580_502n, 1_000n)).to.equal('580502');
+			expect(await says(580_501n, 1_000n)).to.equal(exceeds);
 			// Nothing binds what it only sells, nor what no quote of this one noted.
-			expect(await says(1n, undefined)).to.equal('582502');
-			expect(await says(undefined, 1_000n)).to.equal('583502');
-			expect(await says(1n, 1_000n, 'ef'.repeat(32))).to.equal('583502');
+			expect(await says(1n, undefined)).to.equal('579502');
+			expect(await says(undefined, 1_000n)).to.equal('580502');
+			expect(await says(1n, 1_000n, 'ef'.repeat(32))).to.equal('580502');
 			expect(
 				await says(1n, 1_000n, REFERENCE.toString('hex'), GIVER_HEX)
-			).to.equal('583502');
+			).to.equal('580502');
 		});
 
 		it('V1: a store fault in that write rejects, and is no decline', async () => {
@@ -1398,7 +1609,7 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 					ctx: giverContext({ direction: 'to-plain' }),
 					terms: takerTerms({ toAsset: false }, 'to-plain')
 				},
-				{ text: x.tooFew, side: () => giver({}, 582_501n) },
+				{ text: x.tooFew, side: () => giver({}, 579_501n) },
 				// A use row that does not read refuses, failing closed.
 				{
 					text: 'Unreadable asset conversion quote use',

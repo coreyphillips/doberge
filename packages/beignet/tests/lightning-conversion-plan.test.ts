@@ -301,7 +301,7 @@ describe('describeConversion, prepareConversion and the plan of the wallet host 
 							expect(w.terms.firstCommitment.units).to.deep.equal([
 								{
 									assetId: issuance.assetId,
-									[takerRole]: takerRole === 'opener' ? '582' : '383',
+									[takerRole]: takerRole === 'opener' ? '579' : '380',
 									[w.terms.giver]: giverInitiates ? '10' : '0'
 								}
 							]);

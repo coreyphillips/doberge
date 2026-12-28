@@ -51,6 +51,8 @@ export interface SwitchAct extends Act {
 	gives: Side | null;
 	gets: Side | null;
 	feeSats: number | null;
+	/** What of the fee the units did not cover, on the way back to bitcoin: the wallet's bitcoin in the channel paid it. */
+	feeFromBalanceSats: number | null;
 	/** An asset's ID, or `'bitcoin'`. */
 	to: string;
 	/** What the wallet can be paid right after a switch to an asset. */
@@ -98,6 +100,8 @@ const read = ({ key, value }: { key: string; value: string }): KeptAct => {
 	const number = Number(key.slice(PREFIX.length));
 	try {
 		const { row, own, open } = JSON.parse(value) as KeptAct;
+		// A switch that an earlier version kept has no word on it.
+		if (row.kind === 'switch') row.feeFromBalanceSats ??= null;
 		if (number > 0 && typeof row.id === 'string' && row.kind && row.phase)
 			return { number, row, own, open };
 	} catch {
