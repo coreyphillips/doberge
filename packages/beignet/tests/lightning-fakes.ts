@@ -16,6 +16,7 @@ import {
 	lightningStore,
 	type AssetLightningEvent,
 	type AssetLightningHost,
+	type AssetLightningHostOptions,
 	type AssetLightningService,
 	type AssetLightningStartOptions,
 	type AssetLightningWallet,
@@ -1874,7 +1875,9 @@ export const fakeNode = (
 };
 
 /** The parts of an on-chain adapter the service is built over, with no chain. */
-export const fakeWallet = (): AssetLightningWallet => {
+export const fakeWallet = (
+	splitTree: mssmt.BranchVersion = mssmt.BranchVersion.V0
+): AssetLightningWallet => {
 	const stores = tapfreighter.memoryFreighterStores();
 	let index = 0;
 	return {
@@ -1892,7 +1895,7 @@ export const fakeWallet = (): AssetLightningWallet => {
 		chain: {},
 		stores,
 		freighter: {
-			splitTree: mssmt.BranchVersion.V0,
+			splitTree,
 			verifierContext: () => ({})
 		},
 		lock: tapgarden.storesLock(stores)
@@ -1994,7 +1997,14 @@ export interface Started {
 /** Call inside `withAssetEngine()`. */
 export const startedService = (
 	peers: FakePeer[] = [{ pubkey: KEY.toString('hex'), remoteInit: {} }],
-	options: Partial<AssetLightningStartOptions> = {}
+	options: Partial<AssetLightningStartOptions> = {},
+	/** What the host is made with, and its wallet to match. */
+	made: Partial<
+		Pick<
+			AssetLightningHostOptions,
+			'splitTreeActivationHeight' | 'assumeNegotiatedChannelConfig' | 'onError'
+		>
+	> = {}
 ): Started => {
 	const backend = fakeBackend();
 	const store = lightningStore(backend, 'tap/ln/');
@@ -2006,7 +2016,8 @@ export const startedService = (
 		// As a wallet that opens channels on an engine without fixed HTLC
 		// outputs has to: the tapd form of signatures, with every peer.
 		allowLegacyHtlcSignatures: (): boolean => true,
-		now: (): bigint => clock.now
+		now: (): bigint => clock.now,
+		...made
 	});
 	const node = fakeNode(peers, () => clock.now);
 	// The engine calls the provider it was attached with.
@@ -2014,7 +2025,9 @@ export const startedService = (
 	host.attachment.bind(node);
 	const events: AssetLightningEvent[] = [];
 	const errors: unknown[] = [];
-	const wallet = fakeWallet();
+	const wallet = fakeWallet(
+		proof.splitTreeToMake(made.splitTreeActivationHeight)
+	);
 	const service = host.start(wallet, {
 		fetchProvenance: async (): Promise<never> => {
 			throw new Error('not reached in this test');

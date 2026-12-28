@@ -1,0 +1,555 @@
+import * as native from 'beignet/lightning';
+import { expect } from 'chai';
+import { createHash } from 'crypto';
+import {
+	encoding,
+	keys,
+	lightning,
+	mssmt,
+	tapchannelmsg,
+	type TapError
+} from 'ts-tap';
+import * as entry from '../src/lightning';
+import { decodeAssetFunding, p2trKey } from '../src/lightning-channel';
+import {
+	ENGINE_API,
+	fakeBackend,
+	fakeChannel,
+	fakeNode,
+	fakeWallet,
+	FUNDED_AMOUNT,
+	FUNDED_ASSET,
+	innards,
+	KEY,
+	payable,
+	quotingPeer,
+	routesThrough,
+	startedService,
+	withAssetEngine,
+	type FakeChannel,
+	type FakePeer,
+	type Started
+} from './lightning-fakes';
+
+const { V0, V1 } = mssmt.BranchVersion;
+const E = entry.BeignetLightningErrorCode;
+const PEER = KEY.toString('hex');
+const ASSET = { assetId: FUNDED_ASSET };
+const ID = Buffer.alloc(32, 0x43);
+/** What the wallet and its host are made with on regtest for the newer format. */
+const NEWER: Parameters<typeof startedService>[2] = {
+	splitTreeActivationHeight: 1
+};
+const pub = (n: number): Buffer =>
+	Buffer.from(keys.ecc.pointFromScalar(Buffer.alloc(32, n), true)!);
+const features = (...bytes: number[]): Map<bigint, Buffer> =>
+	new Map([[lightning.AUXILIARY_FEATURES_RECORD, Buffer.from(bytes)]]);
+/** What Taproot Assets nodes signal: bits 1, 2, 4 and 11, and 1, 2, 4, 7, 9 and 10. */
+const TAPD_089 = features(0, 2, 0x08, 0x16);
+const TAPD_092 = features(0, 2, 0x06, 0x96);
+
+/**
+ * A wallet that makes the newer transition proof format, and the channels
+ * it opened before it did: what it opens, what it tells a peer, and what is
+ * left of a channel of the older format.
+ */
+describe('the Lightning entry where the wallet makes the newer proof format', () => {
+	let restore: () => void;
+	beforeEach(() => {
+		restore = withAssetEngine();
+	});
+	afterEach(() => restore());
+
+	const peer = (records?: Map<bigint, Buffer>): FakePeer => ({
+		pubkey: PEER,
+		remoteInit: {},
+		...(records ? { records } : {})
+	});
+	const started = (
+		records: Map<bigint, Buffer> = lightning.nativeAssetFeatures(V1),
+		made = NEWER
+	): Started => startedService([peer(records)], {}, made);
+	/** A refusal as a host reads it: its code, its reason and its text. */
+	const refused = async (
+		run: () => unknown
+	): Promise<{ code: string; reason: unknown; text: string } | undefined> => {
+		try {
+			await run();
+		} catch (error) {
+			const { code, details, message } = error as TapError;
+			return { code, reason: details?.reason, text: message };
+		}
+		return undefined;
+	};
+	const coded = async (run: () => unknown): Promise<string | undefined> =>
+		(await refused(run))?.code;
+
+	const open = (made: Started): Promise<unknown> =>
+		made.service.openChannel({
+			pendingChannelId: ID,
+			peer: KEY,
+			assets: [{ assetId: FUNDED_ASSET, amount: 10n }],
+			fundingSatoshis: 100_000n,
+			feeRate: 2
+		});
+	/** The service's answer to an open the peer begins. */
+	const incoming = (made: Started): Promise<Record<string, unknown>> => {
+		const service = made.service as unknown as {
+			prepareDestination: () => Promise<void>;
+			options: { acceptIncoming?: () => boolean };
+		};
+		// What the funding needs of the wallet is not this test's.
+		service.prepareDestination = async (): Promise<void> => undefined;
+		service.options.acceptIncoming = (): boolean => true;
+		return (
+			innards(made.service).funding as {
+				options: {
+					acceptIncoming(proposal: unknown): Promise<Record<string, unknown>>;
+				};
+			}
+		).options.acceptIncoming({
+			peer: KEY,
+			pendingChannelId: ID,
+			expiresAt: 5_000n,
+			assets: [{ assetId: FUNDED_ASSET, amount: 5n }],
+			inputProofs: [],
+			outputs: []
+		});
+	};
+
+	it('says so to every peer, and opens a channel in it with one that makes it too', async () => {
+		const made = started();
+		expect(
+			made.host.attachment.auxiliaryChannels.initCustomRecords
+		).to.deep.equal(lightning.nativeAssetFeatures(V1));
+		expect(made.service.peerSupports(KEY)).to.equal(true);
+		expect(await incoming(made)).to.include({ splitTree: V1 });
+		// The terms this side proposes.
+		let terms: { splitTree?: unknown } | undefined;
+		innards(made.service).fundingWallet.prepare = async (request: {
+			terms: typeof terms;
+		}): Promise<never> => {
+			terms = request.terms;
+			throw new Error('far enough');
+		};
+		expect((await refused(() => open(made)))?.text).to.contain('far enough');
+		expect(terms?.splitTree).to.equal(V1);
+		// Without the option a regtest wallet does what it did.
+		const before = started(lightning.nativeAssetFeatures(V0), {});
+		expect(
+			before.host.attachment.auxiliaryChannels.initCustomRecords
+		).to.deep.equal(features(0, 1, 0x68));
+		expect(before.service.peerSupports(KEY)).to.equal(true);
+		expect(await incoming(before)).to.include({ splitTree: V0 });
+	});
+
+	it('refuses an open of either side, before any money moves, with a peer that does not make it, with one that requires what is not supported yet, and by a wallet that does not make it itself', async () => {
+		for (const [records, made, code, says] of [
+			[
+				lightning.nativeAssetFeatures(V0),
+				NEWER,
+				E.PeerUnsupported,
+				'update the other side'
+			],
+			[
+				TAPD_089,
+				{ ...NEWER, assumeNegotiatedChannelConfig: (): boolean => true },
+				E.PeerUnsupported,
+				'0.8.9'
+			],
+			[TAPD_092, NEWER, E.PeerUnsupported, '0.8.9'],
+			[
+				lightning.nativeAssetFeatures(V1),
+				{},
+				E.ModeUnavailable,
+				'splitTreeActivationHeight'
+			]
+		] as const) {
+			const offered = started(records, made);
+			const refusal = offered.service.peerRefusal(KEY);
+			expect(refusal?.code).to.equal(code);
+			expect(refusal?.reason).to.contain(says);
+			expect(offered.service.peerSupports(KEY)).to.equal(false);
+			const rows = new Map(offered.backend.rows);
+			expect(await coded(() => open(offered))).to.equal(code);
+			expect(await coded(() => incoming(offered))).to.equal(code);
+			expect(offered.service.channels()).to.deep.equal([]);
+			expect(offered.backend.rows).to.deep.equal(rows);
+		}
+		// On regtest without the option a peer that requires the proofs is
+		// taken as it was: it is the newer format this side does not make.
+		expect(
+			started(features(0, 1, 0x56), {}).service.peerSupports(KEY)
+		).to.equal(true);
+	});
+
+	it('is made with the activation height of its wallet, which a network of its own gives, and without jointly funded channels', async () => {
+		const host = (
+			more: Partial<entry.AssetLightningHostOptions> = {}
+		): entry.AssetLightningHost =>
+			entry.createAssetLightningHost({
+				store: entry.lightningStore(fakeBackend(), 'tap/ln/'),
+				hrp: 'taprt',
+				allowLegacyHtlcSignatures: (): boolean => true,
+				...more
+			});
+		const start = (
+			made: entry.AssetLightningHost,
+			splitTree: mssmt.BranchVersion
+		): entry.AssetLightningService => {
+			return made.start(fakeWallet(splitTree), {
+				fetchProvenance: async (): Promise<never> => {
+					throw new Error('not reached in this test');
+				}
+			});
+		};
+		const same = 'must be made with the same splitTreeActivationHeight';
+		for (const [made, tree] of [
+			[host(), V0],
+			[host(NEWER), V1],
+			[host({ hrp: 'tapbc' }), V1],
+			[host({ hrp: 'taptb' }), V1]
+		] as const) {
+			made.attachment.bind(fakeNode([peer()]));
+			const other = await refused(() => start(made, tree === V1 ? V0 : V1));
+			expect(other?.code).to.equal(E.Invalid);
+			expect(other?.text).to.contain(same);
+			expect(made.service()).to.equal(undefined);
+			start(made, tree).close();
+		}
+		const surface = 'dualFunding:v1';
+		const named = ENGINE_API.surfaces.includes(surface);
+		if (!named) ENGINE_API.surfaces.push(surface);
+		try {
+			const dualFunding = {
+				contribution: (): bigint => 50_000n,
+				selectContribution: async (): Promise<never> => {
+					throw new Error('not reached in this test');
+				}
+			} as never;
+			const joint = await refused(() => host({ ...NEWER, dualFunding }));
+			expect(joint?.code).to.equal(E.Unsupported);
+			expect(joint?.text).to.contain('splitTreeActivationHeight');
+		} finally {
+			if (!named)
+				ENGINE_API.surfaces.splice(ENGINE_API.surfaces.indexOf(surface), 1);
+		}
+	});
+
+	it('ends an open the peer accepted before this wallet made it, and says that it can be opened again', async () => {
+		for (const [tree, ends] of [
+			[V0, true],
+			[V1, false]
+		] as const) {
+			const made = started();
+			const failed: string[] = [];
+			const negotiated: unknown[] = [];
+			const { funding } = innards(made.service);
+			const root = Buffer.alloc(32, 5);
+			const flow = {
+				terms: { peer: KEY, pendingChannelId: ID, splitTree: tree, assets: [] },
+				initiator: true,
+				phase: 'accepted',
+				fundingRoot: root
+			};
+			funding.get = (): unknown => flow;
+			funding.failNegotiation = async (
+				_id: Buffer,
+				reason: string
+			): Promise<void> => {
+				failed.push(reason);
+			};
+			funding.markNegotiated = async (
+				_id: Buffer,
+				data: unknown
+			): Promise<number> => negotiated.push(data);
+			const channel = fakeChannel(1, PEER, 'SENT_OPEN');
+			const outcome = await refused(() =>
+				made.host.attachment.auxiliaryChannels.beforeAccept!(
+					{
+						getFullState: () => ({
+							...channel.state,
+							temporaryChannelId: ID
+						}),
+						getFundingPubkeys: () => ({ local: KEY, remote: KEY })
+					} as never,
+					PEER
+				)
+			);
+			expect(outcome?.code).to.equal(ends ? E.Funding : undefined);
+			expect(failed).to.have.length(ends ? 1 : 0);
+			expect(negotiated).to.have.length(ends ? 0 : 1);
+			expect(
+				[...made.backend.rows].filter(([key]) => key.includes('/because/'))
+			).to.deep.equal(
+				ends
+					? [
+							[
+								`tap/ln/tap/channel/v1/because/${ID.toString('hex')}`,
+								JSON.stringify('FUNDING_FAILED')
+							]
+						]
+					: []
+			);
+			if (ends) expect(outcome?.text).to.contain('open the channel again');
+		}
+	});
+
+	it('stores what a channel was opened with under a version of its own, which an older library does not read, and an older channel as it was', () => {
+		const stored = (splitTree?: mssmt.BranchVersion): Buffer =>
+			fakeChannel(1, PEER, 'NORMAL', 5n, { splitTree }).info.channelData;
+		const read = (bytes: Buffer): Record<string, unknown> =>
+			JSON.parse(bytes.toString('utf8'));
+		const { version, ...rest } = read(stored(V1));
+		expect(version).to.equal(2);
+		// Nothing else tells the two apart.
+		expect(read(stored(V0))).to.deep.equal({ version: 1, ...rest });
+		expect(decodeAssetFunding(stored(V1)).splitTree).to.equal(V1);
+		expect(decodeAssetFunding(stored(V0)).splitTree).to.equal(V0);
+		for (const other of [0, 3, '1', undefined])
+			expect(() =>
+				decodeAssetFunding(
+					Buffer.from(JSON.stringify({ ...rest, version: other }))
+				)
+			).to.throw('Invalid asset funding data');
+	});
+
+	describe('with a channel of the older one', () => {
+		const older = (units = 50n, seed = 1, state = 'NORMAL'): FakeChannel =>
+			fakeChannel(seed, PEER, state, units);
+		const newer = (units = 50n, seed = 2): FakeChannel =>
+			fakeChannel(seed, PEER, 'NORMAL', units, { splitTree: V1 });
+
+		it('lists it as such, and counts its units in no limit', () => {
+			const made = started();
+			made.node.channels.push(older());
+			expect(made.service.channels()[0]).to.include({
+				oldFormat: true,
+				state: 'NORMAL',
+				localAssetBalance: 50n,
+				remoteAssetBalance: FUNDED_AMOUNT - 50n
+			});
+			expect(made.service.paymentLimits()).to.deep.equal([]);
+			made.node.channels.push(newer(7n));
+			expect(made.service.channels()[1]).to.not.have.property('oldFormat');
+			const [limit, ...rest] = made.service.paymentLimits();
+			expect(rest).to.deep.equal([]);
+			expect(limit).to.include({
+				maxSend: 7n,
+				maxReceive: FUNDED_AMOUNT - 7n,
+				pendingSend: 0n,
+				pendingReceive: 0n
+			});
+			// The same channel, for a wallet that makes the older format.
+			const before = started(undefined, {});
+			before.node.channels.push(older());
+			expect(before.service.channels()[0]).to.not.have.property('oldFormat');
+			expect(before.service.paymentLimits()[0].maxSend).to.equal(50n);
+		});
+
+		it('sends and invoices nothing over it, says why, and uses a channel of the newer one beside it', async () => {
+			const made = started();
+			const asked = quotingPeer(made);
+			const old = older();
+			made.node.channels.push(old);
+			const paying = payable(made);
+			const { payments } = innards(made.service) as unknown as {
+				payments: { matches(info: unknown, asset: unknown): boolean };
+			};
+			// What a price, a forward and a plan ask of a channel.
+			expect(payments.matches(old.info, ASSET)).to.equal(false);
+			const quoted = (channelId?: Buffer): Promise<unknown> =>
+				made.service.quotePayment({
+					invoice: paying.invoice,
+					asset: ASSET,
+					...(channelId ? { channelId } : {})
+				});
+			const invoiced = (): Promise<unknown> =>
+				made.service.quoteInvoice({ asset: ASSET, amount: 10n });
+			for (const run of [
+				(): Promise<unknown> => quoted(),
+				(): Promise<unknown> => quoted(old.info.channelId),
+				// With a quote from before the update.
+				(): Promise<unknown> => paying.pay(),
+				invoiced
+			]) {
+				const refusal = await refused(run);
+				expect(refusal?.code, run.toString()).to.equal(E.OldChannel);
+				expect(refusal?.text).to.contain('close it together');
+			}
+			expect(asked).to.deep.equal([]);
+			expect(made.node.sends).to.deep.equal([]);
+			expect(made.service.channels()[0]).to.include({ reserved: 0n });
+			expect(entry.ASSET_PAYMENT_REFUSALS).to.include(E.OldChannel);
+			// An asset it does not hold is not refused for it.
+			const other = { assetId: Buffer.alloc(32, 9) };
+			expect(
+				await coded(() =>
+					made.service.quoteInvoice({ asset: other, amount: 10n })
+				)
+			).to.equal(E.InsufficientInbound);
+
+			const fresh = newer();
+			made.node.channels.push(fresh);
+			expect(payments.matches(fresh.info, ASSET)).to.equal(true);
+			expect(await coded(() => quoted(old.info.channelId))).to.equal(
+				E.OldChannel
+			);
+			const quote = (await quoted()) as { quoteId: Buffer };
+			await made.service.payInvoice({
+				quoteId: quote.quoteId,
+				maxAssetAmount: 25n
+			});
+			expect(made.node.sends).to.have.length(1);
+			const { assetPayment } = made.node.sends[0][8] as {
+				assetPayment: { channelId: Buffer };
+			};
+			expect(assetPayment.channelId.equals(fresh.info.channelId)).to.equal(
+				true
+			);
+			await invoiced();
+			expect(asked).to.have.length(2);
+		});
+
+		it('sends no part of a payment that was quoted over it before', async () => {
+			const made = started();
+			quotingPeer(made);
+			routesThrough(made);
+			const channels = [newer(20n, 1), newer(20n, 2)];
+			made.node.channels.push(...channels);
+			const { Feature, FeatureFlags } = native.features;
+			const featureBits = FeatureFlags.empty();
+			featureBits.setCompulsory(Feature.TLV_ONION);
+			featureBits.setCompulsory(Feature.PAYMENT_SECRET);
+			featureBits.setOptional(Feature.BASIC_MPP);
+			const invoice = native.invoice.encode({
+				network: native.invoice.Network.REGTEST,
+				amountMsat: 30_000n,
+				timestamp: Number(made.clock.now),
+				paymentHash: createHash('sha256').update('parts').digest(),
+				paymentSecret: Buffer.alloc(32, 7),
+				description: 'paid in parts',
+				expiry: 3600,
+				minFinalCltvExpiry: 18,
+				featureBits,
+				privateKey: Buffer.alloc(32, 2)
+			});
+			const quote = (await made.service.quotePayment({
+				invoice,
+				asset: ASSET
+			})) as { quoteId: Buffer; assetAmount: bigint; channelIds?: Buffer[] };
+			expect(quote.channelIds).to.have.length(2);
+			channels[1].info.channelData = older().info.channelData;
+			expect(
+				await coded(() =>
+					made.service.payInvoice({
+						quoteId: quote.quoteId,
+						maxAssetAmount: quote.assetAmount
+					})
+				)
+			).to.equal(E.OldChannel);
+			expect(made.node.sends).to.deep.equal([]);
+		});
+
+		it('is not named for a channel of it that closes: that one carries nothing anyway', async () => {
+			const made = started();
+			made.node.channels.push(older(50n, 1, 'SHUTTING_DOWN'));
+			expect(
+				await coded(() =>
+					made.service.quoteInvoice({ asset: ASSET, amount: 10n })
+				)
+			).to.equal(E.InsufficientInbound);
+		});
+
+		it('asks the engine to close it together once the peer makes the newer one, and not before, and by force at any time', async () => {
+			for (const [records, code, reason] of [
+				[lightning.nativeAssetFeatures(V1), undefined, undefined],
+				[lightning.nativeAssetFeatures(V0), E.Close, 'peer-outdated'],
+				[new Map<bigint, Buffer>(), E.Close, 'peer-outdated']
+			] as const) {
+				const made = started(records);
+				const channel = older();
+				made.node.channels.push(channel);
+				const { channelId } = channel.info;
+				const outcome = await refused(() =>
+					made.service.closeChannel({ channelId })
+				);
+				expect(outcome?.code).to.equal(code);
+				expect(outcome?.reason).to.equal(reason);
+				if (code) expect(outcome?.text).to.contain('update the other side');
+				expect(made.node.closed.map(([how]) => how)).to.deep.equal(
+					code ? [] : ['close']
+				);
+				await made.service.closeChannel({ channelId, force: true });
+				const [how, , script] = made.node.closed.at(-1)! as [
+					string,
+					Buffer,
+					Buffer
+				];
+				expect(how).to.equal('force');
+				expect(
+					script.equals(
+						p2trKey(
+							decodeAssetFunding(channel.info.channelData).destination
+								.btcInternalKey
+						)
+					)
+				).to.equal(true);
+			}
+			// Away, a peer says nothing of what it makes.
+			const away = startedService([], {}, NEWER);
+			const [old, whole, fresh] = [older(), older(FUNDED_AMOUNT, 3), newer()];
+			away.node.channels.push(old, whole, fresh);
+			expect(
+				await coded(() =>
+					away.service.closeChannel({ channelId: old.info.channelId })
+				)
+			).to.equal(E.PeerOffline);
+			expect(away.node.closed).to.deep.equal([]);
+			// Units on one side alone, and the newer format, need no word of it.
+			await away.service.closeChannel({ channelId: whole.info.channelId });
+			await away.service.closeChannel({ channelId: fresh.info.channelId });
+			expect(away.node.closed).to.have.length(2);
+		});
+
+		it('takes no part in the close an outdated peer asks for, and tells the host why, once', async () => {
+			const heard: unknown[] = [];
+			const made = started(lightning.nativeAssetFeatures(V0), {
+				...NEWER,
+				onError: (error): number => heard.push(error)
+			});
+			const channel = older();
+			made.node.channels.push(channel);
+			const { provider } = made.host.attachment.auxiliaryChannels;
+			const theirs = {
+				scriptPubkey: p2trKey(pub(5)),
+				customRecords: new Map(
+					encoding
+						.decodeTlvStream(
+							tapchannelmsg.encodeAuxShutdownMsg({
+								btcInternalKey: pub(5),
+								assetInternalKey: pub(6),
+								scriptKeys: new Map([[FUNDED_ASSET.toString('hex'), pub(7)]])
+							})
+						)
+						.map(({ type, value }) => [type, value])
+				)
+			};
+			// The engine asks for each connection the peer sends it on.
+			for (let i = 0; i < 2; i++) {
+				const refusal = await refused(() =>
+					provider.verifyShutdown(channel.state as never, theirs)
+				);
+				expect(refusal?.code).to.equal(E.Close);
+				expect(refusal?.reason).to.equal('peer-outdated');
+			}
+			expect(heard).to.have.length(1);
+			expect((heard[0] as TapError).details).to.deep.equal({
+				reason: 'peer-outdated',
+				permanent: false,
+				channelId: channel.info.channelId.toString('hex')
+			});
+			expect(made.service.channels()[0].state).to.equal('NORMAL');
+		});
+	});
+});

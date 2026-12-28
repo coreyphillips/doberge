@@ -2017,16 +2017,21 @@ export class AssetLightningService {
 				error
 			);
 		}
+		const unsupported = (reason: string): never => {
+			throw new TapError(
+				BeignetLightningErrorCode.PeerUnsupported,
+				`no asset channel opens with the peer: ${reason}`,
+				{ details: { reason } }
+			);
+		};
 		if (this.wallet.freighter.splitTree === V1) {
 			if (features.splitTree !== V1)
-				refuse(
-					BeignetLightningErrorCode.PeerUnsupported,
-					'the peer does not make the newer transition proof format, which a new asset channel needs: update the other side'
+				unsupported(
+					'it does not make the newer transition proof format, which a new channel needs: update the other side'
 				);
 			if (features.requiresProofs)
-				refuse(
-					BeignetLightningErrorCode.PeerUnsupported,
-					'asset channels with a peer that requires STXO and spender proofs, as tapd does from 0.8.9 on, are not supported yet'
+				unsupported(
+					'it requires STXO and spender proofs, as tapd does from 0.8.9 on, which is not supported yet'
 				);
 		} else if (features.splitTree === V1)
 			return this.unavailable(
@@ -2053,7 +2058,9 @@ export class AssetLightningService {
 	 * the peer takes no asset channels, or
 	 * `ERR_BEIGNET_LN_MODE_UNAVAILABLE` for a refusal of this node's own,
 	 * which has the engine's words in `reason` and is said to `onError`
-	 * once.
+	 * once. A peer that takes asset channels, and none in the transition
+	 * proof format of this wallet, is `ERR_BEIGNET_LN_PEER_UNSUPPORTED` with
+	 * what stands in the way in `reason`.
 	 */
 	peerRefusal(
 		peer: Buffer
