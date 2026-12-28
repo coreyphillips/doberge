@@ -5,6 +5,11 @@ together under one version.
 
 ## Unreleased
 
+## 0.1.0, <day>
+
+The first release on npm. An "earlier version" in these entries is a build made
+from this repository before it.
+
 - **Update before you send assets on mainnet, signet or a testnet.** The
   Taproot Assets transition proof format has an upgrade, which takes effect at
   a block of each network: mainnet 978,493, signet 331,000, testnet3 5,360,000,
