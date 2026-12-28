@@ -28,8 +28,10 @@ import {
 	decodeProof,
 	encodeProof,
 	proofOutPoint,
+	proofRefusal,
 	splitTreeToMake,
 	verifyFile,
+	verifyKept,
 	decodeTx,
 	encodeTx,
 	txid,
@@ -37,6 +39,7 @@ import {
 	type Proof,
 	type MsgTx,
 	type AnchorBlock,
+	type ProofRefusal,
 	type VerifierContext
 } from '../proof';
 import { TapHrp, type TapNetwork } from '../address';
@@ -413,7 +416,11 @@ export class FundingWallet {
 	 * reorg repair stores one: under the wallet's lock, and only over the
 	 * bytes it was read from. The next read finds it moved.
 	 */
-	private async file(record: OwnedAssetRecord, refresh = false): Promise<File> {
+	private async file(
+		record: OwnedAssetRecord,
+		refresh = false,
+		context = this.cfg.verifierContext
+	): Promise<File> {
 		const get = (): Promise<Buffer | undefined> =>
 			this.cfg.stores.proofs.getProofFile(
 				record.assetId,
@@ -426,14 +433,14 @@ export class FundingWallet {
 		const file = decodeFile(raw);
 		let moved = false;
 		try {
-			await verifyFile(file, this.cfg.verifierContext);
+			await verifyFile(file, context);
 		} catch (error) {
 			if (
 				!refresh ||
 				!(await refreshChainInclusion(this.cfg.chain, { files: [file] }))
 			)
 				throw error;
-			await verifyFile(file, this.cfg.verifierContext);
+			await verifyFile(file, context);
 			moved = true;
 		}
 		const proof = fileLastProof(file);
@@ -456,17 +463,20 @@ export class FundingWallet {
 		return file;
 	}
 	/**
-	 * The verified file of a record that selection may take, or undefined
-	 * when a proof of it names a block that left the best chain. The peer
-	 * and a universe refuse such a proof, so the record is passed over until
-	 * the reorg repair moves it. Any other failure fails the selection.
+	 * The verified file of a record that selection may take, or why it may
+	 * not. `stale`: a proof of it names a block that left the best chain. The
+	 * peer and a universe refuse such a proof, so the record is passed over
+	 * until the reorg repair moves it. `old-format`: an activation height
+	 * refuses it, for good. Any other failure fails the selection.
 	 */
 	private async selectable(
 		record: OwnedAssetRecord
-	): Promise<File | undefined> {
+	): Promise<File | 'stale' | ProofRefusal> {
 		try {
 			return await this.file(record);
 		} catch (error) {
+			const refused = proofRefusal(error);
+			if (refused) return refused;
 			let stale = false;
 			try {
 				const raw = await this.cfg.stores.proofs.getProofFile(
@@ -482,7 +492,7 @@ export class FundingWallet {
 			} catch {
 				// Not shown to be stale: the first failure stands.
 			}
-			if (stale) return undefined;
+			if (stale) return 'stale';
 			throw error;
 		}
 	}
@@ -601,23 +611,36 @@ export class FundingWallet {
 			);
 		const selected: OwnedAssetRecord[] = [];
 		const files = new Map<OwnedAssetRecord, File>();
+		// Outputs that hold refused units. The funding moves all an output
+		// holds, and the proof of those cannot be carried on.
+		const mixed = new Set(
+			all
+				.filter((record) => record.refused && !record.spent)
+				.map((record) => record.anchorOutPoint)
+		);
 		for (const wanted of terms.assets) {
 			let total = 0n;
 			let stale = 0n;
+			let stuck = 0n;
 			for (const record of all) {
 				if (
 					record.assetId !== hex(wanted.assetId) ||
 					record.spent ||
+					record.refused ||
 					record.watchOnly ||
 					(record.reservedBy && record.reservedBy !== owner) ||
 					isPrunable(decodeAsset(unhex(record.asset)))
 				)
 					continue;
+				if (mixed.has(record.anchorOutPoint)) {
+					stuck += BigInt(record.amount);
+					continue;
+				}
 				// Verified as it is taken: a wallet checks the proofs of what it
 				// funds with, and of what it passes over, no others.
 				const file = await this.selectable(record);
-				if (!file) {
-					stale += BigInt(record.amount);
+				if (typeof file === 'string') {
+					if (file === 'stale') stale += BigInt(record.amount);
 					continue;
 				}
 				if (record.spentExternally && !(await unspent(fileLastProof(file))))
@@ -632,7 +655,9 @@ export class FundingWallet {
 					E.AssetMismatch,
 					stale
 						? `insufficient spendable assets for channel funding: ${stale} more are held by proofs that name a block that left the best chain, until the reorg repair moves them`
-						: 'insufficient spendable assets for channel funding'
+						: stuck
+							? `insufficient spendable assets for channel funding: ${stuck} more are in outputs that also hold units whose proof is in an older format, and cannot be spent yet`
+							: 'insufficient spendable assets for channel funding'
 				);
 		}
 		const chosen: FundingInput[] = [];
@@ -1066,7 +1091,9 @@ export class FundingWallet {
 	}
 	/**
 	 * The record and the whole proof file of every output the packets made,
-	 * as the confirmed transaction anchors them. Each file is verified.
+	 * as the confirmed transaction anchors them. Each file is verified. One
+	 * that only an activation height refuses is kept, its record marked: the
+	 * transaction is on the chain, and holds the wallet's other units too.
 	 */
 	private async transitionOutputs(
 		parts: {
@@ -1093,7 +1120,10 @@ export class FundingWallet {
 						record.scriptKey === hex(input.prevId.scriptKey)
 				);
 				if (!prior) fail(E.InvalidProof, 'funding history input is missing');
-				files.push(await this.file(prior!, true));
+				const kept = await verifyKept(this.cfg.verifierContext, (context) =>
+					this.file(prior!, true, context)
+				);
+				files.push(kept.result);
 			}
 			for (let index = 0; index < packet.outputs.length; index++) {
 				const output = packet.outputs[index];
@@ -1110,7 +1140,10 @@ export class FundingWallet {
 				});
 				const file = decodeFile(encodeFile(files[0]));
 				appendProof(file, p);
-				await verifyFile(file, this.cfg.verifierContext);
+				const { refused } = await verifyKept(
+					this.cfg.verifierContext,
+					(context) => verifyFile(file, context)
+				);
 				const loc = locator(p);
 				const prior = parts.inputs.find(
 					(record) =>
@@ -1136,6 +1169,7 @@ export class FundingWallet {
 						anchorKeyDescriptor,
 						watchOnly: !scriptKeyDescriptor || !anchorKeyDescriptor,
 						spent: isBurn(p.asset) || isUnSpendable(p.asset),
+						...(refused ? { refused } : {}),
 						...(output.scriptKey.tweakedScriptKey?.tweak.length
 							? {
 									scriptKeyTweak: hex(output.scriptKey.tweakedScriptKey.tweak)

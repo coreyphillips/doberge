@@ -3657,7 +3657,7 @@ describe('tapfreighter with units left in the older proof format', () => {
 			.importProof(encodeFile(other), ownership, [], keep)
 			.then(
 				() => 'imported',
-				(e: Error) => e.message
+				(reason: Error) => reason.message
 			);
 		expect(wrong).equal('header not on the best chain');
 

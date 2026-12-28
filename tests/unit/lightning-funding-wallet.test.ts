@@ -184,7 +184,9 @@ const setup = async (
 	stxo = true,
 	grouped = false,
 	freshGroups = false,
-	splitTree: BranchVersion = BranchVersion.V0
+	splitTree: BranchVersion = BranchVersion.V0,
+	/** From which block V0 is refused, where V1 is made. */
+	splitTreeActivationHeight = 1
 ): Promise<Setup> => {
 	const wallet = new Wallet();
 	const chain = new Chain(wallet);
@@ -214,7 +216,7 @@ const setup = async (
 		lock,
 		network: 'regtest',
 		...(stxo ? { activationHeight: 1 } : {}),
-		...(splitTree === BranchVersion.V1 ? { splitTreeActivationHeight: 1 } : {})
+		...(splitTree === BranchVersion.V1 ? { splitTreeActivationHeight } : {})
 	};
 	const freighter = new Freighter(base);
 	const minter = new Minter({ ...base, wallet });
@@ -1616,6 +1618,215 @@ describe('a funding of a wallet with units marked as spent outside it', () => {
 			gone.anchorOutPoint,
 			live.anchorOutPoint
 		]);
+	});
+});
+
+describe('a funding of a wallet with units left in the older proof format', () => {
+	const { V1 } = BranchVersion;
+	const LAST = 103;
+	/**
+	 * A wallet with 400 units on one coin, from an earlier version's transfer
+	 * in block 102, and from one in block 103 its 500 on a second and its 100
+	 * on a third, beside 123 of another asset.
+	 */
+	const left = async (): Promise<{
+		env: Setup;
+		/** The amounts of the records a new funding takes. */
+		prepare(name: string, amount: bigint): Promise<string[]>;
+	}> => {
+		const env = await setup(true, false, false, V1, LAST);
+		const older = new Freighter({
+			...env.cfg,
+			stores: env.cfg.stores as FreighterStores,
+			activationHeight: 1,
+			courier: (): MemoryCourier => new MemoryCourier()
+		});
+		const { genesis } = decodeAsset(
+			Buffer.from(
+				env.inputs.find((item) => item.name === 'funding-primary')!.asset,
+				'hex'
+			)
+		);
+		for (const amount of [400n, 500n]) {
+			const to = await older.createAddress({
+				genesis,
+				amount,
+				proofCourierAddr: 'universerpc://localhost:10029'
+			});
+			const sent = await older.send({ addresses: [to], feeRate: 1 });
+			await older.waitForConfirmation(sent.id);
+		}
+		expect(await env.cfg.chain.currentHeight()).to.equal(LAST);
+		env.inputs.push(
+			...(await older.listAssets()).filter((record) => !record.spent)
+		);
+		const funding = new FundingWallet(env.cfg);
+		let channels = 0;
+		return {
+			env,
+			prepare: async (name, amount): Promise<string[]> => {
+				const { assetId } = env.inputs.find((item) => item.name === name)!;
+				const { inputs } = await funding.prepare({
+					...env.request,
+					terms: {
+						...env.request.terms,
+						pendingChannelId: Buffer.alloc(32, ++channels),
+						assets: [{ assetId: Buffer.from(assetId, 'hex'), amount }]
+					}
+				});
+				return inputs.map((record) => record.amount);
+			}
+		};
+	};
+
+	for (const marked of [false, true])
+		it(`takes what an upgraded peer verifies, ${marked ? 'with the rest marked' : 'and finds the rest by itself'}`, async () => {
+			const { env, prepare } = await left();
+			if (marked) await env.freighter.reconcile();
+			await reject(
+				prepare('funding-primary', 401n),
+				'insufficient spendable assets for channel funding'
+			);
+			expect(await prepare('funding-primary', 300n)).to.deep.equal(['400']);
+		});
+
+	it('leaves alone what shares an output with refused units, and says so', async () => {
+		const { env, prepare } = await left();
+		await reject(
+			prepare('funding-passive', 23n),
+			VmErrorCode.SplitTreeV1Required
+		);
+		expect(
+			(await env.freighter.reconcile()).map((record) => record.refused)
+		).to.deep.equal(['old-format', 'old-format']);
+		await reject(
+			prepare('funding-passive', 23n),
+			'123 more are in outputs that also hold units whose proof is in an older format'
+		);
+		expect(
+			(await env.cfg.stores.assets.listAssets()).some((r) => r.reservedBy)
+		).to.equal(false);
+	});
+});
+
+describe('a funding an earlier version published, confirmed where V1 split trees are required', () => {
+	/** The same wallet and stores, from the version that knows the height. */
+	const updated = (
+		env: Setup,
+		splitTreeActivationHeight: number
+	): { cfg: FundingWalletConfig; controller: FundingController } => {
+		const context = { ...env.cfg.verifierContext, splitTreeActivationHeight };
+		const controller = new FundingController({
+			store: env.cfg.stateStore,
+			now: (): bigint => now,
+			verification: { context },
+			transport: {
+				subscribe: (): (() => void) => (): void => undefined,
+				send: async (): Promise<void> => undefined
+			}
+		});
+		return {
+			cfg: { ...env.cfg, funding: controller, verifierContext: context },
+			controller
+		};
+	};
+	const published = async (env: Setup): Promise<MsgTx> => {
+		const funding = new FundingWallet(env.cfg);
+		await funding.prepare(env.request);
+		await env.controller.markNegotiated(pid, env.negotiation());
+		await env.receiver.markNegotiated(pid, env.negotiation());
+		const signed = (await funding.fund(pid)).signedAnchor!;
+		const evidence = {
+			anchorTxId: txid(signed),
+			commitmentState: Buffer.from('native-peer-signature-state')
+		};
+		await env.controller.markPeerCommitted(pid, evidence);
+		await env.receiver.markPeerCommitted(pid, evidence);
+		await env.controller.broadcast(pid, (tx) => env.wallet.broadcast(tx));
+		return signed;
+	};
+	const live = async (env: Setup): Promise<Record<string, string>> =>
+		Object.fromEntries(
+			(await env.cfg.stores.assets.listAssets())
+				.filter((record) => !record.spent)
+				.map((record) => [record.amount, record.refused ?? 'good'])
+		);
+
+	for (const [height, word] of [
+		[102, 'old-format'],
+		[103, 'good']
+	] as const)
+		it(`confirms in block 102 on both sides, with ${height} as the height, and keeps what comes with it`, async () => {
+			const env = await setup();
+			await published(env);
+			const { cfg, controller } = updated(env, height);
+			const confirmed = await new FundingWallet(cfg).confirm(pid);
+			expect(confirmed.stage).to.equal('confirmed');
+			expect(controller.get(pid).phase).to.equal('active');
+			expect(confirmed.fundingOutputs[0].proof.blockHeight).to.equal(102);
+			// The channel's own units are watched, the change is the wallet's,
+			// and the other asset was moved whole.
+			expect(await live(env)).to.deep.equal({
+				750: word,
+				250: word,
+				123: 'good'
+			});
+			env.receiverVerification.context = {
+				...env.receiverVerification.context,
+				splitTreeActivationHeight: height
+			};
+			env.restartReceiver();
+			await env.receiver.confirm(pid, confirmed.fundingOutputs);
+			expect(env.receiver.get(pid).phase).to.equal('active');
+			// A repeat changes nothing, and neither does a pass over the wallet.
+			const stored = JSON.stringify(await env.cfg.stores.assets.listAssets());
+			await new FundingWallet(cfg).confirm(pid);
+			const freighter = new Freighter({
+				...cfg,
+				stores: cfg.stores as FreighterStores,
+				activationHeight: 1,
+				splitTreeActivationHeight: height,
+				courier: (): MemoryCourier => new MemoryCourier()
+			});
+			expect(await freighter.reconcile()).to.deep.equal([]);
+			expect(JSON.stringify(await env.cfg.stores.assets.listAssets())).to.equal(
+				stored
+			);
+		});
+
+	it('still fails on any other fault of its proofs', async () => {
+		const env = await setup();
+		await published(env);
+		const { cfg, controller } = updated(env, 1);
+		const verifyHeader = env.cfg.chain.verifyHeader.bind(env.cfg.chain);
+		cfg.verifierContext.headerVerifier = async (): Promise<void> => {
+			throw new Error('the header is on no chain');
+		};
+		await reject(
+			new FundingWallet(cfg).confirm(pid),
+			'the header is on no chain'
+		);
+		cfg.verifierContext.headerVerifier = verifyHeader;
+		expect(controller.get(pid).phase).not.to.equal('active');
+		expect((await new FundingWallet(cfg).confirm(pid)).stage).to.equal(
+			'confirmed'
+		);
+	});
+
+	it('brings its outputs back from the change record alone', async () => {
+		const env = await setup();
+		const signed = await published(env);
+		const record = new FundingWallet(env.cfg).changeRecord(pid)!;
+		const restored = new FundingWallet({
+			...updated(env, 1).cfg,
+			stateStore: new MemoryLightningStore()
+		});
+		await restored.restoreTransition(record, signed);
+		expect(await live(env)).to.deep.equal({
+			750: 'old-format',
+			250: 'old-format',
+			123: 'good'
+		});
 	});
 });
 

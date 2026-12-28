@@ -12,6 +12,7 @@ import {
 	decodeTx,
 	encodeTx,
 	txid,
+	verifyKept,
 	type Proof,
 	type File,
 	type MsgTx
@@ -642,7 +643,8 @@ export class FundingController {
 	 */
 	private async verifiedInputs(
 		record: StoredFunding,
-		chain?: ReorgChain
+		chain?: ReorgChain,
+		verification = this.options.verification
 	): Promise<VerifiedFundingInput[]> {
 		const supporting = this.storedGroupProvenance(record);
 		const verified = await Promise.all(
@@ -650,14 +652,14 @@ export class FundingController {
 				chain
 					? verifyConfirmedFundingInput(
 							decodeProof(unhex(input.proof)),
-							this.options.verification,
+							verification,
 							chain,
 							decodeFile(unhex(input.provenance)),
 							supporting
 						)
 					: verifyFundingInput(
 							decodeProof(unhex(input.proof)),
-							this.options.verification,
+							verification,
 							decodeFile(unhex(input.provenance)),
 							supporting
 						)
@@ -1138,17 +1140,22 @@ export class FundingController {
 		record: StoredFunding,
 		outputs: readonly AssetOutput[],
 		confirmed = false,
-		chain?: ReorgChain
+		chain?: ReorgChain,
+		verification = this.options.verification
 	): Promise<void> {
 		if (!record.negotiation)
 			fail(E.InvalidState, 'native funding negotiation is missing');
 		await verifyFundingSuffixes(
 			deserializeTerms(record.terms),
 			record.outputs.map((a) => decodeAsset(unhex(a))),
-			await this.verifiedInputs(record, confirmed ? chain : undefined),
+			await this.verifiedInputs(
+				record,
+				confirmed ? chain : undefined,
+				verification
+			),
 			outputs,
 			decodeNegotiation(record.negotiation!),
-			this.options.verification,
+			verification,
 			confirmed
 		);
 	}
@@ -1308,7 +1315,9 @@ export class FundingController {
 	 * chain, as after a reorg the input's history went through, is moved to
 	 * the block that holds its anchor transaction now and stored so with the
 	 * flow (`verifyConfirmedFundingInput`). Without it, such an input fails
-	 * the confirmation.
+	 * the confirmation. Proofs that only an activation height refuses are
+	 * taken: the channel is there, and what it holds besides its assets is
+	 * brought back through it.
 	 */
 	async confirm(
 		id: Buffer,
@@ -1338,7 +1347,13 @@ export class FundingController {
 				record.phase = 'committed';
 				this.save(record);
 			}
-			await this.validateSuffixes(record, confirmedOutputs, true, chain);
+			const { verification } = this.options;
+			await verifyKept(verification.context, (context) =>
+				this.validateSuffixes(record, confirmedOutputs, true, chain, {
+					...verification,
+					context
+				})
+			);
 			record.fundingOutputs = hex(encodeAssetOutputList(confirmedOutputs));
 			record.phase = 'active';
 			this.save(record);
