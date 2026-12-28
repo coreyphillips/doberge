@@ -1,6 +1,7 @@
 import { courier, type tapgarden } from 'ts-tap';
 import type { AssetExtensionRole } from './extension-networks';
 import { within } from './extension-pass';
+import type { AssetPriceSource } from './extension-price';
 import type { AssetForwardingTerms } from './lightning-payments';
 
 interface SharedOptions {
@@ -35,11 +36,23 @@ export interface AssetWalletOptions extends SharedOptions {
 	 * `NO_PRIMARY`; a channel that is there runs all the same.
 	 */
 	primaryPeer?: () => string | undefined | Promise<string | undefined>;
+	/**
+	 * Connects the node to `peer`, for an app whose node does not dial its
+	 * peers again by itself. Asked while a switch needs the connection, and
+	 * for ten minutes after its end: each side ends the connection as it
+	 * takes the switch over.
+	 */
+	reconnect?: (peer: string) => unknown;
 }
 
 /** The options of a primary, the node that converts for the wallets behind it. */
 export interface AssetPrimaryOptions extends SharedOptions {
 	role: 'primary';
+	/**
+	 * What an asset trades at, asked for every 30 seconds. Left out, or while
+	 * it answers none, the primary quotes nothing.
+	 */
+	price?: AssetPriceSource;
 	/**
 	 * The daemon's own routing options, which an extension is not told:
 	 * wallets name them in the invoices they make. Left out, the engine's
@@ -57,8 +70,12 @@ export interface ExtensionSettings {
 	lock?: tapgarden.FlowLock;
 	/** Refuses every courier but the app's own. */
 	courier?: (address: string) => courier.UniverseRpcCourier;
+	/** The app's own courier, as the wallet's addresses name it. */
+	courierAddress?: string;
 	backup: 'app' | undefined;
 	primaryPeer?: AssetWalletOptions['primaryPeer'];
+	reconnect?: AssetWalletOptions['reconnect'];
+	price?: AssetPriceSource;
 	forwardingTerms: AssetForwardingTerms;
 }
 
@@ -71,6 +88,8 @@ const OPTIONS = new Map<string, AssetExtensionRole | 'both'>([
 	['fetch', 'both'],
 	['backup', 'both'],
 	['primaryPeer', 'wallet'],
+	['reconnect', 'wallet'],
+	['price', 'primary'],
 	['forwardingTerms', 'primary']
 ]);
 /** The bounds BOLT 7 gives a node's forwarding terms. */
@@ -198,8 +217,11 @@ export const checkOptions = (given: unknown): ExtensionSettings => {
 		now,
 		lock: callable('lock', options.lock),
 		courier: checkedCourier(options.courier, callable('fetch', options.fetch)),
+		courierAddress: options.courier?.address,
 		backup,
 		primaryPeer: callable('primaryPeer', options.primaryPeer),
+		reconnect: callable('reconnect', options.reconnect),
+		price: callable('price', options.price),
 		forwardingTerms: checkedTerms(options.forwardingTerms)
 	};
 };

@@ -155,7 +155,8 @@ async function advance(
 		lockTime: 0n,
 		relativeLockTime: 0n,
 		stxo: true,
-		spender: true
+		spender: true,
+		splitTree: tapchannel.JOINT_SPLIT_TREE
 	});
 	if (leaves) {
 		prepare.allocation.nonAssetLeaves = leaves;

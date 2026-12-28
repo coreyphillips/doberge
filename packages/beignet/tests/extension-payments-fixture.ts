@@ -6,7 +6,8 @@ import {
 	createAssetLightningHost,
 	lightningStore,
 	type AssetDescription,
-	type AssetLightningHost
+	type AssetLightningHost,
+	type PrimaryAssetPrice
 } from '../src/lightning';
 import type { IAuxiliaryChannelConfig } from '../src/lightning-engine';
 import { AssetLightningService } from '../src/lightning-service';
@@ -162,11 +163,12 @@ const primaryOf = (node: FakeNode): FakePrimary => {
 /**
  * A node of this package in the place of the stand-in, with its own server of
  * quotes and its own price: ten sats a unit, and `units` on its side of the
- * wallet's channel.
+ * wallet's channel. `limits` are how much it trades.
  */
 export const realPrimary = (
 	{ node, clock }: Pick<Wallet, 'node' | 'clock'>,
-	units: bigint
+	units: bigint,
+	limits: Partial<PrimaryAssetPrice> = {}
 ): AssetLightningHost<unknown> => {
 	const key = WALLET_KEY.toString('hex');
 	const now = (): bigint => BigInt(Math.floor(clock.ms / 1000));
@@ -195,7 +197,8 @@ export const realPrimary = (
 					rate: (): rfq.FixedPoint => TEN_SAT,
 					spreadPpm: 0,
 					maxUnitsOut: 10_000n,
-					maxUnitsIn: 10_000n
+					maxUnitsIn: 10_000n,
+					...limits
 				}
 			]
 		}
@@ -573,12 +576,14 @@ export const cancelled = (
 export const paidByDaemon = (
 	wallet: Wallet,
 	paymentHash: string,
-	status: keyof typeof native.node.PaymentStatus
+	status: keyof typeof native.node.PaymentStatus,
+	preimage?: Buffer
 ): void => {
 	wallet.node.payments.set(paymentHash, {
 		paymentHash: Buffer.from(paymentHash, 'hex'),
 		direction: native.node.PaymentDirection.OUTGOING,
-		status: native.node.PaymentStatus[status]
+		status: native.node.PaymentStatus[status],
+		preimage
 	});
 };
 

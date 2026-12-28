@@ -1,4 +1,4 @@
-import { TapError, WalletErrorCode } from 'ts-tap';
+import { lightning, TapError, WalletErrorCode } from 'ts-tap';
 import type { ConversionChannelInfo } from './lightning-engine';
 import { BeignetLightningErrorCode } from './lightning-errors';
 
@@ -19,16 +19,20 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  *
  * Wait, or ask again:
  * - `busy`: a payment, an update, a splice, a funding that is not confirmed,
- *   a live quote or the day's quotes are in the way. `details.wait` is `day`
- *   for the last, whose next one comes after midnight UTC.
+ *   live quotes, the day's quotes or what the primary trades in a day are in
+ *   the way. `details.wait` is `day` for the last two, which begin anew at
+ *   midnight UTC.
  * - `in-progress`: a conversion of the channel is running.
  * - `offline`: the peer is not connected.
  * - `expired`: the quote is used or over, or fits the channel no more: ask
  *   for a new one.
- * - `no-price`: the primary gave no price: none is set, it is too old, or no
- *   answer came.
+ * - `no-price`: the primary gave no price: none is set, it is too old, it
+ *   does not trade that way now, or no answer came.
  * - `feerate`: the feerate is not known, out of range, or below the node's
  *   floor.
+ * - `changed`: the wallet would give another amount than was confirmed, since
+ *   the channel changed after the quote. `details.gives` is what it would give
+ *   now.
  * - `failed`: a step on this side failed, or the conversion's transaction was
  *   replaced or never confirmed.
  * - `declined`: it was refused, or ended before both sides had agreed, and
@@ -42,7 +46,8 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  * - `proofs-too-big`: the proof files of the units pass the size limit.
  *
  * Ask the primary's operator:
- * - `primary-short`: it holds too few units, or too little bitcoin.
+ * - `primary-short`: it holds too few units or too little bitcoin, or never
+ *   trades so many units at once.
  *
  * Close the channel:
  * - `held`: the node holds the channel (`hold` says why).
@@ -60,6 +65,7 @@ export const ASSET_CONVERSION_REASONS = Object.freeze([
 	'expired',
 	'no-price',
 	'feerate',
+	'changed',
 	'failed',
 	'declined',
 	'unfit',
@@ -103,8 +109,7 @@ const REASON_OF_WORD: ReadonlyMap<string, AssetConversionReason> = new Map(
 /**
  * The same for the reject of a request to be paid units, and the code the
  * asking wallet refuses with. Both are about what that wallet knows: its
- * amount, and its own channel, quotes and invoices with the primary. What else
- * the primary lacks or bounds has no word.
+ * amount, and its own channel, quotes and invoices with the primary.
  */
 export const RECEIVE_REJECT_WORDS = Object.freeze({
 	'rate-too-coarse': BeignetLightningErrorCode.RateTooCoarse,
@@ -115,9 +120,17 @@ export const CODE_OF_RECEIVE_WORD: ReadonlyMap<
 	string,
 	BeignetLightningErrorCode
 > = new Map(Object.entries(RECEIVE_REJECT_WORDS));
+/** The same for a request to pay: the units the primary misses are on the wallet's own side. */
+export const CODE_OF_PAY_WORD: ReadonlyMap<string, BeignetLightningErrorCode> =
+	new Map([['channel-short', BeignetLightningErrorCode.InsufficientOutbound]]);
 
-export type RejectWord =
-	ConversionRejectWord | keyof typeof RECEIVE_REJECT_WORDS;
+/** All that the reject of a payment's quote may say: a limit is said as for a conversion. */
+export const PAYMENT_REJECT_WORDS = Object.freeze({
+	...CONVERSION_REJECT_WORDS,
+	...RECEIVE_REJECT_WORDS
+});
+
+export type RejectWord = keyof typeof PAYMENT_REJECT_WORDS;
 /** Beside the error, which stays as it was thrown for whoever reads the log. */
 const WORD_OF_ERROR = new WeakMap<object, RejectWord>();
 
@@ -135,8 +148,15 @@ export const rejectWordOf = (
 	error: unknown,
 	words: object = CONVERSION_REJECT_WORDS
 ): RejectWord | undefined => {
-	const word =
-		typeof error === 'object' && error ? WORD_OF_ERROR.get(error) : undefined;
+	// The book's own: it has no place until a quote it holds is over.
+	const full =
+		error instanceof TapError &&
+		error.code === lightning.LightningErrorCode.TooManyRequests;
+	const word = full
+		? 'live-quote'
+		: typeof error === 'object' && error
+			? WORD_OF_ERROR.get(error)
+			: undefined;
 	return word && word in words ? word : undefined;
 };
 
@@ -204,6 +224,7 @@ const REASON_OF_TEXT: ReadonlyMap<string, AssetConversionReason> = new Map(
 		'Asset conversion of several issuances needs a later version': 'unfit',
 		'Asset conversion quote names another asset': 'unfit',
 		"Asset conversion host ledger is not at the parent's state": 'records',
+		'Asset conversion would give another amount than was confirmed': 'changed',
 		'Funding reorganization is awaiting reconciliation': 'held',
 		// The quote a start names, as the terms members read it.
 		'Asset conversion names no conversion quote of this peer': 'expired',
@@ -306,8 +327,11 @@ export const refuseFor = (
 	});
 };
 
-/** The primary's word for a channel that had its quotes, which no short wait changes. */
+/** The primary's word for what begins anew at midnight UTC, which no short wait changes. */
 const DAY_OVER: ConversionRejectWord = 'daily-limit';
+/** What a primary's word says of the wait, for the details of the refusal. */
+export const waitOf = (word: string): { wait?: 'day' } =>
+	word === DAY_OVER ? { wait: 'day' } : {};
 
 /**
  * Runs a call of the conversion API and puts the reason in the `details` of
@@ -320,11 +344,7 @@ export const withReason = async <T>(run: () => Promise<T>): Promise<T> => {
 	} catch (error) {
 		if (error instanceof TapError)
 			Object.assign(error, {
-				details: {
-					...error.details,
-					reason: conversionReason(error),
-					...(error.details?.peerMessage === DAY_OVER && { wait: 'day' })
-				}
+				details: { ...error.details, reason: conversionReason(error) }
 			});
 		throw error;
 	}

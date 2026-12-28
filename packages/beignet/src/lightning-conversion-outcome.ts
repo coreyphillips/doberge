@@ -1,6 +1,9 @@
 import type { lightning } from 'ts-tap';
 import { recordedHold } from './lightning-asset-era';
-import { conversionClosedBlock } from './lightning-conversion-closed';
+import {
+	conversionClosedBlock,
+	listedClosed
+} from './lightning-conversion-closed';
 import {
 	isConversionReason,
 	type AssetConversionReason
@@ -25,7 +28,7 @@ import type {
  */
 
 /**
- * Why the node holds a channel for a conversion:
+ * Why the node holds a channel for a conversion, until the channel is closed:
  * - `reorganization`: the block of a finished conversion left the chain. The
  *   channel stays held, also when the conversion confirms again. Said too
  *   where this host's rows do not name the conversion.
@@ -68,14 +71,15 @@ export const conversionHold = (
 export interface ConversionOutcome {
 	/** Absent while the conversion runs, and where it is not known. */
 	traded?: 'nothing' | 'everything';
-	/** Only of a channel that closed before its conversion was done. */
+	/** Only of a channel that closed before its conversion was done, or while it was held for it. */
 	close?: 'open' | 'asset' | 'bitcoin';
 }
 
-/** Why an ended attempt ended, in one word. */
+/** Why an ended attempt ended, in one word; `closed` when its channel is. */
 export const endedReason = (
 	status: IConversionStatus,
-	record: ConversionAttemptRecord | undefined
+	record: ConversionAttemptRecord | undefined,
+	closed: boolean
 ): AssetConversionReason | undefined => {
 	switch (status.state) {
 		case 'withdrawn':
@@ -87,7 +91,7 @@ export const endedReason = (
 		case 'parent-closed':
 			return 'unfit';
 		case 'stuck':
-			return 'held';
+			return closed ? 'failed' : 'held';
 		default:
 			return undefined;
 	}
@@ -95,9 +99,10 @@ export const endedReason = (
 
 /**
  * What became of the conversion `status` names, from the engine's state and
- * this host's rows, so it reads the same after a restart. `record` is this
- * side's record of the attempt, and `recovered` the engine's word that a
- * force close of the channel's asset funding is over, its units imported.
+ * this host's rows, so it reads the same after a restart. Only the listing
+ * says that the channel is closed: a close can still be undone while the node
+ * does not. `record` is this side's record of the attempt, and `recovered`
+ * says that the units of a closed channel are in the wallet.
  */
 export function conversionOutcome(
 	tx: lightning.LightningStoreTransaction,
@@ -108,9 +113,18 @@ export function conversionOutcome(
 ): ConversionOutcome {
 	const toAsset = status.direction === 'to-asset';
 	const digest = record?.finalDigest;
+	const closed = listedClosed(row);
+	/** What a close gives back on its asset side, once the units are `home`. */
+	const units = (home: boolean): 'asset' | 'open' => (home ? 'asset' : 'open');
+	const ours = (): boolean =>
+		!!record && unitsHome(tx, row.channelId.toString('hex'), record);
 	switch (status.state) {
 		case 'stuck':
-			return { traded: 'nothing' };
+			// It can never confirm, so its channel closes as it was before.
+			return {
+				traded: 'nothing',
+				...(closed && { close: toAsset ? 'bitcoin' : units(ours()) })
+			};
 		case 'withdrawn':
 			// Held, an earlier conversion of the channel is in doubt.
 			return status.held ? {} : { traded: 'nothing' };
@@ -118,39 +132,50 @@ export function conversionOutcome(
 			// One that confirmed after all traded once its settle is on record.
 			const revert = digest ? readConversionRevert(tx, digest) : undefined;
 			if (revert && readConversionSettle(revert)?.status === 'settled')
-				return { traded: 'everything' };
-			return status.held ? {} : { traded: 'nothing' };
+				return {
+					traded: 'everything',
+					...(closed && { close: toAsset ? units(ours()) : 'bitcoin' })
+				};
+			if (!status.held) return { traded: 'nothing' };
+			return closed && status.revertedConfirmed ? { close: 'open' } : {};
 		}
 		case 'adopted':
-			return status.held ? {} : { traded: 'everything' };
+			if (!status.held) return { traded: 'everything' };
+			if (!closed) return {};
+			// Its block may be out of the chain, and the close then the channel's
+			// as it was before.
+			if (!digest || !conversionClosedBlock(tx, digest))
+				return { close: 'open' };
+			return {
+				traded: 'everything',
+				close: toAsset ? units(recovered) : 'bitcoin'
+			};
 		case 'parent-closed':
 			// The engine says it once the close of the channel as it was
 			// before is 6 blocks deep.
 			return {
 				traded: 'nothing',
-				close: toAsset ? 'bitcoin' : recovered ? 'asset' : 'open'
+				close: toAsset ? 'bitcoin' : units(recovered)
 			};
 		case 'released':
 		case 'funded':
-		case 'cancelled': {
-			if (!['CLOSED', 'FORCE_CLOSED'].includes(String(row.state))) return {};
+		case 'cancelled':
+			if (!closed) return {};
 			if (!digest || !conversionClosedBlock(tx, digest))
 				return { close: 'open' };
 			return {
 				traded: 'everything',
-				close: !toAsset
-					? 'bitcoin'
-					: unitsHome(tx, row.channelId.toString('hex'), record)
-						? 'asset'
-						: 'open'
+				close: toAsset ? units(ours()) : 'bitcoin'
 			};
-		}
 		default:
 			return {};
 	}
 }
 
-/** To an asset: whether the units this side held on the converted channel are back, or it held none. */
+/**
+ * Whether this side's units of the closed channel are back, or it held none:
+ * those of the conversion to an asset, or those from before one to bitcoin.
+ */
 const unitsHome = (
 	tx: lightning.LightningStoreTransaction,
 	channelId: string,
@@ -163,5 +188,8 @@ const unitsHome = (
 	if (raw === undefined) return false;
 	const terms = JSON.parse(raw) as IAssetConversionTerms;
 	const split = terms.firstCommitment.units?.[0];
-	return split?.[record.isOpener ? 'opener' : 'acceptor'] === '0';
+	return split
+		? split[record.isOpener ? 'opener' : 'acceptor'] === '0'
+		: record.role === 'giver' &&
+				record.takerUnits === terms.units.issuances[0].amount;
 };

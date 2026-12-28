@@ -82,7 +82,12 @@ describe('what an asset is called, in @ts-tap/beignet/extension', function () {
 		];
 		return wallet;
 	};
-	const assets = (wallet: Wallet): Promise<Rows> => wallet.get('/assets');
+	/** The list without the wallet's own time, which each entry has. */
+	const assets = async (wallet: Wallet): Promise<Rows> =>
+		(await wallet.get<Rows>('/assets')).map(({ now, ...row }) => {
+			expect(now).to.equal(wallet.clock.ms);
+			return row;
+		});
 	const unit = async (wallet: Wallet): Promise<unknown> =>
 		(await wallet.get('/state')).unit;
 	const pass = (wallet: Wallet): unknown =>

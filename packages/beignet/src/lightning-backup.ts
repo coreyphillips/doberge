@@ -81,8 +81,8 @@ const ANSWERED = /^(attempt|release|revert|reverted)\/([0-9a-f]{64})$/;
  * restore, would lose releases the engine never asks for again.
  *
  * Every other key is a store in use, not one being restored: a part, a
- * `quote/`, `quota/`, `digest/`, `era/` or `cancel-release/` row, or a
- * record in another state or one that does not read come only from a
+ * `quote/`, `quota/`, `coins/`, `digest/`, `era/` or `cancel-release/` row,
+ * or a record in another state or one that does not read come only from a
  * process that ran a conversion with a wallet attached. A backup of
  * version 2 keeps this rule (#2151 T7a): its era locators are not under
  * the conversion's namespace, and it carries none of the conversion's rows.

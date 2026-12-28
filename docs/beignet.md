@@ -58,6 +58,16 @@ project `ts-tap-regtest-ln` with ports of its own (`TAP_BITCOIND_PORT`
 10329), reuses a tapd image built for the default project, and removes its
 volumes when the run passes.
 
+Regtest has no [activation heights](#networks) of its own. With
+`REGTEST_ACTIVATION=1` both commands run with the rules mainnet has now: the
+wallets make the newer proof format, and tapd is the released v0.8.9 image,
+which takes no other from block 1 on
+([`compose.activation.yml`](../docker/compose.activation.yml)). The stack has a
+Compose project of its own, `ts-tap-regtest-activation` or
+`ts-tap-regtest-ln-activation`. That image has no fix for the defect below, so
+the receipt to a V2 address is left out. So is a V2 delivery made twice, which
+its mailbox refuses once the recipient has read the first.
+
 tapd has a WebSocket routing defect, at the pinned commit and on upstream
 `main`. Its REST proxy is not told that mailbox receipt is bidirectional, so
 it closes the request after the initial message, before the client can
@@ -148,17 +158,17 @@ restart it has forgotten its assets and reuses keys.
 ### Networks
 
 The adapter reads `wallet.network` and gives the minter and the freighter
-their `network` from it. The address prefix (`hrp`), the activation height
+their `network` from it. The address prefix (`hrp`), the activation heights
 and the default confirmation depth all follow that network. `tap.network`
 is the one it chose.
 
-| `wallet.network` | `tapNetwork` option | `network`  | `hrp`   | Activation height |
-| ---------------- | ------------------- | ---------- | ------- | ----------------- |
-| `bitcoin`        | not needed          | `mainnet`  | `tapbc` | 971,750           |
-| `testnet`        | `testnet3`          | `testnet3` | `taptb` | 5,183,000         |
-| `testnet`        | `testnet4`          | `testnet4` | `taptb` | 157,000           |
-| `signet`         | not needed          | `signet`   | `taptb` | 326,200           |
-| `regtest`        | not needed          | `regtest`  | `taprt` | none              |
+| `wallet.network` | `tapNetwork` option | `network`  | `hrp`   | Activation height | Split tree activation height |
+| ---------------- | ------------------- | ---------- | ------- | ----------------- | ---------------------------- |
+| `bitcoin`        | not needed          | `mainnet`  | `tapbc` | 971,750           | 978,493                      |
+| `testnet`        | `testnet3`          | `testnet3` | `taptb` | 5,183,000         | 5,360,000                    |
+| `testnet`        | `testnet4`          | `testnet4` | `taptb` | 157,000           | 164,500                      |
+| `signet`         | not needed          | `signet`   | `taptb` | 326,200           | 331,000                      |
+| `regtest`        | not needed          | `regtest`  | `taprt` | none              | none                         |
 
 Beignet has a single `testnet`, which is testnet3 or testnet4 depending on
 the Electrum server the wallet is pointed at. The two have different
@@ -174,6 +184,25 @@ The `activationHeight` option overrides the network's height for both the
 minter and the freighter. It is for a chain whose height is not in that
 table, such as a regtest chain that should apply the rules, and does not
 replace `tapNetwork`.
+
+The split tree activation height is where an upgrade of the transition proof
+format takes effect (`proof.SPLIT_TREE_ACTIVATION_HEIGHTS`), which tapd has
+made since v0.8.9. From that block on upgraded wallets refuse a transfer in
+the format from before it, and below it they take both. A wallet on a network
+with such a height makes the new format at every height, as tapd does, so
+what it sends is good whenever it confirms. The receiver needs this version
+or tapd v0.8.9 at least: an earlier one waits, and completes the receive once
+it is upgraded. What an earlier version of this library sends from that block
+on is lost, its change included, so update before you send, and
+[see what one left](#units-in-the-older-proof-format).
+
+On regtest a wallet makes the older format and takes both.
+`splitTreeActivationHeight` is the option for a regtest chain that should
+make and require the newer one, for the minter and the freighter alike. An
+asset Lightning host needs the same option
+(`createAssetLightningHost({ store, hrp, splitTreeActivationHeight })`), and
+`start` refuses a wallet and a host that differ. Two nodes open a channel
+only when both have it or neither has.
 
 A host that builds `Minter` and `Freighter` itself must give each a
 `network`: one of `mainnet`, `testnet3`, `testnet4`, `signet`, `regtest` or
@@ -416,7 +445,8 @@ gives the same anchor by anchor: a map from each anchor's outpoint
 (`txid:index`, as `freighter.listUtxos()` names it) to the sats it holds,
 and `tapLockedSats()` is its sum. An anchor holds what its output pays,
 which is more than 1,000 sats where the output also carries the wallet's
-Bitcoin, as the sweep of a channel closed by force does.
+Bitcoin, as the sweep of a channel closed by force does. Both count an anchor
+whose units are [`refused`](#units-in-the-older-proof-format) too.
 
 Three chain calls work around Beignet behaviour first met in 0.36.1, pass
 the adapter's tests unchanged on 0.47.11, and are marked in
@@ -452,7 +482,7 @@ holding the same transaction now, verified, stored, and published or
 delivered again. `freighter.repairProof(locator)` and
 `minter.repairBatch(id)` check one file or batch at any depth, for a host
 that was offline during a reorg. A transaction that does not confirm again
-is not handled.
+is not handled, unless another send of the same units confirms in its place.
 
 An asset channel's funding keeps copies of its inputs' proofs with its
 flow, on both sides, where the repair does not look. When the funding
@@ -563,8 +593,12 @@ process exit, stays queued whatever stage it stopped at. `resume` finishes
 it, and `cancel(id)` abandons it instead, as long as it has not reached the
 `Broadcast` stage. A cancelled parcel keeps its record with the `Cancelled`
 state, and `advance` on it throws `ERR_TAPFREIGHTER_PARCEL_CANCELLED`. Cancelling
-at or after `Broadcast` throws `ERR_TAPFREIGHTER_NOT_CANCELLABLE`. Cancelling twice
-is harmless, and repeats the releases if a crash interrupted the first call.
+at or after `Broadcast` throws `ERR_TAPFREIGHTER_NOT_CANCELLABLE`, except for
+[a send of an earlier version that is not
+out](#units-in-the-older-proof-format), and for the one of two sends of the
+same units or fee coin that such a cancel leaves without a chance to confirm.
+Cancelling twice is harmless, and repeats the releases if a crash interrupted
+the first call.
 
 `freighter.resume()` and `minter.resume()` advance every unfinished parcel or
 batch at the same time, so one confirmation wait does not hold up another.
@@ -600,6 +634,51 @@ its anchor, until its proof is moved to the block that holds its anchor
 transaction now (`freighter.repairProofs()` at each block moves it). A
 header the chain cannot return counts as off the chain: the mark stays
 until a later check reads it.
+
+#### Units in the older proof format
+
+A record's `refused` says why its units can be given to nobody. It has one
+value, `'old-format'`: a transfer of them confirmed at or after an
+[activation height](#networks) in the transition proof format from before it.
+That is what a send, a burn or a channel of an earlier version leaves, its
+change among it.
+
+- `reconcile()` marks such a record, and so does a send that meets one, and
+  goes on with the others. The mark goes when the proof verifies, as after a
+  reorganisation.
+- `listBalances()` leaves the units out. A send never picks them, and one that
+  names them fails with `ERR_TAPFREIGHTER_INPUT_UNAVAILABLE`.
+- `listUtxos()` still lists their output, with `refused` on each asset it is
+  true of. The output is the wallet's and holds its bitcoin, which nothing
+  here can spend yet. Keep the anchor protected.
+- Good units in the same output have no mark and are in the balance, but
+  cannot be sent yet: a transfer moves all that an output holds. A send that
+  needs them fails with `ERR_TAPFREIGHTER_INPUT_UNAVAILABLE`, and a channel's
+  funding does not count on them.
+- A send or a burn of an earlier version whose transaction is not out is not
+  sent any more once it would lose units. That holds for one never broadcast,
+  and for one that left the mempool, which the wallet sees by its inputs being
+  unspent. It fails with `ERR_VM_SPLIT_TREE_V1_REQUIRED`. `cancel(id)` takes it
+  past `Broadcast` too and frees its units, and they can be sent again. Wait
+  some blocks before you cancel: a chain server that has just started, or is a
+  block behind, shows the inputs of a transaction that is out as unspent.
+- Such a cancel is not final. If the transaction comes out after all,
+  `reconcile()` puts the parcel back to `WaitTxConf`, and `resume()` follows it
+  to its end. So an app that keeps a row of its own for each transfer keeps
+  that of a cancelled one, and goes on with it when its state changes.
+- It gives the fee coin free as well. If another send took the same units or
+  the same coin in the meantime, only one of the two can confirm. Once it has,
+  the other fails with `ERR_TAPFREIGHTER_PARCEL_OVERTAKEN`, with the id of the
+  one that confirmed in `details.by`. `cancel(id)` takes it and frees what else
+  it held, and an app can do that without asking.
+- One whose transaction is out is followed to its end, not broadcast again, and
+  what it left is marked. While the chain server does not answer, nothing is
+  sent and nothing is cancelled.
+- An app that hands a parcel's `signedTx` to the network itself passes over all
+  this. Call `advance(id)` for it, which sends it again where that is right.
+
+An app needs one line for it, such as: "These units were moved in a format
+the network no longer accepts. They can no longer be sent."
 
 A mint batch whose `finalize` fails stays frozen, and the next `queue` starts
 a new batch. `resume` still mints the frozen one, so queuing the same
@@ -646,7 +725,10 @@ old proof is imported. With `{ markSpentExternally: true }` as the fourth
 argument the anchor is marked `spentExternally` instead, and `reconcile()`
 brings its units back once the server lists it. A receive and the units of a
 closed channel are imported this way, because the server may only be late to
-list them.
+list them. A proof that only an activation height refuses throws as any other
+invalid one does. With `{ keepRefused: true }` it is stored with
+[`refused`](#units-in-the-older-proof-format) on its record: use it to restore
+the wallet's own records, so that one of them does not stop the rest.
 
 MS-SMT trees remain synchronous because they are deterministic in-memory
 computations rebuilt from stored assets and proofs. Database reads and writes
@@ -710,8 +792,14 @@ Beignet subpath (`beignet/lightning`, from one module).
   own: its engine and the peer agree no HTLC mode, or its own
   advertisement is off. That one carries the engine's words in `reason`
   (and in the `details.reason` of the error `openChannel()` rejects with),
-  and is said to `onError` once. `peerSupports()` is the same answer as a
-  boolean.
+  and is said to `onError` once. A peer that takes asset channels but does
+  not make the [transition proof format](#networks) of this wallet is
+  `ERR_BEIGNET_LN_PEER_UNSUPPORTED` with a `reason` too, and with one word in
+  `reasonCode`, for an app that says it in words of its own: `peer-outdated`
+  when the other side has to be updated, and `peer-requires-proofs` when it
+  requires proofs this library does not make in a channel yet, as tapd does
+  from v0.8.9 on. `peerSupports()` is the same answer as a boolean. An open
+  such a peer asks for is turned down at once and said to `onError`.
 - `quotePayment()` and `quoteInvoice()` refuse with
   `ERR_BEIGNET_LN_PEER_OFFLINE` when a channel could carry the amount and
   its peer is not connected, and with their insufficient balance codes only
@@ -963,6 +1051,15 @@ as a replacement, so the fee rate must then be above the funding's own. It
 is also the way out for an open that `cancelChannel` cannot give up because
 the engine holds its funding transaction.
 
+It is the way out for an open of an earlier version too, whose funding would
+make a channel [of the older proof
+format](#channels-of-the-older-proof-format). From the split tree activation
+height on, such a funding transaction is not published while all the anchors it
+spends are unspent: `rebroadcastFunding()` fails with
+`ERR_VM_SPLIT_TREE_V1_REQUIRED`, and `onError` hears it once from `resume()`.
+Take the inputs back, and open the channel again once the open has ended. One
+that is out is followed, and not published again.
+
 The spend is made of the coins the funding set aside and of nothing else.
 When they do not hold the fee at `feeRate`, `reclaimFundingInputs` refuses
 with `ERR_BEIGNET_LN_FUNDING_INPUTS` and the same `details` as an open:
@@ -1044,10 +1141,12 @@ says which:
 | `payout` | The amounts are not the channel's two balances less the fee for one side, the units of the last signed commitment are not the channel's, or the transaction would not pay this wallet its amount to its own script. |
 | `anchor-unfunded` | A side that holds units would be left with under 330 satoshis, so its units have no output to ride. `details.side` and `details.satoshis` say which and how much. |
 | `pending-htlcs` | The last signed commitment still carries units in HTLCs. |
+| `peer-outdated` | The channel is [of the older proof format](#channels-of-the-older-proof-format), both sides hold units, and the peer does not make the newer one yet. |
 | `state` | The channel holds no signed commitment to close from, or its asset data does not read. |
 
-`details.permanent` is `false` for `pending-htlcs` alone, which passes
-when the HTLCs end. For every other reason asking again brings the same
+`details.permanent` is `false` for `pending-htlcs`, which passes when the
+HTLCs end, and for `peer-outdated`, which passes when the other side is
+updated. For every other reason asking again brings the same
 answer while the channel's balances and the fee are what they are, and the
 way out is a force close. For a channel of the private splice profile, see
 [its own reasons](#a-cooperative-close-on-regtest).
@@ -1102,6 +1201,8 @@ is recorded or sent, and the same quote pays once the peer is back.
 reconnecting after `payInvoice` waited 5 seconds for it, its peer connected
 and the channel awaiting its reestablish: nothing is recorded or sent, and
 the same quote pays once the channel is usable.
+`ERR_BEIGNET_LN_OLD_CHANNEL` is a payment, or an invoice, that only a channel
+[of the older proof format](#channels-of-the-older-proof-format) could carry.
 `ERR_BEIGNET_LN_CARRIER_UNFUNDED` is this side of the channel without the
 Bitcoin a payment carries, though it has the units: every asset payment
 moves a few hundred satoshis to the payee's side for good. Its `details`
@@ -1192,8 +1293,12 @@ Each call of `payInvoice` is one try, and the record stands for the latest:
   lists the latest 256, and each is said to the host's `onError`.
 - A record becomes `complete` only with the preimage (`preimage`), or on
   the engine's report that the HTLC of the try was fulfilled. It becomes
-  `failed` only on a failure the engine reports of that very try. Nothing
-  else ends it, and time does not.
+  `failed` only on a failure the engine reports of that very try, or once the
+  node has paid the invoice in bitcoin by a route of its own, since no invoice
+  is paid twice. Nothing else ends it, and time does not. A payment in bitcoin
+  is one whose engine record lacks the mark of a payment in units
+  (`auxiliary`): while it is out, or when it has failed, it says nothing of
+  the try.
 - The engine forgets a payment a day after it ended. A pending record the
   engine has no record of, on a channel that holds no HTLC of it, stays
   `pending` and carries `engineHasNoRecord: true`: nothing can say any more
@@ -1601,12 +1706,13 @@ in `createAssetLightningHost`. Each side commits its delayed asset balance to
 both its ordinary key and a per-issuance revocation key. The wallet retains the
 funding and exit proofs for each live funding outpoint.
 
-A splice's funding proof bundle, which the host hands the engine and keeps in
-each receipt and update round, holds the funding output's proof files alone,
-one per issuance. A Taproot Assets proof file carries the whole file of every
-input, so each output's file of a splice repeats the funding's history: a
-splice of one issuance with an asset change and a withdrawal kept three such
-files before, and keeps one now. Each side keeps its own change and withdrawal files beside the
+A splice's funding proof bundle, which the host hands the engine, keeps in the
+splice's receipts and stores once for all update rounds over that funding,
+holds the funding output's proof files alone, one per issuance. A Taproot
+Assets proof file carries the whole file of every input, so each output's file
+of a splice repeats the funding's history: a splice of one issuance with an
+asset change and a withdrawal kept three such files before, and keeps one now.
+Each side keeps its own change and withdrawal files beside the
 attempt, and the confirm imports the funding watch-only and those outputs as
 its own, as before. The confirm no longer checks the peer's change and
 withdrawal files: the final digest both hosts agree when the splice is
@@ -1701,8 +1807,9 @@ the engine's first round", said once to `onError` with both digests), and
 the view reads `unreadable`: payments over the channel stop, and a force
 close is the way out. The rounds accepted before it stay accepted, since
 they moved only units the engine checked. A channel converted to bitcoin
-has no view. `held: true` (not the row's `engine: 'held'`) marks the view
-and row of an era the engine holds the channel on: a conversion whose
+has no view. `held: true` (not the row's `engine: 'held'`) marks the view,
+and until the channel is closed the row, of an era the engine holds the
+channel on: a conversion whose
 adoption a reorganisation retracted, the era a stuck conversion started
 from, which is current again, and the three holds that leave no `era/`
 head to read, which the host finds among the channel's conversion records:
@@ -1898,9 +2005,7 @@ payment the taker sends moves one carrier to the payee for good, and each
 one it receives brings one back; payments sent before the last has settled
 need more, so fewer of them fit at once. So a small channel trades fewer
 units, or is refused before the ask when its balance cannot keep all that
-and pay the fee. The estimate takes the engine's default dust limit, so on
-a channel with a larger one it shows a few more units than the start
-takes.
+and pay the fee.
 
 Over the retained exits this version also implements the conversion's
 funding signature, `signConversionFunding`. It checks
@@ -2039,7 +2144,8 @@ unspent; otherwise it is signed again, since the engine never broadcasts an
 answer it did not record. Before `start()` only a kept answer is given: a
 timeout cancel asked then with none is `NotReady`, which ends the engine's
 automatic cancel for the process, while the operator's cancel works after
-the start. An abandon releases the cancel's coins with the attempt's.
+the start. (A primary in the extension below waits for its start first, ten
+seconds at most.) An abandon releases the cancel's coins with the attempt's.
 
 This version also implements the conversion's revert,
 `revertConversionFunding`, the fifteenth member, and hands it to the engine
@@ -2130,7 +2236,7 @@ lock. The engine keeps that release, never confirms or reverts it, and once
 it has seen the close it never adopts, so each host settles its own part
 itself. The pass runs from `resume()` after the re-anchor: the listing is
 its cue (each attempt it names `funded`, `released` or, as one whose cancel
-lost stays, `cancelled` on a channel it lists
+lost stays, `cancelled`, or `adopted` and held, on a channel it lists
 `CLOSED` or `FORCE_CLOSED`), and the host's own chain reads are its proof:
 the candidate buried at the larger of its lock depth and six blocks, and
 its funding output spent. Confirm's transition is then repeated over this
@@ -2146,8 +2252,11 @@ its candidate"); the end is said to `onError` with the same text, once at
 each block it settles at, and a `closed/` row this build cannot read is
 said once ("Unreadable asset conversion close") and never written over. The
 funding's records are the close's, claimed by the era as above. A
-conversion with a `digest/` row is never taken: a confirm ran, and a
-retraction's outputs are the re-anchor's. If the candidate's block leaves
+conversion whose confirm stands in its `digest/` row is never taken. Of one
+whose confirm was retracted, which holds its channel until that is closed,
+the outputs are the re-anchor's: once the same chain reads prove its
+candidate, the pass keeps that block in a `closed/` row, moves nothing and
+says nothing. If the candidate's block leaves
 the chain, the giver's imports are quarantined again and the row keeps the
 end without a block; they come back once the candidate is buried in its
 next block. As with the re-anchor, each later pass reads the row's block
@@ -2177,7 +2286,8 @@ host cannot bump a conversion"). It calls the lock members, and the quote
 giver's timeout cancels a released candidate at each block; a timeout cancel
 asked before `start()` with no kept answer is `NotReady`, which ends the
 engine's automatic cancel for the rest of the process, so a daemon that sees
-a block before the service starts runs without it. Every start tells the
+a block before the service starts runs without it, unless its host waits as
+the extension's does. Every start tells the
 abandons, the dropped attempts and the reverts the engine recorded, and the
 engine broadcasts a released candidate again until it confirms, and sends
 `splice_conflict` to its peers.
@@ -2269,15 +2379,15 @@ an open takes it, and prices the fee at `ceil(250 * feeRate)` sat/kw, from
 to 600. It gives the quote's ID, its rate, the flat fee `feeSats` (the
 taker pays it whatever the funding weighs), `expiresAt` and an `estimate`
 of the units and the msat the trade moves at the balances the node lists
-now: the rate and the fee are firm, the amount is not. For a taker that
-opened the channel the estimate can be a few units high: the node lists no
-commitment feerate, so it prices that side's share of the commitment fee at
-253 sat/kw, where the start takes the channel's own. `receiveUnits` is how
+now. The rate and the fee are firm, and the amounts are what a start trades
+as long as the channel does not change: a payment changes them, and to an
+asset a new commitment feerate can.
+`receiveUnits` is how
 many units the wallet can be paid over the channel right after a conversion
 to an asset: those the primary brings of its own beside the ones it sells.
 The wallet asks for as many as the primary offers, at no cost, and it is 0
-when the primary brings none. On a channel barely large enough for them
-the start may leave them out: its `trade.receiveUnits` is exact. Each quote the
+when the primary brings none, or the channel is too small for units on both
+sides. The start's own `trade.receiveUnits` is exact. Each quote the
 primary gives counts toward its 24 a day for the channel and holds the
 channel's one live quote until a start uses it or `expiresAt` passes, so
 an ask before then is refused (`ERR_BEIGNET_LN_NO_QUOTE`). While it lives
@@ -2286,12 +2396,25 @@ conversion and payment quotes together; once the primary has recorded its
 start, it is not. A balance that no rate makes worth trading is refused before the
 ask ("Asset conversion has nothing to trade"), and one the quote's rate
 makes worth nothing is refused after it, with that quote spent.
-`startConversion({ channelId, quoteId })` starts the conversion under a
-quote this wallet took, unused and unexpired, and converts the whole
+`startConversion({ channelId, quoteId, gives? })` starts the conversion
+under a quote this wallet took, unused and unexpired, and converts the whole
 balance at its rate and fee. It resolves once the engine has sent the
 terms, with the attempt, the terms digest and the exact `trade` read from
 the terms this side confirmed (`units`, and `bitcoinMsat`, which the fee is
 in), or without `trade` when an abandon took them first.
+
+`gives` is the amount a person confirmed, that is, what the wallet gives, as a
+`bigint` from the `estimate` of the quote: to an asset sats, the fee included
+and a part of a sat counted whole, `(estimate.bitcoinMsat + 999n) / 1000n`,
+and to bitcoin units, `estimate.units`. The start then converts for that
+amount or not at all. It is compared with the terms the engine is about to
+send, so a payment that settled just before counts too. When they give
+another amount the start is refused (`changed`) before anything is sent,
+signed or spent. `details.gives` is then what a start gives now, in the same
+unit, and the quote stays unused: show the person the new amount, and start
+with it under the same quote while that lives. Without `gives` a start
+converts whatever the channel holds by then.
+
 `conversionStatus(channelId)` is undefined while the channel has had none,
 and otherwise the engine's status of its newest
 attempt (`engine`, unchanged) with this wallet's record beside it (`host`:
@@ -2334,12 +2457,12 @@ commitment fee and anchors it pays. From Beignet 0.47.9 both engines refuse
 a start while either side is below it, and terms that would leave a side
 below it, before anything is signed or funded. A fresh plain channel the
 wallet funded alone holds nothing at its acceptor, so pay over it first. The
-node lists no commitment feerate, so the two calls count the opener's fee
-at the least one, and the engine can still refuse a start they let through:
-its quote then stays unused, and starts the conversion once a payment has
-settled, while it lives. On a channel under 54,600 sats it can be the
-primary's engine alone that refuses: the start then resolves, the attempt
-ends, and its quote is used. A node whose
+node does not tell the commitment feerate of an asset channel, so to bitcoin
+the two calls count the opener's fee at the least one, and the engine can
+still refuse a start they let through: its quote then stays unused, and
+starts the conversion once a payment has settled, while it lives. On such a
+channel under 54,600 sats it can be the primary's engine alone that refuses:
+the start then resolves, the attempt ends, and its quote is used. A node whose
 wallet is not of generation 6 converts nothing, and the engine refuses every
 start there ("Asset conversion is not offered by this node"). It is regtest
 only, as generation 6 is, and apps may call it there, within
@@ -2357,18 +2480,19 @@ application does not know as `failed`.
 | --- | --- | --- |
 | `below-reserve` | A side holds less bitcoin than the channel's reserve. `details.needs` names the `side`, `local` or `peer`, and the `satoshis` it lacks at least; it is absent when only the engine or the terms found it. | Pay over the channel when the peer lacks it, and be paid over it when this wallet does. |
 | `nothing` | This wallet has nothing to convert, or to an asset nothing above what the channel must keep (`needs` says how much it lacks at least). From `canConvert` also: the channel is already what was asked for. | Be paid over the channel first, unless it is already what was asked for. |
-| `busy` | A payment, an update, a splice, a funding that is not confirmed yet, a live quote or the day's quotes are in the way. | Wait, and ask again. With `details.wait` at `'day'` the channel had its quotes for the day, so ask after midnight UTC. |
+| `busy` | A payment, an update, a splice, a funding that is not confirmed yet, live quotes, the day's quotes or what the primary trades in a day are in the way. | Wait, and ask again. With `details.wait` at `'day'` the channel had its quotes for the day, or the primary trades no more of that size today, so ask after midnight UTC. |
 | `in-progress` | A conversion of the channel is running. | Wait for it. |
 | `offline` | The peer is not connected. | Connect, and ask again. |
 | `expired` | The quote is used or over, or does not fit the channel any more. | Ask for a new quote. |
-| `no-price` | The primary gave no price: none is set, it is too old, or no answer came. | Ask again later. |
+| `no-price` | The primary gave no price: none is set, it is too old, it does not trade that way now, or no answer came. | Ask again later. |
 | `feerate` | The feerate is not known, out of range, or below the node's floor. | Ask again, at a higher feerate. |
+| `changed` | The wallet would give another amount than was confirmed (`gives` of `startConversion`), since the channel changed after the quote. | Look at the new amount, `details.gives`, and confirm that one: the same quote still starts. |
 | `failed` | A step on this side failed, or the conversion's transaction was replaced or never confirmed. | Ask again, and report it when it stays. |
 | `declined` | It was refused, or ended before both sides had agreed, and nothing says why. | Ask again, and ask the primary's operator when it stays. |
 | `unfit` | The channel can never convert so: it is closed, too small or no final channel, its parameters do not fit, or it holds another asset or several issuances. | Use another channel. |
 | `not-offered` | This node or its peer converts no channels. Nor does a wallet that was restored from a backup with asset channels in it. | Use a version or a peer that does. After such a restore, use a new wallet. |
 | `proofs-too-big` | The proof files of the units pass the 4 MiB limit. | Close the channel, and open a new one with small proofs. |
-| `primary-short` | The primary holds too few units, or too little bitcoin. | Ask its operator. |
+| `primary-short` | The primary holds too few units or too little bitcoin, or never trades so many units at once. | Ask its operator. |
 | `held` | The node holds the channel (`hold` below). | Close it by force. After a `reorganization`, wait a few blocks first. |
 | `records` | This wallet's records of the channel do not read, or do not fit it. | Ask again, and close it by force when it stays. |
 
@@ -2383,7 +2507,7 @@ opened before Beignet 0.47.9, whose parameters do not fit the asset type, and
 `not-offered` for a peer whose node converts no channels.
 
 `conversionStatus` says what became of the channel's newest attempt, the
-same after a restart but for one hold, below:
+same after a restart but for one hold and a peer's close, below:
 
 - `reasonCode`: why it ended, one of the words above. Absent while it runs,
   beside `traded: 'everything'`, and for an attempt an earlier version of
@@ -2392,31 +2516,47 @@ same after a restart but for one hold, below:
   it runs, and where it is not known: under a hold, also one of an earlier
   conversion, and where the node's record of it does not read. A conversion
   that is `stuck` itself converted `nothing`, and one that was `late`
-  converted `everything` once the wallet has settled its part.
+  converted `everything` once the wallet has settled its part. Of a channel
+  that was held for the conversion and closed, it is there once that is
+  certain.
 - `hold`, exactly while `held` is set: `reorganization` (the block of a
   finished conversion left the chain), `stuck` (that conversion can never
   confirm any more), `late` (one that counted as ended confirmed after all)
   or `refused` (the node did not take the channel up on a conversion that is
-  in a block). A hold stays until the channel is closed by force, after a
+  in a block). A channel stays held until it is closed by force, after a
   `reorganization` also when the conversion confirms again; only a `refused`
-  one can end by itself. The node holds the channel, so the hold can be an
-  earlier conversion's than the attempt it stands beside. Beside an attempt
-  that has ended it also reads `reorganization` while this wallet's records
-  do not say which conversion it is: read it again after a few blocks.
+  one can end by itself. Once the channel is closed it is not `held` any
+  more, here and in `channels()`, and `close` says what came back. The node
+  holds the channel, so the hold can be an earlier conversion's than the
+  attempt it stands beside, and then no `close` comes.
+  Beside an attempt that has ended it also reads `reorganization` while this
+  wallet's records do not say which conversion it is: read it again after a
+  few blocks.
   `channels()` lists an asset channel so held as `held: true` with the same
   `hold`, and nothing payable on it. A bitcoin channel has no row there.
   After an attempt that ended while the node was running, the node does not
   name the hold of an earlier conversion until it starts again: the status
   shows none and no event tells it, though the channel converts nothing and
   `channels()` still lists an asset channel as held.
-- `close`, only where the channel closed before its conversion was done:
-  `open` until it is certain which side of the conversion came back and, for
-  `asset`, this wallet's units are in the wallet; then that side, `asset` or
-  `bitcoin`. `bitcoin` does not say that the bitcoin is back: the closing
-  transaction can still be unconfirmed, and after a force close the node
-  sweeps the bitcoin only after the channel's delay. A wallet restored from a
-  backup has no record of the conversion, so a close on the new funding stays
-  `open` there.
+- `close`, only where the channel closed before its conversion was done, or
+  while it was held for it: `open` until it is certain which side of the
+  conversion came back and, for `asset`, this wallet's units are in the
+  wallet; then that side, `asset` or `bitcoin`. `bitcoin` does not say that
+  the bitcoin is back: the closing transaction can still be unconfirmed, and
+  after a force close the node sweeps the bitcoin only after the channel's
+  delay. After a `reorganization` it is certain once the conversion is six
+  blocks deep again and the close has spent its output. After a restart a
+  peer's close shows only once the node has read it from the chain again.
+
+  It can stay `open` for good. A wallet restored from a backup has no record
+  of the conversion, so it cannot tell of a close on the new funding. After a
+  `reorganization`, nothing tells of a peer that closes the channel as it was
+  before the conversion while that is out of the chain. And after a force
+  close `asset` can need the engine's word that the units are back: for a
+  conversion to an asset after a `reorganization`, and where the channel
+  closed as it was before a conversion to bitcoin. An engine before 0.47.9
+  never gives it, and a later one not while an output of the close stays
+  unspent, such as a received HTLC the payer never times out.
 
 `onEvent` gets a `conversion` event at each change of a conversion this
 wallet agreed to, at both sides: its `channelId`, `attempt`, `direction` and
@@ -2984,9 +3124,13 @@ if (selectedId) {
   the price out there. `description`, when given, is what `peerAssetOffer`
   says of the asset. `spreadPpm` is what each side is off the mid.
   `maxUnitsOut` and `maxUnitsIn` bound what live quotes may commit the node
-  to pay out and to take in, and `lifetimeSeconds` is at most and by
-  default 3600. `start` refuses `forwarding` without `primary`, `primary`
-  without `forwarding`, and both with `price`. `forwardingTerms` (whole
+  to pay out and to take in, and 0 means that it does not trade that way. An
+  application that lowers them by what a UTC day traded gives what they are
+  as a day begins as `startOfDay: { out, in }`, so that a wallet is told when
+  the next day helps. `lifetimeSeconds` is at most and by default 3600, and a
+  quote for a conversion lives 600 at most.
+  `start` refuses `forwarding` without `primary`, `primary` without
+  `forwarding`, and both with `price`. `forwardingTerms` (whole
   fees from 0 to 4,294,967,295 and a CLTV delta from 1 to 65,535, else
   `ERR_BEIGNET_LN_INVALID`) states the node's own `forwarding` config on the
   terms page, at which every channel of the private splice profile forwards;
@@ -3016,8 +3160,10 @@ if (selectedId) {
   few units beside the wallet's live quotes. The wallet's `quoteInvoice` then
   refuses with `ERR_BEIGNET_LN_RATE_TOO_COARSE` or
   `ERR_BEIGNET_LN_INSUFFICIENT_INBOUND`, and with `ERR_BEIGNET_LN_NO_QUOTE`
-  for any other text. A missing price, a bound that is reached and every
-  request to pay keep the usual text.
+  for any other text. A missing price keeps the usual text. The reject of a
+  request to pay says `channel-short` when the wallet's side of its channels
+  holds fewer units than the payment takes, and `quotePayment` then refuses
+  with `ERR_BEIGNET_LN_INSUFFICIENT_OUTBOUND`.
 - Each forward is checked against its quote (the asset, the units, the
   rate, the expiry, the peer) and reserved by its incoming HTLC before
   anything is offered. An expired or used quote, a second payment on one
@@ -3106,28 +3252,42 @@ if (selectedId) {
   conversion request with `ERR_BEIGNET_LN_NO_QUOTE`, and the application's
   price is never asked.
 - Before it gives a conversion quote, a primary checks that it can carry the
-  conversion out, by the rules that fund it later: the units it sells and
-  their proofs, and coins of its own for its part and the fee. The check
+  conversion out, by the rules that fund it later: the units a start would
+  sell now, their proofs, and its own coins for its part and the fee. The check
   reserves nothing, so a start can still be refused when they went elsewhere
-  meanwhile. The quote is counted toward the channel's 24 a day first, also
-  when it is then refused; a channel that is no final one, and every channel
-  of a primary restored with asset channels, is refused before that. The
+  meanwhile. To an asset the quote counts on outputs of units that no other
+  live quote counts on, and the start finds the same ones. The quote is
+  counted toward the channel's 24 a day first, also when it is then refused;
+  a channel that only has to wait for the quotes of others, one that is no
+  final one, and every channel of a primary restored with asset channels, is
+  refused before that. The
   reject of a conversion request says why in one word, its whole message:
-  `primary-short` (too few units, too little bitcoin, or more than
-  `maxUnitsOut`), `no-price`, `live-quote`, `daily-limit` or
-  `below-reserve`. The asking wallet reads these five and no other text;
-  without one the reason is `declined`. The refusal itself, which says what
-  is short, goes to the primary's `onError`. A peer learns whether the
-  primary can carry out the conversion of that channel as it stands, at the
-  feerate the peer names, and not what it lacks.
+  `primary-short` (too few units, too little bitcoin, or more than it ever
+  trades at once), `no-price` (also for a limit of 0), `live-quote` (the
+  channel's own, the eight of one wallet, those that fill `maxUnitsOut` or
+  `maxUnitsIn`, or those that count on the units), `daily-limit` (the channel
+  had its quotes, or only the next
+  day has room for so many units) or `below-reserve`. The asking wallet reads
+  these five and no other text; without one the reason is `declined`. The
+  refusal itself, which says what is short, goes to the primary's `onError`.
+  A peer learns whether the primary can carry out the conversion of that
+  channel as it stands, at the feerate the peer names, and not what it lacks.
+- The reject of a payment's quote, either way, says `primary-short`,
+  `no-price`, `live-quote` or `daily-limit` in the same cases where one of
+  the primary's limits is in the way. The wallet's call then fails with
+  `ERR_BEIGNET_LN_NO_QUOTE` as for any reject, with the word in
+  `details.peerMessage` and `details.wait` at `'day'` for the last.
 - `conversionRoom: { sharePpm, maxUnits }` in an asset's entry lets a
   wallet be paid right after its conversion to the asset; left out, as by
   default, it can only send at first. The primary then brings units of its
-  own to the conversion beside those it sells: for one channel at most
-  `sharePpm` millionths of what the channel's whole capacity buys at the
-  quote's rate and at most `maxUnits`, and fewer when its wallet holds
-  fewer beyond what its live conversion quotes may take or when the
-  channel's units would pass `maxUnitsIn`. A request asks for them in the
+  own to the conversion beside those it sells, `maxUnits` at most. With
+  them the channel holds no more than what its whole capacity buys at the
+  quote's rate and `sharePpm` millionths of that, nor more than `maxUnitsIn`
+  as a day begins, under which it converts back. So where the wallet buys
+  little they can be more than that share. They are what is left of one
+  output of units where one fits, and that output comes back whole with the
+  conversion to bitcoin: the history that every proof carries then grows by
+  one proof a conversion and does not double. A request asks for them in the
   odd TLV 65,539 and the accept names them in the same one, so with an
   earlier version at either end the conversion runs without them.
   They stay the primary's: the wallet pays nothing for them, they count
@@ -3211,6 +3371,52 @@ three distinct fungible IDs issued into the same authenticated group.
   other. `npm run regtest:lightning` force closes a channel of a grouped
   asset with an HTLC in flight and has tapd verify the proofs.
 
+### Channels of the older proof format
+
+A channel keeps the transition proof format it was opened with for as long as
+it is open. One that an earlier version opened on a network with a [split tree
+activation height](#networks) has `oldFormat: true` in `channels()`. An update
+changes nothing in such a channel, and each stored commitment, a revoked one
+too, stays claimable. But a commitment that splits its units leaves proofs
+that no upgraded wallet takes, so:
+
+- **It carries no more payments.** Quotes, payments and invoices use another
+  channel, or fail with `ERR_BEIGNET_LN_OLD_CHANNEL`. A payment that still
+  arrives for an invoice of before the update is taken.
+- **Update both sides, then close it together.** The close is made in the
+  newer format, and every unit comes back good. Until the other side is
+  updated, `closeChannel()` refuses with `ERR_BEIGNET_LN_CLOSE`, reason
+  `peer-outdated`. A close which that side asks for is not joined either:
+  `onError` hears the same, and the channel stays as it is.
+- **No close may be under way when either side is updated, and the outdated
+  side must not ask for one.** A Beignet node closes by force on its own when a
+  close is not finished after ten blocks, whichever side asked for it. This
+  wallet's own node does too, and asks nobody. If a close is under way, update
+  the other side at once, and keep both running until it is done.
+- **Do not leave such a channel lying.** A Beignet node also closes by force
+  when its peer has been away for 2,016 blocks, about two weeks.
+- **A force close loses the units of both sides**, unless one side holds them
+  all. It gives back the bitcoin of both, but this wallet's comes in one
+  output with its units, which nothing here can spend yet
+  ([`refused`](#units-in-the-older-proof-format)). It is never refused, so
+  say so before it.
+- A channel with all its units on one side closes together with a peer of any
+  version: nothing is split.
+
+A close that both sides signed before the update, or a commitment that was
+published before it, is not covered by any of this. The node sends such a
+transaction again at each start until it confirms, as it did before, and the
+units that it splits are lost.
+
+A channel has `refused: 'old-format'` beside it when its own funding confirmed
+at or after the height in the older format. Its units are lost however it
+closes. Close it together for its bitcoin.
+
+Do not go back to an earlier version while a channel opened with this one is
+open on such a network: it cannot read it, and could not defend it. Nor while
+a close of an older one is under way: the two sides would sign different
+closes, and the channel would be closed by force.
+
 ### Channels with the upstream implementation
 
 A peer that runs lnd with tapd signs HTLCs another way than a Beignet peer:
@@ -3251,6 +3457,14 @@ const host = createAssetLightningHost({
   `createAssetLightningHost`, answers `true` for it. The service asks it
   each time it reads the peer's features, for an open of either side. A
   throw is a `false`, and is said to `onError`.
+- Bit 10 or 11 of that record says that a peer makes the newer [transition
+  proof format](#networks), which this wallet says with bit 11 wherever it
+  makes it. tapd sets it from v0.8.9 on, and from then on also requires STXO
+  and spender proofs (bits 2 and 4) and opens channels only with a peer that
+  makes the format. A channel with such a tapd has not been run with this
+  library yet, so an open of either side is refused with
+  `ERR_BEIGNET_LN_PEER_UNSUPPORTED`. An earlier tapd does not make the format,
+  so on mainnet no asset channel with a tapd can be opened for now.
 
 `npm run regtest:lightning:upstream` runs `examples/lightning-upstream.ts`
 against the peer `docker/native-interop` builds at the pinned tapd commit
@@ -3306,8 +3520,8 @@ channel. An app writes a small loader, names it to the daemon
 (`--extension`, see `docs/EXTENSIONS.md` in Beignet), and calls the routes.
 The module makes the adapter and the Lightning host above, carries on
 after a restart with what was under way, and looks after both at each
-block. It is new and incomplete: a wallet receives and sends units with it,
-and does not switch its channel yet.
+block. It is new and incomplete: a wallet receives and sends units with it and
+switches its channel, and a primary sells units, buys them back and forwards.
 
 The host runs on regtest only. The daemon has to run the Beignet installed
 beside the module, so start it from the loader's own folder. Another version
@@ -3331,12 +3545,18 @@ exports.beignetExtension = createAssetExtension({
 });
 ```
 
-and of a primary:
+and of a primary, whose app keeps the prices up to date:
 
 ```js
 const { createAssetExtension } = require('@ts-tap/beignet/extension');
 
-exports.beignetExtension = createAssetExtension({ role: 'primary' });
+// By asset ID: { rate, time }.
+const prices = {};
+
+exports.beignetExtension = createAssetExtension({
+	role: 'primary',
+	price: (assetId) => prices[assetId]
+});
 ```
 
 A mistake in the options stops the daemon's start with a text that names
@@ -3362,7 +3582,9 @@ wallet, and put the cause right at once.
 |---|---|---|
 |`role`|both|the daemon does not start|
 |`primaryPeer()`|wallet|`/assets` refuses with `NO_PRIMARY`, and `/state` cannot say which bitcoin channel it is about: `unit` is null, with the same reason. A channel that holds an asset runs all the same|
-|`forwardingTerms`|primary|1,000 msat, 1 millionth and 40 blocks, the engine's defaults. A daemon with other routing options has to give them here too: wallets name these terms in their invoices, and the log says when they are too low|
+|`reconnect(peer)`|wallet|the daemon has to dial its peers by itself, since the connection to the primary ends at each switch. `beignet` and `BeignetNode` do, unless `autoReconnect` is off. An app that connects its node itself, as on a phone, gives it: it is asked while a switch needs the primary, and for ten minutes after|
+|`price(assetId)`|primary|no asset has a price, so nothing is quoted (see "What a primary trades" below)|
+|`forwardingTerms`|primary|1,000 msat, 1 millionth and 40 blocks, the engine's defaults. A daemon with other routing options has to give them here too: wallets name these terms in their invoices. While they are known to be below what the daemon charges, nothing is quoted|
 |`now()`|both|the system clock, in milliseconds|
 |`lock`|both|a lock of this process, enough while no other program has the database open. One the app gives must come free: until it does, nothing is looked after, and `/info` does not say so|
 |`courier`|both|no units to or from an address; channels need none. `{ address, endpoint }` is a proof courier and its REST interface|
@@ -3379,12 +3601,14 @@ and `app/1/` for the module. One copy of that database holds all of it. It
 repairs the same wallet, and does not move it to another device.
 
 The routes are under `/x/assets`. A `readonly` token can read, an `invoice`
-token can receive, and the admin alone can send. Units are decimal strings
-of whole base units, sats are numbers, and times are milliseconds. Where an
-amount has a part of a sat, what leaves is rounded up and what comes in is
-rounded down. What is not known is null, never 0, and the `reason` beside it
-is a code. A quote has the wallet's own time beside its `expiresAt`, as `now`,
-for an app whose clock is another.
+token can receive, and the admin alone can send, switch and run a primary.
+Units are decimal strings of whole base units, sats are numbers, and times
+are milliseconds. Where an amount has a part of a sat, what leaves is rounded
+up and what comes in is rounded down. What is not known is null, never 0, and
+the `reason` beside it is a code. Every time in an answer has the wallet's own
+time beside it, as `now`, for an app whose clock is another. An answer that the
+daemon repeats for an idempotency key has the `now` of the first one, up to a
+day ago.
 
 - `GET /info`: `role`, `ready`, `network`, whether this node and its
   `primary` can convert a channel (`converts`), whether the primary is
@@ -3403,7 +3627,9 @@ for an app whose clock is another.
   `priceAt` is when they came. A price is dropped after two minutes, and the
   asset stays. A primary that does not answer within four seconds gives way
   to the list it gave last since the daemon started. Of a primary itself the
-  list has no names and no prices yet.
+  list has no prices: `GET /primary` has the app's own.
+- `GET /primary` and four `POST` routes under it are a primary's alone (see
+  "What a primary trades" below).
 
 An asset is named in the same way everywhere:
 `{ assetId, shortId, name, ticker, decimals, source }`. The last four are
@@ -3415,25 +3641,137 @@ show the `shortId` beside it: the first and the last six characters of the ID.
 
 The units of a channel that closes stay in `assetBalance` until all of them
 are back on chain, so the two are not to be added up. While one channel
-that holds an asset is open, another that closes is not shown:
+that holds an asset is open, another that closes is not shown. Nor is one
+that closed before its switch was done, or while it was held for one, beside
+any open channel.
 `othersClosing` says how many there are. A node with several open ones, as a
 primary has, gets `SEVERAL_CHANNELS` and no sum. `sendablePayments` is null
 unless this side's bitcoin is too little for one more payment, which the
 engine does not say more exactly.
 
-A channel that closes before its switch is done is `closing` with `unit`
-null: which side of the switch comes back is not known here. After a switch
-to an asset it stays so until the wallet has an open channel with its
-primary again.
+A channel that closes before its switch is done, or while it is held for one,
+is `closing` with `unit` null until it is certain which side of the switch came
+back. Then it leaves `/state`, and units that came back are in the wallet.
+Bitcoin may not be: the closing transaction can still be unconfirmed, and after
+a force close the bitcoin stays locked for the channel's delay. In rare cases
+that is never certain (`close` above), nor for a channel that was held for an
+earlier switch than its newest: such a one stays until the wallet has another
+channel, and `othersClosing` can go on counting it then.
 
 A refusal is a code with an HTTP status and one sentence, which the daemon
 answers as `error.extension.code` and `error.message`.
 `ASSET_EXTENSION_CODES` lists them all. What went wrong inside goes to the
 daemon's log, with every long run of letters and digits taken out, and no
-text of a peer's is in an answer. Events tell an app to read a route again, and
-carry no amounts: `assets:status`, `assets:state` and `assets:error`, and of a
+text of a peer's is in an answer. Events tell an app to read a route again,
+and carry no amounts: `assets:status`, `assets:state` and `assets:error`; of a
 wallet `assets:receive` and `assets:payment`, with the `paymentHash` and the
-new `phase`, also for what changed while the daemon was off.
+new `phase`, and `assets:switch`, with the `id`, `phase`, `confirmations` and
+`held` of a switch, once at each change of one; and of a primary
+`assets:primary`. An event reaches only who
+listens at that moment, and what changed while the daemon was off is told as
+it starts. So after connecting read `/state`, and how a payment or a switch
+stands that was under way.
+
+### Switching the channel
+
+A switch trades all that the wallet has in its channel for the other unit, but
+for the bitcoin the channel must keep. It takes one transaction on chain, and
+the channel carries no payment until that has 3 confirmations. `to` is
+`bitcoin` or an asset ID, and an amount is `{ sats }` or `{ assetId, units }`.
+
+- `GET /switch?to=` says whether the channel can switch now: `can`, and the
+  `reason` when it cannot. `needs` is the bitcoin that is missing at least,
+  on the `side` of the `wallet` or the `primary`. It asks the primary
+  nothing: whether that one has enough for the switch, and at what price,
+  only the quote says.
+- `POST /switch/quote { to, satPerVbyte? }` says what the switch `gives` and
+  `getsAbout`, with `feeSats` counted in. `keepsSats` is the wallet's bitcoin
+  that stays in the channel, and `receiveUnits` about what it can be paid
+  right after a switch to an asset. `expiresAt` is two minutes away at most. A
+  switch gives what its quote said, to the sat or the unit, or nothing: once a
+  payment or a new fee rate of the channel has changed that, the quote starts
+  nothing (`SWITCH_CHANGED`), and the next one comes after `expiresAt`.
+- `POST /switch/start { quoteId }` starts it, once for a quote, and answers
+  within ten seconds with the switch as it stands then.
+- `GET /switch/status?id=` says how it stands, also long after its end. The
+  `id` is the `quoteId`.
+
+A switch is `{ id, phase, to, gives, gets, receiveUnits, feeSats, txid,
+confirmations, needed, held, reason, at, now }`, the same in both answers and
+in the `conversion` of `/state`. `gives` and `gets` are exact, and null until
+both sides have agreed.
+
+|`phase`|What it says|
+|---|---|
+|`starting`|the primary was asked, and nothing is agreed yet|
+|`agreeing`|both sides sign|
+|`confirming`|the transaction is out, with `confirmations` of the `needed` blocks. Null: not read yet. It can have them all for a moment, until the wallet has taken over what came in|
+|`done`|the channel holds what it was switched to|
+|`returned`|nothing was traded, and the channel is as it was. `reason` says why|
+|`cancelling`|it is being taken back on chain. It ends as `returned`, or as `done` if the switch confirms first|
+|`closed`|the channel closed before the switch was done, or while it was `held`. One side of the switch comes back on chain, and this does not say that it has|
+|`stuck`|its transaction can never confirm any more. Force close the channel|
+|`uncertain`|it is not known what became of it. With `held`, its block left the chain, or the channel is held for an earlier switch: it stays so until the channel is closed. Without, a record does not read now, and it ends by itself once that does|
+
+`held` says that the channel carries no payment because of a switch. Beside
+`confirming` and `cancelling` that can end by itself, once the wallet has taken
+over what is on chain. Beside any other phase it stays, also when a switch that
+a reorganization took back confirms again: force close the channel, after a
+reorganization once a few blocks have passed. So an app shows such a switch as
+a channel to close, and not as one to wait for. Once the channel has closed it
+is not `held` any more, and the switch is `closed`.
+
+- An app that lost an answer sends the same `quoteId` again, or reads the
+  status: it is told how the switch stands, and nothing starts twice. With an
+  idempotency key the daemon repeats its first answer for a day, so follow a
+  switch by its status.
+- `NOT_FOUND` means that no switch was started with that quote so far. It is
+  final once the quote's `expiresAt` has come: until then a start can still be
+  on its way. While the wallet looks whether one can begin, the status is
+  `SWITCH_BUSY`.
+- A refused start has `details.started: false` where nothing began. Without it
+  nobody could tell at that moment, and the status says it later.
+- The primary gives a channel one quote at a time. While one is live, the same
+  ask gets the same quote, after a restart too, until a start has used it. Any
+  other ask is `SWITCH_BUSY`, and `retryAt` says when the next can come.
+- Without `held`, a switch stays `uncertain` for good only where something else
+  than this module has switched the channel since. It keeps no new switch from
+  starting.
+- `satPerVbyte` is above 0 and at most 250. Left out, it is 1.5 times the
+  wallet's estimate for a fast transaction, since nobody can raise the fee once
+  both sides have signed. Below the estimate for six blocks, and without an
+  estimate of the last half hour, the quote is refused with `SWITCH_FEERATE`.
+- `warnings` stand in the way of nothing. `UNPAID_INVOICES` counts the
+  invoices in the old unit that wait for their payment: nobody can pay them
+  after the switch.
+
+### What a switch is refused with
+
+`GET /switch` names these as its `reason`, and a quote and a start refuse with
+them.
+
+|Code|What an app can do|
+|---|---|
+|`INVALID_PARAMS`|mend the field the message names|
+|`SWITCH_NOTHING`|nothing: the wallet holds that already, or has too little to trade|
+|`SWITCH_BELOW_RESERVE`|one side of the channel has too little bitcoin. Pay over the channel first when it is the primary's, and be paid when it is the wallet's|
+|`SWITCH_BUSY`|try again at `retryAt`. Where there is none, in a moment, or in some minutes: the primary may have quotes out to other wallets for all that it trades at a time|
+|`PRIMARY_DAILY_LIMIT`|try again at `retryAt`, 00:00 UTC. A primary gives a channel 24 quotes a day, and trades no more in a day than its operator allows|
+|`SWITCH_IN_PROGRESS`|show the switch that is under way|
+|`QUOTE_EXPIRED`|ask for a new quote|
+|`PEER_GAVE_NO_PRICE`, `PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
+|`SWITCH_FEERATE`|name a higher `satPerVbyte`, or try later|
+|`SWITCH_CHANGED`|ask for a new quote at `retryAt`, and show the person its amount: the switch would give another one than the last quote said|
+|`SWITCH_NOT_OFFERED`|use another primary: one whose node makes no switches says so only at the start. A wallet restored from a backup with an asset channel in it makes none with anybody, and only a new wallet helps|
+|`SWITCH_UNFIT`|from one asset to another, switch to bitcoin first. Otherwise use another channel: one that was opened before Beignet 0.47.9 can say so only at the start|
+|`SWITCH_PROOFS_TOO_BIG`|close the channel: the proofs of its units are too long to send|
+|`PRIMARY_SHORT`|try later, and ask the primary's operator when it stays: it has too little, or never trades so much at a time|
+|`PRIMARY_DECLINED`|ask for a new quote. The two sides did not agree, and nothing says which of them refused: the price can have ended meanwhile. Ask the primary's operator when it stays|
+|`NO_PRIMARY`, `NO_CHANNEL`, `SEVERAL_CHANNELS`, `CHANNEL_CLOSING`|`/state` shows why there is no one channel to switch|
+|`CHANNEL_HELD`|force close the channel, after a reorganization once a few blocks have passed. Only beside a switch that is `confirming` or `cancelling` can the hold end by itself|
+|`SWITCH_RECORDS`|ask again, and force close the channel when it stays so|
+|`SWITCH_FAILED`|ask for a new quote. A step failed, which the daemon's log names, or the transaction was taken back, by either side, or never confirmed|
+|`RECORDS_UNREADABLE`, `WALLET_ERROR`|the daemon's log says more|
 
 ### Receiving units
 
@@ -3453,6 +3791,11 @@ new `phase`, also for what changed while the daemon was off.
 |`paid`|`receivedUnits` came. Each part of a payment in parts raises it|
 |`expired`|the time is over, and nothing is held for it|
 |`lost`|the units were taken back on chain, which is possible when the channel is force closed while they come in. Final. Of a part taken back `receivedUnits` goes down. It stays `paid` while another part stays, and is `waiting` again while none does and another can still come|
+
+A request can end early, and the wallet is not told: when the primary starts
+again, for one. It takes no payment from then on, the payer gets the payment
+back, and the row stays `waiting` until its time is over. So promise no more
+than a new request if the payer says that it failed.
 
 ### Sending units
 
@@ -3475,7 +3818,7 @@ new `phase`, also for what changed while the daemon was off.
 |`sending`|it is on its way, and may stay so for hours|
 |`paid`|it arrived, and the figures are what left|
 |`failed`|nothing left, or it came back. The invoice can be paid with a new quote|
-|`uncertain`|it may have been paid, and nothing can tell: the node has no record of it. It is not paid again by itself, and becomes `paid` or `failed` only if the node can tell after all|
+|`uncertain`|it may have been paid, and nothing can tell: the node has no record of it. It is not paid again by itself, and becomes `paid` or `failed` only if the node can tell after all, as when the daemon's own route has paid the invoice in bitcoin: no units left then, and it is `failed`|
 
 - An app that lost an answer asks `GET /send?paymentHash=` how the payment
   stands. The same `quoteId` sent again pays nothing twice, but with the same
@@ -3504,8 +3847,11 @@ quote with its own code.
 |`QUOTE_EXPIRED`|ask for a new quote|
 |`QUOTE_CHANGED`|more than `maxUnits` would leave: show a new quote|
 |`RATE_TOO_COARSE`|choose another amount, or ask for an invoice for more: this one is worth less than a unit or a sat, or no whole number of units|
+|`INSUFFICIENT_OUTBOUND`|pay less, or ask for an invoice for less: the payment and its fee take more units than the wallet has|
 |`INSUFFICIENT_INBOUND`|ask for fewer units, or later: the primary's side of the channel holds too few beside the quotes and invoices the wallet has. A quote nobody used and an unpaid invoice hold their units for ten minutes|
 |`PEER_GAVE_NO_PRICE`|try later: the primary has no price now. It also keeps no more than eight unused quotes of a wallet, so ask at the review and not at each key|
+|`PRIMARY_LIMIT`|choose a smaller amount, or ask for an invoice for less: the primary never trades so many units at a time|
+|`PRIMARY_DAILY_LIMIT`|try again at `details.retryAt`, the next 00:00 UTC, or choose a smaller amount: that would be more than the primary trades today|
 |`PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
 |`PAYMENT_UNSUPPORTED`|ask for a Lightning invoice: an asset wallet pays no address and no offer|
 |`BAD_INVOICE`, `INVOICE_EXPIRED`|ask for another invoice|
@@ -3520,20 +3866,202 @@ quote with its own code.
 
 ### The history
 
-`GET /history?before=&limit=` answers `{ rows, next }`: what the wallet sent
-and received, the one that began last first, at most 100 rows, and 100 when
-`limit` is left out. Pass `next` as `before` for the rows after them. It is
-null at the end.
+`GET /history?before=&limit=` answers `{ rows, next, now }`: what the wallet
+sent, received and switched, the one that began last first, at most 100 rows,
+and 100 when `limit` is left out. Pass `next` as `before` for the rows after
+them. It is null at the end.
 
-A row has `id`, `kind` (`send` or `receive`), `phase`, `at`, `updatedAt`,
-`assetId`, `unit`, `units`, `sats`, `paymentHash`, `feeUnits`, `description`
-and `txid`, which is null for a payment, and a send has its `quoteId`.
-`units` is without the fee, and of a receive what came and stayed once it is
-`paid`, else what was asked for. A row is there from the start of the
-payment, and is changed in place, also after it ended. It keeps its place, so
-a page is the rows that began before `before`, as they stand now: new ones
-are on the first page alone, and none is missed or comes twice. The newest
-2,000 are kept, and each one that is still open.
+A row has `id`, `kind` (`send`, `receive` or `switch`), `phase`, `at`,
+`updatedAt`, `assetId`, `unit`, `units`, `sats` and `txid`. A payment has a
+`paymentHash`, `feeUnits` and a `description` too, and its `txid` is null. A
+send has its `quoteId`. `units` is without the fee, and of a receive what came
+and stayed once it is `paid`, else what was asked for. A switch has what its
+status says beside them, and its `units` and `sats` are the two sides of the
+trade, null until both nodes have agreed. A row is there from the start of what
+it is about, and is changed in place, also after that ended. It keeps its
+place, so a page is the rows that began before `before`, as they stand now: new
+ones are on the first page alone, and none is missed or comes twice. The newest
+2,000 are kept, each one that is still open, and every switch.
+
+### What a primary trades, and what that risks
+
+A primary sells units and buys them back all day at the price its app gives
+it, with nobody watching. A price that is old or wrong costs its operator
+money, and each number here bounds how much. Whatever the module cannot tell
+makes it offer less, never more.
+
+`POST /primary/offers` takes `{ offers: [...] }`, the whole list, at most 20,
+and answers what `GET /primary` answers. A mistake refuses all of it and
+names the field. The list is there again after a restart.
+
+|Field of an offer|Bounds|What it is|
+|---|---|---|
+|`assetId`|64 hex characters, once in the list|the asset|
+|`spreadPpm`|0 to 500,000|what it takes beside the price on each side, in millionths: 10,000 is 1%|
+|`maxUnitsOut`, `maxUnitsIn`|0 to 2^64-1|the most units that all live quotes together may have it sell, and buy|
+|`dailyUnits`|the same, once for both or as `{ out, in }`|the most it sells, and buys, on one UTC day. An offer without it is refused with `CAP_MISSING`|
+|`room`|`{ sharePpm, maxUnits }`, 0 to 1,000,000 and as above|the units of its own that it brings to a wallet's switch. Left out: half (500,000), and `maxUnitsOut`|
+
+**The price.** `price(assetId)` answers `{ rate, time }`, null for none, or a
+promise of it. `rate` is a number, the asset's smallest units for one
+bitcoin: 64,000,000,000 for a token with six decimals that trades at 64,000.
+`time` is when that was read, by this machine's clock; one that lies ahead
+does not count before then. The module asks every 30 seconds and waits 10 for
+an answer. A quote is priced only on a price that is at most 120 seconds old,
+by that clock and by one that nobody can set. Without one there is no quote
+of any kind, for a switch or for a payment. The asset stays on the list, and
+wallets can ask again. `time` is when the market was read, not when the app
+answers: an old price that is given a new `time` at each ask counts for ever.
+After a start of the daemon only `time` says how old a price is. One that the
+app kept from before can then be older than that, by as much as the clock was
+set back in between or `time` lay ahead, and is quoted for up to 120 seconds;
+the daily cap bounds what it costs. So let the app read its prices anew at
+each start.
+
+**A quote** is good for as long as the wallet asked, ten minutes at most, and
+only while the daemon that gave it runs. A stop ends it too, and so does a
+clock that is set back by more than a second, by which a quote that is over
+would be good again. So once the primary has started again, the requests that
+wallets have out take no payment any more: the payer gets the payment back,
+and the wallet has to make a new request. A payment that this node has taken
+and a switch that it has signed go on.
+
+The quote of a payment holds its units of the limit, and of what is left of
+the day's cap, until it has traded or is over. The quote of a switch holds
+them until it is over, also after the switch, which is in the day's count by
+then: all that the channel's capacity buys for one to the asset, and every
+unit in the channel for one back. One wallet can hold eight quotes and use
+none. So the limits have to be large enough for as many wallets as should
+trade within the same ten minutes, and the cap for twice that: for three that
+switch, three times and six times what such a channel buys. `quoted` shows
+what is held now. A wallet that finds no room is told whether less, some
+minutes or the next day would help. No refusal names a number, but with some 23
+requests a wallet that has a channel with units can work out what the day has
+left, and so what others trade.
+
+**What it can lose.**
+
+- The move of the price. A quote lives for ten minutes at most, on a price that
+  was up to two minutes old. So the operator can lose what the price moves in
+  twelve minutes, less the spread, on `maxUnitsOut` units sold and
+  `maxUnitsIn` bought at a time, and on `dailyUnits` a day each way.
+- A price that its app got wrong: up to `dailyUnits` a day each way.
+- Time. A payment that is on its way settles at the rate of its quote,
+  however long its recipient holds it, and a switch that is signed trades at
+  its rate whenever it confirms, unless the wallet closes the channel first.
+- The use of its units. What `room` brings to a wallet stays in that channel
+  until the wallet switches back or the channel closes, and nothing bounds
+  the room of all channels together but the units there are.
+- The fees of switches, and of claims after a force close.
+
+**What the day counts.** A payment counts when it settles, and a switch when
+this node signs it, in the same write, so no restart loses or repeats one. A
+switch that ends without a trade is taken out again. The limits for new
+quotes fall as the day fills, and the quotes that are out count against
+them. A day begins at 00:00 UTC, so one cap can be used just before that and
+the next just after. A lower limit or cap is for new quotes: those given
+before it can still trade. And a payer that sends more units than its quote
+asks for passes the buying side by those units, which are its own loss.
+
+The day is the one that this machine's clock shows, and a machine that has
+just started may show a wrong one. Each date keeps its count, also when the
+clock jumps over midnight and back, so no trade is lost from it and no date
+gets a second cap. A wrong date can add its own cap to a day, once, and that
+is then used up when the date comes.
+
+**To stop offering an asset,** set its `maxUnitsOut` to 0 and keep the rest.
+Wallets can then no longer be paid in it or switch to it, and can still pay
+with it and switch back to bitcoin.
+
+**`POST /primary/stop` is the emergency brake.** It refuses every new trade at
+once and after a restart, also on quotes and invoices that are out, and a
+switch that is agreed and not signed. It does not end a payment that this
+node has taken or a switch it has signed: `underWay` has their units and
+sats. A stop, an offer that is removed or an old price shuts the way back
+too: a wallet that holds the asset then has a force close and nothing else.
+So does, until 00:00 UTC, a cap that is full on the buying side.
+
+`POST /primary/resume` lifts the stop. It may have been for a wrong price, so
+no price from before counts: the app is asked for each one anew, and the
+route answers once it has given them, or after ten seconds. Wallets can then
+trade each asset whose `price.reason` is null. A price that comes later, as
+after an asset is put on the list, is told by `assets:primary`.
+
+**Units of its own in a switch.** A wallet that has just switched to an asset
+can be paid at once only with units that the primary leaves in the channel.
+They are not sold. With them the channel holds at most what its whole capacity
+buys and `room`'s share of that, and `maxUnits` is the most that the primary
+leaves in one channel. The way back counts every unit in the channel, so
+`maxUnitsIn` and `dailyUnits.in` have to hold both: with half a channel of
+room, one and a half times what the largest channel buys. With less, the
+primary brings fewer. When a wallet switches back with
+more units than the channel's bitcoin buys, the primary pays the rest from
+its coins on chain
+([what it must hold](./lightning-limits.md#limits-still-open)).
+
+**How to stock it.** A switch takes one coin of units whole where one fits, and
+the switch back returns the same coin. So the units belong on several coins,
+each as large as the most that the largest channel holds: with half a channel
+of room, one and a half times what it buys. Keep one for each wallet that
+should hold the asset, and one or more to spare. While a quote for a switch
+lives, ten minutes at most, no other wallet gets its coin, however large it is,
+so as many wallets can ask for a switch at the same time as there are coins
+that fit. The others are told to wait. A coin that is cut comes back smaller,
+and coins that are joined come back with both histories, which is what ends a
+primary's switches in the long run
+([why](./lightning-limits.md#limits-still-open)).
+
+`POST /primary/address` takes `{ assetId, units }` and answers `{ address }`,
+a version 1 address on the `courier` of the options, for exactly those units:
+one address for each coin. The asset need not be offered yet.
+
+`GET /primary` says:
+
+- `now`, this node's own time; `stopped`, since when; and `day`, the UTC day
+  that `today` counts.
+- For each asset that is offered, held or was traded today: its `unit`, as in
+  `GET /assets`, known once units are here or an address was asked for; its
+  `offer`; its last `price`, with the reason why nothing is quoted by it;
+  `units`; what was `used` and is `left` of the day's cap each way; what
+  quotes hold of that and of the limits now, `quoted`; and `underWay`, which
+  is a part of it. `out` is what the primary sells and `in` what it buys, a
+  wallet's way back.
+- `units`: each unit is in one place. `inChannels` are this side's in channels
+  that do not close. `coming` are sent here, or on their way back from a
+  channel that closes, until they are in a block. `onChain` is the rest, and
+  `free` the part of it that a switch can take, by coin in `pieces`, the
+  largest first. A coin with a second asset, or one whose history is missing,
+  is not among them. `histories` says of each piece how much of what a switch
+  can carry its history takes, in percent: from 50 on the coin goes only whole,
+  and at 100 not at all. `quotedPieces` is how many of them live quotes count
+  on. `switchable` is what one switch can take of them all, six at most.
+- `coins`: the bitcoin that is `free`; that is `kept` by a payment, a claim or
+  a switch, or is of a kind they do not take; that is `unconfirmed`; and that
+  lies `withUnits`, which no balance shows. `forSwitch` counts the free coins
+  that pay for a switch alone, and `spare` those that the claims of payments
+  need.
+- `terms`: the forwarding terms that wallets are told, and what the daemon
+  charges, once it has an ordinary channel to read that from.
+- `warnings`: each has a `code`, what it is about, and `has` and `needs` in
+  numbers.
+
+|Warning|What it means|
+|---|---|
+|`PRICE_MISSING`, `PRICE_STALE`|nothing is quoted, since when|
+|`UNITS_SHORT`|the next switch can take fewer units than the largest bitcoin channel buys and `room` brings beside them, so that its wallet can be paid less at first, or cannot switch|
+|`HISTORY_LONG`|each coin that holds what the largest bitcoin channel buys has a history of 50 percent or more, so before long no wallet can switch to the asset: put newly issued units beside them|
+|`LIMIT_LOW`|a limit or the cap is below what the largest channel needs, in or out. In is its way back, with the units that `room` brings|
+|`CAP_NEAR`|four fifths of the cap are used, or less is left than the largest channel needs|
+|`BITCOIN_SHORT`|the free coins do not buy back what the wallets hold: add bitcoin. Or the eight largest, which is what one switch can take, do not buy back what one wallet holds: put small coins together|
+|`NO_FREE_COIN`|no coin pays for a switch|
+|`SPARE_COINS_LOW`|fewer than four spare coins beyond those that claims need, so payments may be refused|
+|`ROUTING_TERMS_LOW`|`forwardingTerms` are below what the daemon charges: nothing is quoted|
+|`OFFER_MISSING`|wallets hold an asset that the primary does not buy|
+|`RECORDS_UNREADABLE`|a record does not read, and what it would say is left out|
+
+A 0 that the operator chose is no shortage. The event `assets:primary` comes
+when a warning comes or goes, and at a stop and its end. The module looks
+every 30 seconds.
 
 ## Scope
 

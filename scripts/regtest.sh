@@ -2,6 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 compose=(docker compose -f docker/compose.yml)
+# The proof rules mainnet has now, with a released tapd that has them, under a
+# project of its own.
+if [ "${REGTEST_ACTIVATION:-}" = 1 ]; then
+	compose+=(-f docker/compose.activation.yml)
+	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ts-tap-regtest-activation}"
+	export TAP_ACTIVATION_HEIGHT=1
+fi
 cert_dir=
 finish() {
 	status=$?
@@ -9,7 +16,7 @@ finish() {
 	if [ "$status" -ne 0 ]; then
 		echo "regtest failed. The stack is left running for inspection:" >&2
 		echo "  ${compose[*]} logs" >&2
-		echo "Stop it with: npm run regtest:stop" >&2
+		echo "Stop it with: ${COMPOSE_PROJECT_NAME:+COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME }npm run regtest:stop" >&2
 	fi
 }
 trap finish EXIT

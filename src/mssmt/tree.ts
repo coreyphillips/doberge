@@ -1,6 +1,7 @@
 import type { LeafNode, Node } from './node';
 import {
 	BranchNode,
+	BranchVersion,
 	EMPTY_LEAF_NODE,
 	EMPTY_TREE,
 	LAST_BIT_INDEX,
@@ -34,9 +35,15 @@ type Iter = (
 /** A tree that stores every branch on every leaf's path. */
 export class FullTree implements Tree {
 	readonly store: TreeStore;
+	private readonly version: BranchVersion;
 
-	constructor(store: TreeStore = new MemoryTreeStore()) {
+	/** Every tree over one store must have branches of one version. */
+	constructor(
+		store: TreeStore = new MemoryTreeStore(),
+		version: BranchVersion = BranchVersion.V0
+	) {
 		this.store = store;
+		this.version = version;
 	}
 
 	root(): BranchNode {
@@ -72,8 +79,8 @@ export class FullTree implements Tree {
 			const sibling = siblings[LAST_BIT_INDEX - i];
 			const parent =
 				bitIndex(i, key) === 0
-					? new BranchNode(current, sibling)
-					: new BranchNode(sibling, current);
+					? new BranchNode(current, sibling, this.version)
+					: new BranchNode(sibling, current, this.version);
 			const emptyHash = EMPTY_TREE[i].nodeHash();
 			const prevParent = prevParents[LAST_BIT_INDEX - i];
 			if (!prevParent.equals(emptyHash)) {

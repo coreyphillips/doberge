@@ -612,13 +612,22 @@ const fundingReads = async (
 	return { imports, spends };
 };
 
+/** The core's inclusion check of `b` as the block `c` names, any throw the depth text. */
+export const requireIncluded = (
+	s: ConversionLockScope,
+	c: ConversionAnchorBlock,
+	b: proof.AnchorBlock
+): void => {
+	if (!within(L.depth, () => included(s, c, b))) no(L.depth);
+};
+
 /**
  * The lock-free core of the shared checks (#2151 T4b3, section 3): the
- * inclusion check of `b` as the block `c` names, any throw the depth text,
- * then the core's two reads at that block. It reads no lock: the late
- * settle has none to read, since the engine holds no lock for a reverted
- * candidate, and verify and confirm check theirs around it. It waits for
- * nothing but what the files' moves read; the caller owns the block.
+ * inclusion check, then the core's two reads at that block. It reads no
+ * lock: the late settle has none to read, since the engine holds no lock for
+ * a reverted candidate, and verify and confirm check theirs around it. It
+ * waits for nothing but what the files' moves read; the caller owns the
+ * block.
  */
 export async function conversionFundingCore(
 	wallet: AssetLightningWallet,
@@ -626,7 +635,7 @@ export async function conversionFundingCore(
 	c: ConversionAnchorBlock,
 	b: proof.AnchorBlock
 ): Promise<Pick<ConversionFundingChecked, 'imports' | 'spends'>> {
-	if (!within(L.depth, () => included(s, c, b))) no(L.depth);
+	requireIncluded(s, c, b);
 	return fundingReads(wallet, s, c);
 }
 

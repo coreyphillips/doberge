@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, rfq, TapError } from 'ts-tap';
+import { lightning, mssmt, rfq, TapError } from 'ts-tap';
 import {
 	conversionTermsDigest,
 	conversionTermsOf
@@ -28,7 +28,7 @@ import {
 	GIVER_HEX,
 	NOMINAL,
 	OTHER_ASSET,
-	ownedRecords,
+	ownedCoins,
 	TAKER,
 	TAKER_HEX,
 	termsContext,
@@ -108,7 +108,8 @@ const giver = async (
 	assets: PrimaryAssetPrice[] = [entry()]
 ): Promise<Giver> => {
 	const side = await conversionSide({ linked: false });
-	side.records = ownedRecords(1_000_000n);
+	// A quote counts on a coin of its own.
+	side.records = ownedCoins(CHANNELS.map(() => 1_000_000n));
 	side.history = (): number => 1_000;
 	side.rows = CHANNELS.map((channel) => ({
 		channelId: Buffer.from(channel, 'hex'),
@@ -122,6 +123,7 @@ const giver = async (
 	const payments = new AssetPayments({
 		store: side.store,
 		chainParamsHrp: 'taprt',
+		splitTree: mssmt.BranchVersion.V0,
 		now: (): bigint => side.clock.now
 	});
 	const book = payments.quotes;
@@ -423,9 +425,10 @@ describe('a conversion quote a start used (#251)', () => {
 				name: 'too few units',
 				text: 'Asset conversion giver holds too few units to sell',
 				run: async (g): Promise<boolean> => {
-					g.side.records = ownedRecords(1_000n);
+					const { records } = g.side;
+					g.side.records = ownedCoins([1_000n]);
 					const answer = await g.verify(id(1), 0x10);
-					g.side.records = ownedRecords(1_000_000n);
+					g.side.records = records;
 					return answer;
 				},
 				usable: true
@@ -642,8 +645,8 @@ describe('a conversion quote a start used (#251)', () => {
 			expect(g.side.conversionRows(), fault).to.deep.equal(
 				g.side.store.transaction((tx) =>
 					Object.fromEntries(
-						tx
-							.keys('dual-conversion/v1/quota/')
+						['quota/', 'coins/']
+							.flatMap((kind) => tx.keys('dual-conversion/v1/' + kind))
 							.map((key) => [key, tx.get(key)!])
 					)
 				)

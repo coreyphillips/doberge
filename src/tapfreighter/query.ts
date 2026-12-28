@@ -10,7 +10,8 @@ export const parcelMatches = (p: SendParcel, f: ParcelFilter = {}): boolean =>
 	(!f.activeOnly || p.state < SendState.Complete) &&
 	(!f.unburiedOnly ||
 		((p.state === SendState.TransferProofs || p.state === SendState.Complete) &&
-			!p.buried));
+			!p.buried)) &&
+	(!f.mayBeOutOnly || (p.state === SendState.Cancelled && !!p.mayBeOut));
 
 export const receiveMatches = (
 	r: ReceiveRecord,

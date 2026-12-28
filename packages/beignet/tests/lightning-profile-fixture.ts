@@ -4,7 +4,7 @@ import { expect } from 'chai';
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
 import path from 'path';
-import { lightning, rfq } from 'ts-tap';
+import { lightning, mssmt, rfq } from 'ts-tap';
 import {
 	bytes as base64,
 	hex,
@@ -826,6 +826,7 @@ export const profilePrimary = (): ProfilePrimary => {
 	const payments = new AssetPayments({
 		store,
 		chainParamsHrp: 'taprt',
+		splitTree: mssmt.BranchVersion.V0,
 		now: (): bigint => clock.now,
 		forwarding: (): boolean => toggle.forwarding,
 		primaryPolicy: (): PrimaryPricePolicy | undefined => toggle.policy,

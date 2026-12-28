@@ -215,7 +215,7 @@ export async function importCommitment(
 			BeignetLightningErrorCode.UpstreamImportHistory,
 			'Commitment omits a funded asset'
 		);
-	tapchannel.signCommitVirtualPackets(virtualPackets);
+	tapchannel.signCommitVirtualPackets(virtualPackets, funding.splitTree);
 	tapsend.createOutputCommitments(virtualPackets, {
 		noSTXOProofs: !funding.stxo,
 		spenderLeaves: funding.spender

@@ -3,7 +3,11 @@ import { Transaction } from 'bitcoinjs-lib';
 import * as native from 'beignet/lightning';
 import { proof, tapgarden, type TapError } from 'ts-tap';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
-import { closedConversionCue } from '../src/lightning-conversion-closed';
+import {
+	closedConversionCue,
+	closedConversionOutputs
+} from '../src/lightning-conversion-closed';
+import type { ConversionOutcome } from '../src/lightning-conversion-outcome';
 import type { ConversionLocalPlan } from '../src/lightning-conversion-propose';
 import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
@@ -50,12 +54,15 @@ import {
  * giver to an asset and to bitcoin, the taker, a restart and a repeat, a
  * reorganisation before the depth and a moved block after it, the
  * funding's records, and the members refused after the end (CL1 to CL8).
+ * CL10: of a finished conversion whose block left the chain, on a channel
+ * closed while the engine held it for that, the pass keeps the block alone.
  */
 
 const R = 'ERR_BEIGNET_LN_CONVERSION_REFUSED';
 const T = {
 	closed: 'Asset conversion attempt ended by a close of its candidate',
 	conflicts: 'Asset conversion funding receipt conflicts with wallet inventory',
+	depth: 'Asset conversion funding is not confirmed at its depth',
 	storage: 'Wallet needs atomic conversion receipt storage',
 	ended: 'the process ended',
 	wallet:
@@ -506,6 +513,10 @@ describe("a released conversion whose channel closes on its candidate before the
 				expect(t.jointInputs).to.deep.equal(joint);
 				expect(row.spends).to.deep.equal(joint);
 				expect(t.outputs.map((o) => o.record)).to.deep.equal(row.imports);
+				expect(
+					closedConversionOutputs(p.s.store, hex(x.w.attempt)),
+					side
+				).to.deep.equal(row.imports);
 				const now = byKey(await assetsOf(p));
 				for (const r of joint)
 					expect(now.get(key(r)), side).to.deep.equal({
@@ -836,40 +847,6 @@ describe("a released conversion whose channel closes on its candidate before the
 			await leftAlone(x, [x.giver, x.taker]);
 		});
 
-		it("a retracted adoption whose held channel is then closed, and a giver whose confirm ended before its transition, then retracted: each digest/ row is the re-anchor's, so nothing is written and no chain is read", async function () {
-			if (!revocable()) return this.skip();
-			// Retracted from confirmed at both sides, mined again and buried.
-			const x = await staged({ toAsset: true, change: true, attempt: 0x4c });
-			for (const p of [x.giver, x.taker]) await confirm(x, p);
-			x.env.chain.reorgOut(x.tx);
-			for (const p of [x.giver, x.taker]) await retract(x, p);
-			await blockOf(x);
-			closeOnCandidate(x);
-			await bury(x);
-			await leftAlone(x, [x.giver, x.taker]);
-			// Retracted from staged at the giver: its selected inputs still
-			// reserved and its change in no record, as a closed candidate's, but a
-			// confirm ran, so the row is the re-anchor's limit, not this pass's.
-			const y = await staged({ toAsset: true, change: true, attempt: 0x4d });
-			y.giver.hook = (name, phase): void => {
-				if (name !== 'commitAssetTransition' || phase !== 'before') return;
-				y.giver.hook = undefined;
-				throw Error(T.ended);
-			};
-			expect(await outcome(() => confirm(y, y.giver))).not.to.equal('answered');
-			await confirm(y, y.taker);
-			y.env.chain.reorgOut(y.tx);
-			for (const p of [y.giver, y.taker]) await retract(y, p);
-			expect(
-				(await y.giver.s.reserved()).units,
-				'still reserved'
-			).to.have.length.above(0);
-			await blockOf(y);
-			closeOnCandidate(y);
-			await bury(y);
-			await leftAlone(y, [y.giver, y.taker]);
-		});
-
 		it("a reverted conversion on a channel cued closed: its revert/ row is the revert's and the late settle's, so nothing is written and no chain is read", async function () {
 			if (!revocable()) return this.skip();
 			const x = await staged({ toAsset: true, change: true, attempt: 0x4e });
@@ -933,6 +910,166 @@ describe("a released conversion whose channel closes on its candidate before the
 		});
 	});
 
+	describe('CL10: a finished conversion whose block left the chain, on a channel closed while held for it (#275)', () => {
+		/** Both sides took it up, its block left the chain, and both took that back. */
+		const retracted = async (
+			o: Parameters<typeof staged>[0],
+			take: (x: Staged, p: Party) => Promise<void> = confirm
+		): Promise<Staged> => {
+			const x = await staged(o);
+			for (const p of [x.giver, x.taker]) await take(x, p);
+			x.env.chain.reorgOut(x.tx);
+			for (const p of [x.giver, x.taker]) await retract(x, p);
+			return x;
+		};
+		const says = (
+			x: Staged,
+			p: Party,
+			over: Parameters<typeof closeSays>[3] = {}
+		): ConversionOutcome => closeSays(x, p, 'adopted', { held: true, ...over });
+		/** The pass keeps the candidate's block in its row, and changes and says nothing else. */
+		const keepsBlock = async (
+			x: Staged,
+			p: Party,
+			pass: () => Promise<void> = (): Promise<void> => close(x, p)
+		): Promise<void> => {
+			const others = async (): Promise<Snapshot> => {
+				const now = await snapshot(p);
+				delete now.rows[closedKey(x)];
+				return now;
+			};
+			const before = await others();
+			const [said, calls] = [p.s.errors.length, p.calls.length];
+			await pass();
+			const b = await x.env.chain.waitForConfirmation(x.tx, 1);
+			expect(closedOf(x, p)).to.deep.equal({
+				version: 1,
+				imports: [],
+				spends: [],
+				block: {
+					height: b.height,
+					header: hex(proof.encodeBlockHeader(b.header))
+				}
+			});
+			expect(await others()).to.deep.equal(before);
+			expect(p.calls.slice(calls)).to.deep.equal([]);
+			expect(p.s.errors.slice(said)).to.deep.equal([]);
+		};
+
+		for (const [n, toAsset] of [true, false].entries())
+			it(`${toAsset ? 'to an asset' : 'to bitcoin'}: the close is open until the conversion is deep in the chain again and its funding spent, and then everything was converted; a block that leaves too opens it again, and the next process says the same`, async function () {
+				if (!revocable()) return this.skip();
+				const x = await retracted({ toAsset, attempt: 0x58 + n });
+				const sides = [x.giver, x.taker];
+				const closing = closeOnCandidate(x);
+				const open = async (at: string): Promise<void> => {
+					for (const p of sides) {
+						await changesNothing(x, p);
+						expect(says(x, p, { recovered: true }), at).to.deep.equal({
+							close: 'open'
+						});
+					}
+				};
+				await open('out of the chain');
+				await blockOf(x);
+				await bury(x, depthOf(x) - 1);
+				await open('one block short');
+				await bury(x);
+				closing.on = false;
+				await open('its funding not spent');
+				closing.on = true;
+				const over = {
+					traded: 'everything',
+					close: toAsset ? 'open' : 'bitcoin'
+				};
+				for (const p of sides) {
+					await keepsBlock(x, p);
+					expect(says(x, p)).to.deep.equal(over);
+					if (toAsset)
+						expect(says(x, p, { recovered: true })).to.deep.equal({
+							traded: 'everything',
+							close: 'asset'
+						});
+					// Only the node says that a channel is closed: a close it lost sight
+					// of can still be undone.
+					expect(says(x, p, { listed: 'ERRORED' })).to.deep.equal({});
+					const next = await nextProcess(p);
+					const reads = p.log.length;
+					await changesNothing(x, p, () => close(x, p, [], next.host));
+					expect(p.log.slice(reads)).to.deep.equal(['header']);
+				}
+				x.env.chain.reorgOut(x.tx);
+				for (const p of sides) {
+					await close(x, p);
+					expect(says(x, p, { recovered: true })).to.deep.equal({
+						close: 'open'
+					});
+				}
+				await blockOf(x);
+				await bury(x);
+				for (const p of sides) {
+					const next = await nextProcess(p);
+					await keepsBlock(x, p, () => close(x, p, [], next.host));
+					expect(next.errors).to.deep.equal([]);
+					expect(says(x, p)).to.deep.equal(over);
+				}
+			});
+
+		it('a giver whose confirm ended before its transition: the block is kept, and what the retraction left stays as it is', async function () {
+			if (!revocable()) return this.skip();
+			const x = await retracted(
+				{ toAsset: true, change: true, attempt: 0x5a },
+				async (y, p) => {
+					if (p === y.taker) return confirm(y, p);
+					p.hook = (name, phase): void => {
+						if (name !== 'commitAssetTransition' || phase !== 'before') return;
+						p.hook = undefined;
+						throw Error(T.ended);
+					};
+					expect(await outcome(() => confirm(y, p))).not.to.equal('answered');
+				}
+			);
+			// Its change is in no record: the re-anchor's limit, not this pass's.
+			expect(
+				(await x.giver.s.reserved()).units,
+				'still reserved'
+			).to.have.length.above(0);
+			await blockOf(x);
+			closeOnCandidate(x);
+			await bury(x);
+			for (const p of [x.giver, x.taker]) await keepsBlock(x, p);
+		});
+
+		it('a block whose proof does not hold the candidate is not kept, which is said once', async function () {
+			if (!revocable()) return this.skip();
+			const x = await retracted({ toAsset: true, attempt: 0x5b });
+			await blockOf(x);
+			closeOnCandidate(x);
+			await bury(x);
+			const p = x.taker;
+			const chain = p.s.wallet.chain;
+			const wait = chain.waitForConfirmation;
+			chain.waitForConfirmation = async (
+				tx,
+				depth
+			): ReturnType<typeof wait> => {
+				const { header, height } = await wait(tx, depth);
+				return {
+					header,
+					height,
+					transactions: [x.w.parent.tx, tx],
+					txIndex: 1
+				};
+			};
+			const said = p.s.errors.length;
+			for (let i = 0; i < 2; i++) await changesNothing(x, p);
+			expect(p.s.errors.slice(said).map(textOf)).to.deep.equal([T.depth]);
+			expect(says(x, p)).to.deep.equal({ close: 'open' });
+			chain.waitForConfirmation = wait;
+			await keepsBlock(x, p);
+		});
+	});
+
 	describe('CL8: the members after the end', () => {
 		it('confirm, verify and the cancel refuse with the end text, writing nothing and reading no chain', async function () {
 			if (!revocable()) return this.skip();
@@ -974,7 +1111,7 @@ describe("a released conversion whose channel closes on its candidate before the
 
 	describe('CL9: the cue in resume()', () => {
 		const proto = DualConversionHost.prototype;
-		it('each attempt the listing names funded, released or cancelled on a channel listed CLOSED or FORCE_CLOSED, chained after the re-anchor and not awaited; nothing without the opt-in', async function () {
+		it('each attempt the listing names funded, released, cancelled, or finished and held, on a channel listed CLOSED or FORCE_CLOSED, chained after the re-anchor and not awaited; nothing without the opt-in', async function () {
 			if (!revocable()) return this.skip();
 			const x = await staged({ toAsset: true, change: true, attempt: 0x4b });
 			closeOnCandidate(x);
@@ -1039,7 +1176,22 @@ describe("a released conversion whose channel closes on its candidate before the
 						state: 'cancelled',
 						attempt: id(0x8)
 					}),
-					row(id(0x6), 'CLOSED', { state: 'funded' })
+					row(id(0x6), 'CLOSED', { state: 'funded' }),
+					row(id(0x10), 'FORCE_CLOSED', {
+						state: 'adopted',
+						held: true,
+						attempt: id(0x11)
+					}),
+					row(id(0x12), 'ERRORED', {
+						state: 'adopted',
+						held: true,
+						attempt: id(0x13)
+					}),
+					row(id(0x14), 'FORCE_CLOSED', {
+						state: 'stuck',
+						held: true,
+						attempt: id(0x15)
+					})
 				];
 				const services: { close(): void }[] = [];
 				const resume = async (optIn: boolean): Promise<void> => {
@@ -1086,7 +1238,7 @@ describe("a released conversion whose channel closes on its candidate before the
 					for (let i = 0; i < 500 && last === undefined; i++) await sleep(10);
 					await last;
 					expect(order).to.deep.equal(['reanchor', 'closed']);
-					expect(handed).to.deep.equal([[attempt, id(0xb), id(0x8)]]);
+					expect(handed).to.deep.equal([[attempt, id(0xb), id(0x8), id(0x11)]]);
 					expect(closedOf(x, g)?.block?.height).to.equal(
 						(await blockOf(x)).height
 					);

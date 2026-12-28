@@ -1,5 +1,6 @@
 import { lightning, tapgarden } from 'ts-tap';
 import { BeignetErrorCode } from './keys';
+import type { AssetConversionReason } from './lightning-conversion-reasons';
 import { BeignetLightningErrorCode } from './lightning-errors';
 
 /**
@@ -53,9 +54,14 @@ export const ASSET_EXTENSION_CODES = {
 		status: 502,
 		message: 'The primary gave no price, so nothing was done.'
 	},
+	PRIMARY_LIMIT: {
+		status: 409,
+		message:
+			'That is more than the primary trades at a time, so nothing was done.'
+	},
 	QUOTE_EXPIRED: {
 		status: 410,
-		message: 'That quote has expired: ask for a new one.'
+		message: 'That quote is over: ask for a new one.'
 	},
 	QUOTE_CHANGED: {
 		status: 409,
@@ -82,8 +88,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	CHANNEL_HELD: {
 		status: 409,
-		message:
-			'The channel is held: its switch is on chain and could not be taken over yet.'
+		message: 'The channel is held because of a switch, and carries no payment.'
 	},
 	CHANNEL_SETTLING: {
 		status: 409,
@@ -168,6 +173,129 @@ export const ASSET_EXTENSION_CODES = {
 	SWITCH_IN_PROGRESS: {
 		status: 409,
 		message: 'The channel is being switched, and takes no payment until it is.'
+	},
+	SWITCH_NOTHING: {
+		status: 409,
+		message:
+			'There is nothing to switch: the channel is empty, or holds that already.'
+	},
+	SWITCH_BELOW_RESERVE: {
+		status: 409,
+		message: 'A side of the channel is below its reserve, so it cannot switch.'
+	},
+	SWITCH_BUSY: {
+		status: 409,
+		message: 'The channel is busy with something else: try again soon.'
+	},
+	SWITCH_UNFIT: { status: 409, message: 'This channel cannot be switched.' },
+	SWITCH_RECORDS: {
+		status: 409,
+		message: 'The records of the channel do not add up.'
+	},
+	SWITCH_PROOFS_TOO_BIG: {
+		status: 409,
+		message: 'The history of the units is too long to send in a switch.'
+	},
+	SWITCH_NOT_OFFERED: {
+		status: 409,
+		message: 'This wallet or its primary does not offer the switch.'
+	},
+	SWITCH_FEERATE: {
+		status: 409,
+		message: 'There is no usable fee rate for the switch.'
+	},
+	SWITCH_CHANGED: {
+		status: 409,
+		message:
+			'The balance to switch has changed since the quote, so nothing was done.'
+	},
+	SWITCH_FAILED: {
+		status: 502,
+		message: 'Something went wrong with the switch.'
+	},
+	PRIMARY_SHORT: {
+		status: 409,
+		message: 'The primary has too little to make this switch.'
+	},
+	PRIMARY_DAILY_LIMIT: {
+		status: 409,
+		message:
+			'The primary has reached a limit for the day, so nothing was done: a new day begins at 00:00 UTC.'
+	},
+	PRIMARY_DECLINED: {
+		status: 409,
+		message: 'The wallet and its primary did not agree on the switch.'
+	},
+	UNPAID_INVOICES: {
+		status: 409,
+		message:
+			'Invoices in the old unit are not paid yet, and cannot be after a switch.'
+	},
+	// What a primary offers, and what its operator has to look after.
+	PRICE_MISSING: {
+		status: 409,
+		message: 'The asset has no price, so it is not offered.'
+	},
+	PRICE_STALE: {
+		status: 409,
+		message: 'The price of the asset is too old to quote by.'
+	},
+	CAP_MISSING: {
+		status: 409,
+		message: 'The asset has no daily limit, so it is not offered.'
+	},
+	CAP_NEAR: {
+		status: 409,
+		message: 'Most of what the asset may trade in a day is used.'
+	},
+	LIMIT_LOW: {
+		status: 409,
+		message: 'A limit of the asset is below what the largest channel needs.'
+	},
+	OFFER_MISSING: {
+		status: 409,
+		message:
+			'Channels hold an asset that the primary does not buy, so their wallets cannot switch back.'
+	},
+	UNITS_SHORT: {
+		status: 409,
+		message: 'One switch can take fewer units than the largest channel needs.'
+	},
+	HISTORY_LONG: {
+		status: 409,
+		message:
+			'The history of these units is long, so before long no wallet can switch to the asset.'
+	},
+	BITCOIN_SHORT: {
+		status: 409,
+		message:
+			'The free coins do not buy back what the wallets hold: add bitcoin, or join small coins, as a switch takes only eight.'
+	},
+	NO_FREE_COIN: {
+		status: 409,
+		message: 'No free coin is large enough to pay for a switch.'
+	},
+	SPARE_COINS_LOW: {
+		status: 409,
+		message:
+			'Few spare coins are left for claims, and without them payments stop.'
+	},
+	ROUTING_TERMS_LOW: {
+		status: 409,
+		message:
+			'The forwarding terms stated to wallets are below what the node charges, so nothing is quoted.'
+	},
+	TERMS_UNCHECKED: {
+		status: 409,
+		message: 'No ordinary channel shows yet what the node charges.'
+	},
+	COURIER_MISSING: {
+		status: 409,
+		message: 'The app has set no proof courier, so there is no address to give.'
+	},
+	COURIER_UNREACHABLE: {
+		status: 502,
+		message: 'The proof courier gave no usable answer: try again soon.'
 	}
 } satisfies Record<string, { status: number; message: string }>;
 
@@ -203,6 +331,7 @@ const CODES = new Map<string, AssetExtensionCode>([
 	[BeignetLightningErrorCode.PriceBound, 'QUOTE_CHANGED'],
 	[BeignetLightningErrorCode.RateTooCoarse, 'RATE_TOO_COARSE'],
 	[BeignetLightningErrorCode.UnknownChannel, 'NO_CHANNEL'],
+	[BeignetLightningErrorCode.OldChannel, 'NO_CHANNEL'],
 	[BeignetLightningErrorCode.ChannelSettling, 'CHANNEL_SETTLING'],
 	[BeignetLightningErrorCode.HtlcLimit, 'CHANNEL_PAYMENTS_FULL'],
 	[BeignetLightningErrorCode.InsufficientInbound, 'INSUFFICIENT_INBOUND'],
@@ -234,6 +363,8 @@ const read = (
 const detailed = (error: unknown): AssetExtensionCode | undefined => {
 	const { details, cause } = read(error);
 	if (details?.noRoute) return 'NO_ROUTE';
+	if (details?.wait === 'day') return 'PRIMARY_DAILY_LIMIT';
+	if (details?.peerMessage === 'primary-short') return 'PRIMARY_LIMIT';
 	return (details ?? read(cause).details)?.tooSmall
 		? 'RATE_TOO_COARSE'
 		: undefined;
@@ -250,13 +381,57 @@ export const codeFor = (error: unknown): AssetExtensionCode =>
 				CODES.get(String(read(error).code)) ??
 				'WALLET_ERROR');
 
-const NOT_YET: unknown[] = [
-	BeignetErrorCode.Timeout,
-	tapgarden.TapgardenErrorCode.NotBuried
-];
-/** Whether an error says no more than that a confirmation is not there yet. */
-export const isNotYet = (error: unknown): boolean =>
-	NOT_YET.includes(read(error).code);
+/** The code for each reason the host names for a switch that it refused, or that ended. */
+export const SWITCH_CODES: Readonly<
+	Record<AssetConversionReason, AssetExtensionCode>
+> = {
+	'below-reserve': 'SWITCH_BELOW_RESERVE',
+	nothing: 'SWITCH_NOTHING',
+	busy: 'SWITCH_BUSY',
+	'in-progress': 'SWITCH_IN_PROGRESS',
+	offline: 'PEER_UNREACHABLE',
+	expired: 'QUOTE_EXPIRED',
+	'no-price': 'PEER_GAVE_NO_PRICE',
+	feerate: 'SWITCH_FEERATE',
+	changed: 'SWITCH_CHANGED',
+	failed: 'SWITCH_FAILED',
+	declined: 'PRIMARY_DECLINED',
+	unfit: 'SWITCH_UNFIT',
+	'not-offered': 'SWITCH_NOT_OFFERED',
+	'proofs-too-big': 'SWITCH_PROOFS_TOO_BIG',
+	'primary-short': 'PRIMARY_SHORT',
+	held: 'CHANNEL_HELD',
+	records: 'SWITCH_RECORDS'
+};
+/** The code for a refusal of a switch: by its reason, and where that says no more than that it failed, by its code. */
+export const switchCodeFor = (error: unknown): AssetExtensionCode => {
+	const code = codeFor(error);
+	const said = SWITCH_CODES[
+		read(error).details?.reason as AssetConversionReason
+	] as AssetExtensionCode | undefined;
+	return said && (said !== 'SWITCH_FAILED' || code === 'WALLET_ERROR')
+		? said
+		: code;
+};
+
+const DAY_MS = 86_400_000;
+/** How far the clock of a primary may be behind. */
+const CLOCK_MS = 60_000;
+/** When the day of a limit is over, in milliseconds. A primary counts it by UTC. */
+export const dayEnds = (now: number): number =>
+	(Math.floor((now - CLOCK_MS) / DAY_MS) + 1) * DAY_MS;
+
+/**
+ * Whether an error says no more than that a confirmation is not there yet. A
+ * wait that a failing chain server broke off has the same code, and a cause.
+ */
+export const isNotYet = (error: unknown): boolean => {
+	const { code, cause } = read(error);
+	return (
+		code === tapgarden.TapgardenErrorCode.NotBuried ||
+		(code === BeignetErrorCode.Timeout && !cause)
+	);
+};
 
 /**
  * Whether an error is Beignet's word for a database it has taken away, or is

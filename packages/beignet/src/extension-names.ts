@@ -28,7 +28,11 @@ interface Price {
 	priceAt: number | null;
 }
 /** `GET /assets`: what the wallet can switch to, or what a primary offers. */
-export type AssetExtensionAssets = (AssetExtensionUnit & Price)[];
+export type AssetExtensionAssets = (AssetExtensionUnit &
+	Price & {
+		/** The wallet's own time when it answered: the clock of an app may be off. */
+		now: number;
+	})[];
 
 /** How many assets are listed, and how many names are kept beside those of the wallet's own. */
 const MOST = 100;
@@ -158,10 +162,11 @@ class Offers {
 			if (!this.last) throw error;
 			this.log(error);
 		}
-		const oldest = this.core.settings.now() - FRESH_MS;
+		const now = this.core.settings.now();
 		return [...this.last!.assets.values()].map(({ unit, price }) => ({
 			...unit,
-			...((price.priceAt ?? 0) < oldest ? NO_PRICE : price)
+			...((price.priceAt ?? 0) < now - FRESH_MS ? NO_PRICE : price),
+			now
 		}));
 	}
 
@@ -253,12 +258,17 @@ class Offers {
 const ownOffers = ({
 	names,
 	policy,
-	service
+	service,
+	settings
 }: ExtensionCore): AssetExtensionAssets => {
 	if (!service()) throw new AssetRefusal('ASSETS_STARTING');
 	return policy!.assets
 		.flatMap(({ asset }) => asset.assetId ?? [])
-		.map((id) => ({ ...names.of(hex(id)), ...NO_PRICE }));
+		.map((id) => ({
+			...names.of(hex(id)),
+			...NO_PRICE,
+			now: settings.now()
+		}));
 };
 
 /** What assets are called, and what of them is on offer. */

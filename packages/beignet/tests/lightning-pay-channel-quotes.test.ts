@@ -1406,6 +1406,16 @@ describe('a payment in parts through a peer that prices one channel a quote', ()
 				peerCode: 1,
 				peerMessage: 'price oracle unavailable'
 			});
+			// A primary's word for what the next day has room for.
+			for (const [message, more] of [
+				['daily-limit', { wait: 'day' }],
+				['live-quote', {}]
+			] as const)
+				expect(await refusedWith(1, message)).to.deep.equal({
+					peerCode: 1,
+					peerMessage: message,
+					...more
+				});
 			// 150 letters and 100 characters outside the basic plane, each two
 			// UTF-16 units: the first 200 code points are kept.
 			const face = String.fromCodePoint(0x1f600);

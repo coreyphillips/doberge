@@ -82,6 +82,8 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 		wallet.get('/history');
 	/** Ends each payment as soon as it is out. */
 	const endsAtOnce = (wallet: Wallet, preimage?: Buffer): void => {
+		// The answer waits for that end, however busy the machine is.
+		slow();
 		const node = wallet.node as unknown as {
 			sendPaymentToRoute(...args: unknown[]): unknown;
 		};
@@ -387,16 +389,40 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 			expect(await refused(9_000_000n)).to.include({
 				code: 'INSUFFICIENT_OUTBOUND'
 			});
-			// Two words of a primary are about being paid, and mean nothing here.
-			for (const says of ['rate-too-coarse', 'channel-short']) {
+			for (const [says, code] of [
+				['channel-short', 'INSUFFICIENT_OUTBOUND'],
+				// This one is about being paid, and means nothing here.
+				['rate-too-coarse', 'PEER_GAVE_NO_PRICE']
+			]) {
 				wallet.primary.refuses = says;
-				expect(await refused(FACE)).to.include({ code: 'PEER_GAVE_NO_PRICE' });
+				expect(await refused(FACE), says).to.include({ code });
 			}
 			delete wallet.primary.refuses;
 			delete wallet.primary.rate;
 			expect(await refused(FACE)).to.include({ code: 'PEER_GAVE_NO_PRICE' });
 			expect(await unanswered(wallet, () => refused(FACE))).to.include({
 				code: 'PEER_UNREACHABLE'
+			});
+		});
+
+		it('says when the primary takes in no more of so many units today, and when never so many', async () => {
+			const wallet = await up();
+			const refused = (): ReturnType<Wallet['refused']> =>
+				wallet.refused('/send/quote', {
+					request: invoiceFor(wallet, FACE, 0x41).bolt11
+				});
+			wallet.primary.refuses = 'primary-short';
+			const never = await refused();
+			expect(never).to.include({ code: 'PRIMARY_LIMIT', status: 409 });
+			expect(never.details).to.equal(undefined);
+			wallet.primary.refuses = 'daily-limit';
+			const today = await refused();
+			expect(today).to.include({ code: 'PRIMARY_DAILY_LIMIT', status: 409 });
+			// START is 08:00 of a day by UTC.
+			const { ms: now } = wallet.clock;
+			expect(today.details).to.deep.equal({
+				retryAt: START + 16 * 3_600_000,
+				now
 			});
 		});
 
@@ -832,6 +858,46 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 			// One of its payments that failed is not in the way.
 			paidByDaemon(wallet, paymentHash, 'FAILED');
 			expect(await send(wallet, first)).to.include({ phase: 'sending' });
+		});
+
+		it("has failed where it never reached the engine and the daemon's own route has paid the invoice since", async () => {
+			const wallet = await up();
+			const { bolt11, paymentHash, preimage } = invoiceFor(wallet, FACE, 0x41);
+			const quoted = await quote(wallet, bolt11);
+			const other = await quote(wallet, bolt11);
+			await send(wallet, quoted);
+			wallet.node.payments.delete(paymentHash);
+			(wallet.channel.state.htlcs as Map<string, unknown>).clear();
+			for (const status of ['PENDING', 'FAILED'] as const) {
+				paidByDaemon(wallet, paymentHash, status);
+				expect(await found(wallet, quoted)).to.include({ phase: 'uncertain' });
+				await inTheWay(wallet, bolt11, other, 'uncertain');
+			}
+			paidByDaemon(wallet, paymentHash, 'COMPLETED', preimage);
+			const failed = {
+				phase: 'failed',
+				totalUnits: quoted.totalUnits,
+				preimage: null
+			};
+			expect(await found(wallet, quoted)).to.include(failed);
+			await inTheWay(wallet, bolt11, other, 'paid');
+			const next = await restarted(wallet);
+			expect(await found(next, quoted)).to.include(failed);
+			expect(await next.refused('/send/quote', { request: bolt11 })).to.include(
+				{
+					code: 'ALREADY_PAID'
+				}
+			);
+			expect([
+				...told(wallet, 'payment'),
+				...told(next, 'payment')
+			]).to.deep.equal(
+				['sending', 'uncertain', 'failed'].map((phase) => ({
+					paymentHash,
+					phase
+				}))
+			);
+			expect(next.node.sends).to.have.length(1);
 		});
 
 		it('nor of one that is paid while the quote is waited for', async () => {

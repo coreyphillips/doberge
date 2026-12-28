@@ -18,6 +18,7 @@ import {
 	type TapErrorCode
 } from '../../src/errors';
 import { ecc } from '../../src/crypto/keys';
+import { sha256 } from '../../src/encoding';
 import { ProofErrorCode } from '../../src/proof/errors';
 import {
 	verifyFile,
@@ -81,6 +82,7 @@ import {
 	type Ownership,
 	type OwnershipProofRequest
 } from '../../src/tapfreighter';
+import { VerifiedFiles } from '../../src/tapfreighter/verified';
 import {
 	Minter,
 	BatchState,
@@ -104,6 +106,10 @@ import {
 	TestKeys
 } from './tapgarden_fixtures';
 import { keyValueStores, memoryKeyValueBackend } from '../../src/store';
+
+/** Hash of the proofs of a regtest send, change first, which must stay as it is. */
+const REGTEST_FILES =
+	'57ca749e3585710b057cb8c56b5a4db7aca31ca811aca8d77bdf542633ba059d';
 
 // A host failure outside the code tables, which the flows must pass through.
 const SIGNER_OFFLINE = 'ERR_TEST_SIGNER_OFFLINE' as TapErrorCode;
@@ -159,7 +165,8 @@ class Chain extends FakeChain implements TransferChain {
 }
 const env = async (
 	activationHeight?: number,
-	passive = false
+	passive = false,
+	splitTreeActivationHeight?: number
 ): Promise<{
 	cfg: FreighterConfig;
 	receiverCfg: FreighterConfig;
@@ -181,6 +188,7 @@ const env = async (
 		stores,
 		network: 'regtest',
 		activationHeight,
+		splitTreeActivationHeight,
 		courier: () => courier
 	};
 	const minter = new Minter({
@@ -190,7 +198,8 @@ const env = async (
 		chain,
 		stores,
 		network: 'regtest',
-		activationHeight
+		activationHeight,
+		splitTreeActivationHeight
 	});
 	await minter.queue({
 		name: 'flow asset',
@@ -285,12 +294,16 @@ describe('tapfreighter flows', () => {
 		);
 	});
 
-	for (const activationHeight of [undefined, 1]) {
+	for (const [activationHeight, splitTreeHeight] of [
+		[undefined, undefined],
+		[1, undefined],
+		[1, 1]
+	]) {
 		it(`sends, receives, sends change, carries passive assets and burns (${
 			activationHeight ?? 'no activation'
-		})`, async function () {
+		}${splitTreeHeight ? ', V1 split trees' : ''})`, async function () {
 			this.timeout(20_000);
-			const e = await env(activationHeight, true);
+			const e = await env(activationHeight, true, splitTreeHeight);
 			const addr = await address(e, 400n);
 			const sent = await e.freighter.send({ addresses: [addr], feeRate: 1 });
 			expect(sent.state).to.equal(SendState.WaitTxConf);
@@ -300,6 +313,19 @@ describe('tapfreighter flows', () => {
 				(await e.freighter.listBalances()).map((b) => b.balance).sort()
 			).deep.equal([123n, 600n]);
 			expect((await e.receiver.listBalances())[0].balance).equal(400n);
+			const files = await Promise.all(
+				[e.freighter, e.receiver].map(async (wallet) => {
+					const live = (await wallet.listAssets()).find(
+						(a) => a.name === 'flow asset' && !a.spent
+					)!;
+					return wallet.exportProof(
+						Buffer.from(live.assetId, 'hex'),
+						Buffer.from(live.scriptKey, 'hex')
+					);
+				})
+			);
+			if (splitTreeHeight === undefined)
+				expect(sha256(...files).toString('hex')).equal(REGTEST_FILES);
 			const next = await address(e, 100n);
 			const second = await e.freighter.send({ addresses: [next], feeRate: 1 });
 			await e.freighter.waitForConfirmation(second.id);
@@ -2585,10 +2611,18 @@ describe('tapfreighter cancellation', () => {
 			SendState.Broadcast
 		);
 		expect(await reserved(e)).deep.equal([p.id]);
-		expect((await e.freighter.advance(p.id)).state).equal(SendState.Complete);
-		expect(
-			isTapError(await rejection(e.freighter.cancel(p.id)), E.NotCancellable)
-		).equal(true);
+		for (const state of [
+			SendState.WaitTxConf,
+			SendState.StorePostAnchorTxConf,
+			SendState.TransferProofs,
+			SendState.Complete
+		]) {
+			expect((await e.freighter.advance(p.id, state)).state).equal(state);
+			expect(
+				isTapError(await rejection(e.freighter.cancel(p.id)), E.NotCancellable)
+			).equal(true);
+			expect((await e.freighter.getParcel(p.id)).state).equal(state);
+		}
 	});
 
 	it('keeps a send whose broadcast failed, for resume to finish', async () => {
@@ -3271,6 +3305,1275 @@ describe('tapfreighter ownership proofs', () => {
 					ProofErrorCode.InvalidChallengeWitness
 				);
 		}
+	});
+});
+
+describe('tapfreighter with V1 split trees', () => {
+	const requiresV1 = (error: unknown): boolean =>
+		isTapError(error, VmErrorCode.SplitTreeV1Required);
+	/** The same wallet and stores, from the version that makes V1 split trees. */
+	const updated = (cfg: FreighterConfig): Freighter =>
+		new Freighter({ ...cfg, splitTreeActivationHeight: 1 });
+
+	for (const stop of [
+		SendState.VirtualSign,
+		SendState.AnchorSign,
+		SendState.VerifyPreBroadcast,
+		SendState.StorePreBroadcast
+	])
+		it(`does not broadcast a send stored at state ${stop} with a V0 split tree`, async () => {
+			const e = await env(1);
+			const addr = await address(e, 400n);
+			const p = await e.freighter.queueSend({ addresses: [addr], feeRate: 1 });
+			await e.freighter.advance(p.id, stop);
+			const broadcasts = e.wallet.broadcastTxids().size;
+			const freighter = updated(e.cfg);
+			const [outcome] = await freighter.resume();
+			expect(requiresV1(outcome.error), String(outcome.error)).equal(true);
+			expect(outcome.state).lessThan(SendState.Broadcast);
+			expect(e.wallet.broadcastTxids().size).equal(broadcasts);
+
+			await freighter.cancel(p.id);
+			const again = await freighter.send({ addresses: [addr], feeRate: 1 });
+			await freighter.waitForConfirmation(again.id);
+			await updated(e.receiverCfg).receive(addr);
+			expect((await e.receiver.listBalances())[0].balance).equal(400n);
+			expect((await freighter.listBalances())[0].balance).equal(600n);
+		});
+
+	it('takes a V1 split tree at every height, and a V0 one below the height', async () => {
+		for (const [from, to] of [
+			[undefined, undefined],
+			[undefined, 1_000_000],
+			[1, undefined],
+			[1_000_000, undefined],
+			[1_000_000, 1_000_000]
+		]) {
+			const e = await env(1);
+			const freighter = new Freighter({
+				...e.cfg,
+				splitTreeActivationHeight: from
+			});
+			const receiver = new Freighter({
+				...e.receiverCfg,
+				splitTreeActivationHeight: to
+			});
+			const addr = await address(e, 400n);
+			const p = await freighter.send({ addresses: [addr], feeRate: 1 });
+			await freighter.waitForConfirmation(p.id);
+			await receiver.receive(addr);
+			expect((await receiver.listBalances())[0].balance).equal(400n);
+		}
+	});
+
+	it('keeps a verified file under both heights it was verified with', () => {
+		const heights = [undefined, 1, 2];
+		const keys = heights.flatMap((activationHeight) =>
+			heights.map((splitTreeActivationHeight) =>
+				VerifiedFiles.key(Buffer.from('file'), {
+					activationHeight,
+					splitTreeActivationHeight
+				})
+			)
+		);
+		expect(new Set(keys).size).equal(keys.length);
+	});
+});
+
+describe('tapfreighter with units left in the older proof format', () => {
+	const E = TapfreighterErrorCode;
+	type Env = Awaited<ReturnType<typeof env>>;
+	/** The block of the last transfer `left` makes with V0 split trees. */
+	const LAST = 103;
+	/** The same wallet and stores, on a network with that activation height. */
+	const updated = (
+		cfg: FreighterConfig,
+		splitTreeActivationHeight: number | undefined = LAST
+	): Freighter => new Freighter({ ...cfg, splitTreeActivationHeight });
+	const live = async (cfg: FreighterConfig): Promise<OwnedAssetRecord[]> =>
+		(await cfg.stores.assets.listAssets()).filter(
+			(a) => !a.spent && !a.watchOnly
+		);
+	/** What a wallet holds, and what refuses it. */
+	const held = async (cfg: FreighterConfig): Promise<Record<string, unknown>> =>
+		Object.fromEntries(
+			(await live(cfg)).map((a) => [a.amount, a.refused ?? 'good'])
+		);
+	const balances = async (f: Freighter): Promise<Record<string, bigint>> =>
+		Object.fromEntries(
+			(await f.listBalances()).map((b) => [b.name, b.balance])
+		);
+	const failure = async (run: Promise<unknown>): Promise<TapError> => {
+		try {
+			await run;
+		} catch (error) {
+			expect(error).instanceOf(TapError);
+			return error as TapError;
+		}
+		return expect.fail('resolved');
+	};
+	const own = async (e: Env, amount: bigint): Promise<TapAddress> => {
+		const flow = (await e.minter.listAssets()).find(
+			(a) => a.name === 'flow asset'
+		)!;
+		return e.freighter.createAddress({
+			genesis: decodeAsset(Buffer.from(flow.asset, 'hex')).genesis,
+			amount,
+			proofCourierAddr: 'universerpc://localhost:10029'
+		});
+	};
+	/**
+	 * A wallet of an earlier version with 300 of one asset in block 102, and
+	 * from a transfer in block 103 its 600 and its 100. The 100 share their
+	 * output with 123 of another asset, which was moved whole.
+	 */
+	const left = async (): Promise<{ e: Env; at: Record<string, string> }> => {
+		const e = await env(1, true);
+		for (const amount of [300n, 600n]) {
+			const p = await e.freighter.send({
+				addresses: [await own(e, amount)],
+				feeRate: 1
+			});
+			await e.freighter.waitForConfirmation(p.id);
+		}
+		expect(await e.cfg.chain.currentHeight()).equal(LAST);
+		const at = Object.fromEntries(
+			(await live(e.cfg)).map((a) => [a.amount, a.anchorOutPoint])
+		);
+		expect(Object.keys(at).sort()).deep.equal(['100', '123', '300', '600']);
+		expect(at['100']).equal(at['123']);
+		return { e, at };
+	};
+
+	it('marks what an activation height refuses, and goes on with the rest', async () => {
+		const { e, at } = await left();
+		const counts = countChain(e.cfg.chain);
+		const freighter = updated(e.cfg);
+		const changed = await freighter.reconcile();
+		expect(changed.map((a) => [a.amount, a.refused]).sort()).deep.equal([
+			['100', 'old-format'],
+			['600', 'old-format']
+		]);
+		expect(await held(e.cfg)).deep.equal({
+			100: 'old-format',
+			600: 'old-format',
+			300: 'good',
+			123: 'good'
+		});
+		expect(await balances(freighter)).deep.equal({
+			'flow asset': 300n,
+			passive: 123n
+		});
+		// Its outputs are the wallet's still, each with what it holds.
+		const utxos = new Map(
+			(await freighter.listUtxos()).map((u) => [
+				u.outPoint,
+				Object.fromEntries(u.assets.map((a) => [`${a.amount}`, a.refused]))
+			])
+		);
+		expect(utxos.get(at['300'])).deep.equal({ 300: undefined });
+		expect(utxos.get(at['600'])).deep.equal({ 600: 'old-format' });
+		expect(utxos.get(at['100'])).deep.equal({
+			100: 'old-format',
+			123: undefined
+		});
+
+		// Once found it is not verified on each pass again.
+		counts.reset();
+		expect(await freighter.reconcile()).deep.equal([]);
+		const again = counts.headers;
+		expect(await freighter.reconcile()).deep.equal([]);
+		expect(counts.headers - again).equal(again);
+		counts.reset();
+		await updated(e.cfg).reconcile();
+		expect(counts.headers).greaterThan(again);
+	});
+
+	it('looks at each record of an output, in whatever order the store has them', async () => {
+		for (const turned of [false, true]) {
+			const { e } = await left();
+			const { assets } = e.cfg.stores;
+			const list = assets.listAssets.bind(assets);
+			assets.listAssets = async (filter): Promise<OwnedAssetRecord[]> => {
+				const all = [...(await list(filter))];
+				return turned ? all.reverse() : all;
+			};
+			await updated(e.cfg).reconcile();
+			expect(await held(e.cfg)).deep.equal({
+				100: 'old-format',
+				600: 'old-format',
+				300: 'good',
+				123: 'good'
+			});
+			await updated(e.cfg, LAST + 1).reconcile();
+			expect(Object.values(await held(e.cfg))).deep.equal(
+				Array(4).fill('good')
+			);
+		}
+	});
+
+	it('marks nothing one block below the height, and clears a mark once the proof passes', async () => {
+		const { e } = await left();
+		const below = updated(e.cfg, LAST + 1);
+		expect(await below.reconcile()).deep.equal([]);
+		expect((await balances(below))['flow asset']).equal(1000n);
+
+		await updated(e.cfg).reconcile();
+		expect((await balances(below))['flow asset']).equal(300n);
+		const cleared = await below.reconcile();
+		expect(cleared.map((a) => [a.amount, a.refused]).sort()).deep.equal([
+			['100', undefined],
+			['600', undefined]
+		]);
+		expect((await balances(below))['flow asset']).equal(1000n);
+	});
+
+	it('still ends a pass at any other failure of the record that stands for its output', async () => {
+		const { e, at } = await left();
+		const [record] = (await live(e.cfg)).filter((a) => a.amount === '300');
+		await e.cfg.stores.proofs.putProofFile(
+			record.assetId,
+			record.scriptKey,
+			Buffer.from('not a proof file'),
+			at['300']
+		);
+		await failure(updated(e.cfg).reconcile());
+	});
+
+	it('sends what is left, and never what is refused', async () => {
+		const { e, at } = await left();
+		// Not reconciled yet: selection finds out by itself.
+		const freighter = updated(e.cfg);
+		const receiver = updated(e.receiverCfg);
+		const send = async (
+			amount: bigint,
+			selection?: SendRequest['selection']
+		): Promise<SendParcel> =>
+			freighter.send({
+				addresses: [await address(e, amount)],
+				feeRate: 1,
+				selection
+			});
+		const named = await failure(send(50n, { inputs: [at['600']] }));
+		expect(named.code).equal(E.InputUnavailable);
+		expect(named.message).match(/older format/);
+		const short = await failure(send(400n));
+		expect(short.code).equal(E.InsufficientBalance);
+		expect(await held(e.cfg)).deep.include({
+			600: 'old-format',
+			100: 'old-format'
+		});
+		const { assetId: id } = (await live(e.cfg)).find(
+			(a) => a.amount === '300'
+		)!;
+		expect(
+			(
+				await failure(
+					freighter.consolidate({
+						assetId: Buffer.from(id, 'hex'),
+						feeRate: 1
+					})
+				)
+			).code
+		).equal(E.InvalidRequest);
+
+		const strategy = SelectionStrategy.LargestFirst;
+		const addr = await address(e, 200n);
+		const p = await freighter.send({
+			addresses: [addr],
+			feeRate: 1,
+			selection: { strategy }
+		});
+		expect(p.inputs!.map((a) => a.amount)).deep.equal(['300']);
+		await freighter.waitForConfirmation(p.id);
+		await receiver.receive(addr);
+		expect((await balances(receiver))['flow asset']).equal(200n);
+		expect((await balances(freighter))['flow asset']).equal(100n);
+	});
+
+	it('says why units that share an output with refused ones cannot be sent yet', async () => {
+		const { e, at } = await left();
+		const freighter = updated(e.cfg);
+		const passive = (await live(e.cfg)).find((a) => a.amount === '123')!;
+		const addr = await e.receiver.createAddress({
+			genesis: decodeAsset(Buffer.from(passive.asset, 'hex')).genesis,
+			amount: 23n,
+			proofCourierAddr: 'universerpc://localhost:10029'
+		});
+		// The first time the refused ones are found while they are carried along.
+		for (const selection of [undefined, undefined, { inputs: [at['123']] }]) {
+			const error = await failure(
+				freighter.send({ addresses: [addr], feeRate: 1, selection })
+			);
+			expect(error.code).equal(E.InputUnavailable);
+			expect(error.message).match(/also hold.* older format/);
+		}
+		const tooMany = await e.receiver.createAddress({
+			genesis: decodeAsset(Buffer.from(passive.asset, 'hex')).genesis,
+			amount: 124n,
+			proofCourierAddr: 'universerpc://localhost:10029'
+		});
+		const error = await failure(
+			freighter.send({ addresses: [tooMany], feeRate: 1 })
+		);
+		expect(error.code).equal(E.InsufficientBalance);
+	});
+
+	it('finishes a transfer an earlier version has broadcast, and marks what it left', async () => {
+		const e = await env(1, true);
+		// In block 102, from the mint, and in block 103 from its change.
+		const first = await e.freighter.send({
+			addresses: [await address(e, 400n)],
+			feeRate: 1
+		});
+		await e.freighter.waitForConfirmation(first.id);
+		const second = await address(e, 100n);
+		const p = await e.freighter.send({ addresses: [second], feeRate: 1 });
+		expect(p.state).equal(SendState.WaitTxConf);
+
+		const freighter = updated(e.cfg, 102);
+		const [outcome] = await freighter.resume();
+		expect(outcome.error).equal(undefined);
+		expect(outcome.state).equal(SendState.Complete);
+		expect(await held(e.cfg)).deep.equal({
+			500: 'old-format',
+			123: 'good'
+		});
+		expect(await balances(freighter)).deep.equal({ passive: 123n });
+		expect(
+			(await e.cfg.stores.assets.listAssets()).some((a) => a.reservedBy)
+		).equal(false);
+		// An updated wallet refuses it, and one that is not updated takes it.
+		const refused = await failure(updated(e.receiverCfg, 102).receive(second));
+		expect(refused.code).equal(VmErrorCode.SplitTreeV1Required);
+		await e.receiver.receive(second);
+		expect((await e.receiver.listBalances())[0].balance).equal(100n);
+	});
+
+	describe('and a signed transfer of an earlier version', () => {
+		/** The block after the mint of `env`. */
+		const NEXT = 102;
+		const flow = async (e: Env): Promise<Buffer> =>
+			Buffer.from(
+				(await live(e.cfg)).find((a) => a.name === 'flow asset')!.assetId,
+				'hex'
+			);
+		const kinds: [string, (e: Env) => Promise<SendParcel>][] = [
+			[
+				'a send',
+				async (e): Promise<SendParcel> =>
+					e.freighter.queueSend({
+						addresses: [await address(e, 400n)],
+						feeRate: 1
+					})
+			],
+			[
+				'a burn',
+				async (e): Promise<SendParcel> =>
+					e.freighter.queueBurn({
+						assetId: await flow(e),
+						amount: 400n,
+						feeRate: 1
+					})
+			]
+		];
+		/** What the wallet was asked to send, to hold back and to give free. */
+		const watched = (
+			e: Env
+		): { sent: MsgTx[]; coins: Set<string>; anchors: Set<string> } => {
+			const seen = {
+				sent: [] as MsgTx[],
+				coins: new Set<string>(),
+				anchors: new Set<string>()
+			};
+			const { wallet } = e.cfg;
+			const fund = wallet.fundTransfer.bind(wallet);
+			wallet.fundTransfer = async (
+				template,
+				feeRate,
+				id,
+				limits
+			): ReturnType<TransferWallet['fundTransfer']> => {
+				seen.coins.add(id!);
+				return fund(template, feeRate, id, limits);
+			};
+			wallet.releaseFunding = async (id): Promise<void> => {
+				seen.coins.delete(id);
+			};
+			wallet.protectAnchor = async (at): Promise<void> => {
+				seen.anchors.add(at);
+			};
+			wallet.releaseAnchor = async (at): Promise<void> => {
+				seen.anchors.delete(at);
+			};
+			const send = wallet.broadcast.bind(wallet);
+			wallet.broadcast = async (tx): Promise<void> => {
+				seen.sent.push(tx);
+				await send(tx);
+			};
+			return seen;
+		};
+		/** Leaves `parcel` at Broadcast, its transaction out or not. */
+		const failed = async (
+			e: Env,
+			parcel: SendParcel,
+			out: boolean
+		): Promise<void> => {
+			const { wallet } = e.cfg;
+			const send = wallet.broadcast;
+			wallet.broadcast = async (tx): Promise<void> => {
+				if (out) await send(tx);
+				throw new Error('the server is away');
+			};
+			await failure2(e.freighter.advance(parcel.id));
+			wallet.broadcast = send;
+			expect((await e.freighter.getParcel(parcel.id)).state).equal(
+				SendState.Broadcast
+			);
+		};
+		const failure2 = async (run: Promise<unknown>): Promise<Error> => {
+			try {
+				await run;
+			} catch (error) {
+				return error as Error;
+			}
+			return expect.fail('resolved');
+		};
+		/** Leaves `parcel` at WaitTxConf, its transaction in the mempool or not. */
+		const waiting = async (
+			e: Env,
+			parcel: SendParcel,
+			out: boolean
+		): Promise<void> => {
+			await e.freighter.advance(parcel.id, SendState.WaitTxConf);
+			if (!out) e.wallet.broadcasts.pop();
+		};
+		const stops: [string, typeof failed][] = [
+			['its broadcast failed', failed],
+			['it left the mempool', waiting]
+		];
+		const reservedBy = async (e: Env): Promise<(string | undefined)[]> => [
+			...new Set((await live(e.cfg)).map((a) => a.reservedBy))
+		];
+
+		for (const [kind, queue] of kinds)
+			for (const [why, stop] of stops) {
+				it(`never sends ${kind} that is not out, and cancels it (${why})`, async () => {
+					const e = await env(1, true);
+					const seen = watched(e);
+					const p = await queue(e);
+					await stop(e, p, false);
+					const before = seen.sent.length;
+					const { state } = await e.freighter.getParcel(p.id);
+
+					const freighter = updated(e.cfg, NEXT);
+					const [outcome] = await freighter.resume();
+					expect((outcome.error as TapError).code).equal(
+						VmErrorCode.SplitTreeV1Required
+					);
+					expect(outcome.state).equal(state);
+					expect(
+						(await failure(freighter.waitForConfirmation(p.id))).message
+					).match(/cancel/);
+					expect(seen.sent.length).equal(before);
+					expect(await reservedBy(e)).deep.equal([p.id]);
+					expect([...seen.coins]).deep.equal([`send:${p.id}`]);
+
+					expect((await freighter.cancel(p.id)).state).equal(
+						SendState.Cancelled
+					);
+					expect(await reservedBy(e)).deep.equal([undefined]);
+					expect(seen.coins.size).equal(0);
+					expect(await freighter.resume()).deep.equal([]);
+
+					// The same units go out again, in the newer format.
+					const addr = await address(e, 400n);
+					const again = await freighter.send({ addresses: [addr], feeRate: 1 });
+					await freighter.waitForConfirmation(again.id);
+					await updated(e.receiverCfg, NEXT).receive(addr);
+					expect(await held(e.cfg)).deep.equal({ 600: 'good', 123: 'good' });
+				});
+
+				it(`sends ${kind} below the height, as before (${why})`, async () => {
+					const e = await env(1, true);
+					const seen = watched(e);
+					const p = await queue(e);
+					await stop(e, p, false);
+					const before = seen.sent.length;
+					const freighter = updated(e.cfg, NEXT + 1);
+					expect((await failure(freighter.cancel(p.id))).code).equal(
+						E.NotCancellable
+					);
+					const [outcome] = await freighter.resume();
+					expect(outcome.state).equal(SendState.Complete);
+					expect(seen.sent.length).equal(before + 1);
+					expect(await held(e.cfg)).deep.equal({ 600: 'good', 123: 'good' });
+				});
+
+				it(`follows ${kind} that is out, and never sends it again (${why})`, async () => {
+					const e = await env(1, true);
+					const seen = watched(e);
+					const p = await queue(e);
+					await stop(e, p, true);
+					const before = seen.sent.length;
+					seen.anchors.clear();
+					const freighter = updated(e.cfg, NEXT);
+					expect((await failure(freighter.cancel(p.id))).code).equal(
+						E.NotCancellable
+					);
+					const [outcome] = await freighter.resume();
+					expect(outcome.state).equal(SendState.Complete);
+					expect(seen.sent.length).equal(before);
+					// What it made is kept out of the wallet's own payments.
+					expect(seen.anchors.size).greaterThan(0);
+					expect(await held(e.cfg)).deep.equal({
+						600: 'old-format',
+						123: 'good'
+					});
+				});
+
+				it(`does nothing with ${kind} while the server does not answer (${why})`, async () => {
+					const e = await env(1, true);
+					const seen = watched(e);
+					const p = await queue(e);
+					await stop(e, p, false);
+					const before = seen.sent.length;
+					const { state } = await e.freighter.getParcel(p.id);
+					const server = lateServer(e);
+					server.late = false;
+					server.gone = true;
+					const freighter = updated(e.cfg, NEXT);
+					for (const run of [
+						freighter.waitForConfirmation(p.id),
+						freighter.cancel(p.id)
+					])
+						expect((await failure2(run)).message).equal('the server is gone');
+					expect(seen.sent.length).equal(before);
+					expect((await freighter.getParcel(p.id)).state).equal(state);
+					expect(await reservedBy(e)).deep.equal([p.id]);
+					server.gone = false;
+					expect((await freighter.cancel(p.id)).state).equal(
+						SendState.Cancelled
+					);
+				});
+			}
+
+		it('follows one that has any anchor spent', async () => {
+			const { e } = await left();
+			const seen = watched(e);
+			const p = await e.freighter.queueSend({
+				addresses: [await address(e, 700n)],
+				feeRate: 1
+			});
+			await failed(e, p, false);
+			const { inputs } = await e.freighter.getParcel(p.id);
+			const anchors = [...new Set(inputs!.map((a) => a.anchorOutPoint))];
+			expect(anchors.length).greaterThan(1);
+			const before = seen.sent.length;
+			await spendExternally(e, anchors[anchors.length - 1]);
+			const freighter = updated(e.cfg, LAST + 1);
+			expect((await failure(freighter.cancel(p.id))).code).equal(
+				E.NotCancellable
+			);
+			expect(
+				(await failure2(freighter.waitForConfirmation(p.id))).message
+			).match(/not in the mempool/);
+			expect(seen.sent.length).equal(before + 1);
+			expect((await freighter.getParcel(p.id)).state).equal(
+				SendState.WaitTxConf
+			);
+		});
+
+		it('sends one that divides no units, as before', async () => {
+			const e = await env(1);
+			const seen = watched(e);
+			const p = await e.freighter.queueBurn({
+				assetId: await flow(e),
+				amount: 1000n,
+				feeRate: 1
+			});
+			await failed(e, p, false);
+			const before = seen.sent.length;
+			const freighter = updated(e.cfg, NEXT);
+			expect((await failure(freighter.cancel(p.id))).code).equal(
+				E.NotCancellable
+			);
+			const [outcome] = await freighter.resume();
+			expect(outcome.error).equal(undefined);
+			expect(outcome.state).equal(SendState.Complete);
+			expect(seen.sent.length).equal(before + 1);
+		});
+
+		it('sends its own again once it left the mempool', async () => {
+			const e = await env(1);
+			const seen = watched(e);
+			const freighter = updated(e.cfg, NEXT);
+			const p = await freighter.send({
+				addresses: [await address(e, 400n)],
+				feeRate: 1
+			});
+			e.wallet.broadcasts.pop();
+			const before = seen.sent.length;
+			expect((await failure(freighter.cancel(p.id))).code).equal(
+				E.NotCancellable
+			);
+			const [outcome] = await updated(e.cfg, NEXT).resume();
+			expect(outcome.state).equal(SendState.Complete);
+			expect(seen.sent.length).equal(before + 1);
+			expect(await held(e.cfg)).deep.equal({ 600: 'good' });
+		});
+
+		it('gives an anchor free that one which is not out holds', async () => {
+			const e = await env(1);
+			const p = await e.freighter.queueSend({
+				addresses: [await address(e, 400n)],
+				feeRate: 1
+			});
+			await failed(e, p, false);
+			const [{ anchorOutPoint: at }] = await live(e.cfg);
+			expect(
+				(await failure(updated(e.cfg, NEXT + 1).releaseLease(at))).code
+			).equal(E.NotCancellable);
+			const freighter = updated(e.cfg, NEXT);
+			expect(await freighter.releaseLease(at)).deep.equal([p.id]);
+			expect((await freighter.getParcel(p.id)).state).equal(
+				SendState.Cancelled
+			);
+			expect(await reservedBy(e)).deep.equal([undefined]);
+		});
+
+		describe('that was cancelled while the server did not show it', () => {
+			const state = async (e: Env, id: string): Promise<SendState> =>
+				(await e.freighter.getParcel(id)).state;
+			/**
+			 * Queues with `queue` as the earlier version did, sends it, and
+			 * cancels it after the update while the server has lost it. Gives
+			 * back what puts its transaction on the network's side again.
+			 */
+			const cancelled = async (
+				e: Env,
+				queue: (e: Env) => Promise<SendParcel>,
+				height = NEXT
+			): Promise<{ id: string; tx: MsgTx; freighter: Freighter }> => {
+				const { id } = await queue(e);
+				await e.freighter.advance(id, SendState.WaitTxConf);
+				const tx = e.wallet.broadcasts.pop()!;
+				const freighter = updated(e.cfg, height);
+				expect((await freighter.cancel(id)).state).equal(SendState.Cancelled);
+				expect(await reservedBy(e)).deep.equal([undefined]);
+				return { id, tx, freighter };
+			};
+			/** Refuses, as a node does, what spends an input another spends. */
+			const refusing = (e: Env): void => {
+				const { wallet } = e.cfg;
+				const send = wallet.broadcast.bind(wallet);
+				wallet.broadcast = async (tx): Promise<void> => {
+					const spent = new Set(
+						e.wallet.broadcasts
+							.filter((other) => !txid(other).equals(txid(tx)))
+							.flatMap((other) =>
+								other.txIn.map((input) => formatOutPoint(input.prevOut))
+							)
+					);
+					if (tx.txIn.some((input) => spent.has(formatOutPoint(input.prevOut))))
+						throw new Error('bad-txns-inputs-missingorspent');
+					await send(tx);
+				};
+			};
+			/** The questions about the outputs of `tx` since the call. */
+			const askedFor = (e: Env, tx: MsgTx): (() => number) => {
+				const { chain } = e.cfg;
+				const unspent = chain.isAnchorUnspent.bind(chain);
+				let asked = 0;
+				chain.isAnchorUnspent = async (point, script): Promise<boolean> => {
+					if (point.hash.equals(txid(tx))) asked++;
+					return unspent(point, script);
+				};
+				return (): number => asked;
+			};
+			for (const [kind, queue] of kinds) {
+				it(`follows ${kind} to its end once it shows after all`, async () => {
+					const e = await env(1, true);
+					const seen = watched(e);
+					const { id, tx, freighter } = await cancelled(e, queue);
+					expect(await freighter.reconcile()).deep.equal([]);
+					expect(await state(e, id)).equal(SendState.Cancelled);
+					expect(await balances(freighter)).deep.equal({
+						'flow asset': 1000n,
+						passive: 123n
+					});
+
+					e.wallet.broadcasts.push(tx);
+					const before = seen.sent.length;
+					const again = updated(e.cfg, NEXT);
+					const changed = await again.reconcile();
+					expect(
+						changed.map((a) => [a.amount, a.reservedBy]).sort()
+					).deep.equal([
+						['1000', id],
+						['123', id]
+					]);
+					const back = await again.getParcel(id);
+					expect(back.state).equal(SendState.WaitTxConf);
+					expect(back.mayBeOut).equal(undefined);
+					expect(await reservedBy(e)).deep.equal([id]);
+					expect(await again.reconcile()).deep.equal([]);
+
+					const [outcome] = await again.resume();
+					expect(outcome.error).equal(undefined);
+					expect(outcome.state).equal(SendState.Complete);
+					expect(seen.sent.length).equal(before);
+					expect(await held(e.cfg)).deep.equal({
+						600: 'old-format',
+						123: 'good'
+					});
+					expect(await balances(again)).deep.equal({ passive: 123n });
+					expect(await again.reconcile()).deep.equal([]);
+				});
+			}
+
+			it('takes it back when a pass has already found its units spent', async () => {
+				const e = await env(1, true);
+				const { id, tx, freighter } = await cancelled(e, kinds[0][1]);
+				// The server lists what is spent before what it was spent to.
+				const server = lateServer(e);
+				await freighter.reconcile();
+				expect((await live(e.cfg)).map((a) => a.spentExternally)).deep.equal([
+					true,
+					true
+				]);
+				expect(await state(e, id)).equal(SendState.Cancelled);
+				server.late = false;
+				e.wallet.broadcasts.push(tx);
+				await freighter.reconcile();
+				expect(await state(e, id)).equal(SendState.WaitTxConf);
+				expect((await live(e.cfg)).map((a) => a.spentExternally)).deep.equal([
+					undefined,
+					undefined
+				]);
+			});
+
+			it('is found by any output that nobody has spent yet', async () => {
+				for (const kept of [0, 1]) {
+					const e = await env(1, true);
+					const { id, tx, freighter } = await cancelled(e, kinds[0][1]);
+					e.wallet.broadcasts.push(tx);
+					expect(tx.txOut.length).equal(2);
+					await spendExternally(
+						e,
+						formatOutPoint({ hash: txid(tx), index: 1 - kept })
+					);
+					await freighter.reconcile();
+					expect(await state(e, id)).equal(SendState.WaitTxConf);
+				}
+			});
+
+			it('can be cancelled again when it leaves the mempool, and come back', async () => {
+				const e = await env(1, true);
+				const { id, tx, freighter } = await cancelled(e, kinds[0][1]);
+				for (let i = 0; i < 2; i++) {
+					e.wallet.broadcasts.push(tx);
+					await freighter.reconcile();
+					expect((await failure(freighter.cancel(id))).code).equal(
+						E.NotCancellable
+					);
+					e.wallet.broadcasts.pop();
+					const [outcome] = await freighter.resume();
+					expect((outcome.error as TapError).code).equal(
+						VmErrorCode.SplitTreeV1Required
+					);
+					expect((await freighter.cancel(id)).state).equal(SendState.Cancelled);
+					expect(await reservedBy(e)).deep.equal([undefined]);
+				}
+				expect((await balances(freighter))['flow asset']).equal(1000n);
+			});
+
+			/**
+			 * The first sends 250 of the 300 and is cancelled, and the second
+			 * sends 850, so of the same 300 and of the 600.
+			 */
+			const both = async (): Promise<{
+				e: Env;
+				seen: ReturnType<typeof watched>;
+				freighter: Freighter;
+				first: string;
+				second: string;
+				/** Puts the transaction of the one in place of the other's. */
+				swap: (to: 'first' | 'second') => void;
+			}> => {
+				const { e } = await left();
+				const seen = watched(e);
+				const at = (await live(e.cfg)).find((a) => a.amount === '300')!;
+				const { id, tx, freighter } = await cancelled(
+					e,
+					async () =>
+						e.freighter.queueSend({
+							addresses: [await address(e, 250n)],
+							feeRate: 1,
+							selection: { inputs: [at.anchorOutPoint] }
+						}),
+					LAST + 1
+				);
+				const newer = await freighter.send({
+					addresses: [await address(e, 850n)],
+					feeRate: 1
+				});
+				expect(newer.inputs!.map((a) => a.amount)).include.members([
+					'300',
+					'600'
+				]);
+				const { broadcasts } = e.wallet;
+				const other = broadcasts[broadcasts.length - 1];
+				refusing(e);
+				return {
+					e,
+					seen,
+					freighter,
+					first: id,
+					second: newer.id,
+					swap: (to): void => {
+						for (const x of [tx, other])
+							if (broadcasts.includes(x))
+								broadcasts.splice(broadcasts.indexOf(x), 1);
+						broadcasts.push(to === 'first' ? tx : other);
+					}
+				};
+			};
+			/** What the wallet holds once the one of `both` or the other confirmed. */
+			const FIRST = {
+				50: 'old-format',
+				600: 'good',
+				100: 'good',
+				123: 'good'
+			};
+			const SECOND = { 50: 'good', 100: 'good', 123: 'good' };
+
+			it('is followed whoever holds its units, and the other can be cancelled then', async () => {
+				const { e, seen, freighter, first, second, swap } = await both();
+				expect([...seen.coins]).deep.equal([`send:${second}`]);
+				// A miner had the first all the time.
+				swap('first');
+				await freighter.reconcile();
+				expect(await state(e, first)).equal(SendState.WaitTxConf);
+				expect(await reservedBy(e)).have.members([second, undefined]);
+				expect((await failure(freighter.cancel(second))).code).equal(
+					E.NotCancellable
+				);
+				expect((await freighter.waitForConfirmation(first)).state).equal(
+					SendState.Complete
+				);
+				const [outcome, ...more] = await freighter.resume();
+				expect(more).deep.equal([]);
+				expect(outcome).deep.include({
+					id: second,
+					state: SendState.WaitTxConf
+				});
+				const error = outcome.error as TapError;
+				expect(error.code).equal(E.ParcelOvertaken);
+				expect(error.message).include(first);
+
+				expect((await freighter.cancel(second)).state).equal(
+					SendState.Cancelled
+				);
+				expect(await reservedBy(e)).deep.equal([undefined]);
+				expect(seen.coins.size).equal(0);
+				await freighter.reconcile();
+				expect(await freighter.resume()).deep.equal([]);
+				expect(await held(e.cfg)).deep.equal(FIRST);
+				expect(await balances(freighter)).deep.equal({
+					'flow asset': 700n,
+					passive: 123n
+				});
+				const addr = await address(e, 700n);
+				const last = await freighter.send({ addresses: [addr], feeRate: 1 });
+				await freighter.waitForConfirmation(last.id);
+				await updated(e.receiverCfg, LAST + 1).receive(addr);
+			});
+
+			it('can be cancelled again when the other confirms instead', async () => {
+				const { e, seen, freighter, first, second, swap } = await both();
+				swap('first');
+				await freighter.reconcile();
+				expect(await state(e, first)).equal(SendState.WaitTxConf);
+				swap('second');
+				await freighter.waitForConfirmation(second);
+				const [outcome] = await freighter.resume();
+				expect(outcome.id).equal(first);
+				expect((outcome.error as TapError).code).equal(E.ParcelOvertaken);
+				await freighter.cancel(first);
+				await freighter.reconcile();
+				expect(await state(e, first)).equal(SendState.Cancelled);
+				expect(seen.coins.size).equal(0);
+				expect(await reservedBy(e)).deep.equal([undefined]);
+				expect(await held(e.cfg)).deep.equal(SECOND);
+			});
+
+			it('stays cancelled when the other confirms and it never shows', async () => {
+				const { e, freighter, first, second } = await both();
+				await freighter.waitForConfirmation(second);
+				await freighter.reconcile();
+				expect(await state(e, first)).equal(SendState.Cancelled);
+				expect(await freighter.resume()).deep.equal([]);
+				expect(await held(e.cfg)).deep.equal(SECOND);
+			});
+
+			it('gives way when a reorganisation puts the other in its place', async () => {
+				// Both move the 123 of another asset, which stay good.
+				const e = await env(1, true);
+				const { id: first, tx, freighter } = await cancelled(e, kinds[0][1]);
+				const { id: second } = await kinds[0][1]({ ...e, freighter });
+				await freighter.advance(second, SendState.WaitTxConf);
+				const { broadcasts } = e.wallet;
+				const [other] = broadcasts.splice(broadcasts.length - 1, 1, tx);
+				await freighter.reconcile();
+				await freighter.waitForConfirmation(first);
+				await freighter.cancel(second);
+				await freighter.reconcile();
+				expect(await state(e, second)).equal(SendState.Cancelled);
+				expect(await balances(freighter)).deep.equal({ passive: 123n });
+
+				(e.cfg.chain as Chain).reorgOut(tx);
+				broadcasts.splice(broadcasts.length - 1, 1, other);
+				// What the first left is on no chain, and may end the pass for now.
+				await freighter.reconcile().catch(() => undefined);
+				expect(await state(e, second)).equal(SendState.WaitTxConf);
+				const [outcome] = await freighter.resume();
+				expect(outcome.error).equal(undefined);
+				expect(outcome).deep.include({ id: second, state: SendState.Complete });
+				await freighter.reconcile();
+				expect(await balances(freighter)).deep.equal({
+					'flow asset': 600n,
+					passive: 123n
+				});
+			});
+
+			it('gives way too when nobody cancelled the other', async () => {
+				const e = await env(1, true);
+				const { id: first, tx, freighter } = await cancelled(e, kinds[0][1]);
+				const { id: second } = await kinds[0][1]({ ...e, freighter });
+				await freighter.advance(second, SendState.WaitTxConf);
+				const { broadcasts } = e.wallet;
+				const [other] = broadcasts.splice(broadcasts.length - 1, 1, tx);
+				await freighter.reconcile();
+				await freighter.waitForConfirmation(first);
+
+				(e.cfg.chain as Chain).reorgOut(tx);
+				broadcasts.splice(broadcasts.length - 1, 1, other);
+				// After a restart, and before any pass over the balance.
+				const again = updated(e.cfg, NEXT);
+				expect((await failure(again.cancel(second))).code).equal(
+					E.NotCancellable
+				);
+				const [outcome] = await again.resume();
+				expect(outcome.error).equal(undefined);
+				expect(outcome).deep.include({ id: second, state: SendState.Complete });
+				const balance = { 'flow asset': 600n, passive: 123n };
+				expect(await balances(again)).deep.equal(balance);
+				await again.reconcile();
+				expect(await balances(again)).deep.equal(balance);
+			});
+
+			for (const how of ['cancel', 'releaseLease'] as const)
+				it(`ends the other where the two share nothing but their fee coin (${how})`, async () => {
+					const { e, at } = await left();
+					const { broadcasts } = e.wallet;
+					const { wallet } = e.cfg;
+					// Two coins, each free for the next transfer until one that is
+					// out spends it.
+					const coins = [0x77, 0x78].map((byte) => ({
+						hash: Buffer.alloc(32, byte),
+						by: undefined as string | undefined
+					}));
+					wallet.fundTransfer = async (
+						template,
+						_feeRate,
+						id
+					): ReturnType<TransferWallet['fundTransfer']> => {
+						const coin = coins.find(
+							({ hash, by }) =>
+								!by &&
+								!broadcasts.some((x) =>
+									x.txIn.some(({ prevOut }) => prevOut.hash.equals(hash))
+								)
+						)!;
+						coin.by = id;
+						const tx = decodeTx(encodeTx(template.tx));
+						tx.txIn.push({
+							prevOut: { hash: coin.hash, index: 0 },
+							signatureScript: Buffer.alloc(0),
+							witness: [],
+							sequence: 0xffffffff
+						});
+						return {
+							psbt: encodeTx(tx).toString('hex'),
+							template: { ...template, tx }
+						};
+					};
+					wallet.releaseFunding = async (id): Promise<void> => {
+						for (const coin of coins) if (coin.by === id) coin.by = undefined;
+					};
+					const from = async (
+						f: Freighter,
+						amount: bigint,
+						input: string
+					): Promise<SendParcel> =>
+						f.queueSend({
+							addresses: [await address(e, amount)],
+							feeRate: 1,
+							selection: { inputs: [at[input]] }
+						});
+					const {
+						id: first,
+						tx,
+						freighter
+					} = await cancelled(
+						e,
+						() => from(e.freighter, 250n, '300'),
+						LAST + 1
+					);
+					const { id: second } = await from(freighter, 500n, '600');
+					await freighter.advance(second, SendState.WaitTxConf);
+					expect(coins.map(({ by }) => by)).deep.equal([
+						`send:${second}`,
+						undefined
+					]);
+					// A miner had the first all the time.
+					refusing(e);
+					broadcasts.splice(broadcasts.length - 1, 1, tx);
+					await freighter.reconcile();
+					expect((await failure2(freighter.advance(second))).message).equal(
+						'bad-txns-inputs-missingorspent'
+					);
+					expect((await failure(freighter.cancel(second))).code).equal(
+						E.NotCancellable
+					);
+
+					await freighter.waitForConfirmation(first);
+					const again = updated(e.cfg, LAST + 1);
+					const [outcome, ...more] = await again.resume();
+					expect(more).deep.equal([]);
+					expect(outcome).deep.include({
+						id: second,
+						state: SendState.WaitTxConf
+					});
+					const error = outcome.error as TapError;
+					expect(error.code).equal(E.ParcelOvertaken);
+					expect(error.details).deep.equal({ by: first });
+					if (how === 'cancel') await again.cancel(second);
+					else expect(await again.releaseLease(at['600'])).deep.equal([second]);
+					expect(await state(e, second)).equal(SendState.Cancelled);
+					expect(coins.map(({ by }) => by)).deep.equal([undefined, undefined]);
+					// Its units were never spent, and go out with the other coin.
+					const { id } = await from(again, 500n, '600');
+					expect((await again.waitForConfirmation(id)).state).equal(
+						SendState.Complete
+					);
+				});
+
+			it('gives the units of the other free by their anchor too', async () => {
+				const { e, freighter, first, second, swap } = await both();
+				const { anchorOutPoint: at } = (await live(e.cfg)).find(
+					(a) => a.amount === '600'
+				)!;
+				swap('first');
+				await freighter.reconcile();
+				expect((await failure(freighter.releaseLease(at))).code).equal(
+					E.NotCancellable
+				);
+				await freighter.waitForConfirmation(first);
+				expect(await freighter.releaseLease(at)).deep.equal([second]);
+				expect(await state(e, second)).equal(SendState.Cancelled);
+			});
+
+			it('gives nothing free by an anchor that another of its holders has to keep', async () => {
+				const { e, freighter, first, second, swap } = await both();
+				const { broadcasts } = e.wallet;
+				const { anchorOutPoint: at } = (await live(e.cfg)).find(
+					(a) => a.amount === '300'
+				)!;
+				const kept = async (): Promise<void> => {
+					expect((await failure(freighter.releaseLease(at))).code).equal(
+						E.NotCancellable
+					);
+				};
+				swap('first');
+				await freighter.reconcile();
+				// Neither is out: the second alone is sent again.
+				const [tx] = broadcasts.splice(broadcasts.length - 1, 1);
+				await kept();
+				expect(await state(e, first)).equal(SendState.WaitTxConf);
+				// The first has confirmed and is not through: the second alone can go.
+				broadcasts.push(tx);
+				await freighter.advance(first, SendState.TransferProofs);
+				await kept();
+				expect(await state(e, second)).equal(SendState.WaitTxConf);
+				await freighter.advance(first);
+				expect(await freighter.releaseLease(at)).deep.equal([second]);
+			});
+
+			it('changes nothing while the server does not answer', async () => {
+				const e = await env(1, true);
+				const { id, tx, freighter } = await cancelled(e, kinds[0][1]);
+				e.wallet.broadcasts.push(tx);
+				const server = lateServer(e);
+				server.late = false;
+				server.gone = true;
+				expect((await failure2(freighter.reconcile())).message).equal(
+					'the server is gone'
+				);
+				expect(await state(e, id)).equal(SendState.Cancelled);
+				server.gone = false;
+				await freighter.reconcile();
+				expect(await state(e, id)).equal(SendState.WaitTxConf);
+			});
+
+			it('does not wait for it, and passes of the same moment agree', async () => {
+				const e = await env(1, true);
+				const { id, tx, freighter } = await cancelled(e, kinds[0][1]);
+				// Each takes the lock of the parcel and that of the wallet.
+				await Promise.all([freighter.cancel(id), freighter.reconcile()]);
+				e.wallet.broadcasts.push(tx);
+				await Promise.all([freighter.reconcile(), freighter.reconcile()]);
+				expect(await state(e, id)).equal(SendState.WaitTxConf);
+				const { chain } = e.cfg;
+				const wait = chain.waitForConfirmation.bind(chain);
+				let mined!: () => void;
+				const block = new Promise<void>((resolve) => {
+					mined = resolve;
+				});
+				chain.waitForConfirmation = async (
+					...args
+				): ReturnType<TransferChain['waitForConfirmation']> => {
+					await block;
+					return wait(...args);
+				};
+				const following = freighter.resume();
+				expect(await freighter.reconcile()).deep.equal([]);
+				mined();
+				expect((await following)[0].state).equal(SendState.Complete);
+			});
+
+			it('asks for no transfer that was never handed to the network', async () => {
+				const e = await env(1, true);
+				const freighter = updated(e.cfg, NEXT);
+				const { id } = await freighter.queueSend({
+					addresses: [await address(e, 400n)],
+					feeRate: 1
+				});
+				await freighter.advance(id, SendState.StorePreBroadcast);
+				const { signedTx } = await freighter.cancel(id);
+				const tx = decodeTx(Buffer.from(signedTx!, 'hex'));
+				const asked = askedFor(e, tx);
+				expect(await freighter.reconcile()).deep.equal([]);
+				expect(asked()).equal(0);
+			});
+		});
+	});
+
+	it('imports a refused proof only when asked to keep it', async () => {
+		const { e } = await left();
+		const old = (await live(e.cfg)).find((a) => a.amount === '600')!;
+		const bytes = await e.freighter.exportProof(
+			Buffer.from(old.assetId, 'hex'),
+			Buffer.from(old.scriptKey, 'hex')
+		);
+		const ownership: Ownership = {
+			scriptKey: keyFromRecord(old.scriptKeyDescriptor!),
+			anchorKey: keyFromRecord(old.anchorKeyDescriptor!)
+		};
+		const cfg = { ...e.cfg, stores: memoryFreighterStores() };
+		const fresh = updated(cfg);
+		const error = await failure(fresh.importProof(bytes, ownership));
+		expect(error.code).equal(VmErrorCode.SplitTreeV1Required);
+		expect(await cfg.stores.assets.listAssets()).deep.equal([]);
+		const keep = { keepRefused: true };
+		const record = await fresh.importProof(bytes, ownership, [], keep);
+		expect(record).deep.include({
+			amount: '600',
+			refused: 'old-format',
+			spent: false,
+			watchOnly: false
+		});
+		expect(await fresh.listBalances()).deep.equal([]);
+		expect(await fresh.reconcile()).deep.equal([]);
+		// Kept for what refuses it, and for nothing else.
+		const file = decodeFile(bytes);
+		const last = fileLastProof(file);
+		last.blockHeader.nonce++;
+		const other = newFile(file.version, [
+			...file.proofs.slice(0, -1).map((p) => decodeProof(p.proofBytes)),
+			last
+		]);
+		const wrong = await fresh
+			.importProof(encodeFile(other), ownership, [], keep)
+			.then(
+				() => 'imported',
+				(reason: Error) => reason.message
+			);
+		expect(wrong).equal('header not on the best chain');
+
+		// A proof that passes clears the mark.
+		await updated(cfg, LAST + 1).importProof(bytes, ownership);
+		expect(await held(cfg)).deep.equal({ 600: 'good' });
+	});
+
+	it('restores a copy of its stores that holds refused units, and spends the rest', async () => {
+		const { e } = await left();
+		const backend = memoryKeyValueBackend();
+		const from = e.cfg.stores;
+		const copy = keyValueStores(backend).stores;
+		for (const a of await from.assets.listAssets()) {
+			await copy.assets.putAsset(a);
+			const file = await from.proofs.getProofFile(
+				a.assetId,
+				a.scriptKey,
+				a.anchorOutPoint
+			);
+			if (file)
+				await copy.proofs.putProofFile(
+					a.assetId,
+					a.scriptKey,
+					file,
+					a.anchorOutPoint
+				);
+		}
+		const cfg = { ...e.cfg, stores: copy };
+		const restored = updated(cfg);
+		expect(await restored.reconcile()).to.have.length(2);
+		expect(await balances(restored)).deep.equal({
+			'flow asset': 300n,
+			passive: 123n
+		});
+		const addr = await address(e, 250n);
+		const p = await restored.send({ addresses: [addr], feeRate: 1 });
+		await restored.waitForConfirmation(p.id);
+		const receiver = updated(e.receiverCfg);
+		await receiver.receive(addr);
+		expect((await balances(receiver))['flow asset']).equal(250n);
+		expect(await held(cfg)).deep.equal({
+			50: 'good',
+			100: 'old-format',
+			600: 'old-format',
+			123: 'good'
+		});
+	});
+
+	it('follows a transfer that a reorg moves past the height', async () => {
+		const { e } = await left();
+		const chain = e.cfg.chain as Chain;
+		const freighter = updated(e.cfg, LAST + 1);
+		expect(await freighter.reconcile()).deep.equal([]);
+		chain.reorgOut(e.wallet.broadcasts[e.wallet.broadcasts.length - 1]);
+		const repaired = await freighter.repairProofs();
+		expect(repaired.filter((r) => r.error)).deep.equal([]);
+		expect(repaired.filter((r) => !r.parcel)).to.have.length(3);
+		expect(
+			(await freighter.reconcile()).map((a) => a.amount).sort()
+		).deep.equal(['100', '600']);
+		expect(await balances(freighter)).deep.equal({
+			'flow asset': 300n,
+			passive: 123n
+		});
 	});
 });
 

@@ -36,6 +36,8 @@ export interface AssetExtensionReceive {
 	receivedUnits: string;
 	bolt11: string;
 	expiresAt: number;
+	/** The wallet's own time when it answered: the clock of an app may be off. */
+	now: number;
 }
 
 type Quote = Omit<AssetExtensionReceiveQuote, 'now'>;
@@ -56,7 +58,10 @@ const LIFE_SECONDS = 600;
 
 const hex = (bytes: Buffer): string => bytes.toString('hex');
 
-const answerOf = ({ row, own }: Receive): AssetExtensionReceive => ({
+const answerOf = (
+	{ settings }: ExtensionCore,
+	{ row, own }: Receive
+): AssetExtensionReceive => ({
 	quoteId: row.id,
 	paymentHash: row.paymentHash,
 	phase: row.phase,
@@ -64,7 +69,8 @@ const answerOf = ({ row, own }: Receive): AssetExtensionReceive => ({
 	amountUnits: own.asked,
 	receivedUnits: own.received,
 	bolt11: own.bolt11,
-	expiresAt: own.expiresAt
+	expiresAt: own.expiresAt,
+	now: settings.now()
 });
 
 /** Being paid in units. */
@@ -90,7 +96,7 @@ export class Receives {
 		const quoteId = idOf('quoteId', body.quoteId);
 		const description = descriptionOf(body.description);
 		const known = begunBy(this.acts(), quoteId, idempotencyKey);
-		if (known) return answerOf(known);
+		if (known) return answerOf(this.core, known);
 		let made = this.making.get(quoteId);
 		if (!made) {
 			const quote = this.quotes.take(quoteId);
@@ -99,14 +105,14 @@ export class Receives {
 			);
 			this.making.set(quoteId, made);
 		}
-		return answerOf(await made);
+		return answerOf(this.core, await made);
 	}
 
 	find({ query }: ExtensionRequest): AssetExtensionReceive {
 		const hash = idOf('paymentHash', query.get('paymentHash'));
 		const act = this.acts().find(({ row }) => row.paymentHash === hash);
 		if (!act) throw new AssetRefusal('NOT_FOUND');
-		return answerOf(act);
+		return answerOf(this.core, act);
 	}
 
 	acts(): Receive[] {

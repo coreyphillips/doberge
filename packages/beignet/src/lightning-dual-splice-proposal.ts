@@ -42,6 +42,7 @@ import {
 	type ConversionEra,
 	type ConversionEraReceipt
 } from './lightning-asset-era';
+import { historyLengths } from './lightning-unit-coins';
 
 export interface WalletSpliceParentView {
 	priorDigest?: Buffer;
@@ -607,7 +608,13 @@ export async function proposeWalletSplice(
 		const reservation = spliceKey(ctx.attempt);
 		const records = await wallet.stores.assets.listAssets();
 		const selected = wanted.length
-			? selectAssets(records, wanted, origin.groupKey, reservation)
+			? selectAssets(records, wanted, origin.groupKey, reservation, {
+					history: await historyLengths(
+						wallet.stores.proofs,
+						records,
+						wanted.map((a) => hex(a.assetId))
+					)
+				})
 			: [];
 		const assetAnchors = new Set(
 			records

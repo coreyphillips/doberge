@@ -12,6 +12,7 @@ import { type ByteWriter, expectLength, sha256, U64_MAX } from '../encoding';
 import { TapError } from '../errors';
 import * as proof from '../proof';
 import {
+	JOINT_SPLIT_TREE,
 	jointFundingScript,
 	jointFundingWitness
 } from '../tapchannel/joint-funding';
@@ -385,7 +386,7 @@ export function buildPackets(
 			true,
 			psbt.VPacketVersion.V1
 		);
-		send.prepareOutputAssets(p);
+		send.prepareOutputAssets(p, JOINT_SPLIT_TREE);
 		return p;
 	});
 	if (
@@ -572,7 +573,7 @@ export function assemble(
 		noSTXOProofs: !r.stxo,
 		spenderLeaves: r.spender
 	});
-	send.validateSplitRootLocators(packets);
+	send.validateSplitRootLocators(packets, [JOINT_SPLIT_TREE]);
 	const template = send.prepareAnchoringTemplate(packets);
 	for (const p of packets)
 		send.updateTaprootOutputKeys(template, p, commitments);

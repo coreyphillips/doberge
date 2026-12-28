@@ -35,6 +35,16 @@ const endpoint = `https://127.0.0.1:${port('TAPD_REST_PORT', 18089)}`;
  * to the REST listener published for it; any other courier is rejected.
  */
 const restEndpoints = new Map([['tapd:10029', endpoint]]);
+/**
+ * Both activation heights of the run's chain, when its tapd has them
+ * (docker/compose.activation.yml): regtest has none of its own.
+ */
+export const activationHeights = process.env.TAP_ACTIVATION_HEIGHT
+	? {
+			activationHeight: Number(process.env.TAP_ACTIVATION_HEIGHT),
+			splitTreeActivationHeight: Number(process.env.TAP_ACTIVATION_HEIGHT)
+		}
+	: {};
 let macaroon: string | undefined;
 
 export const bitcoin = async <T = unknown>(
@@ -258,6 +268,7 @@ export const connectAdapter = (
 	courier: (uri: string) => courier.UniverseRpcCourier;
 } => {
 	const base = createBeignetAdapter(wallet, {
+		...activationHeights,
 		stores,
 		keyIndexes,
 		pollIntervalMs: 500,
@@ -287,6 +298,7 @@ export const connectAdapter = (
 		return instance;
 	};
 	const adapter = createBeignetAdapter(wallet, {
+		...activationHeights,
 		stores: base.stores,
 		keyIndexes: base.keyIndexes,
 		courier: resolve,

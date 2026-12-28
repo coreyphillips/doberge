@@ -3,7 +3,9 @@ import { expect } from 'chai';
 import { lightning, type TapError } from 'ts-tap';
 import {
 	createAssetLightningHost,
-	type AssetConversionReason
+	type AssetConversionQuoteView,
+	type AssetConversionReason,
+	type AssetConversionTrade
 } from '../src/lightning';
 import {
 	conversionTermsDigest,
@@ -18,6 +20,7 @@ import {
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
 	IAssetConversionTerms,
+	IConversionStartResult,
 	IConversionStatus
 } from '../src/lightning-engine';
 import {
@@ -39,6 +42,7 @@ import {
 	FEE_SATS,
 	keptQuote,
 	ledger,
+	parentOf,
 	PEER_HEX,
 	type Converting
 } from './lightning-conversion-start-world';
@@ -831,9 +835,10 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 			// on both sides it takes 9,320 sats at 253 sat/kw and 10,784 at the
 			// quote's 1,000.
 			for (const [sats, named, shown] of [
-				[10_783n, false, 0n],
-				[10_784n, false, 5_000n],
-				[10_783n, true, 5_000n]
+				[10_783n, 'by none', 0n],
+				[10_784n, 'by none', 5_000n],
+				[10_783n, 'by the listing', 5_000n],
+				[10_783n, 'by the node', 5_000n]
 			] as const) {
 				const at = `${sats} ${named}`;
 				const c = track(await converting({ room: 5_000n }));
@@ -843,7 +848,8 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 					localBalanceMsat: 1_000n * held,
 					remoteBalanceMsat: 546_000n
 				});
-				if (!named) delete c.rows[0].feeratePerKw;
+				if (named !== 'by the listing') delete c.rows[0].feeratePerKw;
+				if (named === 'by the node') commitsAt(c, () => 253);
 				const quoted = await c.made.service.quoteConversion({
 					channelId: CHANNEL_ID,
 					asset: ASSET,
@@ -1020,6 +1026,381 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 				quoteId,
 				reason: 'Peer disconnected'
 			});
+		});
+	});
+
+	describe('S3: the amount that was confirmed (#274)', () => {
+		const CHANGED = `${R} Asset conversion would give another amount than was confirmed`;
+		/** What a quote says that the wallet gives, as the docs say to pass it. */
+		const shown = ({
+			direction,
+			estimate
+		}: AssetConversionQuoteView): bigint =>
+			direction === 'to-asset'
+				? (estimate.bitcoinMsat + 999n) / 1000n
+				: estimate.units;
+		const quote = (c: Converting): Promise<AssetConversionQuoteView> =>
+			c.made.service.quoteConversion({
+				channelId: CHANNEL_ID,
+				feeRate: 4,
+				...(!c.rows[0].auxiliary && { asset: ASSET })
+			});
+		/** The trade a start makes that names `gives`, or its refusal with the details. */
+		const start = async (
+			c: Converting,
+			quoteId: Buffer,
+			gives?: bigint
+		): Promise<
+			AssetConversionTrade | { refused: string; details: unknown } | undefined
+		> => {
+			let trade: AssetConversionTrade | undefined;
+			let details: unknown;
+			const refused = await outcome(async () => {
+				try {
+					({ trade } = await c.made.service.startConversion({
+						channelId: CHANNEL_ID,
+						quoteId,
+						gives
+					}));
+				} catch (error) {
+					({ details } = error as TapError);
+					throw error;
+				}
+			});
+			return refused === 'answered' ? trade : { refused, details };
+		};
+		const changed = (gives: bigint): object => ({
+			refused: CHANGED,
+			details: { reason: 'changed', gives }
+		});
+		/** The engine's start over the channel as the node lists it by then, at a commitment feerate. */
+		const engineReads = (c: Converting, commitmentFeeratePerKw = 253): void => {
+			c.engine = (channelId, request): Promise<IConversionStartResult> =>
+				engineStarts(c, !c.rows[0].auxiliary, {
+					facts: { ...parentOf(c), commitmentFeeratePerKw },
+					opener: c.rows[0].isOpener
+				})(channelId, request);
+		};
+		/** A payment that settles: the wallet's balance is then 900,000 sats, or its units 700,000. */
+		const settles = (c: Converting): void => {
+			Object.assign(c.rows[0], {
+				localBalanceMsat: 900_000_000n,
+				remoteBalanceMsat: 100_000_000n
+			});
+			const view = ledgerView([
+				{ assetId: ASSET, local: 700_000n, peer: 100_000n }
+			]);
+			if (c.rows[0].auxiliary)
+				c.host.conversionLedger = (): ConversionLedger => ({ view, seed: 0n });
+		};
+
+		for (const toAsset of [true, false])
+			it(`${toAsset ? 'to an asset' : 'to bitcoin'}: a balance that changed after the quote, or while the engine waits, starts nothing, keeps nothing and leaves the quote for the amount that is confirmed then`, async () => {
+				for (const late of [false, true]) {
+					const c = track(await converting({ toAsset }));
+					const quoted = await quote(c);
+					expect(shown(quoted)).to.equal(toAsset ? 585_502n : 500_000n);
+					const kept = [...c.made.backend.rows];
+					engineReads(c);
+					const reads = c.engine!;
+					if (late)
+						c.engine = (
+							channelId,
+							request
+						): Promise<IConversionStartResult> => {
+							settles(c);
+							return reads(channelId, request);
+						};
+					else settles(c);
+					const now = toAsset ? 885_502n : 700_000n;
+					expect(
+						await start(c, quoted.quoteId, shown(quoted)),
+						`late ${late}`
+					).to.deep.equal(changed(now));
+					expect([...c.made.backend.rows]).to.deep.equal(kept);
+					expect(c.payments.quotes.get(KEY, quoted.quoteId)?.spent).to.equal(
+						undefined
+					);
+					expect(c.made.service.conversionStatus(CHANNEL_ID)).to.equal(
+						undefined
+					);
+					expect(await start(c, quoted.quoteId, now)).to.deep.include(
+						toAsset
+							? { units: 882_502n, bitcoinMsat: 885_502_000n }
+							: { units: 700_000n, bitcoinMsat: 697_000_000n }
+					);
+					expect(c.made.errors).to.deep.equal([]);
+				}
+			});
+
+		it('what settles once the amount was compared ends the start too, which keeps nothing and leaves the quote', async () => {
+			for (const toAsset of [true, false]) {
+				const c = track(await converting({ toAsset }));
+				const quoteId = keptQuote(c);
+				const kept = [...c.made.backend.rows];
+				c.engine = engineStarts(c, toAsset, {
+					between: () => {
+						settles(c);
+						return parentOf(c);
+					}
+				});
+				expect(
+					await start(c, quoteId, toAsset ? 585_502n : 500_000n)
+				).to.deep.equal({
+					refused: `${R} Asset conversion terms differ from the quote`,
+					details: { reason: 'failed' }
+				});
+				expect([...c.made.backend.rows]).to.deep.equal(kept);
+				engineReads(c);
+				expect(
+					await start(c, quoteId, toAsset ? 885_502n : 700_000n)
+				).to.have.property('units');
+			}
+		});
+
+		it('a sat or a unit more or less is another amount, and a part of a sat counts as a whole one', async () => {
+			for (const [toAsset, exact] of [
+				[true, 585_502n],
+				[false, 500_000n]
+			] as const)
+				for (const gives of [exact - 1n, exact + 1n, exact]) {
+					const c = track(await converting({ toAsset }));
+					c.engine = engineStarts(c, toAsset);
+					const got = await start(c, keptQuote(c), gives);
+					if (gives === exact) expect(got).to.have.property('units');
+					else expect(got).to.deep.equal(changed(exact));
+				}
+			// Three units a sat, and half a sat in the balance: 585,502.333 sats.
+			const c = track(await converting());
+			Object.assign(c.rows[0], {
+				localBalanceMsat: 600_000_500n,
+				remoteBalanceMsat: 399_999_500n
+			});
+			engineReads(c);
+			const quoteId = keptQuote(c, {
+				rate: { coefficient: 300_000_000n, scale: 0 }
+			});
+			expect(await start(c, quoteId, 585_502n)).to.deep.equal(
+				changed(585_503n)
+			);
+			expect(await start(c, quoteId, 585_503n)).to.deep.include({
+				units: 1_747_507n,
+				bitcoinMsat: 585_502_333n
+			});
+		});
+
+		it('a start that names the right amount answers and keeps the same as one that names none', async () => {
+			for (const toAsset of [true, false]) {
+				const ends = [];
+				for (const gives of [toAsset ? 585_502n : 500_000n, undefined]) {
+					const c = track(await converting({ toAsset }));
+					c.engine = engineStarts(c, toAsset);
+					const started = await c.made.service.startConversion({
+						channelId: CHANNEL_ID,
+						quoteId: keptQuote(c),
+						gives
+					});
+					ends.push({ started, rows: [...c.made.backend.rows] });
+				}
+				expect(ends[0]).to.deep.equal(ends[1]);
+			}
+		});
+
+		it('takes a whole amount above 0 and nothing else, before anything is read', async () => {
+			const c = track(await converting());
+			c.rows.splice(0);
+			for (const gives of [0n, -1n, 585_502, '585502', null])
+				expect(
+					await outcome(() =>
+						c.made.service.startConversion({
+							channelId: CHANNEL_ID,
+							quoteId: Buffer.alloc(32, 1),
+							gives: gives as never
+						})
+					),
+					String(gives)
+				).to.equal(
+					'ERR_BEIGNET_LN_INVALID a conversion gives a whole amount above 0: sats to an asset, units to bitcoin'
+				);
+		});
+
+		it('holds for the start that names it alone: a second call for the same quote is refused, and changes nothing for the first, also where only one of them names an amount', async () => {
+			for (const [gives, second, said] of [
+				[585_502n, 600_000n, { units: 582_502n }],
+				[600_000n, 585_502n, changed(585_502n)],
+				[600_000n, undefined, changed(585_502n)],
+				[undefined, 600_000n, { units: 582_502n }]
+			] as const) {
+				const c = track(await converting());
+				const quoteId = keptQuote(c);
+				let runs = 0;
+				let go = (): void => undefined;
+				const waits = new Promise<void>((resolve) => (go = resolve));
+				let asked = (): void => undefined;
+				const reached = new Promise<void>((resolve) => (asked = resolve));
+				c.engine = async (
+					channelId,
+					request
+				): Promise<IConversionStartResult> => {
+					if (runs++) {
+						// It takes one start of a channel at a time, and the first may
+						// go on before this answer has arrived.
+						go();
+						throw Error('A conversion of this channel is in progress');
+					}
+					asked();
+					await waits;
+					return engineStarts(c, true)(channelId, request);
+				};
+				const first = start(c, quoteId, gives);
+				await reached;
+				const at = `${gives} ${second}`;
+				expect(await start(c, quoteId, second), at).to.deep.equal({
+					refused: HELD,
+					details: { reason: 'in-progress' }
+				});
+				// The engine may have let go of the first, and take this one: its
+				// amount would then be compared with nothing.
+				expect(runs, at).to.equal(second === undefined ? 2 : 1);
+				go();
+				expect(await first, at).to.deep.include(said);
+				// And it goes with that start.
+				if (gives === 600_000n) {
+					runs = 0;
+					expect(await start(c, quoteId), at).to.deep.include({
+						units: 582_502n
+					});
+				}
+			}
+		});
+
+		it('is no amount of another quote', async () => {
+			const c = track(await converting());
+			const { attempt: _attempt, ...ask } = engineContext(true);
+			const other = keptQuote(c, { seed: 0x42 });
+			let another: string | undefined;
+			c.engine = async (
+				channelId,
+				request
+			): Promise<IConversionStartResult> => {
+				another = await outcome(() =>
+					c.host.conversionTerms(ask, { reference: other })
+				);
+				return engineStarts(c, true)(channelId, request);
+			};
+			expect(await start(c, keptQuote(c), 600_000n)).to.deep.equal(
+				changed(585_502n)
+			);
+			expect(another).to.equal('answered');
+		});
+
+		it("what a quote showed is at the channel's own commitment feerate, which the node tells where its listing does not", async () => {
+			for (const [feerate, exact] of [
+				[253, 585_502n],
+				[1_000, 584_650n],
+				[2_500, 582_940n]
+			] as const) {
+				const c = track(await converting());
+				delete c.rows[0].feeratePerKw;
+				commitsAt(c, () => feerate);
+				engineReads(c, feerate);
+				const quoted = await quote(c);
+				expect(shown(quoted), String(feerate)).to.equal(exact);
+				expect(await start(c, quoted.quoteId, exact)).to.have.property('units');
+			}
+			// A node that does not tell it, and one that lost the channel's state:
+			// the least one is taken, and the refusal has the exact amount.
+			for (const none of [
+				(): undefined => undefined,
+				(): never => {
+					throw Error('Channel state was lost');
+				}
+			]) {
+				const c = track(await converting());
+				delete c.rows[0].feeratePerKw;
+				commitsAt(c, none);
+				engineReads(c, 1_000);
+				const quoted = await quote(c);
+				expect(shown(quoted)).to.equal(585_502n);
+				expect(await start(c, quoted.quoteId, 585_502n)).to.deep.equal(
+					changed(584_650n)
+				);
+				expect(c.made.errors).to.deep.equal([]);
+			}
+		});
+
+		it('never refuses a wallet that did not change: at either end, at any size, feerate and price it converts at', async () => {
+			let started = 0;
+			const tries = async (
+				c: Converting,
+				coefficient: bigint,
+				feerate: number,
+				at: string
+			): Promise<void> => {
+				delete c.rows[0].feeratePerKw;
+				commitsAt(c, () => feerate);
+				engineReads(c, feerate);
+				c.asked = quotingPeer(c.made, undefined, undefined, () => ({
+					rate: { coefficient, scale: 0 },
+					// The largest one says that there is none.
+					fill: 0xffff_ffff_ffff_fffen
+				}));
+				let quoted: AssetConversionQuoteView;
+				try {
+					quoted = await quote(c);
+				} catch (error) {
+					// Not one unit's worth, or not one sat's.
+					expect((error as TapError).details?.reason, at).to.equal('nothing');
+					return;
+				}
+				const { estimate } = quoted;
+				const trade = await start(c, quoted.quoteId, shown(quoted));
+				expect(trade, at).to.deep.include(estimate);
+				started++;
+			};
+			// What a bitcoin buys in units, from an asset without decimals, of which
+			// one is worth 500,000 sats, to one with 18; and units to convert back.
+			for (const [price, ...held] of [
+				[200n, 1n, 7n, 1_999n],
+				[100_003n, 1n, 7n, 499_999n],
+				[2_937_451_203n, 7n, 499_999n, 29_374_512_031n],
+				[10n ** 21n, 1n, 499_999n, 10n ** 18n]
+			])
+				for (const feerate of [253, 1_000, 5_000]) {
+					for (const [sats, isOpener, ...balances] of [
+						[1_000_000n, true, 19_000_001n, 600_000_500n, 989_999_999n],
+						[1_000_000n, false, 15_000_001n, 600_000_500n, 983_000_001n],
+						// So small that at the highest feerate either side keeps more
+						// than its reserve, for the recovery of its units.
+						[100_000n, true, 19_000_001n, 60_000_500n, 98_999_999n],
+						[100_000n, false, 15_000_001n, 60_000_500n, 93_000_001n]
+					] as const)
+						for (const local of balances) {
+							const c = track(await converting());
+							Object.assign(c.rows[0], {
+								isOpener,
+								fundingSatoshis: sats,
+								localBalanceMsat: local,
+								remoteBalanceMsat: 1_000n * sats - local
+							});
+							await tries(
+								c,
+								price,
+								feerate,
+								`to an asset ${price} ${feerate} ${sats} ${isOpener} ${local}`
+							);
+						}
+					for (const local of held) {
+						const c = track(await converting({ toAsset: false }));
+						const view = ledgerView([{ assetId: ASSET, local, peer: 3n }]);
+						c.host.conversionLedger = (): ConversionLedger => ({
+							view,
+							seed: 0n
+						});
+						await tries(c, price, feerate, `to bitcoin ${price} ${local}`);
+					}
+				}
+			expect(started).to.be.greaterThan(120);
 		});
 	});
 
@@ -1318,6 +1699,17 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 		});
 	});
 });
+
+/** The node tells a final channel's commitment feerate as the engine's manager does, by its ID in hex. */
+const commitsAt = (c: Converting, feerate: () => number | undefined): void => {
+	(c.made.node as unknown as Record<string, unknown>).getChannelManager =
+		(): unknown => ({
+			finalUpdateStatus: (id: string): unknown => {
+				const feeratePerKw = id === CHANNEL ? feerate() : undefined;
+				return feeratePerKw === undefined ? null : { feeratePerKw };
+			}
+		});
+};
 
 /**
  * Ledgers the builder cannot read at a parent, with what each means: one that

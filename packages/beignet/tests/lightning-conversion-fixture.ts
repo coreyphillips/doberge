@@ -239,6 +239,18 @@ export const ownedRecords = (
 	})) as unknown as tapgarden.OwnedAssetRecord[];
 };
 
+/** The outpoint of the `i`th of `ownedCoins`. */
+export const coinAt = (i: number): string => 'ee'.repeat(32) + ':' + i;
+/** A coin for each of `units`, with one record on it. */
+export const ownedCoins = (
+	units: readonly bigint[]
+): tapgarden.OwnedAssetRecord[] =>
+	units.map((each, i) => ({
+		...ownedRecords(each * 2n)[0],
+		scriptKey: '02' + String(i).padStart(64, '0'),
+		anchorOutPoint: coinAt(i)
+	}));
+
 /** One side's host over fakes, linked and attached. */
 export interface ConversionSide {
 	backend: FakeBackend;
@@ -250,6 +262,8 @@ export interface ConversionSide {
 	errors: unknown[];
 	/** The node's listing, as the giver's price reads it. */
 	rows: Partial<ConversionChannelInfo>[];
+	/** The commitment feerate the node tells of its channels, beside the listing. */
+	feerate?: number;
 	/** The node runs the channels as `Channel`s of its own: they are ordinary ones. */
 	ordinary?: boolean;
 	/** The wallet's asset records; `listAssets` waits for `gate` while it is set. */
@@ -263,11 +277,17 @@ export interface ConversionSide {
 	ledger(initiator: boolean, units: readonly ProfileUnits[]): void;
 }
 
+/** What a host keeps its records in, given the store a fixture made for it. */
+export type KeptIn = (
+	store: lightning.LightningStore
+) => lightning.LightningStore;
+
 export const conversionSide = async (
-	options: { linked?: boolean; attached?: boolean } = {}
+	options: { linked?: boolean; attached?: boolean; keptIn?: KeptIn } = {}
 ): Promise<ConversionSide> => {
 	const backend = fakeBackend();
-	const store = lightningStore(backend, 'tap/ln/');
+	const plain = lightningStore(backend, 'tap/ln/');
+	const store = options.keptIn?.(plain) ?? plain;
 	const clock = { now: NOW };
 	const book = new lightning.QuoteBook(store, { now: (): bigint => clock.now });
 	const errors: unknown[] = [];
@@ -322,7 +342,11 @@ export const conversionSide = async (
 	const node = {
 		listChannels: (): unknown[] => side.rows,
 		getRawChannel: (): unknown => (side.ordinary ? {} : null),
-		getAuxiliaryChannelInfo: (): undefined => undefined
+		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getChannelManager: (): unknown => ({
+			finalUpdateStatus: (): unknown =>
+				side.feerate === undefined ? null : { feeratePerKw: side.feerate }
+		})
 	} as unknown as IAssetNode;
 	if (options.linked !== false)
 		host.link({ quotes: book, node: () => node, now: () => clock.now });

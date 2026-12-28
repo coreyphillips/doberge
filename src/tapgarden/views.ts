@@ -4,6 +4,7 @@ import { decodeAsset } from '../asset/codec';
 import { assetId as idOf } from '../asset/commitment';
 import { formatOutPoint } from '../asset/genesis';
 import { isBurn, isUnSpendable } from '../asset/predicates';
+import type { ProofRefusal } from '../proof/activation';
 import { decodeFile, fileProofAt } from '../proof/file';
 import type { MetaReveal } from '../proof/meta';
 import { decodeTx, txid } from '../proof/tx';
@@ -107,6 +108,8 @@ export interface UtxoAsset {
 	groupKey?: string;
 	/** The parcel that has reserved the asset for a send. */
 	reservedBy?: string;
+	/** Set when the units can be given to nobody, as on the record: no balance counts them. */
+	refused?: ProofRefusal;
 }
 
 /** An anchor output this wallet holds assets in. */
@@ -133,7 +136,7 @@ const prunable = (a: OwnedAssetRecord): boolean => {
 	return isBurn(decoded) || isUnSpendable(decoded);
 };
 
-/** A record that counts towards balances and UTXOs. */
+/** A record whose anchor is the wallet's: listed, and counted unless it is refused. */
 const live = (a: OwnedAssetRecord): boolean =>
 	!a.spent && !a.spentExternally && !a.watchOnly && !prunable(a);
 
@@ -159,7 +162,7 @@ const assetBalances = (
 ): AssetBalance[] => {
 	const by = new Map<string, AssetBalance>();
 	for (const a of records)
-		if (live(a) && (includeReserved || !a.reservedBy)) add(by, a);
+		if (live(a) && !a.refused && (includeReserved || !a.reservedBy)) add(by, a);
 	return [...by.values()];
 };
 
@@ -222,7 +225,8 @@ export const listUtxos = async (store: AssetStore): Promise<UtxoView[]> => {
 			amount: BigInt(a.amount),
 			scriptKey: a.scriptKey,
 			...(a.groupKey ? { groupKey: a.groupKey } : {}),
-			...(a.reservedBy ? { reservedBy: a.reservedBy } : {})
+			...(a.reservedBy ? { reservedBy: a.reservedBy } : {}),
+			...(a.refused ? { refused: a.refused } : {})
 		});
 		by.set(a.anchorOutPoint, u);
 	}

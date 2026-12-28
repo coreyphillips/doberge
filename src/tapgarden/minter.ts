@@ -18,7 +18,7 @@ import {
 	TapCommitment,
 	TapCommitmentVersion
 } from '../commitment/tap-commitment';
-import { networkActivationHeight } from '../proof/activation';
+import { networkActivationHeights } from '../proof/activation';
 import {
 	anchorOutputKey,
 	createMintingProofs,
@@ -131,6 +131,12 @@ export interface MinterConfig {
 	 * not in `proof.ACTIVATION_HEIGHTS`.
 	 */
 	activationHeight?: number;
+	/**
+	 * Overrides the network's split tree activation height, the block from
+	 * which a transfer's split tree must have V1 branches. Only for a chain
+	 * whose height is not in `proof.SPLIT_TREE_ACTIVATION_HEIGHTS`.
+	 */
+	splitTreeActivationHeight?: number;
 	/**
 	 * Confirmations the genesis transaction needs before proofs are built,
 	 * stored and published. {@link defaultMinConfirmations} by default.
@@ -626,17 +632,15 @@ export class Minter {
 	/** What {@link verifyFile} needs, backed by the chain bridge and the asset store. */
 	verifierContext(): VerifierContext {
 		const { chain, stores, network } = this.cfg;
-		const activationHeight =
-			this.cfg.activationHeight ?? networkActivationHeight(network);
 		return {
+			...networkActivationHeights(network, this.cfg),
 			headerVerifier: (h, height) => chain.verifyHeader(h, height),
 			groupVerifier: async (groupKey): Promise<void> => {
 				if (!(await stores.assets.getGroup(hex(groupKey)))) {
 					throw new TapError(TapgardenErrorCode.UnknownGroup, hex(groupKey));
 				}
 			},
-			chainLookup: chain,
-			...(activationHeight !== undefined ? { activationHeight } : {})
+			chainLookup: chain
 		};
 	}
 

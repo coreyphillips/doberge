@@ -2,7 +2,7 @@ import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { createHash } from 'crypto';
 import { mock } from 'node:test';
-import { lightning, rfq } from 'ts-tap';
+import { lightning, mssmt, rfq } from 'ts-tap';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -117,6 +117,7 @@ describe('the quotes one peer may hold of a node', () => {
 		new AssetPayments({
 			store: lightningStore(fakeBackend(), 'tap/ln/'),
 			chainParamsHrp: 'taprt',
+			splitTree: mssmt.BranchVersion.V0,
 			now: (): bigint => 1_000n,
 			...(limit === undefined ? {} : { maxIssuedQuotesPerPeer: limit })
 		});
@@ -409,6 +410,15 @@ describe('the price of a primary', () => {
 		).to.equal(2_200n);
 	});
 
+	it('counts a quote no longer once the book has refused it', async () => {
+		const node = primary({ maxUnitsOut: 200n }, 300n);
+		const most = asking(1, { units: 200n });
+		node.price(most);
+		// The server puts it in the book before the loop turns, or never.
+		await new Promise((resolve) => setImmediate(resolve));
+		node.price(most);
+	});
+
 	it('counts a quote past its expiry while it holds a reservation still reserved', () => {
 		const node = primary({ maxUnitsOut: 200n }, 300n);
 		const first = asking(1, { units: 120n });
@@ -640,6 +650,7 @@ const forwarder = (): Forwarder => {
 	const payments = new AssetPayments({
 		store: lightningStore(backend, 'tap/ln/'),
 		chainParamsHrp: 'taprt',
+		splitTree: mssmt.BranchVersion.V0,
 		now: (): bigint => clock.now,
 		forwarding: (): boolean => toggle.forwarding,
 		primaryPolicy: (): PrimaryPricePolicy | undefined => toggle.policy,
@@ -2507,13 +2518,24 @@ describe('a host that forwards', () => {
 			expect(await ask(50n)).to.equal('quoted');
 		});
 
-		it('is no word for what else the primary lacks, bounds or does not know', async () => {
+		it('is the word of the limit that is in the way, for a wallet that has a price all the same', async () => {
 			// All it lets go of, whoever asks.
 			expect(await connected({ maxUnitsOut: 100n }).ask(150n)).to.deep.equal([
 				'ERR_BEIGNET_LN_PRICE_BOUND',
-				USUAL,
+				'primary-short',
 				NONE
 			]);
+			// More quotes than it keeps for one wallet.
+			const { ask } = connected();
+			for (let n = 0; n < 8; n++) expect(await ask(2n)).to.equal('quoted');
+			expect(await ask(2n)).to.deep.equal([
+				'ERR_LIGHTNING_TOO_MANY_REQUESTS',
+				'live-quote',
+				NONE
+			]);
+		});
+
+		it('is no word for what else the primary lacks or does not know', async () => {
 			// No price, and one at which no number of units has a rate.
 			const old = (): never => {
 				throw new Error('the last price is 900 seconds old');
@@ -2540,20 +2562,20 @@ describe('a host that forwards', () => {
 				away.node.channels = [channel];
 				expect(await away.ask(150n)).to.deep.equal([SHORT[0], USUAL, NONE]);
 			}
-			// More quotes than it keeps for one wallet.
-			const { ask } = connected();
-			for (let n = 0; n < 8; n++) expect(await ask(2n)).to.equal('quoted');
-			expect(await ask(2n)).to.deep.equal([
-				'ERR_LIGHTNING_TOO_MANY_REQUESTS',
-				USUAL,
-				NONE
-			]);
 		});
 
-		it('is no word for a payment of the wallet, which the side of the wallet holds too few units for', async () => {
-			expect(
-				await connected().answers(asking(1, { sell: true, msat: 200_000_000n }))
-			).to.deep.equal(['ERR_BEIGNET_LN_INSUFFICIENT_INBOUND', USUAL]);
+		it('is the same word for a payment of more units than the side of the wallet holds, whatever limit it passes, and none where no channel takes a payment', async () => {
+			const pays = asking(1, { sell: true, msat: 200_000_000n });
+			const code = 'ERR_BEIGNET_LN_INSUFFICIENT_INBOUND';
+			for (const maxUnitsIn of [undefined, 1n, 0n])
+				expect(
+					await connected(
+						maxUnitsIn === undefined ? {} : { maxUnitsIn }
+					).answers(pays)
+				).to.deep.equal([code, 'channel-short']);
+			const away = connected();
+			away.node.channels = [fakeChannel(1, walletPeer, 'SHUTTING_DOWN', 200n)];
+			expect(await away.answers(pays)).to.deep.equal([code, USUAL]);
 		});
 	});
 

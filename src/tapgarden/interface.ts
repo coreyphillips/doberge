@@ -1,6 +1,6 @@
 import type { ScriptKeyType } from '../asset/script-key';
 import type { OutPoint } from '../asset/types';
-import type { ChainLookup } from '../proof/activation';
+import type { ChainLookup, ProofRefusal } from '../proof/activation';
 import type { AnchorBlock } from '../proof/create';
 import type { BlockHeader, MsgTx } from '../proof/tx';
 
@@ -265,6 +265,14 @@ export interface OwnedAssetRecord {
 	 * when it finds the anchor unspent again.
 	 */
 	spentExternally?: boolean;
+	/**
+	 * Set when the units can be given to nobody. `old-format`: a transfer of
+	 * them confirmed at or after a proof activation height of the network in
+	 * the transition proof format from before it, which upgraded wallets
+	 * refuse. The record leaves balances and no send spends it, but its
+	 * output still holds its bitcoin. The freighter sets and clears it.
+	 */
+	refused?: ProofRefusal;
 	reservedBy?: string;
 	/**
 	 * Milliseconds since the Unix epoch when reservedBy was set, the start of

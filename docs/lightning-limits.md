@@ -439,12 +439,12 @@ may offer it on regtest
   once a payment puts the primary at its reserve, the channel converts.
   `canConvert` says beforehand which side lacks how much, and
   `quoteConversion` refuses such a channel (`below-reserve`) before the
-  primary is asked. Both count the opener's commitment fee at the least
-  feerate, since the node does not list the channel's own, so a side
-  barely at its reserve can pass them and still be refused by the engine at
-  the start. Its quote then stays unused, and starts the conversion once a
-  payment has settled, while it lives. On a channel under 54,600 sats it can
-  be the primary's node alone that refuses: the start then resolves and
+  primary is asked. To bitcoin both count the opener's commitment fee at the
+  least feerate, since the node does not tell that of an asset channel, so a
+  side barely at its reserve can pass them and still be refused by the engine
+  at the start. Its quote then stays unused, and starts the conversion once a
+  payment has settled, while it lives. On such a channel under 54,600 sats it
+  can be the primary's node alone that refuses: the start then resolves and
   ends, and its quote is used.
   The same rule holds an asset splice: one whose result would
   leave either side below its reserve at the new capacity, as a splice
@@ -484,15 +484,17 @@ may offer it on regtest
     channel parameters that fit the asset type").
   - A converted channel converts back, and again.
 - **What it says.** A refusal, a conversion that ended and a held channel each
-  name their reason in one word an app can act on, and `onEvent` tells each
-  change
+  name their reason in one word an app can act on, a channel that closed
+  before its conversion was done or while it was held says which side came
+  back, and `onEvent` tells each change
   ([the words, and what a person can do](./beignet.md#why-a-conversion-is-refused-and-what-became-of-one)).
 - **The quote.** Its rate and its fee hold until it expires, two minutes
   after it is given unless the wallet asks for another time, from half a
-  minute to ten. The units shown with it are an estimate: the conversion
-  moves the whole balance as it stands at the start. The estimate can be a
-  few units high, above all for a wallet that opened the channel. A
-  primary gives one live quote for a channel at a time, and 24 a day.
+  minute to ten. The amounts shown with it are an estimate: the conversion
+  moves the whole balance as it stands at the start, and a payment in between
+  changes that. A start that names the amount a person confirmed (`gives`)
+  converts for that amount or not at all. A primary gives one live quote for
+  a channel at a time, and 24 a day.
 - **While it runs.** From the start until the conversion's transaction is 3
   blocks deep and both sides have taken it, the channel takes no payment,
   splice or cooperative close. The wallet cannot cancel a conversion, and
@@ -527,7 +529,10 @@ may offer it on regtest
   restarts at each step, force closes, a breach, restores and the
   cooperative close. Five of these ran again with units of the primary's own
   in the conversion. Every host in it checked transfer proofs by the
-  stricter rules mainnet has had since block 971,750. Use Beignet 0.47.11 or
+  stricter rules mainnet has had since block 971,750, and not in the proof
+  format it has needed since block 978,493, which channels of the private
+  splice profile do not make yet: `dualFunding` and
+  `splitTreeActivationHeight` are refused together. Use Beignet 0.47.11 or
   later: the run needed fixes that earlier releases lack. 0.47.9 added the
   plain channel that opens ready to convert, the reserve rule and the hold
   of a refused adoption. 0.47.10 ended two limits: each chain read that
@@ -545,10 +550,11 @@ may offer it on regtest
 - **Going back, and moving to 0.47.9 or later.** While a channel of the private
   splice profile, converted or not, is open and has taken a payment or a
   splice, do not go back to an earlier build of this library or of
-  Beignet: close the channel first. An earlier build of this library
-  cannot read a splice this one finalized, nor claim a converted channel's
-  outputs above its seed, and an earlier Beignet cannot read an update
-  round that 0.47.8 or later ran. A channel held by a refused adoption
+  Beignet: close the channel first, and wait until its units are home. An
+  earlier build of this library cannot read a payment this one took or a
+  splice it finalized, nor claim a converted channel's outputs above its
+  seed, and an earlier Beignet cannot read an update round that 0.47.8 or
+  later ran. A channel held by a refused adoption
   must be force closed, or leave the hold, before going back from Beignet
   0.47.9: an
   earlier Beignet cannot read the hold's rows, and refuses every wallet
@@ -719,11 +725,14 @@ For any wallet:
   conversion is refused (for a conversion, "Asset conversion proofs would
   exceed the 4 MiB limit"), and the channel stays as it was; force close it
   and open a new one to start again from small proofs.
-- **The wallet's store grows with payments**
-  ([#247](https://github.com/coreyphillips/ts-tap/issues/247)). Each
-  payment over a channel of the profile keeps copies of each live
-  funding's proofs in the wallet's own store, so a channel whose proofs
-  have grown adds that much again to the store at each payment.
+- **The wallet's stores grow with payments.** Each payment over a channel of
+  the profile adds about 140 KB to the wallet's own store, as measured for
+  one payment of one asset: the commitments it makes and their proofs, which
+  a claim on an old commitment needs and nothing removes. It is the same
+  however large the proofs of the channel's funding have grown: a payment
+  names them and copies none. The node keeps its own records of the same
+  payment in its two databases beside that, about 1.5 MB with Beignet
+  0.47.11, which it does not remove either (coreyphillips/beignet#2420).
 - **A splice that adds units after a force close**
   ([#246](https://github.com/coreyphillips/ts-tap/issues/246)). A splice
   that needs units can pick units whose output holds much bitcoin, as a
@@ -747,22 +756,20 @@ For any wallet:
 For a primary:
 
 - **What bringing units takes.** A primary with a `conversionRoom` needs:
-  - Units for what it may sell and for what it brings, together on at most
-    six of its outputs. A quote counts as sold what the channel's whole
-    capacity buys, however little of it the wallet holds. With fewer units
-    it brings fewer, and that wallet is sold as much as before. What it
-    brings is not there to sell to the next wallet until the channel
-    converts back or closes, and `maxUnits` is for each channel: nothing
-    limits all of them together.
-  - Those units on several outputs, each larger than a sale and what comes
-    with it. A conversion holds each output it takes units from, whole,
-    until it is 3 blocks deep, so what one wallet is brought can hold the
-    output that another's sale needs. The primary then gives the other
-    wallet no quote (`primary-short`), or, when the output went after its
-    quote, that conversion ends before anything is signed (`declined`).
+  - Units for what it sells and for what it brings. With fewer units it
+    brings fewer, and that wallet is sold as much as before. What it brings
+    is not there to sell to the next wallet until the channel converts back
+    or closes, and `maxUnits` is for each channel: nothing limits all of
+    them together.
+  - Those units on one output for each wallet, and one or more to spare,
+    each as large as the most that a channel holds: what its capacity buys
+    and `sharePpm` of that. In a model with moving prices one output to
+    spare let the stock of a primary with one wallet last half as long
+    again, and of one with three wallets a fifth longer.
   - A `maxUnitsIn` that allows for them. A quote to bitcoin counts every
-    unit in the channel, the primary's own among them, so the primary brings
-    no more than that limit leaves beyond the sale.
+    unit in the channel, the primary's own among them, so after a
+    conversion to an asset the channel holds no more than that limit, as it
+    stands when a day begins.
   - A confirmed coin worth about four times the flat fee: beside six asset
     outputs that fee pays for no more than three bitcoin inputs.
   - Confirmed bitcoin on chain for the conversion back. A wallet that was
@@ -772,6 +779,42 @@ For a primary:
     reserve and the transaction's fee on top. Without it the primary gives
     no quote for that conversion (`primary-short`), and the channel stays as
     it was.
+- **Which outputs a primary gives.** One output whole where it can: it sells
+  a part of it and brings the rest, and the conversion back returns the same
+  output. Of those that hold the sale and a quarter of what the channel's
+  capacity buys beside it, and no more than the channel may hold, it takes the
+  one with the shortest history; else a part of a larger one; else one with
+  less beside the sale. It joins outputs, six at most, only where none holds
+  the sale. Without a `conversionRoom`, and for a wallet of an earlier version,
+  it sells a part of an output and keeps the change.
+- **A quote keeps an output from the others.** A live quote counts on its
+  output alone, however large that is, for as long as the quote lives, ten
+  minutes at most, and whether the wallet starts or not. Where only the quotes
+  of others are in the way, a wallet is told to wait (`live-quote`), which
+  costs it none of its quotes of the day. So a wallet that asks and never
+  starts keeps an output from the others, 24 times a day for each of its
+  channels. A conversion holds the outputs it takes until it is 3 blocks deep.
+- **An output that a start finds too small, or gone.** A start sells what the
+  wallet's bitcoin buys by then. When the wallet was paid since the quote,
+  that can be a little more than the output of the quote holds, and an output
+  can be spent or reserved after its quote. The start then takes another one,
+  or joins two. A primary that has no other ends the conversion before
+  anything is signed (`declined`). So it does where the units it brings would
+  come on top of so large a sale that the channel held more than it may. The
+  next quote is right, once the time of this one is over. A start for the
+  amount that a person confirmed (`gives`) is refused at the wallet's own side
+  before that (`changed`).
+- **Histories of a primary's units.** Every conversion adds one proof to the
+  history of the output it takes, about 2 kB. A change carries all of it as
+  well, and joining two outputs adds up their histories. Past about 3 MB no
+  conversion can send it, and from half of that on no part of the output can
+  be taken, since the change would carry the history a second time: then it
+  goes only whole, and a start that sells less than its quote did, since the
+  wallet has paid something, needs another output. `GET /primary` of the
+  [app module](./beignet.md#what-a-primary-trades-and-what-that-risks) shows
+  how far each output is, and warns at half (`HISTORY_LONG`). Nothing
+  shortens a history. Units with a long one can still be sent on chain; to
+  go on with conversions, put newly issued units beside them.
 - **Reservations after a restore**
   ([#229](https://github.com/coreyphillips/ts-tap/issues/229)). A restored
   primary's coins and units that a conversion held at the loss stay
@@ -806,7 +849,8 @@ For a primary:
   ([#252](https://github.com/coreyphillips/ts-tap/issues/252)). Quotes a
   peer asked for and never used can stay in the primary's quote book after
   they expire. Enough such peers would fill the book, and every next quote
-  would then be refused ("quote store is full").
+  would then be refused ("quote store is full"). The app module
+  (`@ts-tap/beignet/extension`) drops them when it starts.
 
 ## What a backup restores
 
@@ -921,6 +965,27 @@ shutdown messages as they were at the close. A row from before the close
 was signed has other balances or no shutdown of the peer, and from that
 the record cannot be rebuilt at all.
 
+## A channel an earlier version opened
+
+Mainnet has needed a newer transition proof format since block 978,493, and
+the testnets from heights of their own. A channel opened before this library
+made that format keeps the older one until it closes
+([how to end it](./beignet.md#channels-of-the-older-proof-format)):
+
+- It carries no more payments.
+- It closes together, with every unit good, only once both sides are updated.
+- A force close of it loses the units of both sides while both hold some.
+  Nothing brings them back. The bitcoin that shares an output with such units
+  stays there until this library can spend it without them.
+- Either side's node makes that force close on its own when a close is not
+  finished after ten blocks, or when its peer has been away for 2,016. Nothing
+  in this library can hold it back.
+- A close that both sides signed before the update and that has not confirmed
+  is sent again by the node at each start. It is in the older format, and no
+  new one can be agreed: the units it splits are lost.
+- A channel whose funding confirmed from that block on in the older format,
+  while its opener kept some of the units, has lost them already.
+
 ## An invoice after it is pruned
 
 The record of an invoice is removed once the invoice has expired and a day
@@ -937,7 +1002,7 @@ more has passed (`invoiceRetentionSeconds`).
 ## With an upstream peer
 
 An upstream peer is a node that runs lnd with tapd. Its channels differ
-from a channel between two Beignet nodes in two ways:
+from a channel between two Beignet nodes in three ways:
 
 - **It signs HTLCs the older way.** Such a peer does not advertise fixed
   HTLC outputs. The engine refuses an asset channel with it unless the
@@ -945,6 +1010,11 @@ from a channel between two Beignet nodes in two ways:
   (`allowLegacyHtlcSignatures`). A peer that does advertise fixed HTLC
   outputs is never treated the older way, and a channel keeps the way it
   was opened in.
+- **It must not require proofs this wallet only offers.** tapd does from
+  v0.8.9 on, and a channel with it has not been run with this library yet:
+  its opens are refused in both directions. An earlier tapd does not make the
+  proof format that mainnet and the testnets need now. So for the moment a
+  channel with a tapd opens on regtest only, and with one before v0.8.9.
 - **Both sides wait the same time after a force close.** Upstream signs
   the second-level HTLC transactions of both sides with one CSV delay, so
   a channel opened the older way has the same delay on both sides. The

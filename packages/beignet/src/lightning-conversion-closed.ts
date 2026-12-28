@@ -4,6 +4,7 @@ import {
 	conversionFundingCore,
 	quarantine,
 	readConversionByAttempt,
+	requireIncluded,
 	sameRecords,
 	type ConversionAttemptContext,
 	type ConversionFundingChecked,
@@ -21,6 +22,7 @@ import {
 	conversionReservation,
 	conversionReverted,
 	readConversionAttempt,
+	readConversionDigest,
 	readConversionJson,
 	requireLiveConversion
 } from './lightning-dual-conversion-store';
@@ -36,6 +38,10 @@ import { BeignetLightningErrorCode, refuse } from './lightning-errors';
  * chain reads. A `closed/` row, staged first, ends the record; the
  * funding's records are the close's (`recoverOutput`). A moved block
  * quarantines the imports again, and a later pass imports at the next one.
+ *
+ * A finished conversion whose block left the chain holds its channel until
+ * that is closed (#275). What its confirm moved, the re-anchor brings back, so
+ * its row keeps the block alone: the proof that the close came after it.
  */
 
 const L = CONVERSION_LOCK_TEXTS;
@@ -44,8 +50,15 @@ const CODE = BeignetLightningErrorCode.ConversionRefused;
 const CLOSED = conversionClosedKey('');
 const no = (text: string, cause?: unknown): never => refuse(CODE, text, cause);
 const display = (hash: Buffer): string => hex(Buffer.from(hash).reverse());
+const blockOf = (b: proof.AnchorBlock): ConversionClosedRow['block'] => ({
+	height: b.height,
+	header: hex(proof.encodeBlockHeader(b.header))
+});
 
-/** The `closed/<finalDigest>` row: this side's own part as first made, and the block once settled there. */
+/**
+ * The `closed/<finalDigest>` row: this side's own part as first made, and the
+ * block once settled there. Of a finished conversion it has the block alone.
+ */
 export interface ConversionClosedRow {
 	version: 1;
 	/** The candidate's block, its height and 80-byte header in hex; absent while the settle is owed. */
@@ -81,10 +94,24 @@ const readClosed = (raw: string): ConversionClosedRow => {
 	return row;
 };
 
+/** What a conversion pays this side though its channel closed before the lock, as the pass below imports it. */
+export const closedConversionOutputs = (
+	store: lightning.LightningStore,
+	attempt: string
+): tapgarden.OwnedAssetRecord[] =>
+	store.transaction((tx) => {
+		const digest = readConversionAttempt(tx, attempt)?.finalDigest;
+		const raw = digest && tx.get(conversionClosedKey(digest));
+		return raw ? readClosed(raw).imports : [];
+	});
+
+/** Whether the node lists the channel closed, which it does once it observed a close or requested an exit. */
+export const listedClosed = (row: ConversionChannelInfo): boolean =>
+	String(row.state) === 'CLOSED' || String(row.state) === 'FORCE_CLOSED';
+
 /**
  * The cue: each attempt the listing names `funded`, `released` or
- * `cancelled` on a channel it lists `CLOSED` or `FORCE_CLOSED`, which the
- * engine lists so only once it observed a close or requested an exit. One
+ * `cancelled`, or `adopted` and held, on a channel it lists closed. One
  * whose cancel lost stays `cancelled` until the adoption that the close
  * prevented. A cue only: the pass proves each attempt on the chain.
  */
@@ -93,11 +120,11 @@ export const closedConversionCue = (
 ): string[] =>
 	rows.flatMap((row) => {
 		const c = row.conversion;
-		return (String(row.state) === 'CLOSED' ||
-			String(row.state) === 'FORCE_CLOSED') &&
+		return listedClosed(row) &&
 			(c?.state === 'funded' ||
 				c?.state === 'released' ||
-				c?.state === 'cancelled') &&
+				c?.state === 'cancelled' ||
+				(c?.state === 'adopted' && c.held)) &&
 			typeof c.attempt === 'string'
 			? [c.attempt.toLowerCase()]
 			: [];
@@ -181,12 +208,12 @@ const closedRecord = async (
 	const key = conversionClosedKey(digest);
 	const first = store.transaction((tx) => ({
 		raw: tx.get(key),
-		// A confirm or a revert owns the outcome, never this pass.
-		owned:
-			tx.get(conversionDigestKey(digest)) !== undefined ||
-			conversionReverted(tx, digest)
+		status: readConversionDigest(tx, digest)?.status,
+		reverted: conversionReverted(tx, digest)
 	}));
-	if (first.owned) return;
+	const retracted = first.status === 'retracted';
+	// A confirm that stands, or a revert, owns the outcome, never this pass.
+	if (first.reverted || (first.status && !retracted)) return;
 	const row = first.raw === undefined ? undefined : readClosed(first.raw);
 	if (row?.block) return closedAgain(io, key, first.raw!, row);
 	if (!c) return;
@@ -223,6 +250,19 @@ const closedRecord = async (
 		blockHash: display(proof.blockHash(b.header)),
 		blockHeight: b.height
 	};
+	if (retracted) {
+		requireIncluded(s, inBlock, b);
+		const next: ConversionClosedRow = {
+			version: 1,
+			imports: [],
+			spends: [],
+			block: blockOf(b)
+		};
+		store.transaction((tx) => {
+			if (tx.get(key) === first.raw) tx.put(key, conversionJson(next));
+		});
+		return;
+	}
 	const checked = await conversionFundingCore(wallet, s, inBlock, b);
 	// This side's own records only: the funding's are watch-only, the close's.
 	const outputs = checked.imports.filter((i) => !i.record.watchOnly);
@@ -296,14 +336,10 @@ const closedWrites = async (
 		conversionCancelReservation(attempt)
 	])
 		await wallet.anchor.releaseFunding?.(tag);
-	const block = {
-		height: b.height,
-		header: hex(proof.encodeBlockHeader(b.header))
-	};
 	const wrote = store.transaction((tx): boolean => {
 		const now = tx.get(key);
 		if (now === undefined || readClosed(now).block) return false;
-		tx.put(key, conversionJson({ ...staged, block }));
+		tx.put(key, conversionJson({ ...staged, block: blockOf(b) }));
 		return true;
 	});
 	if (wrote)

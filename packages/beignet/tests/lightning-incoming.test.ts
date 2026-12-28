@@ -2,7 +2,7 @@ import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { asset, lightning, proof, rfq } from 'ts-tap';
+import { asset, lightning, mssmt, proof, rfq } from 'ts-tap';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -58,7 +58,8 @@ const channelData = encodeAssetFunding({
 		scriptKeys: new Map()
 	},
 	stxo: true,
-	spender: true
+	spender: true,
+	splitTree: mssmt.BranchVersion.V0
 });
 
 /** The quote a peer gave to carry an invoice of 5,000 units, at the nominal rate. */
@@ -132,6 +133,7 @@ const setup = (
 	const payments = new AssetPayments({
 		store,
 		chainParamsHrp: 'taprt',
+		splitTree: mssmt.BranchVersion.V0,
 		now: (): bigint => 100n,
 		...options
 	});

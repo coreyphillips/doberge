@@ -8,6 +8,7 @@ import {
 	tappsbt,
 	tapsend
 } from '../../src';
+import { BranchVersion } from '../../src/mssmt';
 import { acknowledge, pub, secret } from './dual_funding_fixtures';
 import { newEnv, TestKeys, type Env } from './tapgarden_fixtures';
 
@@ -92,7 +93,7 @@ export async function groupedFundingFixture(
 		second.tip.asset,
 		derive(tapgarden.keyFromRecord(second.coin.scriptKeyDescriptor!))
 	);
-	tapsend.prepareOutputAssets(transfer);
+	tapsend.prepareOutputAssets(transfer, BranchVersion.V0);
 	await tapsend.signVirtualTransaction(transfer, env.keys);
 	const roots = tapsend.createOutputCommitments([transfer], {
 		noSTXOProofs: false,

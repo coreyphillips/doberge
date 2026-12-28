@@ -3,7 +3,7 @@ import * as native from 'beignet/lightning';
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
 import path from 'path';
-import { rfq } from 'ts-tap';
+import { mssmt, rfq } from 'ts-tap';
 import type {
 	UpdateChange,
 	UpdateHtlc
@@ -248,6 +248,7 @@ export const openProfilePair = async (
 		const payments = new AssetPayments({
 			store: world.devices[side].store,
 			chainParamsHrp: 'taprt',
+			splitTree: mssmt.BranchVersion.V0,
 			now: (): bigint => now
 		});
 		const node: Record<string, unknown> = {
@@ -289,7 +290,14 @@ export const openProfilePair = async (
 			getInvoice: (): null => null,
 			getPayment: (hash: Buffer): unknown => {
 				const record = sent.get(hash.toString('hex'));
-				return record && { paymentHash: hash, direction: OUTGOING, ...record };
+				return (
+					record && {
+						paymentHash: hash,
+						direction: OUTGOING,
+						auxiliary: true,
+						...record
+					}
+				);
 			},
 			queryAuxiliaryRoute: (
 				_id: Buffer,

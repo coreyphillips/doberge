@@ -127,6 +127,27 @@ interface DiscoveryWallet {
 	onError?: (error: unknown) => void;
 }
 
+/** What an asset is called, by a description that its ID proves. */
+export const calledBy = ({
+	genesis,
+	meta
+}: AssetDescription): Pick<
+	PeerAssetOffer,
+	'name' | 'ticker' | 'decimalDisplay'
+> => {
+	const ticker = proof.metaJson(meta)?.ticker;
+	return {
+		name: genesis.tag,
+		...(typeof ticker === 'string' && ticker && ticker.length <= TICKER_MOST
+			? { ticker }
+			: {}),
+		// A genesis without metadata commits to a hash of zeros.
+		...(meta || genesis.metaHash.equals(ZERO)
+			? { decimalDisplay: proof.displayDecimals(meta) }
+			: {})
+	};
+};
+
 const pageKey = (peer: Buffer, header: Buffer): string =>
 	peer.toString('hex') + ':' + header.subarray(1, HEADER).toString('hex');
 
@@ -610,17 +631,7 @@ export class PeerAssetDiscovery {
 		const sent = metaBytes?.length ? metaBytes : undefined;
 		const meta = committed(sent, readMeta, proof.metaHash, genesis.metaHash);
 		if (sent && !meta) drop('metadata');
-		const ticker = proof.metaJson(meta)?.ticker;
-		return {
-			name: genesis.tag,
-			...(typeof ticker === 'string' && ticker && ticker.length <= TICKER_MOST
-				? { ticker }
-				: {}),
-			// A genesis without metadata commits to a hash of zeros.
-			...(meta || genesis.metaHash.equals(ZERO)
-				? { decimalDisplay: proof.displayDecimals(meta) }
-				: {})
-		};
+		return calledBy({ genesis, ...(meta && { meta }) });
 	}
 
 	close(): void {

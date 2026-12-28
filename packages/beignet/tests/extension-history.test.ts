@@ -59,13 +59,30 @@ const switched = (number: number, more: object = {}): object => ({
 	feeSats: 300,
 	...more
 });
+/** An invoice of long ago that nobody paid. */
+const invoiced = (number: number, phase = 'expired'): object => ({
+	id: id(number),
+	kind: 'receive',
+	phase,
+	at: START - 1_000,
+	updatedAt: START - 500,
+	assetId: HELD,
+	units: '25',
+	sats: 250,
+	txid: null,
+	paymentHash: id(number),
+	feeUnits: '0',
+	description: null
+});
+/** What the parts keep beside their rows, of a channel and an invoice the host has no more. */
+const OWN = { channelId: 'c4'.repeat(32), peer: PRIMARY, over: true };
 const write = (
 	rows: Rows,
 	number: number,
-	row: object = switched(number),
+	row: object = invoiced(number),
 	open = false
 ): void =>
-	viewOf(rows).set(keyOf(number), JSON.stringify({ row, own: {}, open }));
+	viewOf(rows).set(keyOf(number), JSON.stringify({ row, own: OWN, open }));
 
 describe("the wallet's history in units, in @ts-tap/beignet/extension", function () {
 	this.timeout(60000);
@@ -90,7 +107,7 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 		closed = (): boolean => false
 	): Promise<Booted> => {
 		const booted = await boot(
-			{ role: 'wallet', primaryPeer: () => PRIMARY },
+			{ role: 'wallet', primaryPeer: () => PRIMARY, now: () => START },
 			{ rows, closed, attachOnly: true }
 		);
 		running.push(booted);
@@ -200,13 +217,15 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 		};
 		expect(await page(wallet)).to.deep.equal({
 			rows: [sending, receiving],
-			next: null
+			next: null,
+			now: START + 5_000
 		});
 
 		// Each is changed where it stands, whichever began later.
 		wallet.clock.ms += 5_000;
 		payIn(wallet, asked, 25n);
-		const { rows } = await page(wallet);
+		const { rows, now } = await page(wallet);
+		expect(now).to.equal(START + 10_000);
 		expect(rows).to.deep.equal([
 			sending,
 			{ ...receiving, phase: 'paid', updatedAt: START + 10_000 }
@@ -260,26 +279,25 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 
 	it('has a switch as its writer left it, between the acts it began between', async () => {
 		const rows = newRows();
-		write(rows, 1);
+		write(rows, 1, switched(1));
 		write(
 			rows,
 			2,
 			switched(2, {
-				phase: 'confirming',
+				phase: 'returned',
 				assetId: null,
 				units: null,
 				sats: null,
 				txid: null,
 				feeSats: null
-			}),
-			true
+			})
 		);
 		const wallet = await up(rows);
 		const asked = await receive(wallet);
 		const { rows: all } = await page(wallet);
 		expect(ids(all)).to.deep.equal([asked.quoteId, id(2), id(1)]);
 		expect(all[2]).to.deep.equal({ ...switched(1), unit: unnamed(HELD) });
-		expect(all[1]).to.include({ phase: 'confirming', assetId: null });
+		expect(all[1]).to.include({ phase: 'returned', assetId: null });
 		expect(all[1]).to.deep.include({ unit: null });
 	});
 
@@ -323,7 +341,8 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 	it('is empty before the first act', async () => {
 		expect(await page(await attached(newRows()))).to.deep.equal({
 			rows: [],
-			next: null
+			next: null,
+			now: START
 		});
 	});
 
@@ -357,7 +376,7 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 
 		it('go on from a row that was dropped meanwhile', async () => {
 			const rows = newRows();
-			write(rows, 1, switched(1), true);
+			write(rows, 1, invoiced(1, 'waiting'), true);
 			for (let n = 2; n <= 2_000; n++) write(rows, n);
 			const wallet = await up(rows);
 			const { rows: some, next } = await page(wallet, '?limit=1&before=4');
@@ -371,10 +390,10 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 	});
 
 	describe('what is kept', () => {
-		it('is the newest two thousand, and every act that is still open', async () => {
+		it('is the newest two thousand, every act that is still open, and every switch', async () => {
 			const rows = newRows();
 			// Open for as long as its writer says so, however old.
-			write(rows, 1, switched(1, { phase: 'stuck' }), true);
+			write(rows, 1, invoiced(1, 'waiting'), true);
 			write(rows, 2, switched(2));
 			for (let n = 3; n <= 2_000; n++) write(rows, n);
 			const wallet = await up(rows);
@@ -383,12 +402,14 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 			await receive(wallet);
 			expect(kept(rows)).to.have.length(2_001);
 			await receive(wallet);
-			expect(kept(rows)).to.have.length(2_001);
-			expect(kept(rows).slice(0, 2)).to.deep.equal([1, 3]);
+			expect(kept(rows)).to.have.length(2_002);
+			await receive(wallet);
+			expect(kept(rows)).to.have.length(2_002);
+			expect(kept(rows).slice(0, 3)).to.deep.equal([1, 2, 4]);
 			const seen = await walk(wallet, 100);
-			expect(seen).to.have.length(2_001);
-			expect(new Set(seen).size).to.equal(2_001);
-			expect(seen.slice(-2)).to.deep.equal([id(3), id(1)]);
+			expect(seen).to.have.length(2_002);
+			expect(new Set(seen).size).to.equal(2_002);
+			expect(seen.slice(-3)).to.deep.equal([id(4), id(2), id(1)]);
 		});
 
 		it('has a receive that is waiting and a payment that is out, however old', async () => {

@@ -23,6 +23,7 @@ import type {
 	IAssetConversionFundingConfirmation,
 	IConversionStatus
 } from '../src/lightning-engine';
+import type { KeptIn } from './lightning-conversion-fixture';
 import {
 	conversionWorld,
 	exactOf,
@@ -344,6 +345,10 @@ export const staged = async (o: {
 	rate?: rfq.FixedPoint;
 	/** To an asset (#2151 T5b4b): the parent's state N, the world's 7 when left out. */
 	parentState?: string;
+	/** The giver's own store, as a world takes it. */
+	giverStore?: KeptIn;
+	/** To bitcoin: over the opened channel's one round at state 1, which the world runs (#247). */
+	secured?: boolean;
 	/**
 	 * To bitcoin (#2151 T5b4c): a converted era as the parent, its
 	 * candidate mined on `env`, the chain the era's histories are on.
@@ -367,6 +372,8 @@ export const staged = async (o: {
 		...(o.room !== undefined && { room: o.room }),
 		...(o.rate && { rate: o.rate }),
 		...(o.parentState !== undefined && { parentState: o.parentState }),
+		giverStore: o.giverStore,
+		...(o.secured && { secured: true }),
 		...(o.converted && { converted: o.converted }),
 		coins: [
 			{
@@ -472,12 +479,15 @@ export const staged = async (o: {
 
 /**
  * What `p`'s status says became of `x`'s conversion, from the rows of its
- * store alone, while the engine lists its channel closed and names it `state`.
+ * store alone, while the engine names it `state`, held when `o` says, and
+ * lists its channel closed or as `o` says; `recovered` is the engine's word
+ * that a close on the asset side is over.
  */
 export const closeSays = (
 	x: Staged,
 	p: Party,
-	state: IConversionStatus['state'] = 'funded'
+	state: IConversionStatus['state'] = 'funded',
+	o: { held?: true; listed?: string; recovered?: true } = {}
 ): ConversionOutcome =>
 	p.s.store.transaction((tx) => {
 		const attempt = hex(x.w.attempt);
@@ -486,15 +496,16 @@ export const closeSays = (
 			{
 				channelId: Buffer.from(p.s.ctx.channelId, 'hex'),
 				peerPubkey: p.s.ctx.peer,
-				state: 'FORCE_CLOSED'
+				state: o.listed ?? 'FORCE_CLOSED'
 			} as unknown as ConversionChannelInfo,
 			{
 				state,
 				attempt,
-				direction: x.w.toAsset ? 'to-asset' : 'to-plain'
+				direction: x.w.toAsset ? 'to-asset' : 'to-plain',
+				...(o.held && { held: true as const })
 			},
 			readConversionAttempt(tx, attempt),
-			false
+			!!o.recovered
 		);
 	});
 

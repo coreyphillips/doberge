@@ -1,4 +1,4 @@
-import type { lightning, tapgarden } from 'ts-tap';
+import { rfq, type lightning, type tapgarden } from 'ts-tap';
 import type { AssetConversionReason } from './lightning-conversion-reasons';
 import { unbytes, unpack } from './lightning-dual-funding-data';
 import type { IAssetConversionContext } from './lightning-engine';
@@ -172,6 +172,14 @@ export const conversionQuoteUseKey = (peer: string, quoteId: string): string =>
 export const conversionQuotaKey = (channelId: string): string =>
 	conversionNamespace + 'quota/' + channelId;
 /**
+ * The coins of units that a channel's newest conversion quote counts on, while
+ * the core book holds that quote and its time lasts: the next quote of another
+ * channel leaves them alone. Never under `quota/`, whose write says when a
+ * quote was priced.
+ */
+export const conversionCoinsKey = (channelId: string): string =>
+	conversionNamespace + 'coins/' + channelId;
+/**
  * A channel's newest attempt that ended after this side agreed to its terms,
  * as its abandoned record: the engine names such an attempt only while it
  * runs, unless it had recorded it. Written with the end, removed when the
@@ -259,6 +267,27 @@ export function readConversionAttempt(
 ): ConversionAttemptRecord | undefined {
 	const raw = tx.get(conversionAttemptKey(attempt));
 	return raw === undefined ? undefined : attemptOf(raw, attempt);
+}
+
+/**
+ * This side's record of the attempt a quote started, or undefined when it has
+ * none. It writes one before it signs anything, and the prune removes only
+ * one that was abandoned: without a record, nothing was converted under the
+ * quote. One that does not read throws, since it may be the one.
+ */
+export function readConversionOfQuote(
+	tx: lightning.LightningStoreTransaction,
+	quoteId: string
+): ConversionAttemptRecord | undefined {
+	const start = conversionAttemptKey('');
+	for (const key of tx.keys(start)) {
+		const attempt = key.slice(start.length);
+		// Its parts live under the same key and a slash.
+		if (attempt.includes('/')) continue;
+		const record = readConversionAttempt(tx, attempt);
+		if (record?.reference === quoteId) return record;
+	}
+	return undefined;
 }
 
 /** `conversionLastKey`'s record, or undefined when there is none; one that does not read throws. */
@@ -353,6 +382,8 @@ export interface ConversionToldRow {
 	state?: string;
 	held?: true;
 	close?: string;
+	/** The channel has closed, and there is no more to say of the attempt. */
+	over?: true;
 }
 
 /** A channel's `told/` row; one that does not read counts as nothing told yet. */
@@ -402,6 +433,77 @@ export function readConversionQuota(
 			(row.count as number) >= 0
 	);
 }
+
+/** A `coins/<channel>` row: the quote it is of, and the outpoints of its coins. */
+export interface ConversionCoinsRow {
+	version: 1;
+	peer: string;
+	quote: string;
+	coins: string[];
+	/** With units of this node's own, the most that the channel may hold in all. */
+	most?: string;
+}
+/** None where it does not read. */
+const coinsRow = (
+	tx: lightning.LightningStoreTransaction,
+	key: string
+): Partial<ConversionCoinsRow> | undefined => {
+	try {
+		const row = JSON.parse(tx.get(key)!) as Partial<ConversionCoinsRow> | null;
+		return row?.version === 1 ? row : undefined;
+	} catch {
+		return undefined;
+	}
+};
+/** What the quote `quote` of `peer` noted as the most for its channel. */
+export const quotedConversionMost = (
+	store: lightning.LightningStore,
+	channelId: string,
+	peer: string,
+	quote: string
+): bigint | undefined =>
+	store.transaction((tx) => {
+		const row = coinsRow(tx, conversionCoinsKey(channelId));
+		return row?.peer === peer && row.quote === quote && row.most !== undefined
+			? BigInt(row.most)
+			: undefined;
+	});
+/**
+ * The coins that the quotes this node gave count on, of those in `quotes` whose
+ * time lasts at `now`, but for the quote of the channel `besides`. A row that
+ * does not read holds nothing: a start looks for its coins anew.
+ */
+export const quotedConversionCoins = (
+	store: lightning.LightningStore,
+	quotes: readonly lightning.StoredQuote[],
+	now: bigint,
+	besides?: string
+): Set<string> => {
+	const live = new Set(
+		quotes
+			.filter(
+				({ origin, accept }) =>
+					origin === 'local' &&
+					rfq.decodeAccept(Buffer.from(accept, 'hex')).expiry > now
+			)
+			.map(({ peer, id }) => `${peer}/${id}`)
+	);
+	return store.transaction((tx) => {
+		const coins = new Set<string>();
+		for (const key of tx.keys(conversionCoinsKey(''))) {
+			if (besides !== undefined && key === conversionCoinsKey(besides))
+				continue;
+			const row = coinsRow(tx, key);
+			if (
+				row &&
+				live.has(`${row.peer}/${row.quote}`) &&
+				Array.isArray(row.coins)
+			)
+				for (const coin of row.coins) coins.add(coin);
+		}
+		return coins;
+	});
+};
 
 /**
  * The `digest/<finalDigest>` row (#2151 T4a2), in plain JSON with the

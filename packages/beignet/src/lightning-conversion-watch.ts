@@ -1,4 +1,5 @@
 import type { lightning } from 'ts-tap';
+import { listedClosed } from './lightning-conversion-closed';
 import type { AssetConversionStatusView } from './lightning-conversion-start';
 import { conversionInProgress } from './lightning-dual-conversion';
 import {
@@ -14,7 +15,9 @@ import type { ConversionChannelInfo } from './lightning-engine';
  * between blocks at the channels of the `told/` rows alone, each by the
  * node's read of that one row. A row is written when this side agrees to a
  * conversion and goes with its last change, so a node that converts nothing
- * has nothing to look at.
+ * has nothing to look at. That of a channel that closed stays: a node that
+ * started again names a peer's close only once it has read it from the chain
+ * again, and lists the conversion as before until then.
  */
 
 const TOLD = conversionToldKey('');
@@ -26,7 +29,6 @@ const TOLD = conversionToldKey('');
 const LOOKS = [0, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000];
 /** The states a message of the peer ends. */
 const MOVING: readonly string[] = ['pending', 'released', 'funded'];
-const CLOSED: readonly string[] = ['CLOSED', 'FORCE_CLOSED'];
 
 /** What an event says of a conversion. */
 export type AssetConversionChange = Pick<
@@ -42,8 +44,7 @@ const over = (
 ): boolean => {
 	if (view.close) return view.close !== 'open';
 	return (
-		CLOSED.includes(String(row.state)) ||
-		view.state === 'stuck' ||
+		listedClosed(row) ||
 		(!view.held && !MOVING.includes(view.state) && view.state !== 'cancelled')
 	);
 };
@@ -105,17 +106,23 @@ export class ConversionWatch {
 		this.looks++;
 		this.timer = setTimeout(() => {
 			this.timer = undefined;
-			if (this.told().filter((id) => this.lookAt(id)).length && !this.stopped)
+			if (
+				this.told(true).filter((id) => this.lookAt(id)).length &&
+				!this.stopped
+			)
 				this.next();
 		}, wait);
 		this.timer.unref?.();
 	}
 
-	/** The channels there may be more to say of. */
-	private told(): string[] {
+	/** The channels with a row, or only those that are not over. */
+	private told(running = false): string[] {
 		try {
 			return this.store.transaction((tx) =>
-				tx.keys(TOLD).map((key) => key.slice(TOLD.length))
+				tx
+					.keys(TOLD)
+					.map((key) => key.slice(TOLD.length))
+					.filter((id) => !running || !readToldConversion(tx, id)?.over)
 			);
 		} catch (error) {
 			this.onError(error);
@@ -150,22 +157,25 @@ export class ConversionWatch {
 			const attempt = view.attempt.toString('hex');
 			const news = this.store.transaction((tx) => {
 				const said = readToldConversion(tx, id);
-				const same =
-					said?.attempt === attempt &&
-					said.state === state &&
-					said.held === held &&
-					said.close === close;
-				if (over(row, view)) {
-					// One that was over before any row named it is no news.
-					if (said) tx.remove(conversionToldKey(id));
-					return !!said && !same;
-				}
-				if (!same)
+				const ended = over(row, view);
+				// One that was over before any row named it is no news.
+				if (ended && !said) return false;
+				const ours = said?.attempt === attempt;
+				const closed = listedClosed(row);
+				const known = ours && said.state === state;
+				// The close was told, and the node has not read it again yet. One
+				// that was open can be gone, and the conversion go on.
+				if (!closed && ((ours && said.over) || (known && said.close)))
+					return false;
+				const same = known && said.held === held && said.close === close;
+				if (ended && !closed) tx.remove(conversionToldKey(id));
+				else if (!same)
 					putToldConversion(tx, id, {
 						attempt,
 						state,
 						...(held && { held }),
-						...(close && { close })
+						...(close && { close }),
+						...(ended && { over: true })
 					});
 				return !same;
 			});

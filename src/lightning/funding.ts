@@ -2,6 +2,7 @@ import { assetId, decodeAsset, encodeAsset, type Asset } from '../asset';
 import { parseCompressedPubKey } from '../crypto/keys';
 import { expectLength, sha256, U64_MAX } from '../encoding';
 import { TapError, type TapErrorCode } from '../errors';
+import { BranchVersion } from '../mssmt/node';
 import type { ReorgChain } from '../tapgarden/reorg';
 import {
 	decodeFile,
@@ -11,6 +12,7 @@ import {
 	decodeTx,
 	encodeTx,
 	txid,
+	verifyKept,
 	type Proof,
 	type File,
 	type MsgTx
@@ -29,6 +31,7 @@ import {
 	type AssetOutput,
 	type FundingMessage
 } from '../tapchannelmsg';
+import { splitTreeVersions } from '../vm/vm';
 import { encodeAssetBalances, decodeAssetBalances } from './htlc';
 import type { PeerMessage } from './rfq-client';
 import {
@@ -58,6 +61,8 @@ interface StoredTerms {
 	assets: string;
 	stxo: boolean;
 	spender: boolean;
+	/** Set when the split trees are V1. Terms stored without it have V0 ones. */
+	splitTreeV1?: true;
 	decimalDisplay: number;
 	groupKey?: string;
 }
@@ -164,6 +169,7 @@ const deserializeTerms = (terms: StoredTerms): FundingTerms => ({
 	assets: decodeAssetBalances(unhex(terms.assets)),
 	stxo: terms.stxo,
 	spender: terms.spender,
+	splitTree: terms.splitTreeV1 ? BranchVersion.V1 : BranchVersion.V0,
 	decimalDisplay: terms.decimalDisplay,
 	groupKey: terms.groupKey === undefined ? undefined : unhex(terms.groupKey)
 });
@@ -206,6 +212,7 @@ const serializeTerms = (terms: FundingTerms): StoredTerms => {
 		assets: hex(encodeAssetBalances(terms.assets)),
 		stxo: terms.stxo,
 		spender: terms.spender,
+		...(terms.splitTree === BranchVersion.V1 ? { splitTreeV1: true } : {}),
 		decimalDisplay,
 		groupKey: terms.groupKey && hex(terms.groupKey)
 	};
@@ -636,7 +643,8 @@ export class FundingController {
 	 */
 	private async verifiedInputs(
 		record: StoredFunding,
-		chain?: ReorgChain
+		chain?: ReorgChain,
+		verification = this.options.verification
 	): Promise<VerifiedFundingInput[]> {
 		const supporting = this.storedGroupProvenance(record);
 		const verified = await Promise.all(
@@ -644,14 +652,14 @@ export class FundingController {
 				chain
 					? verifyConfirmedFundingInput(
 							decodeProof(unhex(input.proof)),
-							this.options.verification,
+							verification,
 							chain,
 							decodeFile(unhex(input.provenance)),
 							supporting
 						)
 					: verifyFundingInput(
 							decodeProof(unhex(input.proof)),
-							this.options.verification,
+							verification,
 							decodeFile(unhex(input.provenance)),
 							supporting
 						)
@@ -766,8 +774,10 @@ export class FundingController {
 						assets: [
 							{ assetId: first.message.assetId, amount: first.message.amount }
 						],
+						// The policy names these once it accepts the proposal.
 						stxo: false,
-						spender: false
+						spender: false,
+						splitTree: BranchVersion.V0
 					},
 					false,
 					true
@@ -1003,7 +1013,8 @@ export class FundingController {
 						terms,
 						outputs,
 						inputProofs,
-						this.options.verification
+						this.options.verification,
+						splitTreeVersions(false)
 					);
 					if (!this.options.acceptIncoming)
 						fail(
@@ -1023,9 +1034,11 @@ export class FundingController {
 						groupKey: terms.groupKey && Buffer.from(terms.groupKey)
 					});
 					this.checkLive(record);
-					if (decision === false) {
+					if (decision === false || (decision && 'refused' in decision)) {
 						record.phase = 'rejected';
-						record.error = 'incoming funding policy rejected the proposal';
+						record.error = decision
+							? decision.refused
+							: 'incoming funding policy rejected the proposal';
 						record.proposalPending = false;
 						this.enqueue(record, {
 							type: M.AssetFundingAck,
@@ -1042,6 +1055,7 @@ export class FundingController {
 						...terms,
 						stxo: decision.stxo,
 						spender: decision.spender,
+						splitTree: decision.splitTree,
 						decimalDisplay: decision.decimalDisplay,
 						groupKey: decision.groupKey ?? terms.groupKey
 					};
@@ -1128,17 +1142,22 @@ export class FundingController {
 		record: StoredFunding,
 		outputs: readonly AssetOutput[],
 		confirmed = false,
-		chain?: ReorgChain
+		chain?: ReorgChain,
+		verification = this.options.verification
 	): Promise<void> {
 		if (!record.negotiation)
 			fail(E.InvalidState, 'native funding negotiation is missing');
 		await verifyFundingSuffixes(
 			deserializeTerms(record.terms),
 			record.outputs.map((a) => decodeAsset(unhex(a))),
-			await this.verifiedInputs(record, confirmed ? chain : undefined),
+			await this.verifiedInputs(
+				record,
+				confirmed ? chain : undefined,
+				verification
+			),
 			outputs,
 			decodeNegotiation(record.negotiation!),
-			this.options.verification,
+			verification,
 			confirmed
 		);
 	}
@@ -1298,7 +1317,9 @@ export class FundingController {
 	 * chain, as after a reorg the input's history went through, is moved to
 	 * the block that holds its anchor transaction now and stored so with the
 	 * flow (`verifyConfirmedFundingInput`). Without it, such an input fails
-	 * the confirmation.
+	 * the confirmation. Proofs that only an activation height refuses are
+	 * taken: the channel is there, and what it holds besides its assets is
+	 * brought back through it.
 	 */
 	async confirm(
 		id: Buffer,
@@ -1328,7 +1349,13 @@ export class FundingController {
 				record.phase = 'committed';
 				this.save(record);
 			}
-			await this.validateSuffixes(record, confirmedOutputs, true, chain);
+			const { verification } = this.options;
+			await verifyKept(verification.context, (context) =>
+				this.validateSuffixes(record, confirmedOutputs, true, chain, {
+					...verification,
+					context
+				})
+			);
 			record.fundingOutputs = hex(encodeAssetOutputList(confirmedOutputs));
 			record.phase = 'active';
 			this.save(record);

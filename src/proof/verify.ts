@@ -13,6 +13,7 @@ import type { TapCommitment } from '../commitment/tap-commitment';
 import type { TapscriptPreimage } from '../commitment/tapscript';
 import { newInputSet, type InputSet } from '../tapscript/tx';
 import { Engine, VmErrorCode } from '../vm';
+import { proofSplitTreeVersions } from './activation';
 import { ProofErrorCode } from './errors';
 import { checkFileHashChain, validateFile, type File } from './file';
 import type { MetaReveal } from './meta';
@@ -129,7 +130,8 @@ const verifyAssetStateTransition = async (
 	p: Proof,
 	prev: AssetSnapshot | undefined,
 	ctx: VerifierContext,
-	skipTimeLockValidation: boolean
+	skipTimeLockValidation: boolean,
+	skipChainVerification: boolean
 ): Promise<boolean> => {
 	let newAsset = p.asset;
 	let splitAsset: SplitAsset | undefined;
@@ -160,7 +162,13 @@ const verifyAssetStateTransition = async (
 	await new Engine(newAsset, splitAssets, prevAssets, {
 		chainLookup: ctx.chainLookup,
 		blockHeight: p.blockHeight,
-		skipTimeLockValidation
+		skipTimeLockValidation,
+		splitTreeVersions: await proofSplitTreeVersions(
+			p,
+			ctx.splitTreeActivationHeight,
+			ctx.chainLookup,
+			skipChainVerification
+		)
 	}).execute();
 	return splitAsset !== undefined;
 };
@@ -218,7 +226,8 @@ export const verifyProof = async (
 			p,
 			prev,
 			ctx,
-			opts.skipTimeLockValidation ?? false
+			opts.skipTimeLockValidation ?? false,
+			opts.skipChainVerification ?? false
 		);
 	}
 	if (p.challengeWitness !== undefined) {

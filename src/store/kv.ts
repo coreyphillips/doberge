@@ -149,6 +149,7 @@ const K = {
 	parcel: 'parcel/',
 	parcelActive: 'parcel.active/',
 	parcelUnburied: 'parcel.unburied/',
+	parcelMayBeOut: 'parcel.maybeout/',
 	receive: 'receive/',
 	receiveByKey: 'receive.key/',
 	keyIndex: 'keyindex/'
@@ -181,6 +182,8 @@ const parcelIndexes = (p: SendParcel | undefined): string[] => {
 		out.push(`${K.parcelActive}${enc(p.id)}`);
 	if (parcelMatches(p, { unburiedOnly: true }))
 		out.push(`${K.parcelUnburied}${enc(p.id)}`);
+	if (parcelMatches(p, { mayBeOutOnly: true }))
+		out.push(`${K.parcelMayBeOut}${enc(p.id)}`);
 	return out;
 };
 const receiveIndexes = (r: ReceiveRecord | undefined): string[] =>
@@ -457,7 +460,9 @@ export const keyValueStores = (backend: KeyValueBackend): KeyValueStores => {
 				? await viaIndex<SendParcel>(K.parcelActive, K.parcel)
 				: f.unburiedOnly
 					? await viaIndex<SendParcel>(K.parcelUnburied, K.parcel)
-					: await scan<SendParcel>(K.parcel);
+					: f.mayBeOutOnly
+						? await viaIndex<SendParcel>(K.parcelMayBeOut, K.parcel)
+						: await scan<SendParcel>(K.parcel);
 			return rows.filter((p) => parcelMatches(p, f));
 		}
 	};

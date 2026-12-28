@@ -1,18 +1,24 @@
 import { expect } from 'chai';
 import { sha256 } from '@noble/hashes/sha256';
 import {
+	BranchNode,
+	BranchVersion,
 	CompactedTree,
 	CompressedProof,
+	ComputedNode,
 	EMPTY_LEAF_NODE,
+	EMPTY_TREE,
 	EMPTY_TREE_ROOT_HASH,
 	FullTree,
 	LeafNode,
+	MAX_TREE_LEVELS,
 	MemoryTreeStore,
 	MssmtErrorCode,
 	Proof,
 	decodeProof,
 	encodeProof,
-	verifyMerkleProof
+	verifyMerkleProof,
+	type Node
 } from '../../src/mssmt';
 import { EncodingErrorCode } from '../../src/encoding';
 import { TapError } from '../../src/errors';
@@ -235,5 +241,148 @@ describe('mssmt', () => {
 		// The failed insert left the tree unchanged.
 		expect(tree.get(key).isEmpty()).to.equal(true);
 		expect(tree.root().nodeSum()).to.equal(max);
+	});
+});
+
+// tapd's TestBranchV1Hash, TestVersionedRootSumEquivalence and
+// TestBranchV1Trees.
+describe('mssmt V1 branches', () => {
+	const hashOf = (
+		left: Buffer,
+		leftSum: bigint,
+		right: Buffer,
+		rightSum: bigint
+	): string => {
+		const sum = (n: bigint): Buffer => {
+			const b = Buffer.alloc(8);
+			b.writeBigUInt64BE(n);
+			return b;
+		};
+		return Buffer.from(
+			sha256(Buffer.concat([left, sum(leftSum), right, sum(rightSum)]))
+		).toString('hex');
+	};
+	const v1 = (left: Node, right: Node): BranchNode =>
+		new BranchNode(left, right, BranchVersion.V1);
+
+	it('hashes the hash and the sum of each child', () => {
+		const left = new LeafNode(Buffer.from('left'), 3n);
+		const right = new LeafNode(Buffer.from('right'), 5n);
+		expect(v1(left, right).nodeHash().toString('hex')).to.equal(
+			hashOf(left.nodeHash(), 3n, right.nodeHash(), 5n)
+		);
+		expect(v1(left, right).nodeSum()).to.equal(8n);
+	});
+
+	it('gives the empty subtree above two empty ones, and hashes every other', () => {
+		for (let height = 1; height <= MAX_TREE_LEVELS; height++) {
+			const above = v1(EMPTY_TREE[height], EMPTY_TREE[height]);
+			expect(above.nodeHash().equals(EMPTY_TREE[height - 1].nodeHash())).equal(
+				true
+			);
+			expect(above.nodeSum()).to.equal(0n);
+		}
+		const empty = EMPTY_TREE[10].nodeHash();
+		expect(
+			v1(new ComputedNode(empty, 1n), EMPTY_TREE[10]).nodeHash().toString('hex')
+		).to.equal(hashOf(empty, 1n, empty, 0n));
+		const root = EMPTY_TREE[0].nodeHash();
+		expect(
+			v1(EMPTY_TREE[0], EMPTY_TREE[0]).nodeHash().toString('hex')
+		).to.equal(hashOf(root, 0n, root, 0n));
+		const [ten, nine] = [EMPTY_TREE[10], EMPTY_TREE[9]];
+		expect(v1(ten, nine).nodeHash().toString('hex')).to.equal(
+			hashOf(ten.nodeHash(), 0n, nine.nodeHash(), 0n)
+		);
+	});
+
+	it('checks a proof as it computes its root, in both versions', () => {
+		const rand = prng(3);
+		for (let round = 0; round < 24; round++) {
+			const key = rand(32);
+			const leaf =
+				round % 3 === 0
+					? EMPTY_LEAF_NODE
+					: new LeafNode(rand(8), BigInt(round) + 1n);
+			const numEmpty = round % 5 === 0 ? MAX_TREE_LEVELS : round * 10;
+			const nodes = Array.from({ length: MAX_TREE_LEVELS }, (_, i) =>
+				i < numEmpty || rand(1)[0] % 2 === 0
+					? EMPTY_TREE[MAX_TREE_LEVELS - i]
+					: new ComputedNode(rand(32), BigInt(rand(1)[0]))
+			);
+			const proof = new Proof(nodes);
+			const { V0, V1 } = BranchVersion;
+			const [v0Root, v1Root] = [V0, V1].map((v) => proof.root(key, leaf, v));
+			expect(proof.root(key, leaf).nodeHash()).to.deep.equal(v0Root.nodeHash());
+			expect(verifyMerkleProof(key, leaf, proof, v0Root, V0)).to.equal(true);
+			expect(verifyMerkleProof(key, leaf, proof, v1Root, V1)).to.equal(true);
+			// An empty leaf under empty siblings is the one tree both share.
+			const same = leaf.isEmpty() && numEmpty === MAX_TREE_LEVELS;
+			expect(v0Root.nodeHash().equals(v1Root.nodeHash())).to.equal(same);
+			expect(verifyMerkleProof(key, leaf, proof, v1Root, V0)).to.equal(same);
+			expect(verifyMerkleProof(key, leaf, proof, v0Root, V1)).to.equal(same);
+		}
+	});
+
+	it('gives full and compacted trees one root and proofs that verify in V1 alone', () => {
+		const rand = prng(4);
+		const { V0, V1 } = BranchVersion;
+		const v0Tree = new CompactedTree();
+		const full = new FullTree(new MemoryTreeStore(), V1);
+		const compact = new CompactedTree(new MemoryTreeStore(), V1);
+		const keys = Array.from({ length: 100 }, () => rand(32));
+		// Keys with a long common prefix split deep subtrees.
+		for (let i = 7; i < keys.length; i += 8) {
+			keys[i] = Buffer.from(keys[i - 1]);
+			keys[i][31] ^= 0x80;
+		}
+		keys.forEach((key, i) => {
+			const leaf = new LeafNode(rand(1 + (i % 40)), BigInt(i + 1));
+			for (const tree of [v0Tree, full, compact]) tree.insert(key, leaf);
+		});
+		const root = compact.root();
+		expect(full.root().nodeHash()).to.deep.equal(root.nodeHash());
+		expect(full.root().nodeSum()).to.equal(root.nodeSum());
+		expect(v0Tree.root().nodeSum()).to.equal(root.nodeSum());
+		expect(v0Tree.root().nodeHash().equals(root.nodeHash())).to.equal(false);
+
+		for (const key of [...keys, rand(32)]) {
+			const bytes = encodeProof(compact.merkleProof(key));
+			expect(encodeProof(full.merkleProof(key)).equals(bytes)).to.equal(true);
+			const leaf = compact.get(key);
+			for (const proof of [compact.merkleProof(key), decodeProof(bytes)]) {
+				expect(verifyMerkleProof(key, leaf, proof, root, V1)).to.equal(true);
+				expect(verifyMerkleProof(key, leaf, proof, root, V0)).to.equal(false);
+				expect(verifyMerkleProof(key, leaf, proof, root)).to.equal(false);
+			}
+		}
+		for (const key of keys)
+			for (const tree of [full, compact]) tree.delete(key);
+		for (const tree of [full, compact])
+			expect(tree.root().nodeHash().equals(EMPTY_TREE_ROOT_HASH)).to.equal(
+				true
+			);
+	});
+
+	it('rejects a proof whose sums overflow', () => {
+		const max = (1n << 64n) - 1n;
+		const tree = new FullTree(new MemoryTreeStore(), BranchVersion.V1).insert(
+			Buffer.alloc(32, 1),
+			new LeafNode(Buffer.from('a'), max)
+		);
+		const key = Buffer.alloc(32, 2);
+		const leaf = new LeafNode(Buffer.from('b'), 1n);
+		expect(
+			verifyMerkleProof(
+				key,
+				leaf,
+				tree.merkleProof(key),
+				tree.root(),
+				BranchVersion.V1
+			)
+		).to.equal(false);
+		expect(() => tree.insert(key, leaf))
+			.to.throw(TapError)
+			.with.property('code', MssmtErrorCode.SumOverflow);
 	});
 });

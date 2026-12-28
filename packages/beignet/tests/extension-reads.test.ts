@@ -5,7 +5,8 @@ import type {
 	AssetExtensionAssets,
 	AssetExtensionInfo,
 	AssetExtensionOptions,
-	AssetExtensionState
+	AssetExtensionState,
+	AssetExtensionSwitch
 } from '../src/extension';
 import { assetBackend } from '../src/extension-rows';
 import type { IAuxiliaryChannelConfig } from '../src/lightning-engine';
@@ -31,6 +32,7 @@ const UNIT = unnamed(ASSET);
 const OTHER = Buffer.alloc(32, 0xc3);
 const STRANGER = '02' + 'ab'.repeat(32);
 const TXID = '7d'.repeat(32);
+const NOW = 1_900_000_000_000;
 const NOTHING = { maxUnits: '0', reason: 'NO_CHANNEL' };
 const none = (reason: string): object => ({ maxUnits: '0', reason });
 const both = (limit: object): object => ({ send: limit, receive: limit });
@@ -49,6 +51,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 			{
 				role: 'wallet',
 				primaryPeer: () => PRIMARY,
+				now: () => NOW,
 				...options
 			} as AssetExtensionOptions,
 			given
@@ -66,6 +69,26 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 
 	const state = (booted: Booted): Promise<AssetExtensionState> =>
 		booted.get<AssetExtensionState>('/state');
+	/** One that this module has not begun: only the host's word is known. */
+	const known = (
+		more: Partial<AssetExtensionSwitch>
+	): AssetExtensionSwitch => ({
+		id: null,
+		phase: 'confirming',
+		to: null,
+		gives: null,
+		gets: null,
+		receiveUnits: null,
+		feeSats: null,
+		txid: null,
+		confirmations: null,
+		needed: 3,
+		held: false,
+		reason: null,
+		at: null,
+		now: NOW,
+		...more
+	});
 	const balance = (total: string | null, more: object = {}): object => ({
 		totalUnits: total,
 		availableUnits: total,
@@ -374,7 +397,8 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 					onChain: { assets: [], reason: null },
 					...both(none('CHANNEL_HELD')),
 					othersClosing: 0,
-					conversion: null
+					// Its block has left the chain. The hold stays, also when it is back.
+					conversion: known({ phase: 'uncertain', held: true })
 				});
 			}
 			// A bitcoin channel can be held as well: its row alone says so.
@@ -519,6 +543,25 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 		});
 
 		describe('in the middle of a switch', () => {
+			const ATTEMPT = 'a1'.repeat(32);
+			/** Has the host say more of a conversion than these rows let it. */
+			const saying = async (
+				more: object,
+				run: () => Promise<void>
+			): Promise<void> => {
+				const real = AssetLightningService.prototype.conversionStatus;
+				AssetLightningService.prototype.conversionStatus = function (
+					this: never,
+					id: Buffer
+				): ReturnType<typeof real> {
+					return { ...real.call(this, id)!, ...more };
+				};
+				try {
+					await run();
+				} finally {
+					AssetLightningService.prototype.conversionStatus = real;
+				}
+			};
 			const open = [
 				['pending', 'agreeing'],
 				['released', 'confirming'],
@@ -535,7 +578,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 						row: {
 							conversion: {
 								state: word,
-								attempt: 'a1'.repeat(32),
+								attempt: ATTEMPT,
 								direction: 'to-plain',
 								candidateTxid: TXID,
 								reason: 'what the peer wrote'
@@ -547,7 +590,7 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 						unit: UNIT,
 						channel: { channelId, state: 'open', held: false, closing: false },
 						...both(none('SWITCH_IN_PROGRESS')),
-						conversion: { id: null, phase, to: 'bitcoin', txid: TXID }
+						conversion: known({ phase, to: 'bitcoin', txid: TXID })
 					});
 					expect(answer.assetBalance).to.include({
 						totalUnits: '600',
@@ -563,43 +606,58 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				const quoteId = Buffer.alloc(32, 0x4e);
 				const channelId = plain(booted, 1, {
 					state: 'ERRORED',
-					conversion: { state: 'released', direction: 'to-asset' }
+					conversion: {
+						state: 'released',
+						attempt: ATTEMPT,
+						direction: 'to-asset'
+					}
 				});
 				plain(booted, 2);
 				expect(await state(booted)).to.deep.include({
 					unit: 'bitcoin',
 					channel: { channelId, state: 'waiting', held: false, closing: false },
 					...both(none('SWITCH_IN_PROGRESS')),
-					conversion: { id: null, phase: 'confirming', to: null, txid: null }
+					conversion: known({})
 				});
-				const real = AssetLightningService.prototype.conversionStatus;
-				AssetLightningService.prototype.conversionStatus = function (
-					this: never,
-					id: Buffer
-				): ReturnType<typeof real> {
-					return {
-						...real.call(this, id)!,
-						host: {
-							state: 'released',
-							role: 'taker',
-							quoteId,
-							reason: 'what the peer wrote',
-							trade: { assetId: FUNDED_ASSET }
-						} as never
-					};
+				const trade = {
+					assetId: FUNDED_ASSET,
+					units: 5_000n,
+					bitcoinMsat: 70_000_001n,
+					feeSats: 900n,
+					receiveUnits: 200n
 				};
-				try {
-					const answer = await state(booted);
-					expect(answer.conversion).to.deep.equal({
-						id: quoteId.toString('hex'),
-						phase: 'confirming',
-						to: ASSET,
-						txid: null
-					});
-					expect(JSON.stringify(answer)).to.not.include('the peer wrote');
-				} finally {
-					AssetLightningService.prototype.conversionStatus = real;
-				}
+				const told = { id: quoteId.toString('hex'), to: ASSET };
+				for (const [role, sides] of [
+					[
+						'taker',
+						{
+							gives: { sats: 70_001 },
+							gets: { assetId: ASSET, units: '5000' },
+							receiveUnits: '200',
+							feeSats: 900
+						}
+					],
+					// What the wallet behind a primary gives is not what the primary gives.
+					['giver', {}]
+				] as const)
+					await saying(
+						{
+							host: {
+								state: 'released',
+								role,
+								quoteId,
+								reason: 'what the peer wrote',
+								trade
+							}
+						},
+						async () => {
+							const answer = await state(booted);
+							expect(answer.conversion).to.deep.equal(
+								known({ ...told, ...sides })
+							);
+							expect(JSON.stringify(answer)).to.not.include('the peer wrote');
+						}
+					);
 			});
 
 			it('says that it does not know what comes back of a channel that closed first', async () => {
@@ -609,12 +667,18 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 							const booted = await up();
 							const row: Partial<ChannelRow> = {
 								state: closed,
-								conversion: { state: word, direction, candidateTxid: TXID }
+								conversion: {
+									state: word,
+									attempt: ATTEMPT,
+									direction,
+									candidateTxid: TXID
+								}
 							};
-							const channelId =
+							const closes = (seed: number): string =>
 								direction === 'to-asset'
-									? plain(booted, 1, row)
-									: asset(booted, 1, { info: { state: closed }, row });
+									? plain(booted, seed, row)
+									: asset(booted, seed, { info: { state: closed }, row });
+							const channelId = closes(1);
 							expect(await state(booted)).to.deep.equal({
 								unit: null,
 								channel: {
@@ -627,16 +691,25 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 								onChain: { assets: [], reason: null },
 								...both({ maxUnits: null, reason: 'CHANNEL_CLOSING' }),
 								othersClosing: 0,
-								conversion: {
-									id: null,
-									phase: 'confirming',
+								conversion: known({
+									phase: 'closed',
 									to: direction === 'to-asset' ? null : 'bitcoin',
 									txid: TXID
-								}
+								})
 							});
-							if (direction === 'to-plain') continue;
-							// The engine never ends such a switch, so there can be two.
-							plain(booted, 2, row);
+							// Until the host says which side of the switch came back.
+							for (const close of ['asset', 'bitcoin'])
+								await saying({ close }, async () => {
+									expect(await state(booted)).to.deep.include({
+										unit: null,
+										channel: null,
+										...both(NOTHING),
+										othersClosing: 0,
+										conversion: null
+									});
+								});
+							// There can be two until the host says what came back.
+							closes(2);
 							expect(await state(booted)).to.deep.include({
 								unit: null,
 								channel: null,
@@ -649,8 +722,104 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 								channelId: next,
 								state: 'open'
 							});
-							expect(answer.othersClosing).to.equal(0);
+							// What comes back from the others is in no amount.
+							expect(answer.othersClosing).to.equal(2);
+							await saying({ close: 'bitcoin' }, async () => {
+								expect((await state(booted)).othersClosing).to.equal(0);
+							});
 						}
+			});
+
+			it('says a channel is held no more once it has closed, and shows the next one in its place', async () => {
+				const closed = (
+					word: 'adopted' | 'stuck' | 'reverted',
+					direction: 'to-asset' | 'to-plain'
+				): Partial<ChannelRow> => ({
+					state: 'FORCE_CLOSED',
+					conversion: {
+						state: word,
+						attempt: ATTEMPT,
+						direction,
+						candidateTxid: TXID,
+						held: true
+					}
+				});
+				for (const [holds, word, direction, counted] of [
+					['bitcoin', 'adopted', 'to-plain', 1],
+					// Held for an earlier switch: nobody ever says that it is over.
+					['bitcoin', 'reverted', 'to-asset', 0],
+					['asset', 'adopted', 'to-asset', 1],
+					['asset', 'stuck', 'to-plain', 1]
+				] as const) {
+					const booted = await up();
+					const row = closed(word, direction);
+					const channelId =
+						holds === 'bitcoin'
+							? plain(booted, 1, row)
+							: asset(booted, 1, { info: { state: 'FORCE_CLOSED' }, row });
+					expect(await state(booted), word).to.deep.include({
+						unit: null,
+						channel: {
+							channelId,
+							state: 'closing',
+							held: false,
+							closing: true
+						},
+						...both({ maxUnits: null, reason: 'CHANNEL_CLOSING' }),
+						conversion: known({
+							phase: 'closed',
+							to: direction === 'to-plain' ? 'bitcoin' : null,
+							txid: TXID
+						})
+					});
+					const next = plain(booted, 2);
+					expect(await state(booted), word).to.deep.include({
+						unit: 'bitcoin',
+						channel: {
+							channelId: next,
+							state: 'open',
+							held: false,
+							closing: false
+						},
+						conversion: null,
+						othersClosing: counted
+					});
+				}
+				// One that can never confirm leaves the bitcoin where it was.
+				const booted = await up();
+				plain(booted, 1, closed('stuck', 'to-asset'));
+				expect(await state(booted)).to.deep.include({
+					unit: null,
+					channel: null,
+					...both(NOTHING),
+					conversion: null,
+					othersClosing: 0
+				});
+			});
+
+			it('says so when it cannot read what a channel that switches back to bitcoin holds', async () => {
+				const booted = await up();
+				asset(booted, 2, {
+					units: null,
+					row: {
+						conversion: {
+							state: 'released',
+							attempt: ATTEMPT,
+							direction: 'to-plain',
+							candidateTxid: TXID
+						}
+					}
+				});
+				expect(await state(booted)).to.deep.include({
+					unit: null,
+					assetBalance: balance(null, { reason: 'RECORDS_UNREADABLE' }),
+					...both({ maxUnits: null, reason: 'RECORDS_UNREADABLE' }),
+					conversion: known({
+						phase: 'confirming',
+						to: 'bitcoin',
+						txid: TXID
+					})
+				});
 			});
 
 			it('says nothing of one that is over', async () => {
@@ -668,13 +837,22 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 						conversion: null
 					});
 				}
+				// It confirmed after all, and the wallet has settled its part.
+				booted.channels[0].conversion = { state: 'reverted', held: true };
+				await saying({ traded: 'everything' }, async () => {
+					expect(await state(booted)).to.deep.include({
+						...both(none('CHANNEL_HELD')),
+						conversion: null
+					});
+				});
 			});
 		});
 
 		it('is cued by a pass that finds it changed, and by no other', async () => {
 			const flows = watchFlows();
 			try {
-				const booted = await up();
+				let ms = NOW;
+				const booted = await up({ now: () => ms });
 				const cues = (): unknown[] =>
 					booted.events
 						.filter(({ name }) => name === 'assets:state')
@@ -693,6 +871,18 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				expect(cues()).to.deep.equal([{}, {}]);
 				await pass(123);
 				expect(cues()).to.deep.equal([{}, {}]);
+				booted.channels[0].conversion = { state: 'pending' };
+				await pass(124);
+				expect(cues()).to.have.length(3);
+				// Only the phase of the switch is another.
+				booted.channels[0].conversion = { state: 'released' };
+				await pass(125);
+				expect(cues()).to.have.length(4);
+				// The wallet's own time beside it is no change of it.
+				ms += 60_000;
+				await pass(126);
+				expect(cues()).to.have.length(4);
+				expect((await state(booted)).conversion).to.include({ now: ms });
 			} finally {
 				flows.undo();
 			}
@@ -722,7 +912,8 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 					reason: null
 				},
 				backup: { state: 'missing' },
-				failing: []
+				failing: [],
+				now: NOW
 			});
 		});
 
@@ -789,7 +980,8 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 			...unnamed(id.toString('hex')),
 			bid: null,
 			ask: null,
-			priceAt: null
+			priceAt: null,
+			now: NOW
 		}));
 		const list = (booted: Booted): Promise<AssetExtensionAssets> =>
 			booted.get<never>('/assets');

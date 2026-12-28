@@ -25,61 +25,47 @@ import {
 	type LocalPlan,
 	type Proposal
 } from './lightning-dual-funding-data';
+import {
+	coinsFor,
+	freeCoins,
+	historyLengths,
+	type CoinChoice,
+	type UnitCoin
+} from './lightning-unit-coins';
 
+/**
+ * The records of the coins that `wanted` is taken from, for the plan tagged
+ * `owner`: each amount by `coinsFor`, less what a coin already taken for
+ * another holds of it. With the same coins it is the same choice each time.
+ */
 export function selectAssets(
 	records: tapgarden.OwnedAssetRecord[],
 	wanted: readonly { assetId: Buffer; amount: bigint }[],
 	group: Buffer | undefined,
-	owner: string
+	owner: string,
+	choice?: CoinChoice
 ): tapgarden.OwnedAssetRecord[] {
-	if (
-		!wanted.length ||
-		wanted.length > 3 ||
-		new Set(wanted.map((a) => hex(a.assetId))).size !== wanted.length
-	)
+	const assets = new Set(wanted.map((a) => hex(a.assetId)));
+	if (!wanted.length || wanted.length > 3 || assets.size !== wanted.length)
 		throw Error('Opening requires distinct asset allocations');
-	const available = records.filter((a) => !a.spent && !a.spentExternally);
-	// A plan that does not name everything a coin holds is refused.
-	const partial = new Set(
-		records
-			.filter((a) => a.spent || a.spentExternally)
-			.map((a) => a.anchorOutPoint)
-	);
-	const eligible = (r: tapgarden.OwnedAssetRecord): boolean =>
-		!partial.has(r.anchorOutPoint) &&
-		!r.watchOnly &&
-		!!r.anchorKeyDescriptor &&
-		!!r.scriptKeyDescriptor &&
-		(!r.reservedBy || r.reservedBy === owner) &&
-		r.groupKey === (group && hex(group));
+	const coins = freeCoins(records, assets, group && hex(group), owner, choice);
 	const selected = new Set<string>();
 	for (const w of wanted) {
 		if (w.assetId.length !== 32 || w.amount <= 0n)
 			throw Error('Invalid local asset allocation');
-		const id = hex(w.assetId);
-		let units = 0n;
-		for (const selectedRecord of available
-			.filter((a) => a.assetId === id && eligible(a))
-			.sort(
-				(a, b) =>
-					a.anchorOutPoint.localeCompare(b.anchorOutPoint) ||
-					a.scriptKey.localeCompare(b.scriptKey)
-			)) {
-			selected.add(selectedRecord.anchorOutPoint);
-			units += BigInt(selectedRecord.amount);
-			if (units >= w.amount) break;
+		let missing = w.amount;
+		const others: UnitCoin[] = [];
+		for (const { outpoint, history, units: held } of coins) {
+			const units = held.get(hex(w.assetId)) ?? 0n;
+			if (selected.has(outpoint)) missing -= units;
+			else if (units) others.push({ outpoint, history, units });
 		}
-		if (units < w.amount)
-			throw Error('Insufficient available assets for opening');
+		if (missing <= 0n) continue;
+		const picked = coinsFor(others, missing, choice?.fits);
+		if (!picked) throw Error('Insufficient available assets for opening');
+		for (const { outpoint } of picked) selected.add(outpoint);
 	}
-	const picked = available.filter((r) => selected.has(r.anchorOutPoint));
-	if (
-		picked.some(
-			(r) => !eligible(r) || !wanted.some((w) => hex(w.assetId) === r.assetId)
-		)
-	)
-		throw Error('Asset anchor contains a passive or unavailable asset');
-	return picked;
+	return records.filter((r) => selected.has(r.anchorOutPoint));
 }
 
 export async function createProposal(
@@ -128,12 +114,14 @@ export async function createProposal(
 			throw Error(
 				'Dual funding requires bounded fees, sparse signing and atomic stores'
 			);
-		const records = selectAssets(
-			await wallet.stores.assets.listAssets(),
-			terms.assets,
-			terms.groupKey,
-			owner
-		);
+		const held = await wallet.stores.assets.listAssets();
+		const records = selectAssets(held, terms.assets, terms.groupKey, owner, {
+			history: await historyLengths(
+				wallet.stores.proofs,
+				held,
+				terms.assets.map((a) => hex(a.assetId))
+			)
+		});
 		const assets = terms.assets
 			.map((w) => ({ id: hex(w.assetId), units: w.amount.toString() }))
 			.sort((a, b) => a.id.localeCompare(b.id));

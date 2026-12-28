@@ -1717,6 +1717,8 @@ export interface IAssetNode {
 	/** The peers the node has a connection to. `remoteInit` is set once init is exchanged. */
 	listPeers(): { pubkey: string; remoteInit?: unknown }[];
 	getRawChannel(channelId: Buffer): IAssetChannel | null | undefined;
+	/** The node's channel manager, which alone tells a final channel's commitment feerate. Absent on a stand-in. */
+	getChannelManager?(): unknown;
 	getPeerCustomRecords(peerPubkey: string): Map<bigint, Buffer>;
 	/**
 	 * An overlay channel's info, or a profile channel's from an engine whose
@@ -1796,8 +1798,21 @@ export interface IAssetNode {
 		channelId: Buffer,
 		request: { reference: Buffer }
 	): Promise<IConversionStartResult>;
-	/** Every invoice the engine keeps. Used to find one whose record here was never written. */
-	listInvoices?(): { paymentHash: string; bolt11?: string }[];
+	/**
+	 * Every invoice the engine keeps: paid, cancelled and expired ones too. Of
+	 * one that nobody has paid, `getPayment` gives a record that is pending.
+	 */
+	listInvoices?(): {
+		paymentHash: string;
+		bolt11?: string;
+		/** Unix seconds. */
+		createdAt?: number;
+		/** In seconds from then. */
+		expiry?: number;
+		cancelledAt?: number;
+		/** Made by the engine itself for whoever asks at an offer. */
+		bolt12?: boolean;
+	}[];
 	getInvoice(paymentHash: string):
 		| {
 				cancelledAt?: number;

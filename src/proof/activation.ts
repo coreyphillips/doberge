@@ -1,9 +1,13 @@
-import { TapError } from '../errors';
+import { isTapError, TapError } from '../errors';
 import type { ChainLookup } from '../asset/chain';
 import { hasSplitCommitmentWitness, isGenesisAsset } from '../asset/predicates';
+import { BranchVersion } from '../mssmt/node';
+import { VmErrorCode } from '../vm/errors';
+import { splitTreeVersions } from '../vm/vm';
 import { ProofErrorCode } from './errors';
 import { TransitionVersion, type Proof } from './proof';
 import type { TaprootProof } from './taproot';
+import type { VerifierContext } from './verifier';
 
 /**
  * Block heights from which the activation rules apply to transition proofs.
@@ -16,13 +20,75 @@ export const ACTIVATION_HEIGHTS = {
 	testnet4: 157_000
 } as const;
 
+/**
+ * Block heights from which the split tree of a transfer must have V1
+ * branches. Regtest has none.
+ */
+export const SPLIT_TREE_ACTIVATION_HEIGHTS = {
+	mainnet: 978_493,
+	signet: 331_000,
+	testnet3: 5_360_000,
+	testnet4: 164_500
+} as const;
+
 export type ActivationNetwork = keyof typeof ACTIVATION_HEIGHTS;
+
+const heightOf = (
+	heights: Readonly<Record<ActivationNetwork, number>>,
+	network: string
+): number | undefined =>
+	Object.prototype.hasOwnProperty.call(heights, network)
+		? heights[network as ActivationNetwork]
+		: undefined;
 
 /** The activation height of a network, or undefined if it has none. */
 export const networkActivationHeight = (network: string): number | undefined =>
-	Object.prototype.hasOwnProperty.call(ACTIVATION_HEIGHTS, network)
-		? ACTIVATION_HEIGHTS[network as ActivationNetwork]
-		: undefined;
+	heightOf(ACTIVATION_HEIGHTS, network);
+
+/** The split tree activation height of a network, or undefined if it has none. */
+export const networkSplitTreeActivationHeight = (
+	network: string
+): number | undefined => heightOf(SPLIT_TREE_ACTIVATION_HEIGHTS, network);
+
+/** The heights from which a chain's proof rules apply. */
+export interface ActivationHeights {
+	/**
+	 * Height from which the activation rules apply. Unset turns them off; see
+	 * {@link ACTIVATION_HEIGHTS} for the network values.
+	 */
+	activationHeight?: number;
+	/**
+	 * Height from which a transfer's split tree must have V1 branches, on the
+	 * same terms. Unset takes V0 and V1 at every height; see
+	 * {@link SPLIT_TREE_ACTIVATION_HEIGHTS} for the network values.
+	 */
+	splitTreeActivationHeight?: number;
+}
+
+/** The heights of `network`, each replaced by the one `own` names, if any. */
+export const networkActivationHeights = (
+	network: string,
+	own: ActivationHeights = {}
+): ActivationHeights => ({
+	activationHeight: own.activationHeight ?? networkActivationHeight(network),
+	splitTreeActivationHeight:
+		own.splitTreeActivationHeight ?? networkSplitTreeActivationHeight(network)
+});
+
+/** Every height a verification depends on, for the key of a verified file. */
+export const activationKey = (heights: ActivationHeights): string =>
+	`${heights.activationHeight ?? '-'}:${heights.splitTreeActivationHeight ?? '-'}`;
+
+/**
+ * The version of the split trees a wallet makes. Where there is a split tree
+ * activation height that is V1 at every height, as in tapd 0.8.9: below it
+ * both versions verify, and a transfer may confirm later than it was made.
+ * Elsewhere it is V0, which every wallet takes.
+ */
+export const splitTreeToMake = (
+	splitTreeActivationHeight: number | undefined
+): BranchVersion =>
+	splitTreeActivationHeight === undefined ? BranchVersion.V0 : BranchVersion.V1;
 
 export type { ChainLookup };
 
@@ -70,6 +136,13 @@ export const checkActivationEvidence = (
 	return undefined;
 };
 
+/** Whether the block after the chain tip is at or past `height`, if it is set. */
+export const appliesToNextBlock = async (
+	height: number | undefined,
+	chain: Pick<ChainLookup, 'currentHeight'>
+): Promise<boolean> =>
+	height !== undefined && (await chain.currentHeight()) + 1 >= height;
+
 /**
  * Whether the proof must satisfy the activation rules. A confirmed proof is
  * exempt only below the activation height, and a zero height is never
@@ -93,8 +166,91 @@ export const activationRequired = async (
 			'no chain lookup to resolve the activation height of an unconfirmed proof'
 		);
 	}
-	const tip = await chainLookup.currentHeight();
-	return tip + 1 >= activationHeight;
+	return appliesToNextBlock(activationHeight, chainLookup);
+};
+
+/**
+ * The versions the split tree of a proof's transfer may have: V1 alone if the
+ * split tree activation height applies to it, on the terms of
+ * {@link activationRequired}. The chain tip is only consulted for a split.
+ */
+export const proofSplitTreeVersions = async (
+	p: Proof,
+	splitTreeActivationHeight: number | undefined,
+	chainLookup: ChainLookup | undefined,
+	skipChainVerification: boolean
+): Promise<readonly BranchVersion[]> => {
+	const isSplit =
+		p.asset.splitCommitmentRoot !== undefined ||
+		hasSplitCommitmentWitness(p.asset);
+	return splitTreeVersions(
+		isSplit &&
+			(await activationRequired(
+				p,
+				splitTreeActivationHeight,
+				chainLookup,
+				skipChainVerification
+			))
+	);
+};
+
+/** Whether one of the heights applies to the block of a confirmed proof. */
+export const activationApplies = (
+	p: Pick<Proof, 'blockHeight'>,
+	heights: ActivationHeights
+): boolean =>
+	[heights.activationHeight, heights.splitTreeActivationHeight].some(
+		(height) =>
+			height !== undefined && (p.blockHeight === 0 || p.blockHeight >= height)
+	);
+
+/**
+ * Why a wallet that follows the rules of the network refuses a proof that is
+ * otherwise in order. `old-format`: a transfer in it has a transition proof
+ * of the format from before an activation height that applies to its block.
+ */
+export type ProofRefusal = 'old-format';
+
+const OLD_FORMAT_CODES: readonly string[] = [
+	ProofErrorCode.TransitionV1Required,
+	ProofErrorCode.MissingRootLocatorProof,
+	ProofErrorCode.MissingSplitStxoProofs,
+	ProofErrorCode.MissingSpenderProofs,
+	VmErrorCode.SplitTreeV1Required
+];
+
+/** The refusal behind a failed verification, or undefined for any other failure. */
+export const proofRefusal = (error: unknown): ProofRefusal | undefined =>
+	isTapError(error) && OLD_FORMAT_CODES.includes(error.code)
+		? 'old-format'
+		: undefined;
+
+/** `ctx` without its activation heights, for its input files too. */
+export const withoutActivation = (ctx: VerifierContext): VerifierContext => ({
+	...ctx,
+	activationHeight: undefined,
+	splitTreeActivationHeight: undefined,
+	// One that vouches for files does so under the heights.
+	fileVerifier: undefined
+});
+
+/**
+ * Runs `verify` under `ctx`, and once more without its activation heights
+ * when they are why it failed. For what is on the chain already and cannot be
+ * made again: a caller keeps it, with the refusal beside it, and counts it
+ * nowhere.
+ */
+export const verifyKept = async <T>(
+	ctx: VerifierContext,
+	verify: (ctx: VerifierContext) => Promise<T>
+): Promise<{ result: T; refused?: ProofRefusal }> => {
+	try {
+		return { result: await verify(ctx) };
+	} catch (error) {
+		const refused = proofRefusal(error);
+		if (!refused) throw error;
+		return { result: await verify(withoutActivation(ctx)), refused };
+	}
 };
 
 /**

@@ -294,7 +294,8 @@ function secondLevel(
 			lockTime: second.locktime,
 			chainParamsHrp: 'taprt',
 			stxo: true,
-			spender: true
+			spender: true,
+			splitTree: tapchannel.JOINT_SPLIT_TREE
 		});
 	if (
 		!tapsend
@@ -541,7 +542,8 @@ export async function recoverHtlcPayout(
 		lockTime: BigInt(transaction.locktime),
 		relativeLockTime: BigInt(seq < 0x80000000 ? seq : 0),
 		stxo: true,
-		spender: true
+		spender: true,
+		splitTree: tapchannel.JOINT_SPLIT_TREE
 	});
 	const stage = c.spendingChild ? 'second-level' : 'commitment',
 		spendTree = c.spendingChild

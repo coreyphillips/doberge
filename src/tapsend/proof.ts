@@ -1,6 +1,7 @@
-import { TapError } from '../errors';
+import { isTapError, TapError } from '../errors';
 import { hasSplitCommitmentWitness } from '../asset/predicates';
 import type { Asset } from '../asset/types';
+import type { BranchVersion } from '../mssmt/node';
 import type { Proof as MssmtProof } from '../mssmt/proof';
 import {
 	createExclusionProofs,
@@ -14,6 +15,7 @@ import { TransitionVersion, type Proof } from '../proof/proof';
 import type { MsgTx } from '../proof/tx';
 import { splitLocatorFromAsset } from '../commitment/split';
 import { VOutputType, type VOutput, type VPacket } from '../tappsbt/interface';
+import { VmErrorCode } from '../vm/errors';
 import { verifySplitCommitmentProof } from '../vm/vm';
 import { TapsendErrorCode } from './errors';
 import {
@@ -172,9 +174,13 @@ export const createProofSuffixCustom = (
 
 /**
  * Go's ValidateSplitRootLocators: the root locator of every split root
- * output leads to the root asset's split commitment root.
+ * output leads to the root asset's split commitment root, in a split tree of
+ * one of `versions`.
  */
-export const validateSplitRootLocators = (packets: VPacket[]): void => {
+export const validateSplitRootLocators = (
+	packets: VPacket[],
+	versions: readonly BranchVersion[]
+): void => {
 	packets.forEach((vPkt, pktIdx) => {
 		vPkt.outputs.forEach((vOut, outIdx) => {
 			const root = vOut.asset;
@@ -186,20 +192,25 @@ export const validateSplitRootLocators = (packets: VPacket[]): void => {
 			const proof = rootLocatorProof(vOut);
 			const locator = splitLocatorFromAsset(root, vOut.anchorOutputIndex);
 			try {
-				verifySplitCommitmentProof(root, {
-					outputIndex: locator.outputIndex,
-					asset: {
-						...root,
-						splitCommitmentRoot: undefined,
-						prevWitnesses: [
-							{
-								...vOut.splitAsset!.prevWitnesses[0],
-								splitCommitment: { proof, rootAsset: root }
-							}
-						]
-					}
-				});
+				verifySplitCommitmentProof(
+					root,
+					{
+						outputIndex: locator.outputIndex,
+						asset: {
+							...root,
+							splitCommitmentRoot: undefined,
+							prevWitnesses: [
+								{
+									...vOut.splitAsset!.prevWitnesses[0],
+									splitCommitment: { proof, rootAsset: root }
+								}
+							]
+						}
+					},
+					versions
+				);
 			} catch (e) {
+				if (isTapError(e, VmErrorCode.SplitTreeV1Required)) throw e;
 				throw new TapError(
 					TapsendErrorCode.InvalidRootLocator,
 					`${where}: ${String(e)}`

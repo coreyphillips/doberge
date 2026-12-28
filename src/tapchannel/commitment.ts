@@ -13,6 +13,7 @@ import {
 	proofOutPoint,
 	type Proof
 } from '../proof/proof';
+import { BranchVersion } from '../mssmt/node';
 import type { AnchorBlock } from '../proof/create';
 import { decodeTx, encodeTx, type MsgTx } from '../proof/tx';
 import type {
@@ -54,6 +55,8 @@ import { TapchannelErrorCode } from './errors';
 export interface StxoFeatures {
 	stxo: boolean;
 	spender: boolean;
+	/** The version of the split trees made with them. */
+	splitTree: BranchVersion;
 }
 export interface BuildCommitmentRequest extends StxoFeatures {
 	fundingProofs: readonly Proof[];
@@ -164,7 +167,10 @@ export const setPacketWitnesses = (
 };
 
 /** No signing keys are needed to spend the asset-level channel funding tree. */
-export const signCommitVirtualPackets = (packets: VPacket[]): void => {
+export const signCommitVirtualPackets = (
+	packets: VPacket[],
+	splitTree: BranchVersion
+): void => {
 	const unique = packets.length > 1;
 	for (const packet of packets) {
 		if (packet.inputs.length !== 1)
@@ -179,7 +185,7 @@ export const signCommitVirtualPackets = (packets: VPacket[]): void => {
 				TapchannelErrorCode.InvalidFunding,
 				'unexpected asset funding script key'
 			);
-		prepareOutputAssets(packet);
+		prepareOutputAssets(packet, splitTree);
 		setPacketWitnesses(packet, [
 			channelFundingSpendWitness(unique ? id : undefined)
 		]);
@@ -357,7 +363,8 @@ export const toCommitment = (
 		outgoingHtlcAssets: new Map(),
 		incomingHtlcAssets: new Map(),
 		auxLeaves,
-		...features
+		...features,
+		...(features.splitTree === BranchVersion.V1 ? { splitTreeV1: true } : {})
 	};
 	const collect = (allocation: Allocation): AssetOutput[] =>
 		packets.flatMap((packet) =>
@@ -469,7 +476,7 @@ export const buildCommitment = (
 		true,
 		VPacketVersion.V1
 	);
-	signCommitVirtualPackets(packets);
+	signCommitVirtualPackets(packets, request.splitTree);
 	return assembleCommitment(request, allocations, packets);
 };
 
@@ -504,7 +511,8 @@ function assembleCommitment(
 		outputCommitments,
 		template,
 		stxo: request.stxo,
-		spender: request.spender
+		spender: request.spender,
+		splitTree: request.splitTree
 	};
 	createProofs(bundle, tx, provisionalBlock());
 	return { ...bundle, commitment: toCommitment(allocations, packets, request) };
@@ -640,7 +648,7 @@ function prepareJointPackets(request: JointCommitmentRequest): VPacket[] {
 			true,
 			VPacketVersion.V1
 		);
-		prepareOutputAssets(packet);
+		prepareOutputAssets(packet, request.splitTree);
 		return packet;
 	});
 	validateAnchorInputs(prepareAnchoringTemplate(packets), packets);

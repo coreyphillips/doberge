@@ -6,6 +6,7 @@ import { encoding, proof, tapchannelmsg, type lightning } from '../../../src';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
+	bytes,
 	fundingFiles,
 	hex,
 	normalized,
@@ -19,7 +20,8 @@ import { delayedAssetPayout } from '../src/lightning-dual-revocation';
 import { openingScripts, type AssetOpenPair } from '../src/lightning-engine';
 import {
 	loadWalletPeerUpdateReceipt,
-	loadWalletUpdateReceipt
+	loadWalletUpdateReceipt,
+	type PeerUpdateReceipt
 } from '../src/lightning-dual-update';
 import { updateKey } from '../src/lightning-dual-update-state';
 import type { AssetLightningWallet } from '../src/lightning-service';
@@ -101,7 +103,9 @@ const makeHtlc = (
 /**
  * The sha256 of each record the mixed world keeps, by state, side and
  * record, recorded at f01e5ae: a version 2 round keeps no onion, host
- * record or malformed fail, so both worlds keep these bytes.
+ * record or malformed fail, so both worlds keep these bytes. The two
+ * receipts were recorded as rows that held their funding proof bundle
+ * themselves, and are compared as their readers give them back (#247).
  */
 const PINS: Record<string, string> = {
 	'1/0/local':
@@ -173,18 +177,34 @@ const pinned = (
 	store: lightning.LightningStore,
 	round: UpdateRound,
 	side: number,
-	records: readonly string[]
+	records: readonly string[],
+	receipts: Record<string, PeerUpdateReceipt> = {}
 ): void => {
-	for (const record of records) {
-		const kept = spliceEvidence(store, updateKey(round) + record);
+	const kept: [string, string | undefined][] = [
+		...records.map((record): [string, string | undefined] => [
+			record,
+			spliceEvidence(store, updateKey(round) + record)
+		]),
+		...Object.entries(receipts).map(([record, receipt]): [string, string] => [
+			record,
+			bytes(
+				pack({
+					channelId: round.channelId,
+					digest: hex(round.digest),
+					stateNumber: String(round.stateNumber),
+					members: [receipt]
+				})
+			)
+		])
+	];
+	for (const [record, text] of kept)
 		assert.equal(
-			kept === undefined
+			text === undefined
 				? undefined
-				: encoding.sha256(Buffer.from(kept)).toString('hex'),
+				: encoding.sha256(Buffer.from(text)).toString('hex'),
 			PINS[`${round.stateNumber}/${side}/${record}`],
 			`state ${round.stateNumber} side ${side} ${record}`
 		);
-	}
 };
 
 /** One state of the world, before its members run. */
@@ -462,6 +482,8 @@ export function exactCommitment(
  * signatures, HTLC signatures and verification, then for side 0 and then
  * side 1 its peer's view retained and its own secured. `afterRetain` runs
  * once a side has secured the round, before the other side retains.
+ * `before` runs ahead of each member's call after the check, with its name
+ * and the call itself, which it may make first over a store it changed.
  * `walletGeneration`, `terms` and `payoutValue` are `buildRound`'s.
  */
 export async function runRound(
@@ -476,9 +498,22 @@ export async function runRound(
 		terms?: Partial<UpdateRound['terms']>;
 		payoutValue?: number;
 	},
-	afterRetain?: (i: number) => void
+	afterRetain?: (i: number) => void,
+	before?: (
+		i: number,
+		member: string,
+		call: () => Promise<unknown>
+	) => void | Promise<void>
 ): Promise<UpdateRound[]> {
 	const { wallets, outpoint } = world;
+	const member = async <T>(
+		i: number,
+		name: string,
+		call: () => Promise<T>
+	): Promise<T> => {
+		await before?.(i, name, call);
+		return call();
+	};
 	const rounds = [0, 1].map((i) =>
 		buildRound(world, i, {
 			...round,
@@ -488,34 +523,51 @@ export async function runRound(
 	);
 	for (const [i, w] of wallets.entries()) w.checkAssetUpdate(rounds[i]);
 	const shares = pair(
-		await Promise.all(wallets.map((w, i) => w.signAssetUpdateViews(rounds[i])))
+		await Promise.all(
+			wallets.map((w, i) =>
+				member(i, 'signAssetUpdateViews', () =>
+					w.signAssetUpdateViews(rounds[i])
+				)
+			)
+		)
 	);
 	const children = pair(
 		await Promise.all(
 			wallets.map((w, i) =>
-				w.signAssetUpdateHtlcs(rounds[i], shares, htlcSigner(i, outpoint))
+				member(i, 'signAssetUpdateHtlcs', () =>
+					w.signAssetUpdateHtlcs(rounds[i], shares, htlcSigner(i, outpoint))
+				)
 			)
 		)
 	);
 	const evidence = await Promise.all(
-		wallets.map((w, i) => w.verifyAssetUpdateViews(rounds[i], shares, children))
+		wallets.map((w, i) =>
+			member(i, 'verifyAssetUpdateViews', () =>
+				w.verifyAssetUpdateViews(rounds[i], shares, children)
+			)
+		)
 	);
 	for (const i of [0, 1]) {
 		const m = rounds[i].members[0],
 			e = evidence[i][0];
 		const remote = exactCommitment(world, m, 'remote', e.remote);
-		await wallets[i].retainAssetUpdatePeerViews(rounds[i], [
-			{ outpoint, remote, remoteEvidence: e.remote }
-		]);
-		await wallets[i].retainAssetUpdateViews(rounds[i], [
-			{
-				outpoint,
-				local: exactCommitment(world, m, 'local', e.local),
-				remote,
-				localEvidence: e.local,
-				remoteEvidence: e.remote
-			}
-		]);
+		await member(i, 'retainAssetUpdatePeerViews', () =>
+			wallets[i].retainAssetUpdatePeerViews(rounds[i], [
+				{ outpoint, remote, remoteEvidence: e.remote }
+			])
+		);
+		const local = exactCommitment(world, m, 'local', e.local);
+		await member(i, 'retainAssetUpdateViews', () =>
+			wallets[i].retainAssetUpdateViews(rounds[i], [
+				{
+					outpoint,
+					local,
+					remote,
+					localEvidence: e.local,
+					remoteEvidence: e.remote
+				}
+			])
+		);
 		afterRetain?.(i);
 	}
 	return rounds;
@@ -769,14 +821,6 @@ export async function exerciseUpdate(
 					);
 				}
 				await wallets[i].retainAssetUpdateViews(rounds[i], [saved]);
-				if (pins)
-					pinned(ds[i].store, rounds[i], i, [
-						'local',
-						'local-htlcs',
-						'partials',
-						'retained',
-						'peer-retained'
-					]);
 				// Once secured, the peer side comes from the secured receipt.
 				const securedFirst = loadWalletPeerUpdateReceipt(
 					ds[i].store,
@@ -799,6 +843,14 @@ export async function exerciseUpdate(
 				);
 				assert.equal(row.localCommitment, saved.local.toHex());
 				assert.equal(row.ledger.htlcs.length, m.local.htlcs.length);
+				if (pins)
+					pinned(
+						ds[i].store,
+						rounds[i],
+						i,
+						['local', 'local-htlcs', 'partials'],
+						{ retained: row, 'peer-retained': pending }
+					);
 				if (recoveryIndex !== undefined && i === 0)
 					await recoverCurrentHtlc(
 						opened,

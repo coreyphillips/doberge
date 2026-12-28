@@ -2,8 +2,10 @@ import {
 	asset as taprootAsset,
 	encoding,
 	lightning,
+	mssmt,
 	proof,
 	rfq,
+	type tapchannelmsg,
 	TapError
 } from 'ts-tap';
 import {
@@ -47,33 +49,37 @@ import {
 } from './lightning-profile-view';
 import {
 	CONVERSION_PRICES_NO_PAYMENT,
+	CONVERSION_QUOTE_MAX_LIFETIME_SECONDS,
 	CONVERSION_ROOM_MOST,
 	conversionMarkerOf,
 	conversionMarkerRecord,
 	conversionRoomAsked,
-	conversionRoomOf,
 	conversionRoomRecord,
 	isConversionQuote,
 	isConversionRequest,
 	NO_CONVERSION_QUOTE
 } from './lightning-conversion-quote';
 import {
+	conversionAmount,
+	conversionHistoryFits
+} from './lightning-conversion-propose';
+import {
+	CODE_OF_PAY_WORD,
 	CODE_OF_RECEIVE_WORD,
 	CONVERSION_REJECT_WORDS,
-	RECEIVE_REJECT_WORDS,
+	PAYMENT_REJECT_WORDS,
 	rejecting,
 	rejectWordOf,
+	waitOf,
 	type RejectWord
 } from './lightning-conversion-reasons';
 import {
 	belowReserve,
 	CONVERSION_ENGINE_TEXTS,
-	listingFacts,
 	listingTerms
 } from './lightning-conversion-start';
 import {
 	CONVERSION_TERMS_TEXTS,
-	conversionKeepMsat,
 	mostUnitsWithin,
 	unitsWorthMsat,
 	type ConversionLedger
@@ -82,7 +88,9 @@ import {
 	conversionInProgress,
 	type DualConversionHost
 } from './lightning-dual-conversion';
+import { coinsFor, type UnitCoin } from './lightning-unit-coins';
 
+const { V1 } = mssmt.BranchVersion;
 type Config = IAuxiliaryChannelConfig;
 /**
  * A channel of the private splice profile as the payment planners take it:
@@ -102,6 +110,23 @@ type Info = PaymentChannelInfo;
  * route over a channel of the profile keeps the same budget.
  */
 const ROUTE_MAX_CLTV_EXPIRY = 2016;
+
+/** The refusal of a channel opened with the older proof format (`oldFormat`). */
+const OLD_CHANNEL =
+	'the asset channel was opened with the older transition proof format and carries no more payments: update both sides, close it together and open a new one';
+
+/** True when every asset funded into an overlay channel is the one `specifier` names. */
+const holdsAsset = (
+	{ fundedAssets }: tapchannelmsg.OpenChannel,
+	specifier: rfq.AssetSpecifier
+): boolean =>
+	fundedAssets.length > 0 &&
+	fundedAssets.every((output) =>
+		specifier.assetId
+			? output.assetId.equals(specifier.assetId)
+			: output.proof.asset.groupKey?.groupPubKey.equals(specifier.groupKey) ===
+				true
+	);
 
 /** The refusal of a channel of the profile whose ledger cannot be read. */
 const PROFILE_UNREADABLE =
@@ -312,6 +337,12 @@ export interface AssetPaymentCircuit {
 export interface AssetPaymentsOptions {
 	store: lightning.LightningStore;
 	chainParamsHrp: string;
+	/**
+	 * The split trees this wallet's transfers have, as its freighter says
+	 * (`splitTree`): signalled to every peer, and with V1 ones a channel
+	 * opened with V0 ones carries no more payments (`oldFormat`).
+	 */
+	splitTree: mssmt.BranchVersion;
 	/**
 	 * Answers a peer's quote request. Without one the wallet answers none,
 	 * so no peer can be paid into and no invoice of a peer can name a quote
@@ -1091,11 +1122,14 @@ export class AssetPayments {
 		});
 		this.invoices = new lightning.AssetInvoiceBook(options.store);
 		this.provider = new AssetChannelProvider(options.chainParamsHrp, {
-			onCloseRefused: (error): void => options.onError?.(error)
+			onCloseRefused: (error): void => options.onError?.(error),
+			...(options.splitTree === V1 && {
+				peerMakesV1: (id: Buffer): boolean => this.peerMakesV1(id)
+			})
 		});
 		this.hooks = {
 			provider: this.provider,
-			initCustomRecords: lightning.nativeAssetFeatures(),
+			initCustomRecords: lightning.nativeAssetFeatures(options.splitTree),
 			// The engine collects the parts of an asset payment, each valued
 			// here at what it declares (`valueIncoming`).
 			receiveInParts: true,
@@ -2904,7 +2938,7 @@ export class AssetPayments {
 						error,
 						isConversionRequest(request)
 							? CONVERSION_REJECT_WORDS
-							: RECEIVE_REJECT_WORDS
+							: PAYMENT_REJECT_WORDS
 					),
 				now: this.now,
 				onError: (error): void => this.options.onError?.(error)
@@ -3343,7 +3377,7 @@ export class AssetPayments {
 			throw new TapError(
 				words?.get(peerMessage) ?? BeignetLightningErrorCode.NoQuote,
 				'the peer refused to price the asset',
-				{ details: { peerCode: code, peerMessage } }
+				{ details: { peerCode: code, peerMessage, ...waitOf(peerMessage) } }
 			);
 		}
 		return response as rfq.AcceptedQuote;
@@ -3369,7 +3403,11 @@ export class AssetPayments {
 		lifetimeSeconds?: number;
 	}): Promise<lightning.StoredQuote> {
 		const lifetime = params.lifetimeSeconds ?? 120;
-		if (!Number.isSafeInteger(lifetime) || lifetime < 30 || lifetime > 600)
+		if (
+			!Number.isSafeInteger(lifetime) ||
+			lifetime < 30 ||
+			lifetime > CONVERSION_QUOTE_MAX_LIFETIME_SECONDS
+		)
 			refuse(
 				BeignetLightningErrorCode.Invalid,
 				'a conversion quote lives from 30 to 600 seconds'
@@ -3416,7 +3454,59 @@ export class AssetPayments {
 		return this.quotes.put(accepted, 'peer');
 	}
 
-	/** True when every asset funded into the channel is the one `specifier` names. */
+	/** Whether the peer of a channel is connected and signals that its split trees have V1 branches. */
+	private peerMakesV1(channelId: Buffer): boolean {
+		const node = this.requireNode();
+		const peer = node.getAuxiliaryChannelInfo(channelId)?.peerPubkey;
+		return (
+			!!peer && lightning.peerSplitTree(node.getPeerCustomRecords(peer)) === V1
+		);
+	}
+
+	/**
+	 * Whether an overlay channel was opened with V0 split trees and this
+	 * wallet makes V1 ones, which the network's proofs need from its split
+	 * tree activation height on. Such a channel keeps its trees until it
+	 * closes: what a force close splits cannot be proved, so it carries no
+	 * more payments.
+	 */
+	oldFormat(info: Info): boolean {
+		return (
+			this.options.splitTree === V1 &&
+			info.kind !== 'profile' &&
+			this.outdated(decodeAssetFunding(info.channelData).splitTree)
+		);
+	}
+	/** As `oldFormat`, from the split trees the channel was opened with. */
+	outdated(splitTree: mssmt.BranchVersion): boolean {
+		return this.options.splitTree === V1 && splitTree !== V1;
+	}
+
+	/**
+	 * Refuses with `ERR_BEIGNET_LN_OLD_CHANNEL` when the asset has a channel
+	 * of the older format (`oldFormat`), among those `of` takes: asked where
+	 * no other channel carries a payment, which is why.
+	 */
+	refuseOldFormat(
+		specifier: rfq.AssetSpecifier,
+		of: (info: IAuxiliaryChannelInfo) => boolean = (): boolean => true
+	): void {
+		const open = ['NORMAL', 'AWAITING_REESTABLISH'];
+		if (
+			this.options.splitTree === V1 &&
+			this.listChannels().some((info) => {
+				if (!open.includes(String(info.state)) || !of(info)) return false;
+				const { channel, splitTree } = decodeAssetFunding(info.channelData);
+				return this.outdated(splitTree) && holdsAsset(channel, specifier);
+			})
+		)
+			refuse(BeignetLightningErrorCode.OldChannel, OLD_CHANNEL);
+	}
+
+	/**
+	 * True when every asset funded into the channel is the one `specifier`
+	 * names, and the channel carries payments (`oldFormat`).
+	 */
 	matches(info: Info, specifier: rfq.AssetSpecifier): boolean {
 		// A channel of the profile carries an asset ID when that is its one
 		// issuance, and a group when its proposals named it: as the overlay
@@ -3432,17 +3522,8 @@ export class AssetPayments {
 				: !!specifier.groupKey &&
 						view.groupKey?.equals(specifier.groupKey) === true;
 		}
-		const channel = decodeAssetFunding(info.channelData).channel;
-		return (
-			channel.fundedAssets.length > 0 &&
-			channel.fundedAssets.every((output) =>
-				specifier.assetId
-					? output.assetId.equals(specifier.assetId)
-					: output.proof.asset.groupKey?.groupPubKey.equals(
-							specifier.groupKey
-						) === true
-			)
-		);
+		const { channel, splitTree } = decodeAssetFunding(info.channelData);
+		return holdsAsset(channel, specifier) && !this.outdated(splitTree);
 	}
 
 	/**
@@ -3677,6 +3758,11 @@ export class AssetPayments {
 					info.remoteAssetBalance >= incomingAmount
 			)
 			.sort((a, b) => (a.localAssetBalance > b.localAssetBalance ? -1 : 1));
+		if (!candidates.length)
+			this.refuseOldFormat(
+				specifier,
+				(info) => info.peerPubkey === peer.toString('hex')
+			);
 		return (
 			candidates[0] ??
 			refuse(
@@ -4499,11 +4585,15 @@ export class AssetPayments {
 		const { invoice, amountMsat, fee, destination } = this.readInvoice(params);
 		const selected = this.paymentInfo(params.channelId);
 		if (selected) this.requireReadable(selected);
-		if (!selected || !this.matches(selected, params.asset))
+		if (!selected || !this.matches(selected, params.asset)) {
+			this.refuseOldFormat(params.asset, (info) =>
+				info.channelId.equals(params.channelId)
+			);
 			return refuse(
 				BeignetLightningErrorCode.UnknownChannel,
 				'no asset channel with this ID carries the payment asset'
 			);
+		}
 		this.requireCarrier(selected);
 		const route = this.routeOver(
 			selected,
@@ -5003,17 +5093,22 @@ export class AssetPayments {
 				fail('Invalid quote lifetime');
 			let response: rfq.AcceptedQuote;
 			try {
-				response = await this.ask(client, peerKey(peer), {
-					version: 1,
-					id: rfq.generateQuoteId(this.random),
-					transferType: rfq.TransferType.PayInvoice,
-					expiry: this.now() + BigInt(lifetime),
-					inAsset: { assetId: Buffer.alloc(32) },
-					outAsset: params.asset,
-					maxInAsset: milliSatoshi,
-					minOutAsset: milliSatoshi,
-					executionPolicy: rfq.ExecutionPolicy.FillOrKill
-				});
+				response = await this.ask(
+					client,
+					peerKey(peer),
+					{
+						version: 1,
+						id: rfq.generateQuoteId(this.random),
+						transferType: rfq.TransferType.PayInvoice,
+						expiry: this.now() + BigInt(lifetime),
+						inAsset: { assetId: Buffer.alloc(32) },
+						outAsset: params.asset,
+						maxInAsset: milliSatoshi,
+						minOutAsset: milliSatoshi,
+						executionPolicy: rfq.ExecutionPolicy.FillOrKill
+					},
+					CODE_OF_PAY_WORD
+				);
 			} catch (error) {
 				if (refusedForSize(error)) {
 					rejected.set(peer, error);
@@ -5722,11 +5817,15 @@ export class AssetPayments {
 				info.state !== native.channel.ChannelState.NORMAL ||
 				info.peerPubkey !== stored.peer ||
 				!this.matches(info, specifierOf(stored))
-			)
+			) {
+				this.refuseOldFormat(specifierOf(stored), (each) =>
+					each.channelId.equals(part.channelId)
+				);
 				return refuse(
 					BeignetLightningErrorCode.UnknownChannel,
 					"a channel of the payment is no longer an open asset channel of the quote's peer for the asset"
 				);
+			}
 			const share = (feeLimit * part.valueMsat) / total;
 			const route = this.routeOver(
 				info,
@@ -6061,18 +6160,26 @@ export interface PrimaryAssetPrice {
 	 * (`PayInvoice`: units in, bitcoin out) may commit it to take in.
 	 */
 	maxUnitsIn: bigint;
-	/** Seconds a quote lives, at most and by default 3600. A request's own expiry stands when it is sooner. */
+	/**
+	 * What `maxUnitsOut` and `maxUnitsIn` are as a UTC day begins, for an
+	 * application that lowers them by what the day traded. A wallet that asks
+	 * for more than is left, and no more than this, is told that the next day
+	 * has room for it.
+	 */
+	startOfDay?: { out: bigint; in: bigint };
+	/** Seconds a quote lives, at most and by default 3600, and one for a conversion 600 at most. A request's own expiry stands when it is sooner. */
 	lifetimeSeconds?: number;
 	/**
 	 * The units of its own the node brings to a wallet's conversion to the
 	 * asset beside those it sells, so that the wallet can be paid right after
-	 * it; left out, none. For one channel at most `sharePpm` millionths of the
-	 * units its whole capacity buys at the quote's rate, and at most
-	 * `maxUnits`; fewer when the wallet asks for fewer, when this node's
-	 * wallet holds fewer beyond what its live conversion quotes may take, or
-	 * when the channel's units would pass `maxUnitsIn`, under which it converts
-	 * back; none on a channel too small for units on both sides. They stay the
-	 * node's, so they count toward no `maxUnitsOut`.
+	 * it; left out, none. For one channel at most `maxUnits`, and as many as
+	 * the wallet asks for. The channel then holds no more than the units its
+	 * whole capacity buys at the quote's rate and `sharePpm` millionths of
+	 * those, nor more than `maxUnitsIn` as a day begins, under which it
+	 * converts back: a wallet that buys few units can be brought more than that
+	 * share. They are the rest of one coin where one fits, so that the same
+	 * coin comes back; none on a channel too small for units on both sides.
+	 * They stay the node's, so they count toward no `maxUnitsOut`.
 	 */
 	conversionRoom?: { sharePpm: number; maxUnits: bigint };
 }
@@ -6301,9 +6408,46 @@ interface PricedQuote {
 	expiry: bigint;
 	/** A conversion quote's channel: no payment of its peer counts it. */
 	conversion?: string;
-	/** A conversion quote's to an asset: what it may take from the node's wallet. */
-	takes?: { assetId: Buffer; units: bigint };
+	/** A conversion quote's to an asset: the coins of units it counts on. */
+	coins?: readonly string[];
 }
+
+/** How often a quote looks for coins of units before it gives up, where sends keep taking them. */
+const QUOTE_LOOKS = 3;
+
+/**
+ * The units a quote this node gave commits it to at `now`: its full fill
+ * while it is unexpired and unspent, or while it holds a reservation still
+ * reserved, and none after that.
+ */
+export const quotedUnits = (
+	quote: lightning.StoredQuote,
+	now: bigint
+): bigint => {
+	const terms = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
+	const accept = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
+	// A conversion quote a start used is spent, and still commits the
+	// node until it expires, as before its spend (#251).
+	if (
+		(accept.expiry <= now || (quote.spent && !isConversionRequest(terms))) &&
+		!quote.reservations.some((r) => r.state === 'reserved')
+	)
+		return 0n;
+	const fill = accept.maxInAsset || terms.maxInAsset;
+	if (terms.transferType === rfq.TransferType.ReceivePayment) return fill;
+	let units = 0n;
+	try {
+		units = lightning.quotePaymentUnits(terms, accept, fill);
+	} catch {
+		// A fill that comes to no unit commits the node to none.
+	}
+	// The parts of a payment in parts each bring up to a unit more than
+	// they come to: their units, where those pass.
+	const parts = quote.reservations
+		.filter((reservation) => reservation.state !== 'failed')
+		.reduce((sum, reservation) => sum + BigInt(reservation.assetAmount), 0n);
+	return parts > units ? parts : units;
+};
 
 /**
  * The terms a start of the quote `price` makes would build now, over the
@@ -6366,8 +6510,7 @@ const quotedTerms = (
  *   unit, for instance), when no channel with the peer holds U on this
  *   side, when the peer's live quotes and U pass what those channels hold,
  *   and when all live quotes of the asset and U pass `maxUnitsOut`. The
- *   reject says the first three in a word (`RECEIVE_REJECT_WORDS`), which the
- *   wallet can find out for itself, and never the last.
+ *   reject says each in a word (`PAYMENT_REJECT_WORDS`).
  * - **To pay** (`PayInvoice`: the peer pays R millisatoshis through the
  *   node with units) at the ask, the mid and the spread, rounded up. The
  *   payer sends the units R comes to at the rate, rounded down, and the
@@ -6378,14 +6521,15 @@ const quotedTerms = (
  *   ask: the node takes each part at what its units are worth, up to R in
  *   all. A request is refused when the peer's channels hold fewer than
  *   those units on its side together, and when all live quotes of the
- *   asset and those units pass `maxUnitsIn`. The node's bitcoin is the
- *   engine's to refuse at the add.
+ *   asset and those units pass `maxUnitsIn`; the reject says these in a word
+ *   too. The node's bitcoin is the engine's to refuse at the add.
  *
  * A quote counts its full fill while it is unexpired and unspent, or while
  * it holds a reservation still reserved, and a quote to pay its parts'
  * units where they pass what its fill comes to: counted from the book, and from
  * the quotes priced here that the book does not hold yet, since the rfq
- * server stores a quote only once its price is answered. A request whose
+ * server stores a quote only once its price is answered. It does so before
+ * the loop turns, or refuses the quote for good. A request whose
  * quote ID gives a short channel id that another quote already has is
  * refused, so that no peer can make a wallet's alias ambiguous.
  */
@@ -6406,8 +6550,14 @@ export const primaryNodePrice = (
 	};
 	const clock =
 		policy.now ?? ((): bigint => BigInt(Math.floor(Date.now() / 1000)));
-	/** By peer and quote ID: dropped once the book holds one, or its time is over. */
+	/** By peer and quote ID: dropped once the book holds one, or has refused it. */
 	const priced = new Map<string, PricedQuote>();
+	const answered = (key: string): void => {
+		const quoted = priced.get(key);
+		setImmediate(() => {
+			if (priced.get(key) === quoted) priced.delete(key);
+		});
+	};
 	/** The book as it is now, the priced quotes it holds or whose time is over dropped. */
 	const current = (now: bigint): lightning.StoredQuote[] => {
 		const book = payments.quotes.list();
@@ -6495,40 +6645,13 @@ export const primaryNodePrice = (
 			if (quote.origin !== 'local' || (onlyPeer && quote.peer !== onlyPeer))
 				continue;
 			const terms = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
-			const accept = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
 			if (
 				(terms.transferType === rfq.TransferType.ReceivePayment) !== buy ||
 				(onlyPeer && isConversionRequest(terms)) ||
 				!countsFor(entry, terms)
 			)
 				continue;
-			// A conversion quote a start used is spent, and still commits the
-			// node until it expires, as before its spend (#251).
-			if (
-				(accept.expiry <= now ||
-					(quote.spent && !isConversionRequest(terms))) &&
-				!quote.reservations.some((r) => r.state === 'reserved')
-			)
-				continue;
-			const fill = accept.maxInAsset || terms.maxInAsset;
-			if (buy) total += fill;
-			else {
-				let units = 0n;
-				try {
-					units = lightning.quotePaymentUnits(terms, accept, fill);
-				} catch {
-					// A fill that comes to no unit commits the node to none.
-				}
-				// The parts of a payment in parts each bring up to a unit
-				// more than they come to: their units, where those pass.
-				const parts = quote.reservations
-					.filter((reservation) => reservation.state !== 'failed')
-					.reduce(
-						(sum, reservation) => sum + BigInt(reservation.assetAmount),
-						0n
-					);
-				total += parts > units ? parts : units;
-			}
+			total += quotedUnits(quote, now);
 		}
 		for (const quote of priced.values())
 			if (
@@ -6540,30 +6663,35 @@ export const primaryNodePrice = (
 		return total;
 	};
 	/**
-	 * What the node's unexpired quotes of conversions to `assetId` may take
-	 * from its wallet: the fill of each and the units it brings beside it. One
-	 * a start used still counts, as in `committed`.
+	 * Refuses units that pass the entry's limit beside those of the live
+	 * quotes. The word says what helps: nothing now, another amount or
+	 * channel, the next day, or the end of those quotes.
 	 */
-	const promised = (
+	const requireLimit = (
 		book: readonly lightning.StoredQuote[],
 		now: bigint,
-		assetId: Buffer
-	): bigint => {
-		let total = 0n;
-		for (const quote of book) {
-			const terms = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
-			const accept = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
-			if (
-				quote.origin === 'local' &&
-				accept.expiry > now &&
-				isConversionRequest(terms) &&
-				terms.inAsset.assetId?.equals(assetId)
+		entry: PrimaryAssetPrice,
+		buy: boolean,
+		units: bigint
+	): void => {
+		const limit = buy ? entry.maxUnitsOut : entry.maxUnitsIn;
+		if (committed(book, now, entry, buy) + units <= limit) return;
+		const most = entry.startOfDay?.[buy ? 'out' : 'in'] ?? limit;
+		throw rejecting(
+			most === 0n
+				? 'no-price'
+				: units > most
+					? 'primary-short'
+					: units > limit
+						? 'daily-limit'
+						: 'live-quote',
+			new TapError(
+				BeignetLightningErrorCode.PriceBound,
+				buy
+					? 'live quotes would commit this node to pay out more of the asset than maxUnitsOut'
+					: 'live quotes would commit this node to take in more of the asset than maxUnitsIn'
 			)
-				total += (accept.maxInAsset ?? 0n) + conversionRoomOf(terms, accept);
-		}
-		for (const { takes } of priced.values())
-			if (takes?.assetId.equals(assetId)) total += takes.units;
-		return total;
+		);
 	};
 	/**
 	 * A conversion quote (#2151 T1b) for the channel its request names,
@@ -6574,11 +6702,13 @@ export const primaryNodePrice = (
 	 * at the ask, without the payments' carrier adjustment, since no HTLC
 	 * carries a conversion; its fill the cap no payment of the channel
 	 * passes. One live, unused conversion quote per channel, and
-	 * `CONVERSION_QUOTES_PER_DAY` a UTC day. To an asset, a request that asks
-	 * for units beside the sale is told how many the node brings, by the
-	 * entry's `conversionRoom`. Last, and so at most as often as the day has
-	 * quotes, the node's own units and coins are held against the conversion:
-	 * one it could not fund now is not quoted, and frees the channel's slot.
+	 * `CONVERSION_QUOTES_PER_DAY` a UTC day. Last, and so at most as often as
+	 * the day has quotes, the node's own units and coins are held against the
+	 * conversion: one it could not fund now is not quoted, and frees the
+	 * channel's slot. To an asset the quote counts on coins of units that no
+	 * other live quote does (`noteCoins`), and a request that asks for units
+	 * beside the sale is told how many the node brings, by the entry's
+	 * `conversionRoom`: the rest of a whole coin, where one fits.
 	 *
 	 * What a peer can act on travels in the reject as one word
 	 * (`CONVERSION_REJECT_WORDS`); the refusal itself is for the node's log.
@@ -6752,28 +6882,72 @@ export const primaryNodePrice = (
 				BeignetLightningErrorCode.RateTooCoarse,
 				'at this rate the channel converts no unit'
 			);
-		if (
-			committed(book, now, entry, toAsset) + units >
-			(toAsset ? entry.maxUnitsOut : entry.maxUnitsIn)
-		) {
-			const code = BeignetLightningErrorCode.PriceBound;
-			if (toAsset)
-				told(
-					'primary-short',
-					code,
-					'live quotes would commit this node to pay out more of the asset than maxUnitsOut'
-				);
-			refuse(
-				code,
-				'live quotes would commit this node to take in more of the asset than maxUnitsIn'
+		requireLimit(book, now, entry, toAsset, units);
+		payments.quotes.requirePlace(peer);
+		const smaller = (a: bigint, b: bigint): bigint => (a < b ? a : b);
+		const lifetime = Math.min(
+			entry.lifetimeSeconds ?? PRIMARY_QUOTE_MAX_LIFETIME_SECONDS,
+			CONVERSION_QUOTE_MAX_LIFETIME_SECONDS
+		);
+		const expiry = smaller(request.expiry, now + BigInt(lifetime));
+		const price = (room = 0n): lightning.AssetQuotePrice => ({
+			assetRate: rate,
+			expiry,
+			maxInAsset: fill,
+			...(room > 0n && { unknownOddTypes: [conversionRoomRecord(room)] })
+		});
+		const termsWith = (room?: bigint): IAssetConversionTerms | undefined =>
+			quotedTerms(row, peerHex, request, price(room), ledger);
+		const soldWith = (room?: bigint): bigint =>
+			BigInt(termsWith(room)?.units.issuances[0].amount ?? 0n);
+		/** To an asset, what the start sells now. None where its terms do not build. */
+		const sale = toAsset ? soldWith() : 0n;
+		const setting = entry.conversionRoom;
+		/** The most the channel may hold with units of the node's own, however many the start sells. */
+		const channelMost = smaller(
+			// A quote back to bitcoin counts every unit in the channel.
+			entry.startOfDay?.in ?? entry.maxUnitsIn,
+			fill + (fill * BigInt(setting?.sharePpm ?? 0)) / PPM
+		);
+		/** What the start may take in all, if it brings any. */
+		let most = sale;
+		if (sale && asked && setting?.sharePpm && soldWith(1n) > sale)
+			most = [sale + setting.maxUnits, sale + asked].reduce(
+				smaller,
+				channelMost
 			);
-		}
+		if (most < sale) most = sale;
+		const range = { sale, least: smaller(sale + fill / 4n, most), most };
+		/** The coins that other live quotes count on, those that are being priced among them. */
+		const elsewhere = (): Set<string> => {
+			const coins = host.quotedCoins(current(now), now, marker.channelId);
+			for (const quote of priced.values())
+				if (quote.conversion !== marker.channelId)
+					for (const coin of quote.coins ?? []) coins.add(coin);
+			return coins;
+		};
+		/** What the start would take of `coins` beside the other quotes, refused where only those are in the way. */
+		const take = (
+			coins: readonly UnitCoin[],
+			others = elsewhere()
+		): { coins: UnitCoin[]; amount: bigint } | undefined => {
+			const left = coins.filter(({ outpoint }) => !others.has(outpoint));
+			const amount = conversionAmount(left, range);
+			if (amount === undefined && conversionAmount(coins, range) !== undefined)
+				told(
+					'live-quote',
+					BeignetLightningErrorCode.PriceBound,
+					'live quotes hold the units that this conversion would take'
+				);
+			const taken = amount && coinsFor(left, amount, conversionHistoryFits);
+			return taken ? { coins: taken, amount } : undefined;
+		};
+		// Before it is counted, so that a wallet that waits for another's quote
+		// spends none of its own of the day.
+		const found = sale > 0n && take(host.unitCoins(records, assetId));
 		// Counted in its own transaction before the quote is priced: a
 		// store fault leaves no quote in the map, only a count.
 		host.countQuote(marker.channelId, now);
-		const limit =
-			now + BigInt(entry.lifetimeSeconds ?? PRIMARY_QUOTE_MAX_LIFETIME_SECONDS);
-		const expiry = request.expiry < limit ? request.expiry : limit;
 		const quoted: PricedQuote = {
 			peer: peerHex,
 			scid,
@@ -6783,59 +6957,65 @@ export const primaryNodePrice = (
 			expiry,
 			conversion: marker.channelId
 		};
-		if (toAsset) quoted.takes = { assetId, units: fill };
 		const slot = `${peerHex}:${request.id.toString('hex')}`;
 		priced.set(slot, quoted);
-		let room = 0n;
-		if (asked && quoted.takes && entry.conversionRoom) {
-			const { sharePpm, maxUnits } = entry.conversionRoom;
-			// Both sides of the channel keep what a side with units keeps, or
-			// the terms leave these units out.
-			const facts = listingFacts(row, marker.feeratePerKw);
-			const keeps = [true, false].reduce(
-				(sum, opener) =>
-					sum + conversionKeepMsat(opener, row.fundingSatoshis, facts, true),
-				0n
-			);
-			if (1000n * row.fundingSatoshis >= keeps) {
-				// The quote holds the channel's slot and its fill by now, so the
-				// requests this read lets in count both.
-				const stock = await host.conversionStock(records, assetId);
-				room = [
-					(fill * BigInt(sharePpm)) / PPM,
-					maxUnits,
-					asked,
-					// A quote back to bitcoin counts every unit in the channel.
-					entry.maxUnitsIn - fill,
-					stock - promised(current(now), now, assetId)
-				].reduce((least, most) => (most < least ? most : least));
-				if (room < 0n) room = 0n;
-				quoted.takes.units += room;
-			}
-		}
-		const price = {
-			assetRate: rate,
-			expiry,
-			maxInAsset: fill,
-			...(room > 0n && { unknownOddTypes: [conversionRoomRecord(room)] })
-		};
-		const terms = quotedTerms(row, peerHex, request, price, ledger);
-		if (terms)
-			try {
-				await host.covers(records, terms);
-			} catch (error) {
-				priced.delete(slot);
+		const covers = (...of: Parameters<typeof host.covers>): Promise<void> =>
+			host.covers(...of).catch((error: unknown) => {
 				throw rejecting('primary-short', error);
+			});
+		try {
+			// To bitcoin, without terms, or with too few units: no coin to choose.
+			if (!found) {
+				const terms = termsWith();
+				if (terms) await covers(records, terms);
+				return price();
 			}
-		return price;
+			for (let look = 0; look < QUOTE_LOOKS; look++) {
+				const stock = await host.unitStock(assetId);
+				const others = elsewhere();
+				const taken = take(stock.coins, others);
+				const room = taken ? taken.amount - sale : 0n;
+				const coins = (taken?.coins ?? []).map(({ outpoint }) => outpoint);
+				// From here on no other quote counts on them.
+				quoted.coins = coins;
+				await covers(stock.records, termsWith(room)!, others);
+				// It waited for the wallet's sends: one may have spent them.
+				const left = (await host.unitStock(assetId)).coins;
+				if (
+					// None where a proof did not read just now: it would count on no coin.
+					taken &&
+					coins.every((coin) => left.some((each) => each.outpoint === coin))
+				) {
+					host.noteCoins(
+						marker.channelId,
+						peerHex,
+						request.id.toString('hex'),
+						coins,
+						room ? channelMost : undefined
+					);
+					return price(room);
+				}
+			}
+			return told(
+				'live-quote',
+				BeignetLightningErrorCode.PriceBound,
+				'the units that this conversion would take were spent while it was priced'
+			);
+		} catch (error) {
+			priced.delete(slot);
+			throw error;
+		}
 	};
 	return (peer, request) => {
+		const peerHex = peer.toString('hex');
+		const key = `${peerHex}:${request.id.toString('hex')}`;
 		if (isConversionRequest(request))
 			return conversions
-				? conversionPrice(conversions, peer, request)
+				? conversionPrice(conversions, peer, request).finally(() =>
+						answered(key)
+					)
 				: refuse(BeignetLightningErrorCode.NoQuote, NO_CONVERSION_QUOTE);
 		const now = clock();
-		const peerHex = peer.toString('hex');
 		const asset = lightning.quoteAssetSpecifier(request);
 		const entry = policy.assets.find((candidate) =>
 			sameAsset(candidate.asset, asset)
@@ -6862,18 +7042,18 @@ export const primaryNodePrice = (
 				info.state === native.channel.ChannelState.NORMAL &&
 				payments.matches(info, asset)
 		);
+		/** With no channel that takes a payment, fewer units would not do. */
+		const short = (code: BeignetLightningErrorCode, text: string): never =>
+			channels.length ? told('channel-short', code, text) : refuse(code, text);
 		let rate: rfq.FixedPoint;
 		let units: bigint;
 		if (buy) {
 			units = request.maxInAsset;
-			if (!channels.some((info) => info.localAssetBalance >= units)) {
-				const code = BeignetLightningErrorCode.InsufficientOutbound;
-				const text =
-					'no asset channel with the peer holds that many units on this side';
-				// With no channel that takes a payment, fewer units would not do.
-				if (channels.length) told('channel-short', code, text);
-				refuse(code, text);
-			}
+			if (!channels.some((info) => info.localAssetBalance >= units))
+				short(
+					BeignetLightningErrorCode.InsufficientOutbound,
+					'no asset channel with the peer holds that many units on this side'
+				);
 			const bid = rates.bid.coefficient;
 			const carrier = channels.reduce((most, info) => {
 				const own = carrierMsat(info.dustLimitSatoshis);
@@ -6911,11 +7091,7 @@ export const primaryNodePrice = (
 					BeignetLightningErrorCode.InsufficientOutbound,
 					"the peer's live quotes and this one pass what its channels hold on this side"
 				);
-			if (committed(book, now, entry, buy) + units > entry.maxUnitsOut)
-				refuse(
-					BeignetLightningErrorCode.PriceBound,
-					'live quotes would commit this node to pay out more of the asset than maxUnitsOut'
-				);
+			requireLimit(book, now, entry, buy, units);
 		} else {
 			const milliSatoshi = request.maxInAsset;
 			const need = ceilDiv(milliSatoshi * rates.ask.coefficient, btc);
@@ -6930,20 +7106,16 @@ export const primaryNodePrice = (
 				channels.reduce((sum, info) => sum + info.remoteAssetBalance, 0n) <
 				units
 			)
-				refuse(
+				short(
 					BeignetLightningErrorCode.InsufficientInbound,
 					"the peer's asset channels hold fewer units on its side than the payment takes"
 				);
-			if (committed(book, now, entry, buy) + units > entry.maxUnitsIn)
-				refuse(
-					BeignetLightningErrorCode.PriceBound,
-					'live quotes would commit this node to take in more of the asset than maxUnitsIn'
-				);
+			requireLimit(book, now, entry, buy, units);
 		}
 		const limit =
 			now + BigInt(entry.lifetimeSeconds ?? PRIMARY_QUOTE_MAX_LIFETIME_SECONDS);
 		const expiry = request.expiry < limit ? request.expiry : limit;
-		priced.set(`${peerHex}:${request.id.toString('hex')}`, {
+		priced.set(key, {
 			peer: peerHex,
 			scid,
 			asset: entry.asset,
@@ -6951,45 +7123,58 @@ export const primaryNodePrice = (
 			units,
 			expiry
 		});
+		answered(key);
 		return { assetRate: rate, expiry };
 	};
 };
 
+const TERM_FIELDS = [
+	'feeBaseMsat',
+	'feeProportionalMillionths',
+	'cltvExpiryDelta'
+] as const;
+
 /**
- * What the terms a primary states fall short of its node's own forwarding
- * policy by, one text for each field below it: the node's answer for any
- * raw `Channel` that keeps no override (`source: 'default'`), the highest
- * where several answer, since a lease only lowers its fees. The terms are
- * `stated`, or lnd's defaults when the primary states none. Empty when the
- * node has no such read or no such channel.
+ * The node's own forwarding policy, as far as its channels show it: its
+ * answer for any raw `Channel` that keeps no override (`source: 'default'`),
+ * the highest where several answer, since a lease only lowers its fees.
+ * Undefined when the node has no such read or no such channel.
+ */
+export const chargedForwardingTerms = (
+	node: Pick<IAssetNode, 'listChannels' | 'getRawChannel' | 'getChannelPolicy'>
+): AssetForwardingTerms | undefined => {
+	let most: AssetForwardingTerms | undefined;
+	for (const { channelId } of node.listChannels()) {
+		if (!node.getRawChannel(channelId)) continue;
+		const policy = node.getChannelPolicy?.(channelId);
+		if (policy?.source !== 'default') continue;
+		most ??= {
+			feeBaseMsat: 0,
+			feeProportionalMillionths: 0,
+			cltvExpiryDelta: 0
+		};
+		for (const field of TERM_FIELDS)
+			if (Number.isSafeInteger(policy[field]))
+				most[field] = Math.max(most[field], policy[field]);
+	}
+	return most;
+};
+
+/**
+ * What the terms a primary states fall short of its node's own by
+ * (`chargedForwardingTerms`), one text for each field below it. The terms
+ * are `stated`, or lnd's defaults when the primary states none. Empty when
+ * the node's own are not known.
  */
 export const forwardingTermsBelow = (
 	node: Pick<IAssetNode, 'listChannels' | 'getRawChannel' | 'getChannelPolicy'>,
 	stated: AssetForwardingTerms | undefined
 ): string[] => {
 	const terms = stated ?? ASSET_HINT_DEFAULT_TERMS;
-	const fields = [
-		'feeBaseMsat',
-		'feeProportionalMillionths',
-		'cltvExpiryDelta'
-	] as const;
-	const most = {
-		feeBaseMsat: -1,
-		feeProportionalMillionths: -1,
-		cltvExpiryDelta: -1
-	};
-	for (const { channelId } of node.listChannels()) {
-		if (!node.getRawChannel(channelId)) continue;
-		const policy = node.getChannelPolicy?.(channelId);
-		if (policy?.source !== 'default') continue;
-		for (const field of fields)
-			if (Number.isSafeInteger(policy[field]))
-				most[field] = Math.max(most[field], policy[field]);
-	}
-	return fields
-		.filter((field) => terms[field] < most[field])
-		.map(
-			(field) =>
-				`the forwarding terms this primary states are below the node's: ${field} ${terms[field]} under ${most[field]}; its wallets' asset invoices over the profile would be refused`
-		);
+	const charged = chargedForwardingTerms(node);
+	if (!charged) return [];
+	return TERM_FIELDS.filter((field) => terms[field] < charged[field]).map(
+		(field) =>
+			`the forwarding terms this primary states are below the node's: ${field} ${terms[field]} under ${charged[field]}; its wallets' asset invoices over the profile would be refused`
+	);
 };

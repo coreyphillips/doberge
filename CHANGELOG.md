@@ -5,6 +5,162 @@ together under one version.
 
 ## Unreleased
 
+- **Update before you send assets on mainnet, signet or a testnet.** The
+  Taproot Assets transition proof format has an upgrade, which takes effect at
+  a block of each network: mainnet 978,493, signet 331,000, testnet3 5,360,000,
+  testnet4 164,500. tapd makes it from v0.8.9 on. Upgraded wallets refuse to
+  verify a transfer in the format from before it that confirms on or after that
+  block, so what an earlier version of this library sends from there on is
+  lost, its change included. This version makes the new format on each of those
+  networks at every height, takes both below the block, and takes the new one
+  alone from it on. What confirmed before the block stays good. A receiver
+  needs this version or tapd v0.8.9 at least. Regtest makes and takes the same
+  bytes as before; `splitTreeActivationHeight`, of the adapter, the minter and
+  the freighter, turns the new format on there
+  ([networks](docs/beignet.md#networks)).
+- What an earlier version signed and could not send is not sent by this one
+  where that would lose units. `advance()` and `resume()` broadcast a stored
+  transfer again; from that block on, a send, a burn or the funding of a
+  channel in the older format fails with `ERR_VM_SPLIT_TREE_V1_REQUIRED`
+  instead, as long as its inputs are unspent. `cancel(id)` then takes the
+  transfer past `Broadcast` too, and `reclaimFundingInputs()` the funding, and
+  the units can be sent again. Such a cancel is not final: should the
+  transaction come out after all, `reconcile()` takes the transfer up again.
+  If another send took its units or its fee coin before that, the one of the
+  two that can no longer confirm fails with
+  `ERR_TAPFREIGHTER_PARCEL_OVERTAKEN`, and `cancel(id)` takes it. An app must
+  not broadcast a parcel's `signedTx` itself, which passes over all this
+  ([what an app shows](docs/beignet.md#units-in-the-older-proof-format)). A
+  store of your own can ignore the new `mayBeOutOnly` filter of
+  `listParcels()`.
+- Units that an earlier version left in the older format after that block no
+  longer stop a wallet. `reconcile()` threw at the first such record; now it
+  marks each with `refused: 'old-format'` and goes on. Balances, sends and
+  channel openings leave them out, and `listUtxos()`, `tapAnchorValues()` and
+  `tapLockedSats()` still show their outputs, whose bitcoin nothing here can
+  spend yet. `importProof` stores such a record with `{ keepRefused: true }`
+  ([what an app shows](docs/beignet.md#units-in-the-older-proof-format)).
+- Asset Lightning: a channel uses the new format from its opening on, and
+  opens only between two sides that both make it. `peerRefusal()` says which
+  side to update, with one word for it in `reasonCode` (`peer-outdated`,
+  `peer-requires-proofs`), and an open that an outdated peer asks for is
+  turned down at once. A channel that an earlier version opened keeps the
+  older format while it is open. `channels()` lists it with `oldFormat`, it
+  carries no more payments (`ERR_BEIGNET_LN_OLD_CHANNEL`), and it has to be
+  closed: **update both sides, then close it together**, and every unit comes
+  back good. Before that a close which would lose units is refused
+  (`ERR_BEIGNET_LN_CLOSE`, reason `peer-outdated`) or not joined. A force
+  close gives back its bitcoin and loses the units while both sides hold some.
+  Either side's node makes one on its own when a close is not finished after
+  ten blocks, so have no close under way when you update. An earlier version
+  cannot read a channel that this one opened on those networks, so do not go
+  back to one until it is closed ([channels of the older proof
+  format](docs/beignet.md#channels-of-the-older-proof-format)).
+- Asset Lightning: channels with tapd v0.8.9 or later are refused at their
+  opening until they have been run with this library, and `dualFunding` is
+  refused together with `splitTreeActivationHeight` until its channels make the
+  new format too.
+- Asset Lightning: a primary gives a wallet that converts to an asset one
+  output of its units whole where one fits, and gets the same output back. It
+  sells a part of it and brings the rest, so no change is left and nothing has
+  to be joined later. Until now the history that each of its proofs carries
+  about doubled with every conversion there and back, until none could be sent
+  any more. Openings and splices take their units by the same rule: an output
+  of exactly the amount, else the one with the shortest history that holds it,
+  else as few as possible. Two live quotes never count on the same output, so
+  a primary needs one for each wallet that asks at the same time. Where only
+  the quotes of others are in the way, its reject says `live-quote` and costs
+  the wallet none of its quotes of the day. `maxUnitsIn` now caps all that a
+  channel holds after the conversion, and no longer the units that the primary
+  brings beside the channel's whole capacity. A start that would pass it,
+  since the wallet was paid after its quote, is declined, and a conversion's
+  quote lives ten minutes at most. `GET /x/assets/primary` shows with
+  `histories` how far each output is from the most that a conversion can send,
+  with `quotedPieces` how many of them quotes count on, and warns with
+  `HISTORY_LONG` at half of it. A quote, and what both sides sign, has the
+  same bytes as before for the same units, and an earlier version at either
+  end goes on as it did.
+- Asset Lightning: a payment no longer stores copies of the funding's proofs
+  (#247). Each round of a payment kept the whole proof bundle of each live
+  funding twice in the wallet's own store: a payment took 418 KB there with a
+  bundle of 40 KB, and 7.6 MB with one of 1 MB. All rounds of a channel now
+  share one copy, at `dual-splice/v1/bundle/<channelId>/<sha256>`, and name it
+  by its hash, so a payment takes about 140 KB there whatever the bundle's
+  size. A bundle that is missing or changed is refused before anything is
+  signed with it ("Missing funding proof bundle of an asset update", "Funding
+  proof bundle of an asset update does not match its hash"); a claim checks
+  the copy the engine gives it against the hash and does not need this one.
+  Nothing that the two sides sign or send changes, and a backup carries what
+  it did. The stored form of a round's receipts changes: those of an earlier
+  version are still read, and a round it began is finished, but an earlier
+  version can neither go on with a channel that took a payment on this one nor
+  claim its outputs, so do not go back to one until such a channel is closed
+  and its units are home.
+- Asset Lightning: a conversion can be started for the amount a person
+  confirmed. `startConversion` takes `gives`, what the wallet gives: sats to
+  an asset, units to bitcoin. When the channel has changed since the quote, a
+  start that would give another amount is refused before anything is sent,
+  signed or spent, with the new amount in `details.gives`, and the quote stays
+  unused. Its reason is `changed`, a new word of `ASSET_CONVERSION_REASONS`: an
+  application with a text for every reason needs one for it. The extension an
+  app loads starts each switch for the amount of its quote, and answers
+  `SWITCH_CHANGED`. Without `gives` a start converts the whole balance, as
+  before. The estimate of a quote for an asset now counts the channel's own
+  commitment feerate, so it is what a start trades; at a feerate above the
+  least, a wallet that had opened the channel was shown more than that, and in
+  a small channel the other one too. By that feerate `canConvert`, both sides
+  of the quote and a start, with `gives` or without, also find a side below
+  its reserve, and a primary checks that it holds the units of the sale.
+  `docs/beignet.md` says which number to pass (#274).
+- Asset Lightning: `conversionStatus` says what came of a channel that the node
+  held for a conversion and that then closed, as it does for one that closed
+  during a conversion. `held` and `hold` end with the close, in `channels()`
+  too, `close` reads `open` and then the side that came back, and `traded`
+  follows; until now it said `held` for good. The `conversion` event tells it
+  too, and no longer tells a peer's close again after a restart.
+  `/x/assets/state` drops such a channel once it is certain what came back.
+  Such a channel keeps a row of what the last event told and, after a
+  reorganization, one with the block its conversion is in. An earlier version
+  passes over the second. It removes the first, and may tell `held` once more.
+  No other stored byte format changes (#275).
+- Asset Lightning: `@ts-tap/beignet/extension` now runs a primary, the node
+  that sells, buys and forwards an asset for its wallets. Its app gives it
+  `price(assetId)`, and its operator says with
+  `POST /x/assets/primary/offers` what it trades: the spread, the most at a
+  time, the most on one UTC day each way, and the units of its own it brings
+  to a wallet's switch. No quote is given on a price older than 120 seconds,
+  and what was traded is counted in the write that trades it. A quote ends
+  with the daemon that gave it, so a request to be paid takes no payment any
+  more once the primary has started again.
+  `/primary/stop` refuses every new trade at once until `/primary/resume`,
+  `/primary/address` gives an address to stock it, and `GET /primary` says
+  where each unit is, what the coins are good for and what runs short; the
+  event `assets:primary` says when to read it again. A primary's cancel of a
+  switch that does not confirm no longer fails for good because the engine
+  asked for it while the daemon was starting. And for any primary, a quote
+  that its book refuses, as a wallet's ninth, no longer holds a part of
+  `maxUnitsOut` or `maxUnitsIn` for as long as it would have lived. Where a
+  limit is in the way, a primary's reject says in a word whether less, a wait
+  or the next day would help, for a payment as for a switch, and an
+  application that counts a day gives `startOfDay` beside its limits. A
+  wallet's `/send/quote` and `/receive/quote` then refuse with
+  `PRIMARY_LIMIT`, or with `PRIMARY_DAILY_LIMIT` and the time to try again,
+  and no longer with `PEER_GAVE_NO_PRICE`. A wallet has none of the routes of
+  a primary, no other entry changes, and no stored byte format does.
+- Asset Lightning: the extension an app loads switches the wallet's channel
+  between bitcoin and an asset. `GET /x/assets/switch` says whether it can
+  now, `POST /x/assets/switch/quote` what a switch gives, gets and costs,
+  `POST /x/assets/switch/start` starts it, and `GET /x/assets/switch/status`
+  says how it stands. A switch has the ID of its quote, and starts once
+  however often it is asked for, also after a stop. It gives what its quote
+  said, or nothing: a payment in between ends the quote.
+  `/x/assets/state` tells the whole of the switch that is under way, and shows
+  a channel that closed during its switch until it is certain which side of it
+  comes back. The event `assets:switch` tells each phase and confirmation once.
+  Every time in an answer of the extension has the wallet's own time beside it,
+  as `now`. The new option `reconnect` is for an app whose node does not dial
+  its peers by itself. An ordinary wait for a confirmation is no warning in the
+  daemon's log any more. `docs/beignet.md` has the phases and the codes.
 - Asset Lightning: the extension an app loads receives and sends units.
   `/x/assets/receive/quote` and `/receive` make an invoice for exactly the
   units asked for, `/send/quote` and `/send` pay a Lightning invoice once and
@@ -27,6 +183,19 @@ together under one version.
   units beside the wallet's live quotes: `quoteInvoice` then refuses with
   `ERR_BEIGNET_LN_RATE_TOO_COARSE` or `ERR_BEIGNET_LN_INSUFFICIENT_INBOUND`, no
   longer `ERR_BEIGNET_LN_NO_QUOTE`. No stored byte format changes.
+- Asset Lightning: a payment in bitcoin no longer ends an open payment in units
+  of the same invoice as paid. Where the engine had no record of a try, as after
+  a stop right before the try was handed over, and a route of the daemon's own
+  then paid the invoice, the wallet's record turned `complete`, with units that
+  had never left. Only a record the engine marks as a payment in units is one of
+  the try now. While the payment in bitcoin is out the try stays open, and once
+  it has completed the try is `failed`.
+- Asset Lightning: a wallet that asks to pay more units than it has is told so.
+  A primary refuses such a quote before it names a price, and its reject now
+  says `channel-short`, as that of a request to be paid does. `quotePayment`
+  then refuses with `ERR_BEIGNET_LN_INSUFFICIENT_OUTBOUND` and `/send/quote`
+  with `INSUFFICIENT_OUTBOUND`, no longer with `ERR_BEIGNET_LN_NO_QUOTE` and
+  `PEER_GAVE_NO_PRICE`, also where the payment passes a limit of the primary's.
 - Asset Lightning: a conversion says why it cannot start, what became of it
   and when it changes. A refused `quoteConversion` or `startConversion`
   names its reason in `details.reason`, one word of the new

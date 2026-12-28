@@ -2,7 +2,8 @@ import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
 import * as native from 'beignet/lightning';
 import * as ecc from '@bitcoinerlab/secp256k1';
-import type { tapgarden } from 'ts-tap';
+import { lightning, type tapgarden } from 'ts-tap';
+import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
 import type { IAssetOpenContext } from '../src/lightning-engine';
 import {
 	checkedPair,
@@ -11,7 +12,8 @@ import {
 	type LocalPlan,
 	type Proposal
 } from '../src/lightning-dual-funding-data';
-import { selectAssets } from '../src/lightning-dual-proposal';
+import { createProposal, selectAssets } from '../src/lightning-dual-proposal';
+import type { AssetLightningWallet } from '../src/lightning-service';
 
 const xonly = (index: number): string =>
 	Buffer.from(ecc.pointFromScalar(Buffer.alloc(32, index), true)!)
@@ -115,7 +117,7 @@ describe('the coins an opening, a splice or a conversion takes its units from', 
 			undefined,
 			'opening'
 		);
-	const shown = units(1, wanted, '1000');
+	const shown = units(1, wanted, '600');
 	const other = units(2, wanted, '700');
 
 	for (const [name, hidden] of [
@@ -135,7 +137,50 @@ describe('the coins an opening, a splice or a conversion takes its units from', 
 				expect(() => select(beside, shown)).to.throw(
 					'Insufficient available assets for opening'
 				);
-				// Without them this coin is taken: it is the first by its outpoint.
+				// Without them this coin is taken: it is the smaller of the two.
 				expect(select(shown, other)).to.deep.equal([shown]);
 			});
+
+	it('are chosen by the length of their history, which an opening reads once', async () => {
+		const read: string[] = [];
+		const { anchorOutPoint: long } = shown;
+		const { anchorOutPoint: short } = other;
+		const wallet = {
+			lock: <T>(_name: string, run: () => Promise<T>) => run(),
+			keys: new TestKeys(Buffer.alloc(32, 5)),
+			chain: { getTransaction: (): void => undefined },
+			anchor: { signTransferInputs: (): void => undefined },
+			stores: {
+				commitAssetTransition: (): void => undefined,
+				assets: {
+					listAssets: async () => [shown, other],
+					reserveAssets: (): void => undefined
+				},
+				proofs: {
+					getProofFile: async (_id: string, _key: string, at: string) => {
+						read.push(at);
+						return Buffer.alloc(at === long ? 2_000 : 1_000);
+					}
+				}
+			}
+		} as unknown as AssetLightningWallet;
+		const propose = (): Promise<unknown> =>
+			createProposal(
+				wallet,
+				new lightning.MemoryLightningStore(),
+				{
+					contribution: () => undefined,
+					selectContribution: async () => ({
+						assets: [{ assetId: Buffer.from(wanted, 'hex'), amount: 500n }],
+						maximumFeeSats: 1_000n
+					})
+				},
+				{ ...opening, open: { fundingSatoshis: 1_000n } } as IAssetOpenContext
+			).catch(() => undefined);
+		// Those are no proofs, so it ends with the one that it took.
+		await propose();
+		expect(read).to.deep.equal([long, short, short]);
+		await propose();
+		expect(read.slice(3)).to.deep.equal([short]);
+	});
 });
