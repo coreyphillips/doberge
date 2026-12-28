@@ -3027,7 +3027,8 @@ if (selectedId) {
   to pay out and to take in, and 0 means that it does not trade that way. An
   application that lowers them by what a UTC day traded gives what they are
   as a day begins as `startOfDay: { out, in }`, so that a wallet is told when
-  the next day helps. `lifetimeSeconds` is at most and by default 3600.
+  the next day helps. `lifetimeSeconds` is at most and by default 3600, and a
+  quote for a conversion lives 600 at most.
   `start` refuses `forwarding` without `primary`, `primary` without
   `forwarding`, and both with `price`. `forwardingTerms` (whole
   fees from 0 to 4,294,967,295 and a CLTV delta from 1 to 65,535, else

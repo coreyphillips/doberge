@@ -47,6 +47,7 @@ import {
 } from './lightning-profile-view';
 import {
 	CONVERSION_PRICES_NO_PAYMENT,
+	CONVERSION_QUOTE_MAX_LIFETIME_SECONDS,
 	CONVERSION_ROOM_MOST,
 	conversionMarkerOf,
 	conversionMarkerRecord,
@@ -3373,7 +3374,11 @@ export class AssetPayments {
 		lifetimeSeconds?: number;
 	}): Promise<lightning.StoredQuote> {
 		const lifetime = params.lifetimeSeconds ?? 120;
-		if (!Number.isSafeInteger(lifetime) || lifetime < 30 || lifetime > 600)
+		if (
+			!Number.isSafeInteger(lifetime) ||
+			lifetime < 30 ||
+			lifetime > CONVERSION_QUOTE_MAX_LIFETIME_SECONDS
+		)
 			refuse(
 				BeignetLightningErrorCode.Invalid,
 				'a conversion quote lives from 30 to 600 seconds'
@@ -6077,7 +6082,7 @@ export interface PrimaryAssetPrice {
 	 * has room for it.
 	 */
 	startOfDay?: { out: bigint; in: bigint };
-	/** Seconds a quote lives, at most and by default 3600. A request's own expiry stands when it is sooner. */
+	/** Seconds a quote lives, at most and by default 3600, and one for a conversion 600 at most. A request's own expiry stands when it is sooner. */
 	lifetimeSeconds?: number;
 	/**
 	 * The units of its own the node brings to a wallet's conversion to the
@@ -6795,9 +6800,12 @@ export const primaryNodePrice = (
 			);
 		requireLimit(book, now, entry, toAsset, units);
 		payments.quotes.requirePlace(peer);
-		const limit =
-			now + BigInt(entry.lifetimeSeconds ?? PRIMARY_QUOTE_MAX_LIFETIME_SECONDS);
-		const expiry = request.expiry < limit ? request.expiry : limit;
+		const smaller = (a: bigint, b: bigint): bigint => (a < b ? a : b);
+		const lifetime = Math.min(
+			entry.lifetimeSeconds ?? PRIMARY_QUOTE_MAX_LIFETIME_SECONDS,
+			CONVERSION_QUOTE_MAX_LIFETIME_SECONDS
+		);
+		const expiry = smaller(request.expiry, now + BigInt(lifetime));
 		const price = (room = 0n): lightning.AssetQuotePrice => ({
 			assetRate: rate,
 			expiry,
@@ -6810,22 +6818,22 @@ export const primaryNodePrice = (
 			BigInt(termsWith(room)?.units.issuances[0].amount ?? 0n);
 		/** To an asset, what the start sells now. None where its terms do not build. */
 		const sale = toAsset ? soldWith() : 0n;
-		/** What it may take in all with units of the node's own, if it brings any. */
-		let most = sale;
 		const setting = entry.conversionRoom;
+		/** The most the channel may hold with units of the node's own, however many the start sells. */
+		const channelMost = smaller(
+			// A quote back to bitcoin counts every unit in the channel.
+			entry.startOfDay?.in ?? entry.maxUnitsIn,
+			fill + (fill * BigInt(setting?.sharePpm ?? 0)) / PPM
+		);
+		/** What the start may take in all, if it brings any. */
+		let most = sale;
 		if (sale && asked && setting?.sharePpm && soldWith(1n) > sale)
-			most = [
-				// A quote back to bitcoin counts every unit in the channel.
-				entry.startOfDay?.in ?? entry.maxUnitsIn,
-				sale + setting.maxUnits,
-				sale + asked
-			].reduce(
-				(least, each) => (each < least ? each : least),
-				fill + (fill * BigInt(setting.sharePpm)) / PPM
+			most = [sale + setting.maxUnits, sale + asked].reduce(
+				smaller,
+				channelMost
 			);
 		if (most < sale) most = sale;
-		const enough = sale + fill / 4n;
-		const range = { sale, least: enough < most ? enough : most, most };
+		const range = { sale, least: smaller(sale + fill / 4n, most), most };
 		/** The coins that other live quotes count on, those that are being priced among them. */
 		const elsewhere = (): Set<string> => {
 			const coins = host.quotedCoins(current(now), now, marker.channelId);
@@ -6890,13 +6898,16 @@ export const primaryNodePrice = (
 				// It waited for the wallet's sends: one may have spent them.
 				const left = (await host.unitStock(assetId)).coins;
 				if (
+					// None where a proof did not read just now: it would count on no coin.
+					taken &&
 					coins.every((coin) => left.some((each) => each.outpoint === coin))
 				) {
 					host.noteCoins(
 						marker.channelId,
 						peerHex,
 						request.id.toString('hex'),
-						coins
+						coins,
+						room ? channelMost : undefined
 					);
 					return price(room);
 				}

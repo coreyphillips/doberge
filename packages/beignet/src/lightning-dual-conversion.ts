@@ -135,9 +135,11 @@ import {
 	readConversionJson,
 	readConversionQuota,
 	quotedConversionCoins,
+	quotedConversionMost,
 	readConversionQuoteUse,
 	requireLiveConversion,
-	type ConversionAttemptRecord
+	type ConversionAttemptRecord,
+	type ConversionCoinsRow
 } from './lightning-dual-conversion-store';
 import { selectAssets } from './lightning-dual-proposal';
 import type {
@@ -732,8 +734,9 @@ export class DualConversionHost {
 	 * conversion quote of `ctx.peer` for this channel and direction, unused,
 	 * unexpired, and, where this side took it, only while this side starts;
 	 * the terms are the ones the quote, the facts and this side's ledger
-	 * build; and a giver to an asset holds the units it sells (a snapshot:
-	 * a later step reserves them).
+	 * build; and a giver to an asset brings units of its own no further than
+	 * the most its quote noted for the channel, and holds all the units it
+	 * gives (a snapshot: a later step reserves them).
 	 */
 	async verifyConversionTerms(
 		ctx: IAssetConversionTermsContext,
@@ -811,6 +814,20 @@ export class DualConversionHost {
 			check = 6;
 			if (giver && ctx.direction === 'to-asset') {
 				const issuance = terms.units.issuances[0];
+				// Its own come on top of all that the start sells, which is more
+				// than at the quote where the wallet was paid since.
+				const own = BigInt(terms.firstCommitment.units![0][terms.giver]);
+				const most = quotedConversionMost(
+					this.store,
+					ctx.channelId,
+					ctx.peer,
+					named.stored.id
+				);
+				if (own && most !== undefined && BigInt(issuance.amount) > most)
+					refuse(
+						BeignetLightningErrorCode.ConversionRefused,
+						CONVERSION_TERMS_TEXTS.exceeds
+					);
 				const records = await this.readAssets(wallet);
 				const group = records.find(
 					(r) => r.assetId === issuance.assetId
@@ -1889,18 +1906,23 @@ export class DualConversionHost {
 		return { records, coins: unitCoins(records, id, '', { history }) };
 	}
 
-	/** Keeps the coins of units that the conversion quote `quote` of `channelId` counts on. */
+	/** Keeps the coins of units that the conversion quote `quote` of `channelId` counts on, and the `most` its channel may hold. */
 	noteCoins(
 		channelId: string,
 		peer: string,
 		quote: string,
-		coins: string[]
+		coins: string[],
+		most?: bigint
 	): void {
+		const row: ConversionCoinsRow = {
+			version: 1,
+			peer,
+			quote,
+			coins,
+			...(most !== undefined && { most: String(most) })
+		};
 		this.store.transaction((tx) =>
-			tx.put(
-				conversionCoinsKey(channelId),
-				JSON.stringify({ version: 1, peer, quote, coins })
-			)
+			tx.put(conversionCoinsKey(channelId), JSON.stringify(row))
 		);
 	}
 

@@ -440,7 +440,34 @@ export interface ConversionCoinsRow {
 	peer: string;
 	quote: string;
 	coins: string[];
+	/** With units of this node's own, the most that the channel may hold in all. */
+	most?: string;
 }
+/** None where it does not read. */
+const coinsRow = (
+	tx: lightning.LightningStoreTransaction,
+	key: string
+): Partial<ConversionCoinsRow> | undefined => {
+	try {
+		const row = JSON.parse(tx.get(key)!) as Partial<ConversionCoinsRow> | null;
+		return row?.version === 1 ? row : undefined;
+	} catch {
+		return undefined;
+	}
+};
+/** What the quote `quote` of `peer` noted as the most for its channel. */
+export const quotedConversionMost = (
+	store: lightning.LightningStore,
+	channelId: string,
+	peer: string,
+	quote: string
+): bigint | undefined =>
+	store.transaction((tx) => {
+		const row = coinsRow(tx, conversionCoinsKey(channelId));
+		return row?.peer === peer && row.quote === quote && row.most !== undefined
+			? BigInt(row.most)
+			: undefined;
+	});
 /**
  * The coins that the quotes this node gave count on, of those in `quotes` whose
  * time lasts at `now`, but for the quote of the channel `besides`. A row that
@@ -466,14 +493,9 @@ export const quotedConversionCoins = (
 		for (const key of tx.keys(conversionCoinsKey(''))) {
 			if (besides !== undefined && key === conversionCoinsKey(besides))
 				continue;
-			let row: Partial<ConversionCoinsRow> | null;
-			try {
-				row = JSON.parse(tx.get(key)!) as Partial<ConversionCoinsRow> | null;
-			} catch {
-				continue;
-			}
+			const row = coinsRow(tx, key);
 			if (
-				row?.version === 1 &&
+				row &&
 				live.has(`${row.peer}/${row.quote}`) &&
 				Array.isArray(row.coins)
 			)

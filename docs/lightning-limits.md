@@ -785,26 +785,29 @@ For a primary:
   the sale. Without a `conversionRoom`, and for a wallet of an earlier version,
   it sells a part of an output and keeps the change.
 - **A quote keeps an output from the others.** A live quote counts on its
-  output alone, however large that is, for as long as the quote lives and
-  whether the wallet starts or not. Where only the quotes of others are in the
-  way, a wallet is told to wait (`live-quote`), which costs it none of its
-  quotes of the day. So a wallet that asks and never starts keeps an output
-  from the others, 24 times a day for each of its channels. A conversion holds
-  the outputs it takes until it is 3 blocks deep.
-- **An output that a start finds too small, or gone.** A start sells what
-  the wallet's bitcoin buys by then. When the wallet was paid since the
-  quote, that can be a little more than the output of the quote holds, and an
-  output can be spent or reserved after its quote. The start then takes
-  another one, or joins two. A primary that has no other ends the conversion
-  before anything is signed (`declined`), and its next quote is right. A start
-  for the amount that a person confirmed (`gives`) is refused at the wallet's
-  own side before that (`changed`).
+  output alone, however large that is, for as long as the quote lives, ten
+  minutes at most, and whether the wallet starts or not. Where only the quotes
+  of others are in the way, a wallet is told to wait (`live-quote`), which
+  costs it none of its quotes of the day. So a wallet that asks and never
+  starts keeps an output from the others, 24 times a day for each of its
+  channels. A conversion holds the outputs it takes until it is 3 blocks deep.
+- **An output that a start finds too small, or gone.** A start sells what the
+  wallet's bitcoin buys by then. When the wallet was paid since the quote,
+  that can be a little more than the output of the quote holds, and an output
+  can be spent or reserved after its quote. The start then takes another one,
+  or joins two. A primary that has no other ends the conversion before
+  anything is signed (`declined`). So it does where the units it brings would
+  come on top of so large a sale that the channel held more than it may. The
+  next quote is right, once the time of this one is over. A start for the
+  amount that a person confirmed (`gives`) is refused at the wallet's own side
+  before that (`changed`).
 - **Histories of a primary's units.** Every conversion adds one proof to the
   history of the output it takes, about 2 kB. A change carries all of it as
   well, and joining two outputs adds up their histories. Past about 3 MB no
   conversion can send it, and from half of that on no part of the output can
   be taken, since the change would carry the history a second time: then it
-  goes only whole. `GET /primary` of the
+  goes only whole, and a start that sells less than its quote did, since the
+  wallet has paid something, needs another output. `GET /primary` of the
   [app module](./beignet.md#what-a-primary-trades-and-what-that-risks) shows
   how far each output is, and warns at half (`HISTORY_LONG`). Nothing
   shortens a history. Units with a long one can still be sent on chain; to

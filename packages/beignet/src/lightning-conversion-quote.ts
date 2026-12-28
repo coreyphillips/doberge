@@ -99,6 +99,8 @@ export const CONVERSION_ROOM_TLV = 65_539n;
 /** u8 version and the units (u64). */
 const ROOM_BYTES = 9;
 const ROOM_VERSION = 1;
+/** The longest a conversion quote lives, in seconds: it keeps coins of the giver from other wallets. */
+export const CONVERSION_QUOTE_MAX_LIFETIME_SECONDS = 600;
 /** An ask for as many units as the giver offers. */
 export const CONVERSION_ROOM_MOST = 0xffff_ffff_ffff_ffffn;
 
