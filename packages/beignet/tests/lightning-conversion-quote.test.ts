@@ -18,6 +18,7 @@ import {
 	conversionTermsOf
 } from '../src/lightning-conversion-terms';
 import {
+	conversionAttemptKey,
 	conversionCoinsKey,
 	conversionEraKey,
 	conversionQuotaKey,
@@ -253,12 +254,22 @@ const giving = async (
 				...options
 			}),
 		use: (request): void =>
-			side.store.transaction((tx) =>
+			side.store.transaction((tx) => {
+				const attempt = 'ef'.repeat(32);
 				tx.put(
 					conversionQuoteUseKey(TAKER_HEX, request.id.toString('hex')),
-					JSON.stringify({ version: 1, attempt: 'ef'.repeat(32) })
-				)
-			)
+					JSON.stringify({ version: 1, attempt })
+				);
+				tx.put(
+					conversionAttemptKey(attempt),
+					JSON.stringify({
+						version: 1,
+						attempt,
+						channelId: CHANNEL,
+						state: 'verified'
+					})
+				);
+			})
 	};
 };
 /** The giver's wallet was restored from a backup that held another channel's payout. */

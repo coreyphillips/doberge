@@ -125,6 +125,7 @@ import {
 	conversionPartKey,
 	conversionCoinsKey,
 	conversionQuotaKey,
+	conversionQuoteOver,
 	conversionQuoteUseKey,
 	conversionReleaseKey,
 	conversionReservation,
@@ -2001,6 +2002,13 @@ export class DualConversionHost {
 	quoteUsed(peer: string, quoteId: string): boolean {
 		return this.store.transaction(
 			(tx) => readConversionQuoteUse(tx, peer, quoteId) !== undefined
+		);
+	}
+
+	/** Whether the conversion that a quote began was given up: it holds nothing more. */
+	quoteOver(peer: string, quoteId: string): boolean {
+		return this.store.transaction((tx) =>
+			conversionQuoteOver(tx, peer, quoteId)
 		);
 	}
 

@@ -594,9 +594,18 @@ describe('the trades of a primary', function () {
 		it('are none any more when the switch is given up, on the day that counts them', async () => {
 			const x = await agreed();
 			await sign(x.giver);
+			const [{ peer, id }] = x.w.giver.book.list();
+			x.w.giver.host.noteCoins(ctxOf(x.w.giver).channelId, peer, id, ['a:0']);
+			const quoted = (): [bigint, string[]] => [
+				trades.quoted()[0].units,
+				[...trades.quotedCoins()]
+			];
+			expect(quoted()).to.deep.equal([2_000_000n, ['a:0']]);
 			await x.w.giver.host.abandonConversion(ctxOf(x.w.giver), 'gone');
 			expect(stateOfSwitch(x)).to.equal('abandoned');
 			expect(today()).to.deep.equal({});
+			// Nor does its quote hold anything for the rest of its time.
+			expect(quoted()).to.deep.equal([0n, []]);
 		});
 
 		it('leave the day after alone when the switch is given up then', async () => {

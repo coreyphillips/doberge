@@ -6423,18 +6423,23 @@ const QUOTE_LOOKS = 3;
 /**
  * The units a quote this node gave commits it to at `now`: its full fill
  * while it is unexpired and unspent, or while it holds a reservation still
- * reserved, and none after that.
+ * reserved, and none after that. `over` says of a quote that a conversion
+ * began under it was given up.
  */
 export const quotedUnits = (
 	quote: lightning.StoredQuote,
-	now: bigint
+	now: bigint,
+	over: (peer: string, quoteId: string) => boolean
 ): bigint => {
 	const terms = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
 	const accept = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
 	// A conversion quote a start used is spent, and still commits the
-	// node until it expires, as before its spend (#251).
+	// node until it expires, as before its spend (#251), or until that
+	// conversion is given up.
 	if (
-		(accept.expiry <= now || (quote.spent && !isConversionRequest(terms))) &&
+		(accept.expiry <= now ||
+			(quote.spent &&
+				(!isConversionRequest(terms) || over(quote.peer, quote.id)))) &&
 		!quote.reservations.some((r) => r.state === 'reserved')
 	)
 		return 0n;
@@ -6656,7 +6661,11 @@ export const primaryNodePrice = (
 				!countsFor(entry, terms)
 			)
 				continue;
-			total += quotedUnits(quote, now);
+			total += quotedUnits(
+				quote,
+				now,
+				(peer, id) => !!conversions?.quoteOver(peer, id)
+			);
 		}
 		for (const quote of priced.values())
 			if (
