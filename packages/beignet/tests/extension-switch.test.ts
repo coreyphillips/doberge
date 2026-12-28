@@ -317,9 +317,9 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 				needs: { side: 'wallet', sats: 7 }
 			});
 			// To an asset it is no matter.
-			const plain = await up();
-			plain.standIn.spareSats = 0n;
-			expect(await check(plain, ASSET)).to.deep.equal(fine);
+			const other = await up();
+			other.standIn.spareSats = 0n;
+			expect(await check(other, ASSET)).to.deep.equal(fine);
 		});
 
 		it('gives those there are, or 0, gets 0 sats, and says what of the fee the bitcoin pays, from the quote to the history', async () => {

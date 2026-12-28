@@ -454,8 +454,15 @@ may offer it on regtest
   the channel moves as before.
 - **The whole balance converts.** To an asset, the wallet's bitcoin in the
   channel buys units at the quote's rate, less what it keeps to carry ten
-  asset payments in a row. To bitcoin, the wallet sells all its units. Part
+  asset payments in a row and to pay the fee of one conversion back, at most a
+  tenth of what it trades. To bitcoin, the wallet sells all its units. Part
   of a balance cannot be converted.
+- **Back to bitcoin without units.** What the units do not cover of the fee
+  comes out of the wallet's bitcoin in the channel, so a wallet that has spent
+  every unit can convert back as well. It cannot once payments have used that
+  bitcoin, or the feerate is much higher than it was: the refusal is
+  `fee-short` and says how much is missing. Until the wallet is paid again, it
+  then has a force close and nothing else.
 - **Being paid after it.** A wallet can be paid no more units over the
   converted channel than its primary holds on its side. By default that is
   none, so the wallet can only send at first. A primary with a
@@ -464,8 +471,8 @@ may offer it on regtest
   the trade name them (`receiveUnits`), and the wallet pays and keeps the
   same bitcoin either way. They are 0 when the primary has none to spare,
   when either end runs an earlier version, and on a channel too small for
-  units on both sides: below 9,320 sats at a commitment feerate of 253
-  sat/kw, 20,240 at 5,000.
+  units on both sides: below about 9,800 sats at a commitment feerate of 253
+  sat/kw, 21,000 at 5,000.
 - **Which channels convert.**
   - To bitcoin: an asset channel of the private splice profile that holds
     units of one issuance. A channel holding units of more than one
