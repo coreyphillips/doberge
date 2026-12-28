@@ -505,6 +505,13 @@ export interface AssetChannelView {
 	 */
 	oldFormat?: true;
 	/**
+	 * Set, beside `oldFormat`, when the funding itself confirmed at or after
+	 * the network's activation height in that format: the units of the
+	 * channel can be given to nobody, however it closes. Its bitcoin comes
+	 * back with the close.
+	 */
+	refused?: proof.ProofRefusal;
+	/**
 	 * Set from the moment an open this wallet began selects its inputs until
 	 * its funding has confirmed: the wallet's on-chain records still list
 	 * those inputs, unspent, with this name as their `reservedBy`. They are
@@ -2182,6 +2189,9 @@ export class AssetLightningService {
 		)
 			fail('invalid funding quote request', BeignetLightningErrorCode.Invalid);
 		const records = await this.wallet.stores.assets.listAssets();
+		const mixed = new Set(
+			records.filter((a) => a.refused).map((a) => a.anchorOutPoint)
+		);
 		// A single zero-unit quote estimates the Bitcoin funding overhead.
 		this.channelAssets(request.assets, request.groupKey, records, 'quote');
 		const anchors = new Set<string>();
@@ -2194,7 +2204,8 @@ export class AssetLightningService {
 						!record.spent &&
 						!record.spentExternally &&
 						!record.reservedBy &&
-						!record.watchOnly
+						!record.watchOnly &&
+						!mixed.has(record.anchorOutPoint)
 				)
 				.sort((a, b) => (BigInt(a.amount) > BigInt(b.amount) ? -1 : 1));
 			for (const record of held) {
@@ -4174,6 +4185,24 @@ export class AssetLightningService {
 		return total;
 	}
 
+	/** Whether an activation height refuses the proof of a confirmed funding. */
+	private refusedFunding(
+		flow: lightning.FundingSnapshot | undefined
+	): Pick<AssetChannelView, 'refused'> {
+		const heights = this.wallet.freighter.verifierContext();
+		return flow?.phase === 'active' &&
+			flow.fundingOutputs.some(
+				({ proof: p }) =>
+					proof.activationApplies(p, {
+						splitTreeActivationHeight: heights.splitTreeActivationHeight
+					}) &&
+					(p.asset.splitCommitmentRoot !== undefined ||
+						taprootAsset.hasSplitCommitmentWitness(p.asset))
+			)
+			? { refused: 'old-format' }
+			: {};
+	}
+
 	/** The on-chain records an open of this wallet's still holds, if any. */
 	private reservation(
 		wallet: lightning.FundingWalletSnapshot | undefined
@@ -4317,7 +4346,7 @@ export class AssetLightningService {
 					? { undeliveredOutcomes: info.undeliveredOutcomes }
 					: {}),
 				...(this.payments.outdated(splitTree)
-					? { oldFormat: true as const }
+					? { oldFormat: true as const, ...this.refusedFunding(flow) }
 					: {}),
 				...this.reservation(wallet),
 				recovery: this.recoveryOf(

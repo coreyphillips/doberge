@@ -1,14 +1,7 @@
 import { expect } from 'chai';
-import {
-	AssetType,
-	decodeAsset,
-	parseOutPoint,
-	type OutPoint
-} from '../../src/asset';
+import { decodeAsset, parseOutPoint } from '../../src/asset';
 import { MemoryCourier } from '../../src/courier';
-import { ecc } from '../../src/crypto/keys';
 import { BranchVersion } from '../../src/mssmt';
-import { computeTaprootScript } from '../../src/tapscript';
 import {
 	decodeFile,
 	verifyFile,
@@ -16,32 +9,19 @@ import {
 	fileLastProof,
 	fileProofAt,
 	newFile,
-	proofOutPoint,
 	encodeTx,
-	decodeTx,
 	txid,
-	taprootOutputKey,
 	type MsgTx,
 	type File,
 	type Proof
 } from '../../src/proof';
 import {
-	Minter,
 	keyFromRecord,
 	storesLock,
-	type FlowLock,
 	type OwnedAssetRecord
 } from '../../src/tapgarden';
-import {
-	Freighter,
-	memoryFreighterStores,
-	type FreighterConfig,
-	type FreighterStores,
-	type TransferWallet,
-	type TransferChain
-} from '../../src/tapfreighter';
+import { Freighter, type FreighterStores } from '../../src/tapfreighter';
 import type { FundedTransfer } from '../../src/tapfreighter';
-import type { AnchorTemplate } from '../../src/tapsend';
 import type { AssetTransition } from '../../src/tapgarden';
 import {
 	FundingController,
@@ -49,9 +29,7 @@ import {
 	verifyConfirmedFundingInput,
 	verifyFundingInput,
 	signFundingOwnershipProof,
-	type FundingVerification,
-	type FundingControllerOptions,
-	type IncomingFundingAcceptance
+	type FundingVerification
 } from '../../src/lightning/funding';
 import { toPsbtKeyDescriptor } from '../../src/keychain';
 import { ChannelMessageType as M } from '../../src/tapchannelmsg';
@@ -62,14 +40,16 @@ import {
 } from '../../src/lightning/funding-wallet';
 import { MemoryLightningStore } from '../../src/lightning/store';
 import { VmErrorCode } from '../../src/vm';
-import { FakeWallet, FakeChain, TestKeys } from './tapgarden_fixtures';
+import { FakeChain } from './tapgarden_fixtures';
+import {
+	now,
+	pid,
+	pub,
+	publishFunding,
+	setup,
+	type Setup
+} from './funding_wallet_fixture';
 
-const pub = (n: number): Buffer =>
-	Buffer.from(ecc.pointFromScalar(Buffer.alloc(32, n), true)!);
-const alice = pub(1),
-	bob = pub(2),
-	pid = Buffer.alloc(32, 0x5a);
-const now = 1_800_000_000n;
 const reject = async (
 	operation: Promise<unknown>,
 	message: string
@@ -81,300 +61,6 @@ const reject = async (
 		return;
 	}
 	expect.fail('operation unexpectedly succeeded');
-};
-class Wallet extends FakeWallet implements TransferWallet {
-	transferFunds = 0;
-	transferSigns = 0;
-	changeFixedOutput = false;
-	protected = new Set<string>();
-	released = new Set<string>();
-	/** The fee this wallet reports, when it reports one. */
-	fee?: bigint;
-	limits: unknown[] = [];
-	fundingReleases: string[] = [];
-	async fundTransfer(
-		template: AnchorTemplate,
-		_feeRate?: number,
-		_reservationId?: string,
-		limits?: unknown
-	): Promise<FundedTransfer> {
-		this.transferFunds++;
-		this.limits.push(limits);
-		if (this.changeFixedOutput) template.tx.txOut[0].value++;
-		return {
-			psbt: encodeTx(template.tx).toString('hex'),
-			template,
-			...(this.fee !== undefined ? { fee: this.fee } : {})
-		};
-	}
-	async signTransfer(psbt: string): Promise<MsgTx> {
-		this.transferSigns++;
-		const transaction = decodeTx(Buffer.from(psbt, 'hex'));
-		transaction.txIn.forEach((input) => {
-			input.witness = [Buffer.alloc(64, 9)];
-		});
-		return transaction;
-	}
-	async protectAnchor(anchor: string): Promise<void> {
-		this.protected.add(anchor);
-	}
-	async releaseAnchor(anchor: string): Promise<void> {
-		this.protected.delete(anchor);
-		this.released.add(anchor);
-	}
-	async releaseFunding(reservationId = ''): Promise<void> {
-		this.fundingReleases.push(reservationId);
-	}
-}
-class Chain extends FakeChain implements TransferChain {
-	constructor(private readonly walletRef: Wallet) {
-		super(walletRef);
-	}
-	async isAnchorUnspent(
-		outpoint: OutPoint,
-		pkScript: Buffer
-	): Promise<boolean> {
-		const source = this.walletRef.broadcasts.find((tx) =>
-			txid(tx).equals(outpoint.hash)
-		);
-		return (
-			!!source?.txOut[outpoint.index]?.pkScript.equals(pkScript) &&
-			!this.walletRef.broadcasts.some((tx) =>
-				tx.txIn.some(
-					(input) =>
-						input.prevOut.index === outpoint.index &&
-						input.prevOut.hash.equals(outpoint.hash)
-				)
-			)
-		);
-	}
-	async waitForOutput(
-		script: Buffer
-	): ReturnType<TransferChain['waitForOutput']> {
-		for (const tx of this.walletRef.broadcasts) {
-			const outputIndex = tx.txOut.findIndex((output) =>
-				output.pkScript.equals(script)
-			);
-			if (outputIndex >= 0)
-				return { tx, outputIndex, block: await this.waitForConfirmation(tx) };
-		}
-		throw new Error('output not found');
-	}
-}
-interface Setup {
-	cfg: FundingWalletConfig;
-	freighter: Freighter;
-	/** Every scope the wallet's lock was asked for, in order. */
-	scopes: string[];
-	wallet: Wallet;
-	controller: FundingController;
-	receiver: FundingController;
-	receiverVerification: FundingVerification;
-	restartReceiver(): void;
-	request: FundingWalletRequest;
-	inputs: OwnedAssetRecord[];
-	fault: { type?: number; afterDelivery?: boolean };
-	negotiation(): {
-		fundingInternalKey: Buffer;
-		fundingScript: Buffer;
-		channelData: Buffer;
-	};
-}
-const setup = async (
-	stxo = true,
-	grouped = false,
-	freshGroups = false,
-	splitTree: BranchVersion = BranchVersion.V0,
-	/** From which block V0 is refused, where V1 is made. */
-	splitTreeActivationHeight = 1
-): Promise<Setup> => {
-	const wallet = new Wallet();
-	const chain = new Chain(wallet);
-	const keys = new TestKeys();
-	const stores = memoryFreighterStores();
-	// The lock the wallet's coordinators share, watched: no message may go
-	// to the peer while its `wallet` scope is held.
-	const shared = storesLock(stores);
-	const held = new Set<string>();
-	const scopes: string[] = [];
-	const lock: FlowLock = (scope, fn) =>
-		shared(scope, async () => {
-			scopes.push(scope);
-			held.add(scope);
-			try {
-				return await fn();
-			} finally {
-				held.delete(scope);
-			}
-		});
-	const base: FreighterConfig = {
-		keyRing: keys,
-		signer: keys,
-		wallet,
-		chain,
-		stores,
-		lock,
-		network: 'regtest',
-		...(stxo ? { activationHeight: 1 } : {}),
-		...(splitTree === BranchVersion.V1 ? { splitTreeActivationHeight } : {})
-	};
-	const freighter = new Freighter(base);
-	const minter = new Minter({ ...base, wallet });
-	await minter.queue({
-		name: 'funding-primary',
-		type: AssetType.Normal,
-		amount: 1000n,
-		...(grouped ? { newGroup: true } : {})
-	});
-	let groupKey: Buffer | undefined;
-	if (grouped) {
-		const first = await minter.finalize({ feeRate: 1 });
-		await minter.waitForConfirmation(first.batchId);
-		groupKey = Buffer.from(
-			(await stores.assets.listAssets())[0].groupKey!,
-			'hex'
-		);
-	}
-	await minter.queue({
-		name: 'funding-passive',
-		type: AssetType.Normal,
-		amount: 123n,
-		groupKey
-	});
-	const minted = await minter.finalize({ feeRate: 1 });
-	await minter.waitForConfirmation(minted.batchId);
-	const inputs = await stores.assets.listAssets();
-	const primary = inputs.find((input) => input.name === 'funding-primary')!;
-	const stateStore = new MemoryLightningStore();
-	const fetchProvenance = async (input: Proof): Promise<File> => {
-		const record = inputs.find(
-			(item) =>
-				item.scriptKey === input.asset.scriptKey.toString('hex') &&
-				item.anchorOutPoint.endsWith(`:${proofOutPoint(input).index}`)
-		)!;
-		return decodeFile(
-			(await stores.proofs.getProofFile(
-				record.assetId,
-				record.scriptKey,
-				record.anchorOutPoint
-			))!
-		);
-	};
-	const verification = {
-		context: freighter.verifierContext(),
-		fetchProvenance
-	};
-	const fault: Setup['fault'] = {};
-	const receiverVerification: FundingVerification = {
-		...verification,
-		context: {
-			...verification.context,
-			...(freshGroups
-				? {
-						groupVerifier: async (): Promise<void> => {
-							throw new Error('unknown group');
-						}
-					}
-				: {})
-		},
-		resolveGroupProof: grouped
-			? async (key): Promise<File> => {
-					if (!key.equals(groupKey!)) throw new Error('wrong requested group');
-					return decodeFile(
-						(await stores.proofs.getProofFile(
-							primary.assetId,
-							primary.scriptKey,
-							primary.anchorOutPoint
-						))!
-					);
-				}
-			: undefined
-	};
-	const receiverOptions: FundingControllerOptions = {
-		store: new MemoryLightningStore(),
-		now: (): bigint => now,
-		verification: receiverVerification,
-		acceptIncoming: async (): Promise<IncomingFundingAcceptance> => ({
-			stxo,
-			spender: stxo,
-			splitTree
-		}),
-		transport: {
-			subscribe: (): (() => void) => (): void => undefined,
-			send: async (message): Promise<void> =>
-				controller.receive({ ...message, peer: bob })
-		}
-	};
-	let receiver = new FundingController(receiverOptions);
-	const controller = new FundingController({
-		store: stateStore,
-		now: (): bigint => now,
-		verification,
-		transport: {
-			subscribe: (): (() => void) => (): void => undefined,
-			send: async (message): Promise<void> => {
-				if (held.has('wallet'))
-					throw new Error('a peer message was sent under the wallet scope');
-				const shouldFail = fault.type === message.type;
-				if (shouldFail) fault.type = undefined;
-				if (shouldFail && !fault.afterDelivery)
-					throw new Error('funding connection lost');
-				await receiver.receive({ ...message, peer: alice });
-				if (shouldFail)
-					throw new Error('funding connection lost after delivery');
-			}
-		}
-	});
-	const cfg: FundingWalletConfig = {
-		funding: controller,
-		stateStore,
-		keyRing: keys,
-		signer: keys,
-		wallet,
-		chain,
-		stores,
-		verifierContext: freighter.verifierContext(),
-		lock,
-		network: 'regtest'
-	};
-	return {
-		cfg,
-		freighter,
-		scopes,
-		wallet,
-		controller,
-		get receiver(): FundingController {
-			return receiver;
-		},
-		receiverVerification,
-		restartReceiver: (): void => {
-			receiver = new FundingController(receiverOptions);
-		},
-		inputs,
-		fault,
-		request: {
-			terms: {
-				peer: bob,
-				pendingChannelId: pid,
-				expiresAt: now + 600n,
-				assets: [
-					{ assetId: Buffer.from(primary.assetId, 'hex'), amount: 750n }
-				],
-				stxo,
-				spender: stxo,
-				splitTree
-			},
-			feeRate: 1,
-			fundingSatoshis: 50_000n
-		},
-		negotiation: () => ({
-			fundingInternalKey: pub(7),
-			fundingScript: computeTaprootScript(
-				taprootOutputKey(pub(7), controller.get(pid).fundingRoot!).subarray(1)
-			),
-			channelData: Buffer.from('verified-native-negotiation')
-		})
-	};
 };
 
 describe('native funding wallet', () => {
@@ -1152,18 +838,7 @@ describe('a funding whose input proof names a block that left the best chain', (
 	const published = async (
 		env: Setup
 	): Promise<{ funding: FundingWallet; signed: MsgTx; anchor: MsgTx }> => {
-		const funding = new FundingWallet(env.cfg);
-		await funding.prepare(env.request);
-		await env.controller.markNegotiated(pid, env.negotiation());
-		await env.receiver.markNegotiated(pid, env.negotiation());
-		const signed = (await funding.fund(pid)).signedAnchor!;
-		const evidence = {
-			anchorTxId: txid(signed),
-			commitmentState: Buffer.from('native-peer-signature-state')
-		};
-		await env.controller.markPeerCommitted(pid, evidence);
-		await env.receiver.markPeerCommitted(pid, evidence);
-		await env.controller.broadcast(pid, (tx) => env.wallet.broadcast(tx));
+		const { funding, signed } = await publishFunding(env);
 		const anchor = fileLastProof(
 			decodeFile(await storedFile(env, primaryOf(env)))
 		).anchorTx;
@@ -1401,21 +1076,6 @@ describe('a proof import over an input that a funding holds', () => {
 				item.scriptKey === record.scriptKey
 		)!;
 	/** A funding signed, committed to by the peer and published. */
-	const published = async (env: Setup): Promise<FundingWallet> => {
-		const funding = new FundingWallet(env.cfg);
-		await funding.prepare(env.request);
-		await env.controller.markNegotiated(pid, env.negotiation());
-		await env.receiver.markNegotiated(pid, env.negotiation());
-		const signed = (await funding.fund(pid)).signedAnchor!;
-		const evidence = {
-			anchorTxId: txid(signed),
-			commitmentState: Buffer.from('native-peer-signature-state')
-		};
-		await env.controller.markPeerCommitted(pid, evidence);
-		await env.receiver.markPeerCommitted(pid, evidence);
-		await env.controller.broadcast(pid, (tx) => env.wallet.broadcast(tx));
-		return funding;
-	};
 	const imported = async (
 		env: Setup,
 		record: OwnedAssetRecord
@@ -1440,7 +1100,7 @@ describe('a proof import over an input that a funding holds', () => {
 
 	it('leaves the record unspent and reserved, and the funding then stores its outputs', async () => {
 		const env = await setup();
-		const funding = await published(env);
+		const { funding } = await publishFunding(env);
 		const primary = primaryOf(env);
 		const before = await current(env, primary);
 		expect(before.reservedBy).to.equal(owner);
@@ -1490,7 +1150,7 @@ describe('a proof import over an input that a funding holds', () => {
 
 	it('is taken in by the funding when an import already marked it spent over the reservation', async () => {
 		const env = await setup();
-		const funding = await published(env);
+		const { funding } = await publishFunding(env);
 		const primary = primaryOf(env);
 		// What an import wrote before: spent, and still reserved.
 		await env.cfg.stores.assets.putAsset({
@@ -1735,21 +1395,6 @@ describe('a funding an earlier version published, confirmed where V1 split trees
 			controller
 		};
 	};
-	const published = async (env: Setup): Promise<MsgTx> => {
-		const funding = new FundingWallet(env.cfg);
-		await funding.prepare(env.request);
-		await env.controller.markNegotiated(pid, env.negotiation());
-		await env.receiver.markNegotiated(pid, env.negotiation());
-		const signed = (await funding.fund(pid)).signedAnchor!;
-		const evidence = {
-			anchorTxId: txid(signed),
-			commitmentState: Buffer.from('native-peer-signature-state')
-		};
-		await env.controller.markPeerCommitted(pid, evidence);
-		await env.receiver.markPeerCommitted(pid, evidence);
-		await env.controller.broadcast(pid, (tx) => env.wallet.broadcast(tx));
-		return signed;
-	};
 	const live = async (env: Setup): Promise<Record<string, string>> =>
 		Object.fromEntries(
 			(await env.cfg.stores.assets.listAssets())
@@ -1763,7 +1408,7 @@ describe('a funding an earlier version published, confirmed where V1 split trees
 	] as const)
 		it(`confirms in block 102 on both sides, with ${height} as the height, and keeps what comes with it`, async () => {
 			const env = await setup();
-			await published(env);
+			await publishFunding(env);
 			const { cfg, controller } = updated(env, height);
 			const confirmed = await new FundingWallet(cfg).confirm(pid);
 			expect(confirmed.stage).to.equal('confirmed');
@@ -1801,7 +1446,7 @@ describe('a funding an earlier version published, confirmed where V1 split trees
 
 	it('still fails on any other fault of its proofs', async () => {
 		const env = await setup();
-		await published(env);
+		await publishFunding(env);
 		const { cfg, controller } = updated(env, 1);
 		const verifyHeader = env.cfg.chain.verifyHeader.bind(env.cfg.chain);
 		cfg.verifierContext.headerVerifier = async (): Promise<void> => {
@@ -1820,7 +1465,7 @@ describe('a funding an earlier version published, confirmed where V1 split trees
 
 	it('brings its outputs back from the change record alone', async () => {
 		const env = await setup();
-		const signed = await published(env);
+		const { signed } = await publishFunding(env);
 		const record = new FundingWallet(env.cfg).changeRecord(pid)!;
 		const restored = new FundingWallet({
 			...updated(env, 1).cfg,
@@ -1849,21 +1494,6 @@ describe('a confirmation whose books could not be written', () => {
 					: stores.commitAssetTransition!(transition)
 		};
 	};
-	const published = async (env: Setup): Promise<FundingWallet> => {
-		const funding = new FundingWallet(env.cfg);
-		await funding.prepare(env.request);
-		await env.controller.markNegotiated(pid, env.negotiation());
-		await env.receiver.markNegotiated(pid, env.negotiation());
-		const signed = (await funding.fund(pid)).signedAnchor!;
-		const evidence = {
-			anchorTxId: txid(signed),
-			commitmentState: Buffer.from('native-peer-signature-state')
-		};
-		await env.controller.markPeerCommitted(pid, evidence);
-		await env.receiver.markPeerCommitted(pid, evidence);
-		await env.controller.broadcast(pid, (tx) => env.wallet.broadcast(tx));
-		return funding;
-	};
 	const own = async (env: Setup): Promise<string[]> =>
 		(await env.cfg.stores.assets.listAssets())
 			.filter((record) => !record.spent && !record.watchOnly)
@@ -1874,7 +1504,7 @@ describe('a confirmation whose books could not be written', () => {
 		const env = await setup();
 		let refusals = 1;
 		wrapped(env, async () => refusals-- > 0);
-		const funding = await published(env);
+		const { funding } = await publishFunding(env);
 		await reject(
 			funding.confirm(pid),
 			'funding inputs changed before the confirmed funding was stored'
@@ -1919,7 +1549,7 @@ describe('a confirmation whose books could not be written', () => {
 			);
 			return true;
 		});
-		const funding = await published(env);
+		const { funding } = await publishFunding(env);
 		await reject(funding.confirm(pid), 'funding inputs changed');
 		expect(env.controller.get(pid).phase).to.equal('active');
 		expect(funding.get(pid).stage).to.equal('offered');

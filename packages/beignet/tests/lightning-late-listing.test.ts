@@ -66,6 +66,8 @@ interface Channel {
 	stores: tapfreighter.FreighterStores;
 	chain: FakeChain;
 	server: Server;
+	/** From which block the network refuses the format the channel is made in. */
+	splitTreeActivationHeight?: number;
 	freighter(): tapfreighter.Freighter;
 	broadcast(tx: proof.MsgTx): Promise<void>;
 }
@@ -191,9 +193,10 @@ const channel = async (): Promise<Channel> => {
 			chain: chain as unknown as tapfreighter.TransferChain,
 			stores,
 			network: 'regtest',
-			activationHeight: 1
+			activationHeight: 1,
+			splitTreeActivationHeight: made.splitTreeActivationHeight
 		});
-	return {
+	const made: Channel = {
 		id: request.attemptId.toString('hex'),
 		keys: owners[0],
 		script,
@@ -210,6 +213,7 @@ const channel = async (): Promise<Channel> => {
 		freighter,
 		broadcast: (tx: proof.MsgTx): Promise<void> => env.wallet.broadcast(tx)
 	};
+	return made;
 };
 
 /** Until `done`, or a failure that names what was waited for. */
@@ -343,66 +347,100 @@ const payout = async (): Promise<Closed> => {
 	};
 };
 
-/** A close that pays this wallet, as `AssetRecoveryService` imports it from its record. */
-const recovery = async (): Promise<Closed> => {
-	const c = await channel();
+const RECOVERY = 'tap/recovery/v1/';
+/** A transaction on record as one to bring units back from. */
+interface Job {
+	txid: string;
+	/** What the service holds of it now. */
+	row(): { status: string; outputs: string[] };
+}
+const recoveryJob = (
+	c: Channel,
+	kind: 'commitment' | 'sweep',
+	tx: proof.MsgTx,
+	customData: Buffer
+): Job => {
+	const transaction = proof.encodeTx(tx);
+	const txid = Transaction.fromBuffer(transaction).getId();
+	const key = RECOVERY + 'job/' + c.id + '/' + txid;
+	c.store.transaction((rows) =>
+		rows.put(
+			key,
+			JSON.stringify({
+				version: 1,
+				channelId: c.id,
+				txid,
+				transaction: transaction.toString('hex'),
+				kind,
+				customData: customData.toString('hex'),
+				status: 'pending',
+				outputs: [],
+				attempts: 0
+			})
+		)
+	);
+	return {
+		txid,
+		row: () => c.store.transaction((rows) => JSON.parse(rows.get(key)!))
+	};
+};
+/** One pass of the recovery of `c`, by a wallet that holds the keys of `own`. */
+const recover = (
+	c: Channel,
+	freighter: tapfreighter.Freighter,
+	own: tapfreighter.Ownership = { scriptKey: c.script, anchorKey: c.anchor }
+): Promise<AssetRecoveryReport> =>
+	new AssetRecoveryService({
+		node: {
+			getRawChannel: (): undefined => undefined,
+			getChannelMonitorState: (): undefined => undefined,
+			listChannels: (): [] => []
+		},
+		chain: c.chain as unknown as tapfreighter.TransferChain,
+		freighter: freighter as never,
+		stores: c.stores,
+		store: c.store,
+		verifier: freighter.verifierContext() as never,
+		resolveOwnership: async (
+			_channelId,
+			_assetId,
+			scriptKey
+		): Promise<tapfreighter.Ownership | undefined> =>
+			scriptKey.equals(ownedScript(tapgarden.keyRecord(own.scriptKey)))
+				? own
+				: undefined
+	}).recover(Buffer.from(c.id, 'hex'));
+
+/** The close of `c` on record, with the history of what the channel was funded with. */
+const closeJob = (c: Channel): Job => {
 	const history = proof.fileLastProof(c.funding.provenance);
 	const key = assetInputKey({
 		outPoint: proof.proofOutPoint(history),
 		id: asset.assetId(history.asset),
 		scriptKey: history.asset.scriptKey
 	});
-	const txid = Transaction.fromBuffer(proof.encodeTx(c.close)).getId();
-	const job = 'tap/recovery/v1/job/' + c.id + '/' + txid;
 	c.store.transaction((rows) => {
 		rows.put(
-			'tap/recovery/v1/channel/' + c.id,
+			RECOVERY + 'channel/' + c.id,
 			JSON.stringify({ version: 1, channelId: c.id, fundingKeys: [key] })
 		);
 		rows.put(
-			'tap/recovery/v1/proof/' + c.id + '/' + key,
+			RECOVERY + 'proof/' + c.id + '/' + key,
 			proof.encodeFile(c.funding.provenance).toString('hex')
 		);
-		rows.put(
-			job,
-			JSON.stringify({
-				version: 1,
-				channelId: c.id,
-				txid,
-				transaction: proof.encodeTx(c.close).toString('hex'),
-				kind: 'commitment',
-				customData: tapchannelmsg
-					.encodeCommitment(c.commitment)
-					.toString('hex'),
-				status: 'pending',
-				outputs: [],
-				attempts: 0
-			})
-		);
 	});
-	const recover = (
-		freighter: tapfreighter.Freighter
-	): Promise<AssetRecoveryReport> =>
-		new AssetRecoveryService({
-			node: {
-				getRawChannel: (): undefined => undefined,
-				getChannelMonitorState: (): undefined => undefined,
-				listChannels: (): [] => []
-			},
-			chain: c.chain as unknown as tapfreighter.TransferChain,
-			freighter: freighter as never,
-			stores: c.stores,
-			store: c.store,
-			verifier: freighter.verifierContext() as never,
-			resolveOwnership: async (
-				_channelId,
-				_assetId,
-				scriptKey
-			): Promise<tapfreighter.Ownership | undefined> =>
-				scriptKey.equals(ownedScript(tapgarden.keyRecord(c.script)))
-					? { scriptKey: c.script, anchorKey: c.anchor }
-					: undefined
-		}).recover(Buffer.from(c.id, 'hex'));
+	return recoveryJob(
+		c,
+		'commitment',
+		c.close,
+		tapchannelmsg.encodeCommitment(c.commitment)
+	);
+};
+
+/** A close that pays this wallet, as `AssetRecoveryService` imports it from its record. */
+const recovery = async (): Promise<Closed> => {
+	const c = await channel();
+	const job = closeJob(c);
 	return {
 		server: c.server,
 		coin: {
@@ -411,26 +449,23 @@ const recovery = async (): Promise<Closed> => {
 		},
 		broadcast: c.broadcast,
 		reorg: (): void => c.chain.reorgOut(c.close),
-		done: (): boolean =>
-			c.store.transaction(
-				(rows) => JSON.parse(rows.get(job)!).status === 'complete'
-			),
+		done: (): boolean => job.row().status === 'complete',
 		run: async (): Promise<tapfreighter.Freighter> => {
 			const freighter = c.freighter();
-			const report = await recover(freighter);
+			const report = await recover(c, freighter);
 			expect(report.errors).to.deep.equal([]);
-			expect(report.completed).to.deep.equal([txid]);
+			expect(report.completed).to.deep.equal([job.txid]);
 			return freighter;
 		},
 		fail: async (): Promise<tapfreighter.Freighter> => {
 			const freighter = c.freighter();
-			expect((await recover(freighter)).errors).to.have.length(1);
+			expect((await recover(c, freighter)).errors).to.have.length(1);
 			return freighter;
 		},
 		end: async (): Promise<void> => {
 			const freighter = c.freighter();
 			const ended = stored(freighter);
-			void recover(freighter);
+			void recover(c, freighter);
 			await ended;
 		}
 	};
@@ -570,4 +605,137 @@ describe('the units of a closed channel and a chain server that is late to list 
 				}
 			});
 		});
+});
+
+describe('the units of a channel of the older proof format that is closed once a network requires the newer one', () => {
+	/** A pass that ends with every transaction on record done. */
+	const pass = async (
+		c: Channel,
+		jobs: Job[],
+		own?: tapfreighter.Ownership
+	): Promise<tapfreighter.Freighter> => {
+		const freighter = c.freighter();
+		const report = await recover(c, freighter, own);
+		expect(report.errors).to.deep.equal([]);
+		expect(report.completed).to.have.members(jobs.map((job) => job.txid));
+		return freighter;
+	};
+	/** What an output of the wallet's holds, as it lists it. */
+	const listed = async (
+		freighter: tapfreighter.Freighter
+	): Promise<unknown[]> =>
+		(await freighter.listUtxos()).map(({ outPoint, assets }) => [
+			outPoint,
+			assets.map(({ amount, refused }) => [amount, refused])
+		]);
+
+	for (const [name, below, refused] of [
+		['at the height', 0, 'old-format'],
+		['one block below it', 1, undefined]
+	] as const)
+		it(`come back with a close ${name} ${refused ? 'as an output with its bitcoin alone' : 'as ever'}`, async () => {
+			const c = await channel();
+			const job = closeJob(c);
+			c.splitTreeActivationHeight = (await c.chain.currentHeight()) + 1 + below;
+			const freighter = await pass(c, [job]);
+			const held = await record(freighter);
+			expect(held).to.include({ spent: false, watchOnly: false });
+			expect(held.refused).to.equal(refused);
+			expect(await shown(freighter)).to.deep.equal(refused ? [] : [UNITS]);
+			const outputs = [[held.anchorOutPoint, [[UNITS, refused]]]];
+			expect(await listed(freighter)).to.deep.equal(outputs);
+			// It is done: the next start has nothing to bring back.
+			const again = await pass(c, [job]);
+			expect(await again.reconcile()).to.deep.equal([]);
+			expect(await listed(again)).to.deep.equal(outputs);
+		});
+
+	it('are followed through the sweep of a commitment, which ends with the bitcoin in view too', async () => {
+		const c = await channel();
+		const close = closeJob(c);
+		c.splitTreeActivationHeight = (await c.chain.currentHeight()) + 1;
+		const own: tapfreighter.Ownership = {
+			scriptKey: await c.keys.deriveNextKey(212),
+			anchorKey: await c.keys.deriveNextKey(212)
+		};
+		// The wallet holds no key that spends an output of a commitment alone.
+		const before = await pass(c, [close], own);
+		expect(await before.listUtxos()).to.deep.equal([]);
+
+		const [input] = close
+			.row()
+			.outputs.map((key) =>
+				proof.fileLastProof(
+					proof.decodeFile(
+						Buffer.from(
+							c.store.transaction((rows) =>
+								rows.get(RECOVERY + 'proof/' + c.id + '/' + key)!
+							),
+							'hex'
+						)
+					)
+				)
+			)
+			.filter((p) => p.asset.amount === UNITS);
+		const sweep = tapchannel.prepareAssetSweep({
+			proofs: [input],
+			chainParamsHrp: 'taprt',
+			internalKey: own.anchorKey.pubKey,
+			genScriptKey: () => ({
+				pubKey: ownedScript(tapgarden.keyRecord(own.scriptKey))
+			}),
+			outputIndex: 0,
+			bitcoinValue: 20_000n,
+			lockTime: 0n,
+			relativeLockTime: 0n,
+			stxo: true,
+			spender: true,
+			splitTree: tapchannel.JOINT_SPLIT_TREE
+		});
+		const request = tapchannel.virtualSigningRequest(
+			sweep.packets[0],
+			0,
+			input.asset.scriptKey
+		);
+		const signature = await c.keys.signVirtualTx({
+			key: c.script,
+			sigHash: request.sigHash
+		});
+		tapchannel.setPacketWitnesses(sweep.packets[0], [
+			[tapchannel.signatureWitness(request, signature)]
+		]);
+		const committed = tapchannel.commitAssetSweep(sweep);
+		const tx: proof.MsgTx = {
+			version: 2,
+			txIn: [
+				{
+					prevOut: proof.proofOutPoint(input),
+					signatureScript: Buffer.alloc(0),
+					witness: [Buffer.alloc(64, 1)],
+					sequence: 0xffffffff
+				}
+			],
+			txOut: [{ value: 20_000n, pkScript: committed.pkScript }],
+			lockTime: 0
+		};
+		await c.broadcast(tx);
+		const swept = recoveryJob(
+			c,
+			'sweep',
+			tx,
+			tapchannelmsg.encodeContractResolution({
+				firstLevelSweepPackets: committed.packets,
+				stxoLeaves: true,
+				spenderLeaves: true
+			})
+		);
+		const freighter = await pass(c, [close, swept], own);
+		expect(await shown(freighter)).to.deep.equal([]);
+		const held = await record(freighter);
+		expect(held.anchorOutPoint).to.equal(swept.txid + ':0');
+		expect(await listed(freighter)).to.deep.equal([
+			[swept.txid + ':0', [[UNITS, 'old-format']]]
+		]);
+		await pass(c, [close, swept], own);
+	});
 });

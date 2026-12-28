@@ -7,16 +7,31 @@ import {
 	lightning,
 	mssmt,
 	tapchannelmsg,
+	tapfreighter,
+	type tapgarden,
 	type TapError
 } from 'ts-tap';
+import {
+	now,
+	pid,
+	publishFunding,
+	setup
+} from '../../../tests/unit/funding_wallet_fixture';
 import * as entry from '../src/lightning';
-import { decodeAssetFunding, p2trKey } from '../src/lightning-channel';
+import {
+	decodeAssetFunding,
+	encodeAssetFunding,
+	p2trKey
+} from '../src/lightning-channel';
+import { confirmAssetFunding } from '../src/lightning-funding-proof';
+import { AssetRecoveryService } from '../src/lightning-recovery-service';
 import {
 	ENGINE_API,
 	fakeBackend,
 	fakeChannel,
 	fakeNode,
 	fakeWallet,
+	FUNDED,
 	FUNDED_AMOUNT,
 	FUNDED_ASSET,
 	innards,
@@ -314,6 +329,44 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 			).to.throw('Invalid asset funding data');
 	});
 
+	it('quotes no funding from units that no upgraded peer takes, nor from what shares an output with them', async () => {
+		const made = started();
+		const OTHER = Buffer.alloc(32, 9);
+		const put = (
+			amount: string,
+			output: string,
+			more: Partial<tapgarden.OwnedAssetRecord> = {}
+		): Promise<void> =>
+			made.wallet.stores.assets.putAsset({
+				assetId: FUNDED_ASSET.toString('hex'),
+				scriptKey: `02${amount.padStart(64, '0')}`,
+				anchorOutPoint: `${output.repeat(32)}:0`,
+				amount,
+				type: FUNDED.asset.genesis.type,
+				spent: false,
+				watchOnly: false,
+				...more
+			} as tapgarden.OwnedAssetRecord);
+		await put('50', '01');
+		await put('70', '02', { refused: 'old-format' });
+		await put('30', '03', { refused: 'old-format' });
+		await put('20', '03', { assetId: OTHER.toString('hex') });
+		const quote = (
+			amount: bigint,
+			assetId = FUNDED_ASSET
+		): Promise<string | undefined> =>
+			coded(() =>
+				made.service.quoteFunding({
+					assets: [{ assetId, amount }],
+					fundingSatoshis: 100_000n,
+					feeRate: 2
+				})
+			);
+		expect(await quote(50n)).to.equal(undefined);
+		expect(await quote(51n)).to.equal('ERR_BEIGNET_FUNDING');
+		expect(await quote(1n, OTHER)).to.equal('ERR_BEIGNET_FUNDING');
+	});
+
 	describe('with a channel of the older one', () => {
 		const older = (units = 50n, seed = 1, state = 'NORMAL'): FakeChannel =>
 			fakeChannel(seed, PEER, state, units);
@@ -345,6 +398,55 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 			before.node.channels.push(older());
 			expect(before.service.channels()[0]).to.not.have.property('oldFormat');
 			expect(before.service.paymentLimits()[0].maxSend).to.equal(50n);
+		});
+
+		it('says when its funding is refused itself, so that no close gives its units back', () => {
+			const HEIGHT = 1_000;
+			const root = Buffer.alloc(32, 6);
+			for (const [phase, blockHeight, split, word] of [
+				['active', HEIGHT, true, 'old-format'],
+				['active', HEIGHT - 1, true, undefined],
+				// All of an issuance in the channel: nothing was split for it.
+				['active', HEIGHT, false, undefined],
+				// A proof with no block yet says nothing of where it will be.
+				['broadcast', 0, true, undefined]
+			] as const)
+				for (const tree of [V0, V1]) {
+					const made = started();
+					const channel = tree === V0 ? older() : newer();
+					made.node.channels.push(channel);
+					made.wallet.freighter.verifierContext = (): never =>
+						({ splitTreeActivationHeight: HEIGHT }) as never;
+					const asset = {
+						...FUNDED.asset,
+						prevWitnesses: [],
+						splitCommitmentRoot: undefined
+					};
+					const flow = {
+						terms: {
+							peer: KEY,
+							pendingChannelId: channel.info.temporaryChannelId,
+							assets: []
+						},
+						initiator: true,
+						phase,
+						fundingOutputs: [
+							{
+								proof: {
+									...FUNDED,
+									blockHeight,
+									asset: split
+										? { ...asset, splitCommitmentRoot: { hash: root, sum: 1n } }
+										: asset
+								}
+							}
+						]
+					};
+					innards(made.service).funding.list = (): unknown[] => [flow];
+					const [view] = made.service.channels();
+					expect(view.oldFormat).to.equal(tree === V0 ? true : undefined);
+					expect(view.refused).to.equal(tree === V0 ? word : undefined);
+				}
 		});
 
 		it('sends and invoices nothing over it, says why, and uses a channel of the newer one beside it', async () => {
@@ -552,4 +654,75 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 			expect(made.service.channels()[0].state).to.equal('NORMAL');
 		});
 	});
+});
+
+describe('a funding published in the older proof format, which confirms once a network requires the newer one', () => {
+	for (const initiator of [true, false])
+		for (const [name, below, refused] of [
+			['at the height', 0, 'old-format'],
+			['one block below it', 1, undefined]
+		] as const)
+			it(`makes the channel of the side that ${initiator ? 'funded' : 'accepted'} it ${name}, with its units ${refused ? 'marked' : 'as ever'}`, async () => {
+				const env = await setup();
+				await publishFunding(env);
+				const splitTreeActivationHeight =
+					(await env.cfg.chain.currentHeight()) + 1 + below;
+				const freighter = new tapfreighter.Freighter({
+					...env.cfg,
+					stores: tapfreighter.memoryFreighterStores(),
+					activationHeight: 1,
+					splitTreeActivationHeight
+				} as unknown as tapfreighter.FreighterConfig);
+				const verification = {
+					...env.receiverVerification,
+					context: freighter.verifierContext()
+				} as unknown as lightning.FundingVerification;
+				Object.assign(env.receiverVerification, verification);
+				env.restartReceiver();
+				const controller = initiator
+					? new lightning.FundingController({
+							store: env.cfg.stateStore,
+							now: (): bigint => now,
+							verification,
+							transport: {
+								subscribe: (): (() => void) => (): void => undefined,
+								send: async (): Promise<void> => undefined
+							}
+						})
+					: (env.receiver as unknown as lightning.FundingController);
+				// The engine's channel, funded with what the two agreed on.
+				const { state } = fakeChannel(1, PEER, 'NORMAL');
+				const auxiliary = state.auxiliaryState as { channelData: Buffer };
+				const data = decodeAssetFunding(auxiliary.channelData);
+				data.channel.fundedAssets = controller.get(pid).fundingOutputs;
+				auxiliary.channelData = encodeAssetFunding(data);
+				const recovery = new AssetRecoveryService({
+					node: {
+						getRawChannel: () => ({ getFullState: () => state }),
+						getChannelMonitorState: (): undefined => undefined,
+						listChannels: (): [] => []
+					} as never,
+					chain: env.cfg.chain as unknown as tapfreighter.TransferChain,
+					freighter,
+					stores: env.cfg.stores as never,
+					store: new lightning.MemoryLightningStore(),
+					verifier: freighter.verifierContext(),
+					resolveOwnership: async (): Promise<undefined> => undefined
+				});
+				await confirmAssetFunding({
+					chain: env.cfg.chain as unknown as tapfreighter.TransferChain,
+					verification,
+					controller,
+					pendingChannelId: pid,
+					channelId: ID,
+					freighter,
+					recovery
+				});
+				expect(controller.get(pid).phase).to.equal('active');
+				expect(recovery.fundingHistories(ID)).to.have.length(1);
+				const [record, ...rest] = await freighter.listAssets();
+				expect(rest).to.deep.equal([]);
+				expect(record).to.include({ amount: '750', watchOnly: true });
+				expect(record.refused).to.equal(refused);
+			});
 });
