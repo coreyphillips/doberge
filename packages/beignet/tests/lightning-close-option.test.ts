@@ -3,6 +3,7 @@ import { expect } from 'chai';
 import { createRequire } from 'module';
 import path from 'path';
 import { lightning, mssmt } from 'ts-tap';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import { DualCloseHost } from '../src/lightning-dual-close';
 import type { PeerTree } from '../src/lightning-dual-format';
@@ -52,6 +53,7 @@ const hostWith = (
 	createAssetLightningHost({
 		store: lightningStore(backend, 'tap/ln/'),
 		hrp: 'taprt',
+		...formatHeight(),
 		dualFunding: closePolicy({ assetSplicePayments: undefined, ...more })
 	});
 const hookOf = (more: Record<string, unknown>): Hook =>
@@ -154,6 +156,7 @@ describe('the option of the cooperative close (#202 TC3)', () => {
 		const host = createAssetLightningHost({
 			store: lightningStore(fakeBackend(), 'tap/ln/'),
 			hrp: 'taprt',
+			...formatHeight(),
 			dualFunding: policy as never
 		});
 		policy.assetClose = false;
@@ -222,7 +225,7 @@ describe('the option of the cooperative close (#202 TC3)', () => {
 					['attach', wallet, { fetchProvenance, ...more }]
 				]);
 				// What a peer says of the split trees it makes, from the node.
-				peers[0].records = undefined;
+				peers[0].records = new Map();
 				expect(says(PEER)).to.equal(V0);
 				peers[0].records = lightning.nativeAssetFeatures(V1);
 				expect(says(PEER)).to.equal(V1);

@@ -3,8 +3,16 @@ import * as native from 'beignet/lightning';
 import fs from 'fs';
 import path from 'path';
 import { Transaction } from 'bitcoinjs-lib';
-import { asset, lightning, proof, rfq, tapgarden, type TapError } from 'ts-tap';
-import { NEWER_FORMAT } from '../../../tests/unit/joint_format';
+import {
+	asset,
+	lightning,
+	mssmt,
+	proof,
+	rfq,
+	tapgarden,
+	type TapError
+} from 'ts-tap';
+import { formatHeight, madeTree } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -419,7 +427,7 @@ const seedView = (
 		units.find((u) => u.assetId === id)!;
 	return {
 		rootSatoshis: x.value,
-		older: !NEWER_FORMAT,
+		older: madeTree() === mssmt.BranchVersion.V0,
 		view: {
 			channelId: Buffer.from(channelId, 'hex'),
 			initiator: x.record.isOpener,
@@ -2818,6 +2826,7 @@ describe('the conversion era rules that read no world (#2151 T5b1)', function ()
 			const hook = createAssetLightningHost({
 				store: lightningStore(fakeBackend(), 'tap/ln/'),
 				hrp: 'taprt',
+				...formatHeight(),
 				dualFunding: {
 					contribution: (): bigint => 50_000n,
 					selectContribution: async (): Promise<{

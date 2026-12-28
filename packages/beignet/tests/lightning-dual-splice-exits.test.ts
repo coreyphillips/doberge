@@ -10,6 +10,7 @@ import {
 } from 'bitcoinjs-lib';
 import { asset, encoding, proof, tapchannelmsg } from '../../../src';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
+import { spliceBundle } from '../../../tests/unit/joint_format';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
 import { isSpliceParentObservationPending } from '../src/lightning-dual-splice-proposal';
 import {
@@ -213,7 +214,9 @@ describe('splice commitment proof retention', function () {
 							: scenario;
 				// The bundle form a splice of this build finalizes, or version 1
 				// with each plan as a build before wrote it (#245).
-				const form = scenario.endsWith('version 1 bundle') ? 1 : 2;
+				const form = scenario.endsWith('version 1 bundle') ? 1 : spliceBundle();
+				// None of the newer format was ever of version 1.
+				if (form === 1 && spliceBundle() === 3) return this.skip();
 				if (!('buildTaprootToLocalOutput' in native.script)) return this.skip();
 				const opened = await openingFixture({
 					fundingInternalKey: fundingInternal(oldKeys),
@@ -410,7 +413,7 @@ describe('splice commitment proof retention', function () {
 				const funded = await Promise.all(
 					plans.map((p) => p.finalize(consent, auth))
 				);
-				// What each bundle holds (#245): version 2 the candidate's funding
+				// What each bundle holds (#245): version 2 or 3 the candidate's funding
 				// files alone, at output 0, the initiator's change or withdrawal
 				// kept beside the attempt; version 1 every output's file and no row.
 				for (const [i, d] of devices.entries()) {
@@ -420,11 +423,11 @@ describe('splice commitment proof retention', function () {
 						bundle.files
 							.map((f) => proof.fileLastProof(f).inclusionProof.outputIndex)
 							.sort(),
-						form === 2 || mode === 'bitcoin' ? [0, 0] : [0, 0, 1]
+						form !== 1 || mode === 'bitcoin' ? [0, 0] : [0, 0, 1]
 					);
 					assert.equal(
 						ownSpliceRows(d.store, ctx[i].attempt).size,
-						form === 2 && i === 0 && mode !== 'bitcoin' ? 1 : 0
+						form !== 1 && i === 0 && mode !== 'bitcoin' ? 1 : 0
 					);
 				}
 				const old = Transaction.fromBuffer(
@@ -956,7 +959,7 @@ describe('splice commitment proof retention', function () {
 						const r = copyJson(receipt);
 						r.candidate.fundingProofs = hex(
 							pack({
-								version: 2,
+								version: spliceBundle(),
 								purpose: 'splice',
 								attempt: listed.attempt,
 								files
@@ -1171,7 +1174,7 @@ describe('splice commitment proof retention', function () {
 				if (scenario === 'interrupted reorg') return;
 				// Either bundle form imports the same records and files (#245):
 				// each version 1 scenario runs after its twin of this build.
-				if (form === 2 && scenario === mode)
+				if (form !== 1 && scenario === mode)
 					twins.set(mode, JSON.stringify(confirmed));
 				if (form === 1) {
 					const twin = twins.get(mode);
@@ -1186,11 +1189,11 @@ describe('splice commitment proof retention', function () {
 					const receipts = devices.map((d) =>
 						loadWalletSpliceExits(d.store, d.local.channelId, hex(finalDigest))
 					);
-					// The restored payouts read version 2 bundles (#245).
+					// The restored payouts read bundles of this form (#245).
 					for (const r of receipts)
 						assert.equal(
 							fundingFiles(unhex(r.candidate.fundingProofs)).version,
-							2
+							form
 						);
 					await recoverFromSpliceBackups(
 						opened,
@@ -1230,7 +1233,10 @@ describe('splice commitment proof retention', function () {
 				assert.deepEqual(nextTx[0], nextTx[1]);
 				// The next splice, planned by this build, finalizes version 2 from
 				// either parent form (#245).
-				assert.equal(fundingFiles(nextTx[0].fundingProofs).version, 2);
+				assert.equal(
+					fundingFiles(nextTx[0].fundingProofs).version,
+					spliceBundle()
+				);
 				assert(
 					proof
 						.decodeTx(nextTx[0].transaction)

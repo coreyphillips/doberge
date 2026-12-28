@@ -12,6 +12,7 @@ import {
 	type TapError
 } from 'ts-tap';
 import { pub } from '../../../tests/unit/dual_funding_fixtures';
+import { spliceBundle } from '../../../tests/unit/joint_format';
 import { lightningStore } from '../src/lightning';
 import * as eras from '../src/lightning-asset-era';
 import { seedRequests } from '../src/lightning-conversion-exits';
@@ -566,12 +567,12 @@ export const spliceOf = async (era: Era, o: SpliceSpec): Promise<Spliced> => {
 		seats[0].store,
 		spliceKey(attempt) + 'final'
 	).fundingIndex;
-	// Each seat's bundle is version 2 (#245): the candidate's funding files
-	// alone, so every splice, payout, claim and conversion over an era's
+	// Each seat's bundle is version 2 (#245), or 3 of the newer format: the
+	// candidate's funding files alone, so every splice, payout, claim and conversion over an era's
 	// children reads that form.
 	for (const f of funded) {
 		const bundle = fundingFiles(f.fundingProofs);
-		expect(bundle.version).to.equal(2);
+		expect(bundle.version).to.equal(spliceBundle());
 		expect(
 			bundle.files.every(
 				(file) => proof.fileLastProof(file).inclusionProof.outputIndex === index

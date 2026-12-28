@@ -1,6 +1,7 @@
 import * as native from 'beignet/lightning';
 import { createHash } from 'crypto';
 import { asset as taproot, encoding, proof, rfq } from 'ts-tap';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import type { AssetExtensionOptions } from '../src/extension';
 import {
 	createAssetLightningHost,
@@ -175,6 +176,7 @@ export const realPrimary = (
 	const host = createAssetLightningHost<unknown>({
 		store: lightningStore(fakeBackend()),
 		hrp: 'taprt',
+		...formatHeight(),
 		fixedOutputFees: {},
 		forwards: true,
 		now

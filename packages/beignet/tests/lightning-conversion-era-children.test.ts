@@ -14,6 +14,7 @@ import {
 	asset,
 	encoding,
 	lightning,
+	mssmt,
 	proof,
 	tapchannel,
 	tapchannelmsg,
@@ -21,7 +22,7 @@ import {
 	type TapError
 } from 'ts-tap';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
-import { NEWER_FORMAT } from '../../../tests/unit/joint_format';
+import { madeTree } from '../../../tests/unit/joint_format';
 import { lightningStore } from '../src/lightning';
 import * as eras from '../src/lightning-asset-era';
 import type { ConversionProposal } from '../src/lightning-conversion-propose';
@@ -676,7 +677,7 @@ const seedView = (
 			.reduce((low, units) => (units < low ? units : low));
 	return {
 		rootSatoshis: rootSatoshis ?? BigInt(x.tx.outs[x.final.fundingIndex].value),
-		older: !NEWER_FORMAT,
+		older: madeTree() === mssmt.BranchVersion.V0,
 		view: {
 			channelId: Buffer.from(channelId, 'hex'),
 			initiator: x.record.isOpener,

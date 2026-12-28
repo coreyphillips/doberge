@@ -19,7 +19,12 @@ import {
 	pub
 } from '../../../tests/unit/dual_funding_fixtures';
 import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
-import { peerFormat, SPLIT_TREE } from '../../../tests/unit/joint_format';
+import {
+	jointFormat,
+	type JointFormat,
+	madeTree,
+	peerFormat
+} from '../../../tests/unit/joint_format';
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
 import {
 	conversionDirection,
@@ -422,10 +427,10 @@ export interface MintedCoin {
 	>;
 }
 
-let minted: Promise<MintedCoin> | undefined;
-/** Minted once per process: every world reads the same bytes. */
+const minted: Partial<Record<JointFormat, Promise<MintedCoin>>> = {};
+/** Minted once per process and format: every world of one reads the same bytes. */
 export const mintedCoin = (): Promise<MintedCoin> =>
-	(minted ??= (async (): Promise<MintedCoin> => {
+	(minted[jointFormat()] ??= (async (): Promise<MintedCoin> => {
 		const fx = await fundingFixture();
 		const input = fx.request.inputs[0];
 		const file = proof.encodeFile(input.assets![0].provenance as never);
@@ -679,10 +684,11 @@ export const openChannel = (): ReturnType<typeof openingFixture> =>
 		},
 		true
 	);
-let opened: ReturnType<typeof openingFixture> | undefined;
-/** `openChannel()` made once per process, each world taking two fresh devices of it. */
+const opened: Partial<Record<JointFormat, ReturnType<typeof openingFixture>>> =
+	{};
+/** `openChannel()` made once per process and format, each world taking two fresh devices of it. */
 export const openedChannel = (): ReturnType<typeof openingFixture> =>
-	(opened ??= openChannel());
+	(opened[jointFormat()] ??= openChannel());
 type OpenedDevice = Awaited<
 	ReturnType<Awaited<ReturnType<typeof openingFixture>>['device']>
 >;
@@ -725,6 +731,9 @@ const openedSide = (
 					tx.keys('dual-conversion/').map((key) => [key, tx.get(key)!])
 				)
 			),
+		format: (): never => {
+			throw Error('an opened world keeps its own format');
+		},
 		ledger: (): never => {
 			throw Error('an opened world keeps its own ledger');
 		}
@@ -879,7 +888,7 @@ export const conversionWorld = async (o: WorldOptions): Promise<World> => {
 			wallet.chain = chain;
 			if (!device && !era)
 				wallet.freighter = {
-					splitTree: SPLIT_TREE,
+					splitTree: madeTree(),
 					verifierContext: (): lightning.DualFundingVerification['context'] =>
 						coin.verification.context
 				};

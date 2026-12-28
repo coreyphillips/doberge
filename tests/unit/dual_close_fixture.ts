@@ -1,5 +1,4 @@
 import { asset, keychain, lightning, proof, tapgarden } from '../../src';
-import { BranchVersion } from '../../src/mssmt';
 import {
 	acknowledge,
 	fixture,
@@ -15,6 +14,7 @@ import {
 	signAll,
 	type CountingVerification
 } from './dual_conversion_fixture';
+import { madeTree } from './joint_format';
 import type { Env } from './tapgarden_fixtures';
 
 type Owner = 'initiator' | 'acceptor';
@@ -362,7 +362,7 @@ export async function close(
 			initiatorKey: xonly(50),
 			acceptorKey: xonly(51),
 			...(parent.groupKey ? { groupKey: parent.groupKey } : {}),
-			splitTree: BranchVersion.V0,
+			splitTree: madeTree(),
 			parent: {
 				outpoint,
 				root: parent.root,

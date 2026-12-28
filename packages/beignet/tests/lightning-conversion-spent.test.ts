@@ -1,7 +1,7 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, mssmt, rfq, TapError } from 'ts-tap';
-import { peerFormat } from '../../../tests/unit/joint_format';
+import { lightning, rfq, TapError } from 'ts-tap';
+import { madeTree, peerFormat } from '../../../tests/unit/joint_format';
 import {
 	conversionTermsDigest,
 	conversionTermsOf
@@ -124,7 +124,7 @@ const giver = async (
 	const payments = new AssetPayments({
 		store: side.store,
 		chainParamsHrp: 'taprt',
-		splitTree: mssmt.BranchVersion.V0,
+		splitTree: madeTree(),
 		now: (): bigint => side.clock.now
 	});
 	const book = payments.quotes;

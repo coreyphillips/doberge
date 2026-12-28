@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import * as native from 'beignet/lightning';
 import { proof, tapchannel, tapgarden, type TapError } from 'ts-tap';
-import { peerFormat } from '../../../tests/unit/joint_format';
+import { formatHeight, peerFormat } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import {
 	conversionFundingCore,
@@ -897,6 +897,7 @@ describe('the late settle of a reverted conversion of the wallet host (#2151 T4b
 					const host = createAssetLightningHost({
 						store: lightningStore(fakeBackend(), 'tap/ln/'),
 						hrp: 'taprt',
+						...formatHeight(),
 						dualFunding: {
 							contribution: (): bigint => 50_000n,
 							selectContribution: async (): Promise<{
@@ -1729,6 +1730,7 @@ describe('the late settle of a reverted conversion of the wallet host (#2151 T4b
 				const hook = createAssetLightningHost({
 					store: lightningStore(fakeBackend(), 'tap/ln/'),
 					hrp: 'taprt',
+					...formatHeight(),
 					dualFunding: {
 						contribution: (): bigint => 50_000n,
 						selectContribution: async (): Promise<{

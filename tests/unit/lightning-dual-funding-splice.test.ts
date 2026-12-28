@@ -12,6 +12,7 @@ import {
 import { checkSplitTrees, pub, secret, sign } from './dual_funding_fixtures';
 import { fund, groupedFundingFixture } from './dual_grouped_funding_fixture';
 import { spendWithdrawal } from './dual_conversion_fixture';
+import { itOlder } from './joint_format';
 
 type SpliceMode = 'asset in' | 'asset out' | 'bitcoin only';
 
@@ -697,60 +698,64 @@ describe('splicing a joint anchor with two independently issued group assets', f
 		}
 	});
 
-	it('H1: keeps each mode layout and final digests, transaction, root and proofs, as at 20f020e', async function () {
-		this.timeout(20000);
-		const hex = (b: Buffer): string => b.toString('hex');
-		const observed: Record<string, string[]> = {};
-		for (const mode of ['asset in', 'asset out', 'bitcoin only'] as const) {
-			const { oldOutpoint, request, verification } = await groupedSplice(mode);
-			const plan = await lightning.prepareDualFunding(request, verification);
-			const consent = spliceConsent(plan.layoutDigest);
-			const isOld = (s: lightning.DualFundingSpend): boolean =>
-				oldOutpoint.hash.equals(s.outpoint.hash) &&
-				oldOutpoint.index === s.outpoint.index;
-			const witnesses = lightning
-				.authorizeDualFunding(plan, consent)
-				.map((s) => ({
-					...s,
-					signature: sign(
-						s.sigHash,
-						isOld(s) ? (s.owner === 'initiator' ? 1 : 2) : 9
-					)
-				}));
-			const result = lightning.completeDualFunding(plan, consent, witnesses);
-			const files = Buffer.concat(
-				result.prove().map((r) => proof.encodeFile(r.provenance))
-			);
-			observed[mode] = [
-				hex(plan.layoutDigest),
-				hex(result.finalDigest),
-				hex(proof.txid(result.transaction)),
-				hex(result.fundingRoot),
-				createHash('sha256').update(files).digest('hex')
-			];
+	itOlder(
+		'H1: keeps each mode layout and final digests, transaction, root and proofs, as at 20f020e',
+		async function () {
+			this.timeout(20000);
+			const hex = (b: Buffer): string => b.toString('hex');
+			const observed: Record<string, string[]> = {};
+			for (const mode of ['asset in', 'asset out', 'bitcoin only'] as const) {
+				const { oldOutpoint, request, verification } =
+					await groupedSplice(mode);
+				const plan = await lightning.prepareDualFunding(request, verification);
+				const consent = spliceConsent(plan.layoutDigest);
+				const isOld = (s: lightning.DualFundingSpend): boolean =>
+					oldOutpoint.hash.equals(s.outpoint.hash) &&
+					oldOutpoint.index === s.outpoint.index;
+				const witnesses = lightning
+					.authorizeDualFunding(plan, consent)
+					.map((s) => ({
+						...s,
+						signature: sign(
+							s.sigHash,
+							isOld(s) ? (s.owner === 'initiator' ? 1 : 2) : 9
+						)
+					}));
+				const result = lightning.completeDualFunding(plan, consent, witnesses);
+				const files = Buffer.concat(
+					result.prove().map((r) => proof.encodeFile(r.provenance))
+				);
+				observed[mode] = [
+					hex(plan.layoutDigest),
+					hex(result.finalDigest),
+					hex(proof.txid(result.transaction)),
+					hex(result.fundingRoot),
+					createHash('sha256').update(files).digest('hex')
+				];
+			}
+			assert.deepEqual(observed, {
+				'asset in': [
+					'165effd9a747205c01534636f349e565566a7cd4e3ed69d06ea16af55043678a',
+					'f1be50f32967512a122b7291831cc80eca3471e3ae0fe99c24750df9e13924ac',
+					'57e0039de9a566527f4923f75839dc0dde2af91a465b8be9a8e0dcb91dc8cae1',
+					'c17ec3fa3098dfafbc737958551926d744db7558837f948390f78fb146452dc8',
+					'c20b530d28fc7f11d8de9a11f656a73ff5723bd763fb8f29fdccb67aa3adcf04'
+				],
+				'asset out': [
+					'd2dc463cd701238cb5387db8237d8439c507803d1e7cf1f5ad1c8d24b9808f59',
+					'9236eadd5e8d3a3949a0a9883c332663205c255616e45e3972a900a81b058c3a',
+					'f2c0a32c15e192dc629d821790bcadcbcdce0f253af12356dd83b400627e5e5e',
+					'86f295d446bce1ed4049445fb0aa361d85e1d7538743f18306e54748512ed3f3',
+					'5811e4a9561afb5dd552005749b8da945478b99d092fc7357b52897ed24c6d78'
+				],
+				'bitcoin only': [
+					'cf3c79fbe4b14fc9c31bdda77cdc09b5dfe98ddcbebd7cc56131f69a8fc9f5a9',
+					'84e0c5e1ca188a74ed5a4317ed653577e97448831bd736867cb46451c778c6df',
+					'6a7a7b46e2886cd1162289ece17535b9968170fd9ae22e266a237e108e6a8297',
+					'497011b19d8478e48e8456bd7f3953450fcb88a1b8b8b1e60cf60e95d857edd4',
+					'582154378fbcd9cb0ad7afd2723f94ab0ddb8e6a0b8aab3e8064fdb4990653d0'
+				]
+			});
 		}
-		assert.deepEqual(observed, {
-			'asset in': [
-				'165effd9a747205c01534636f349e565566a7cd4e3ed69d06ea16af55043678a',
-				'f1be50f32967512a122b7291831cc80eca3471e3ae0fe99c24750df9e13924ac',
-				'57e0039de9a566527f4923f75839dc0dde2af91a465b8be9a8e0dcb91dc8cae1',
-				'c17ec3fa3098dfafbc737958551926d744db7558837f948390f78fb146452dc8',
-				'c20b530d28fc7f11d8de9a11f656a73ff5723bd763fb8f29fdccb67aa3adcf04'
-			],
-			'asset out': [
-				'd2dc463cd701238cb5387db8237d8439c507803d1e7cf1f5ad1c8d24b9808f59',
-				'9236eadd5e8d3a3949a0a9883c332663205c255616e45e3972a900a81b058c3a',
-				'f2c0a32c15e192dc629d821790bcadcbcdce0f253af12356dd83b400627e5e5e',
-				'86f295d446bce1ed4049445fb0aa361d85e1d7538743f18306e54748512ed3f3',
-				'5811e4a9561afb5dd552005749b8da945478b99d092fc7357b52897ed24c6d78'
-			],
-			'bitcoin only': [
-				'cf3c79fbe4b14fc9c31bdda77cdc09b5dfe98ddcbebd7cc56131f69a8fc9f5a9',
-				'84e0c5e1ca188a74ed5a4317ed653577e97448831bd736867cb46451c778c6df',
-				'6a7a7b46e2886cd1162289ece17535b9968170fd9ae22e266a237e108e6a8297',
-				'497011b19d8478e48e8456bd7f3953450fcb88a1b8b8b1e60cf60e95d857edd4',
-				'582154378fbcd9cb0ad7afd2723f94ab0ddb8e6a0b8aab3e8064fdb4990653d0'
-			]
-		});
-	});
+	);
 });

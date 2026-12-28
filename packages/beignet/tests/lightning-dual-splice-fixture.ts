@@ -10,7 +10,9 @@ import {
 } from '../../../src';
 import { groupedFundingFixture } from '../../../tests/unit/dual_grouped_funding_fixture';
 import { fixture, pub } from '../../../tests/unit/dual_funding_fixtures';
+import { fromTree, madeTree } from '../../../tests/unit/joint_format';
 import { hostLock } from '../../../tests/unit/tapgarden_fixtures';
+import { versionOfTree } from '../src/lightning-dual-format';
 import {
 	bytes,
 	encodeFundingEvidence,
@@ -53,7 +55,9 @@ export async function openingFixture(
 			index: number
 		): Pick<tapsend.Allocation, 'internalKey' | 'nonAssetLeaves'>;
 	},
-	single = false
+	single = false,
+	/** The channel is there before the test: its wallets may make another. */
+	splitTree = fromTree()
 ) {
 	const {
 		request: initial,
@@ -84,6 +88,7 @@ export async function openingFixture(
 		channelId = attempt;
 	const request = {
 		...initial,
+		splitTree,
 		initiatorKey: ownedScript(descriptors[0].joint).subarray(1),
 		acceptorKey: ownedScript(descriptors[1].joint).subarray(1),
 		inputs: initial.inputs.map((item, i) => ({
@@ -149,7 +154,7 @@ export async function openingFixture(
 	const pair = owners.map((_, i): Proposal => {
 		const owner = i === 0 ? 'initiator' : 'acceptor';
 		return {
-			version: 1,
+			version: versionOfTree(request.splitTree),
 			attempt,
 			owner,
 			jointKey: hex(ownedScript(descriptors[i].joint).subarray(1)),
@@ -312,7 +317,7 @@ export async function openingFixture(
 					)
 			}),
 			freighter: {
-				splitTree: request.splitTree,
+				splitTree: madeTree(),
 				verifierContext: () => verification.context
 			}
 		} as unknown as AssetLightningWallet;

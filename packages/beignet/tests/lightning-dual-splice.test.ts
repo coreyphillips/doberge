@@ -8,6 +8,7 @@ import {
 	tapgarden
 } from '../../../src';
 import { pub } from '../../../tests/unit/dual_funding_fixtures';
+import { spliceBundle } from '../../../tests/unit/joint_format';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
 import type { WalletSplicePlan } from '../src/lightning-dual-splice';
 import {
@@ -309,7 +310,7 @@ describe('two original wallets preparing asset splice proofs', function () {
 				// The bundle holds the funding output's files alone (#245), and
 				// each other output's file is its own side's row beside the attempt.
 				const bundle = fundingFiles(a.fundingProofs);
-				assert.equal(bundle.version, 2);
+				assert.equal(bundle.version, spliceBundle());
 				const own = f.devices.map((d) =>
 					[...ownSpliceRows(d.store, f.attempt).values()].map((file) =>
 						proof.decodeFile(file)
@@ -466,7 +467,7 @@ describe('two original wallets preparing asset splice proofs', function () {
 				assert.deepEqual(a.proofDigest, v1.proofDigest);
 				assert.deepEqual(a.fundingRoot, v1.fundingRoot);
 				assert.equal(fundingFiles(v1.fundingProofs).version, 1);
-				assert.equal(fundingFiles(a.fundingProofs).version, 2);
+				assert.equal(fundingFiles(a.fundingProofs).version, spliceBundle());
 				// Mixed builds: each device finalizes its own plan's form, and both
 				// answer the one transaction, funding root and final digest, so the
 				// engines' final_acks agree whatever each host keeps.
@@ -494,7 +495,7 @@ describe('two original wallets preparing asset splice proofs', function () {
 					a.fundingProofs,
 					Buffer.from(
 						JSON.stringify({
-							version: 2,
+							version: spliceBundle(),
 							purpose: 'splice',
 							attempt: hex(attempt),
 							files: funding

@@ -5,7 +5,7 @@ import { createRequire } from 'module';
 import path from 'path';
 import { proof, type tapgarden } from '../../../src';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
-import { FORMAT_HEIGHT } from '../../../tests/unit/joint_format';
+import { formatHeight, peerFormat } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost } from '../src/lightning';
 import { importedChannels } from '../src/lightning-close-store';
 import { hex, ownedScript } from '../src/lightning-dual-funding-data';
@@ -277,10 +277,13 @@ const engineClose = async (
 		const host = createAssetLightningHost<unknown>({
 			store: s.stores[i],
 			hrp: 'taprt',
-			...FORMAT_HEIGHT,
+			...formatHeight(),
 			dualFunding: closePolicy({ assetClose: true })
 		});
-		host.attachment.bind(fakeNode());
+		const { peer } = parent.sides[i];
+		host.attachment.bind(
+			fakeNode([{ pubkey: peer, remoteInit: {}, records: peerFormat() }])
+		);
 		const service = host.start(
 			watchedWallet(imported.sides[i].wallet, s.watched[i]),
 			NO_HISTORY
@@ -310,7 +313,6 @@ const engineClose = async (
 		const storage = storageOf(e, s, i, fundingTx, root, isEra);
 		const broadcast: Buffer[] = [];
 		const reports: string[] = [];
-		const { peer } = parent.sides[i];
 		const port = new e.Transport({ storage, root }, hook, {
 			peer: (): unknown => peer,
 			knownPeer: (): unknown => peer,

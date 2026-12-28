@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
 import * as native from 'beignet/lightning';
 import { proof, tapgarden, type TapError } from 'ts-tap';
-import { peerFormat } from '../../../tests/unit/joint_format';
+import { formatHeight, peerFormat } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import {
 	closedConversionCue,
@@ -1200,6 +1200,7 @@ describe("a released conversion whose channel closes on its candidate before the
 					const host = createAssetLightningHost({
 						store: lightningStore(fakeBackend(), 'tap/ln/'),
 						hrp: 'taprt',
+						...formatHeight(),
 						dualFunding: {
 							contribution: (): bigint => 50_000n,
 							selectContribution: async (): Promise<{
@@ -1278,6 +1279,7 @@ describe("a released conversion whose channel closes on its candidate before the
 				const host = createAssetLightningHost({
 					store: lightningStore(fakeBackend(), 'tap/ln/'),
 					hrp: 'taprt',
+					...formatHeight(),
 					dualFunding: {
 						contribution: (): bigint => 50_000n,
 						selectContribution: async (): Promise<{

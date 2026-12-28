@@ -25,6 +25,7 @@ import {
 	toBitcoin,
 	type ConversionFixture
 } from './dual_conversion_fixture';
+import { itOlder, otherTree } from './joint_format';
 
 type Req = lightning.ConversionRequest;
 type ToAsset = Extract<Req, { direction: 'to-asset' }>;
@@ -662,7 +663,7 @@ describe('a conversion trade: determinism', function () {
 			['terms', { ...a, termsDigest: secret(73) }],
 			['attempt', { ...a, attemptId: secret(74) }],
 			['lock time', { ...a, lockTime: 7 }],
-			['split trees', { ...a, splitTree: BranchVersion.V1 }],
+			['split trees', { ...a, splitTree: otherTree() }],
 			['initiator key', { ...a, initiatorKey: pub(11).subarray(1) }],
 			['parent serial', { ...a, parent: { ...a.parent, serialId: 10n } }],
 			[
@@ -739,7 +740,7 @@ describe('a conversion trade: determinism', function () {
 			['lock time', { ...b, lockTime: 9 }],
 			[
 				'split trees, though it divides nothing',
-				{ ...b, splitTree: BranchVersion.V1 }
+				{ ...b, splitTree: otherTree() }
 			],
 			[
 				'the funding key',
@@ -801,38 +802,41 @@ describe('a conversion trade: determinism', function () {
 		);
 	});
 
-	it('D2: A1 and B1 keep their plan digest, transaction and proofs, as recorded from a run of the code commit', async () => {
-		const a1 = await convert(
-			await toAsset({ seller: 'initiator', units: [[410n, 150n]] })
-		);
-		const b1 = await convert(await toBitcoin({ buyer: 'acceptor' }));
-		assert.deepEqual(
-			{
-				A1: [
-					hex(a1.plan.layoutDigest),
-					hex(proof.txid(a1.completed.transaction)),
-					hex(sha(files(a1.completed.prove())))
-				],
-				B1: [
-					hex(b1.plan.layoutDigest),
-					hex(proof.txid(b1.completed.transaction)),
-					hex(b1.completed.proofDigest!)
-				]
-			},
-			{
-				A1: [
-					'f8159bceb462ea73eceb209e2cfc8fc602b0f819757cca51230cf495a6b577c3',
-					'9d1749622256a22a7d02b1ecce2745e1a789eff47d245a1ec15238170b11f3b7',
-					'dc733e37385c1e08962311b0dfec8c7c095b403d2fd79c37faef6e3883e79c7c'
-				],
-				B1: [
-					'1437508f0abfb495a5f9ad7dd59b9f63a651b90c5a6e6ca3ef07c5a6bbe0107c',
-					'7819af0d94ed6bd39b7279e492697137d748202e1e67cddcec62261f5590ff6c',
-					'0cdcedeba6ef0ff383661d6aeeb2a8d381a349fcbdac4a6faa0243f09282e49a'
-				]
-			}
-		);
-	});
+	itOlder(
+		'D2: A1 and B1 keep their plan digest, transaction and proofs, as recorded from a run of the code commit',
+		async () => {
+			const a1 = await convert(
+				await toAsset({ seller: 'initiator', units: [[410n, 150n]] })
+			);
+			const b1 = await convert(await toBitcoin({ buyer: 'acceptor' }));
+			assert.deepEqual(
+				{
+					A1: [
+						hex(a1.plan.layoutDigest),
+						hex(proof.txid(a1.completed.transaction)),
+						hex(sha(files(a1.completed.prove())))
+					],
+					B1: [
+						hex(b1.plan.layoutDigest),
+						hex(proof.txid(b1.completed.transaction)),
+						hex(b1.completed.proofDigest!)
+					]
+				},
+				{
+					A1: [
+						'f8159bceb462ea73eceb209e2cfc8fc602b0f819757cca51230cf495a6b577c3',
+						'9d1749622256a22a7d02b1ecce2745e1a789eff47d245a1ec15238170b11f3b7',
+						'dc733e37385c1e08962311b0dfec8c7c095b403d2fd79c37faef6e3883e79c7c'
+					],
+					B1: [
+						'1437508f0abfb495a5f9ad7dd59b9f63a651b90c5a6e6ca3ef07c5a6bbe0107c',
+						'7819af0d94ed6bd39b7279e492697137d748202e1e67cddcec62261f5590ff6c',
+						'0cdcedeba6ef0ff383661d6aeeb2a8d381a349fcbdac4a6faa0243f09282e49a'
+					]
+				}
+			);
+		}
+	);
 
 	it('D2: encodeConversionProofs of a fixed receipt set equals the bytes assembled by hand', async () => {
 		const { receipts } = await fund(await groupedFundingFixture());
@@ -2031,76 +2035,79 @@ describe('a conversion trade: the to-bitcoin proofs codec', function () {
 describe('the goldens: openings keep their bytes', function () {
 	this.timeout(20000);
 
-	it('H1: FX opening and GFX grouped opening keep their layout and final digests, txids and root, as at 20f020e', async () => {
-		const fx = await fixture();
-		const plan = await lightning.prepareDualFunding(
-			fx.request,
-			fx.verification
-		);
-		const acks = acknowledge(plan.layoutDigest);
-		const done = lightning.completeDualFunding(
-			plan,
-			acks,
-			await Promise.all(
-				lightning.authorizeDualFunding(plan, acks).map(async (s) => {
-					const i = s.owner === 'initiator' ? 0 : 1;
-					return {
-						...s,
-						signature: await fx.owners[i].signVirtualTx({
-							key: fx.keys[i],
-							sigHash: s.sigHash
-						})
-					};
-				})
-			)
-		);
-		assert.deepEqual(
-			[
-				hex(plan.layoutDigest),
-				hex(done.finalDigest),
-				hex(proof.txid(done.transaction))
-			],
-			[
-				'd766a01a2d73802d042f1dd5841d08c946b36c56c7df4f4a1bcbf7cb8da9328d',
-				'53251ebec8192e63918f27189f14337a2b3feec12d80986ff399d4aaa790482f',
-				'b85ca717898b7cac35c416cf8a3e6ed618cfd0013384a48e6d845ebe3b6f1386'
-			]
-		);
-		const gfx = await groupedFundingFixture();
-		const grouped = await lightning.prepareDualFunding(
-			gfx.request,
-			gfx.verification
-		);
-		const consent = acknowledge(grouped.layoutDigest);
-		const completed = lightning.completeDualFunding(
-			grouped,
-			consent,
-			await Promise.all(
-				lightning.authorizeDualFunding(grouped, consent).map(async (s) => {
-					const i = s.owner === 'initiator' ? 0 : 1;
-					return {
-						...s,
-						signature: await gfx.owners[i].signVirtualTx({
-							key: gfx.keys[i],
-							sigHash: s.sigHash
-						})
-					};
-				})
-			)
-		);
-		assert.deepEqual(
-			[
-				hex(grouped.layoutDigest),
-				hex(completed.fundingRoot),
-				hex(completed.finalDigest),
-				hex(proof.txid(completed.transaction))
-			],
-			[
-				'bc7059bd036e786e4e8ad9d4f577b808b5c8e1c677ee92dfd5a41c591d675940',
-				'71cbf1f8889ff3542fc878fab0380a7136fd96a56a6850c73a7f8ece522401d9',
-				'148f8e0e87340ea651667ebdb63f52efc01e3e33dfea47903e9b2f8edcb57efd',
-				'd2e06b02038c66b6a03d294c62220eefd8f8ae467ed0b5bdf8e4d8ae4fe8b02f'
-			]
-		);
-	});
+	itOlder(
+		'H1: FX opening and GFX grouped opening keep their layout and final digests, txids and root, as at 20f020e',
+		async () => {
+			const fx = await fixture();
+			const plan = await lightning.prepareDualFunding(
+				fx.request,
+				fx.verification
+			);
+			const acks = acknowledge(plan.layoutDigest);
+			const done = lightning.completeDualFunding(
+				plan,
+				acks,
+				await Promise.all(
+					lightning.authorizeDualFunding(plan, acks).map(async (s) => {
+						const i = s.owner === 'initiator' ? 0 : 1;
+						return {
+							...s,
+							signature: await fx.owners[i].signVirtualTx({
+								key: fx.keys[i],
+								sigHash: s.sigHash
+							})
+						};
+					})
+				)
+			);
+			assert.deepEqual(
+				[
+					hex(plan.layoutDigest),
+					hex(done.finalDigest),
+					hex(proof.txid(done.transaction))
+				],
+				[
+					'd766a01a2d73802d042f1dd5841d08c946b36c56c7df4f4a1bcbf7cb8da9328d',
+					'53251ebec8192e63918f27189f14337a2b3feec12d80986ff399d4aaa790482f',
+					'b85ca717898b7cac35c416cf8a3e6ed618cfd0013384a48e6d845ebe3b6f1386'
+				]
+			);
+			const gfx = await groupedFundingFixture();
+			const grouped = await lightning.prepareDualFunding(
+				gfx.request,
+				gfx.verification
+			);
+			const consent = acknowledge(grouped.layoutDigest);
+			const completed = lightning.completeDualFunding(
+				grouped,
+				consent,
+				await Promise.all(
+					lightning.authorizeDualFunding(grouped, consent).map(async (s) => {
+						const i = s.owner === 'initiator' ? 0 : 1;
+						return {
+							...s,
+							signature: await gfx.owners[i].signVirtualTx({
+								key: gfx.keys[i],
+								sigHash: s.sigHash
+							})
+						};
+					})
+				)
+			);
+			assert.deepEqual(
+				[
+					hex(grouped.layoutDigest),
+					hex(completed.fundingRoot),
+					hex(completed.finalDigest),
+					hex(proof.txid(completed.transaction))
+				],
+				[
+					'bc7059bd036e786e4e8ad9d4f577b808b5c8e1c677ee92dfd5a41c591d675940',
+					'71cbf1f8889ff3542fc878fab0380a7136fd96a56a6850c73a7f8ece522401d9',
+					'148f8e0e87340ea651667ebdb63f52efc01e3e33dfea47903e9b2f8edcb57efd',
+					'd2e06b02038c66b6a03d294c62220eefd8f8ae467ed0b5bdf8e4d8ae4fe8b02f'
+				]
+			);
+		}
+	);
 });

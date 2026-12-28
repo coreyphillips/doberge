@@ -1,7 +1,8 @@
 import * as native from 'beignet/lightning';
 import { createHash } from 'crypto';
 import { expect } from 'chai';
-import { lightning, rfq, TapError } from 'ts-tap';
+import { lightning, mssmt, rfq, TapError } from 'ts-tap';
+import { formatHeight, peerFormat } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -88,6 +89,7 @@ import {
 	OTHER
 } from './lightning-profile-fixture';
 
+const { V0, V1 } = mssmt.BranchVersion;
 /** The code of an error (`Error` for one with none) and its text. */
 const spoken = (error: unknown): string =>
 	`${(error as TapError).code ?? 'Error'} ${(error as Error).message.replace(
@@ -925,6 +927,9 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 			const TOO_FEW = `${REFUSED} Asset conversion giver holds too few units to sell`;
 			const NO_PROOF = `${REFUSED} Asset conversion giver units differ from their history or key`;
 			const RESERVE = `${REFUSED} Asset conversion requires both sides at their channel reserve`;
+			/** What the primary says of itself, whose words the wallet reads of the other side. */
+			const PEER_OLDER = `${REFUSED} the peer does not make the newer transition proof format: update the other side`;
+			const OWN_OLDER = `${REFUSED} the peer makes the newer transition proof format, and this wallet was not made to (splitTreeActivationHeight)`;
 			/** `count` quotes to be paid 100 units each, which the wallet has. */
 			const quotes = async (g: Giving, count: number): Promise<void> => {
 				g.channels.push({
@@ -986,6 +991,18 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 							g.side.store.transaction((tx) =>
 								tx.put(conversionQuotaKey(CHANNEL), quota(24))
 							)
+					},
+					{
+						name: 'a wallet that does not make the newer proof format',
+						says: PEER_OLDER,
+						word: 'outdated',
+						before: (g) => g.side.format(V1, V0)
+					},
+					{
+						name: 'a primary that does not make it',
+						says: OWN_OLDER,
+						word: 'peer-outdated',
+						before: (g) => g.side.format(V0, V1)
 					},
 					{
 						name: "the primary's side below its reserve",
@@ -1178,6 +1195,43 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				]);
 				expect(await told(day)).to.deep.equal([PAST_OUT, 'daily-limit']);
 				expect(counted(day)).to.equal(undefined);
+			});
+
+			it('promises nothing where one of the two has to be updated first: no quote, no coin and none of the quotes of the day, in either direction', async () => {
+				for (const toAsset of [true, false])
+					for (const [own, peers, says] of [
+						[V1, V0, [PEER_OLDER, 'outdated']],
+						[V0, V1, [OWN_OLDER, 'peer-outdated']]
+					] as const) {
+						// The day is over too, the wallet has a quote and the units
+						// are gone: this comes before all that is read for a price.
+						const g = await giving(toAsset);
+						const at = `${toAsset} ${own}`;
+						g.side.format(own, peers);
+						const rows = new Map(g.side.backend.rows);
+						const read = reads(g);
+						const listed = g.side.wallet.stores.assets;
+						const { listAssets } = listed;
+						let lists = 0;
+						listed.listAssets = (): ReturnType<typeof listAssets> => {
+							lists++;
+							return listAssets();
+						};
+						expect(await told(g), at).to.deep.equal(says);
+						expect([read, lists], at).to.deep.equal([[], 0]);
+						expect(g.side.backend.rows, at).to.deep.equal(rows);
+						expect(g.side.book.list(), at).to.deep.equal([]);
+						// Both make the same one, whichever it is.
+						for (const [n, tree] of [V1, V0].entries()) {
+							g.side.format(tree, tree);
+							g.side.clock.now += 86_400n;
+							expect(
+								await told(g, g.request({ seed: 0x32 + n })),
+								`${at} both ${tree}`
+							).to.deep.equal(['priced', undefined]);
+							expect(counted(g)).to.not.equal(undefined);
+						}
+					}
 			});
 
 			it('comes before the quote where the primary could not pay: it holds nothing, frees the channel at once, and counts as one of the day', async () => {
@@ -2074,6 +2128,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				const host = createAssetLightningHost<unknown>({
 					store: lightningStore(fakeBackend(), 'tap/ln/'),
 					hrp: 'taprt',
+					...formatHeight(),
 					...(forwards
 						? { fixedOutputFees: { budgetSatoshis: 10_000n }, forwards: true }
 						: {}),
@@ -2426,7 +2481,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 							listChannels: () => rows,
 							getRawChannel: () => null,
 							getAuxiliaryChannelInfo: () => undefined,
-							getPeerCustomRecords: () => new Map()
+							getPeerCustomRecords: () => peerFormat()
 						}) as unknown as IAssetNode,
 					now: () => p.clock.now
 				});

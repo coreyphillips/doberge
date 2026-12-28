@@ -40,7 +40,6 @@ import {
 	conversionRevertKey
 } from '../src/lightning-dual-conversion-store';
 import type { IConversionStatus } from '../src/lightning-engine';
-import type { AssetLightningWallet } from '../src/lightning-service';
 import {
 	ASSET,
 	CHANNEL,
@@ -61,7 +60,12 @@ import {
 	type Converting
 } from './lightning-conversion-start-world';
 import { internals } from './lightning-engine-internals';
-import { quotingPeer, withAssetEngine, type Started } from './lightning-fakes';
+import {
+	fakeWallet,
+	quotingPeer,
+	withAssetEngine,
+	type Started
+} from './lightning-fakes';
 
 /*
  * Why a conversion cannot start, and why one ended, over fakes on every
@@ -94,6 +98,7 @@ const refusal = async (
 	return 'answered';
 };
 
+const { V0, V1 } = mssmt.BranchVersion;
 const Code = BeignetLightningErrorCode;
 const R = Code.ConversionRefused;
 /** `canConvert`'s refusal. */
@@ -113,10 +118,14 @@ const engineRefuses = (c: Converting, text: string): void => {
 		throw Error(text);
 	};
 };
-/** The wallet makes the newer transition proof format. */
-const makesNewer = (wallet: AssetLightningWallet): void => {
-	wallet.freighter.verifierContext = (): never =>
-		({ splitTreeActivationHeight: 1 }) as never;
+/** The transition proof format of the wallet, and what its peer says of its own. */
+const formats = (
+	c: Converting,
+	own: mssmt.BranchVersion,
+	peers: mssmt.BranchVersion
+): void => {
+	c.made.wallet.freighter = fakeWallet(own).freighter;
+	c.made.node.peers[0].records = lightning.nativeAssetFeatures(peers);
 };
 /** A store's proof file of `bytes` for the units at the channel's funding. */
 const historyOf = async (c: Converting, bytes: number): Promise<void> => {
@@ -486,17 +495,14 @@ describe('the reasons of a conversion', () => {
 				)
 			},
 			'peer-outdated': {
-				when: (c) => makesNewer(c.made.wallet),
+				when: (c) => formats(c, V1, V0),
 				...same(
 					'peer-outdated',
 					'Asset conversion requires a peer that makes the newer transition proof format: update the other side'
 				)
 			},
 			outdated: {
-				when: (c) =>
-					(c.made.node.peers[0].records = lightning.nativeAssetFeatures(
-						mssmt.BranchVersion.V1
-					)),
+				when: (c) => formats(c, V0, V1),
 				...same(
 					'outdated',
 					'Asset conversion requires the newer transition proof format, which the peer makes and this wallet was not made to (splitTreeActivationHeight)'

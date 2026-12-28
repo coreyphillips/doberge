@@ -4,18 +4,71 @@ import type * as proof from '../../src/proof';
 
 /*
  * The transition proof format in which the tests of jointly funded channels
- * run: the older one, or the newer one with JOINT_NEWER_FORMAT=1 in the
- * environment, as on a network where every block is past its activation
- * height. What the tests pin of the older format's bytes is left out then.
+ * run. A wallet that knows an activation height makes the newer split trees
+ * in all that it makes, and takes older ones only from blocks below it. The
+ * tests run in one of three formats, by JOINT_FORMAT in the environment:
+ *
+ * - `older`, without it: no wallet knows of a height.
+ * - `newer`: every block is past the height, so that nothing older is taken.
+ * - `updated`: what a test begins with, its coins and its channel's funding,
+ *   is of the older format, and its wallets make the newer.
  */
-export const NEWER_FORMAT = process.env.JOINT_NEWER_FORMAT === '1';
-/** The version of the split trees that the tests' transfers have. */
-export const SPLIT_TREE = NEWER_FORMAT ? BranchVersion.V1 : BranchVersion.V0;
+const { V0, V1 } = BranchVersion;
+interface Format {
+	/** The version of the split trees of what a test begins with. */
+	from: BranchVersion;
+	/** The height that its wallets know. */
+	height?: number;
+}
+const FORMATS = {
+	older: { from: V0 },
+	newer: { from: V1, height: 1 },
+	updated: { from: V0, height: 1_000_000 }
+} satisfies Record<string, Format>;
+export type JointFormat = keyof typeof FORMATS;
+
+const named = process.env.JOINT_FORMAT || 'older';
+if (!(named in FORMATS)) throw Error(`JOINT_FORMAT ${named} is not known`);
+let current = named as JointFormat;
+export const jointFormat = (): JointFormat => current;
+/** What `run` makes, made in another format than the rest. */
+export const inFormat = async <T>(
+	format: JointFormat,
+	run: () => Promise<T>
+): Promise<T> => {
+	const before = current;
+	current = format;
+	try {
+		return await run();
+	} finally {
+		current = before;
+	}
+};
+
+const height = (): number | undefined => {
+	const format: Format = FORMATS[current];
+	return format.height;
+};
+/** The version of the split trees of what a test begins with. */
+export const fromTree = (): BranchVersion => FORMATS[current].from;
+/** The version that the wallets of a test make. */
+export const madeTree = (): BranchVersion => (height() === undefined ? V0 : V1);
+/** The one that they do not make. */
+export const otherTree = (): BranchVersion => (madeTree() === V1 ? V0 : V1);
+/** The version of the proof bundle that a splice by those wallets ends with. */
+export const spliceBundle = (): 2 | 3 => (madeTree() === V1 ? 3 : 2);
 /** What a wallet of the tests knows of its network. */
-export const FORMAT_HEIGHT: Pick<
+export const formatHeight = (): Pick<
 	proof.VerifierContext,
 	'splitTreeActivationHeight'
-> = NEWER_FORMAT ? { splitTreeActivationHeight: 1 } : {};
+> => {
+	const splitTreeActivationHeight = height();
+	return splitTreeActivationHeight === undefined
+		? {}
+		: { splitTreeActivationHeight };
+};
 /** What a peer of the tests says of itself in its `init`. */
 export const peerFormat = (): Map<bigint, Buffer> =>
-	NEWER_FORMAT ? nativeAssetFeatures(SPLIT_TREE) : new Map();
+	height() === undefined ? new Map() : nativeAssetFeatures(madeTree());
+/** A case that pins what was recorded in the older format. */
+export const itOlder = current === 'older' ? it : it.skip;

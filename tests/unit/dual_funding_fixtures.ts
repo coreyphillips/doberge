@@ -8,7 +8,7 @@ import * as proof from '../../src/proof';
 import { keyFromRecord } from '../../src/tapgarden';
 import * as psbt from '../../src/tappsbt';
 import * as send from '../../src/tapsend';
-import { FORMAT_HEIGHT, SPLIT_TREE } from './joint_format';
+import { formatHeight, fromTree, madeTree } from './joint_format';
 import { TestKeys, newEnv, type Env } from './tapgarden_fixtures';
 
 export const secret = (byte: number): Buffer => Buffer.alloc(32, byte);
@@ -19,7 +19,7 @@ export const sign = (digest: Buffer, byte: number): Buffer =>
 
 /** One mint split between two independent key rings with a confirmed history each. */
 export async function fixture() {
-	const env = newEnv({ activationHeight: 1 });
+	const env = newEnv({ activationHeight: 1, ...formatHeight() });
 	const owners = [env.keys, new TestKeys(Buffer.alloc(32, 21))];
 	await env.minter.queue({
 		name: 'opening input',
@@ -68,7 +68,7 @@ export async function fixture() {
 		rawKey: toPsbtKeyDescriptor(keyFromRecord(record.scriptKeyDescriptor!)),
 		tweak: Buffer.alloc(0)
 	});
-	send.prepareOutputAssets(packet, SPLIT_TREE);
+	send.prepareOutputAssets(packet, fromTree());
 	await send.signVirtualTransaction(packet, env.keys);
 	const commits = send.createOutputCommitments([packet], {
 		noSTXOProofs: false,
@@ -83,7 +83,7 @@ export async function fixture() {
 	const block = await env.chain.waitForConfirmation(template.tx);
 	const context: proof.VerifierContext = {
 		activationHeight: 1,
-		...FORMAT_HEIGHT,
+		...formatHeight(),
 		chainLookup: env.chain,
 		headerVerifier: env.chain.verifyHeader.bind(env.chain),
 		groupVerifier: async () => {
@@ -129,7 +129,7 @@ export async function fixture() {
 		lockTime: 0,
 		stxo: true,
 		spender: true,
-		splitTree: SPLIT_TREE,
+		splitTree: madeTree(),
 		balances: [
 			{ assetId: assetId(genesis.asset), initiator: 410n, acceptor: 250n }
 		],
@@ -199,7 +199,10 @@ export async function checkSplitTrees(
 		const block = await env.chain.waitForConfirmation(transaction);
 		const refused = new Set<proof.ProofRefusal | undefined>();
 		for (const { provenance } of prove(block)) {
-			await proof.verifyFile(provenance, context);
+			await proof.verifyFile(provenance, {
+				...context,
+				splitTreeActivationHeight: undefined
+			});
 			if (!proof.fileLastProof(provenance).asset.splitCommitmentRoot) continue;
 			refused.add(
 				await proof

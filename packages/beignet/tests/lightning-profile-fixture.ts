@@ -4,9 +4,12 @@ import { expect } from 'chai';
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
 import path from 'path';
-import { lightning, mssmt, rfq } from 'ts-tap';
+import { lightning, rfq, type mssmt } from 'ts-tap';
+import { formatHeight, madeTree } from '../../../tests/unit/joint_format';
+import { versionOfTree } from '../src/lightning-dual-format';
 import {
 	bytes as base64,
+	encodeFundingEvidence,
 	hex,
 	keep,
 	pack,
@@ -155,6 +158,8 @@ export interface ProfileStoreOptions {
 	histories?: readonly Buffer[];
 	/** The funding output's value, 100,000 satoshis when left out. */
 	fundingSatoshis?: number;
+	/** The version of the split trees it was opened with. */
+	splitTree?: mssmt.BranchVersion;
 	/**
 	 * A round both devices secured at `stateNumber`: the agreement of every
 	 * height up to it, and the retained receipt of that height for the
@@ -183,11 +188,12 @@ export const profileStore = (
 	options: ProfileStoreOptions
 ): string => {
 	const channelId = hex(options.channelId);
+	const splitTree = options.splitTree ?? madeTree();
 	const attempt = Buffer.alloc(32, options.channelId[0] ^ 0x5a);
 	const proposal = (owner: 'initiator' | 'acceptor'): Proposal => {
 		const ours = (owner === 'initiator') === options.initiator;
 		return {
-			version: 1,
+			version: versionOfTree(splitTree),
 			attempt: hex(attempt),
 			owner,
 			jointKey: '02' + (ours ? '11' : '22').repeat(32),
@@ -243,7 +249,7 @@ export const profileStore = (
 			minimumDepth: 1,
 			transaction: base64(funding.toBuffer()),
 			root: '00'.repeat(32),
-			proofs: '',
+			proofs: base64(encodeFundingEvidence(hex(attempt), [], splitTree)),
 			proofDigest: '00'.repeat(32)
 		})
 	);
@@ -837,7 +843,7 @@ export const profilePrimary = (): ProfilePrimary => {
 	const payments = new AssetPayments({
 		store,
 		chainParamsHrp: 'taprt',
-		splitTree: mssmt.BranchVersion.V0,
+		splitTree: madeTree(),
 		now: (): bigint => clock.now,
 		forwarding: (): boolean => toggle.forwarding,
 		primaryPolicy: (): PrimaryPricePolicy | undefined => toggle.policy,
@@ -1042,6 +1048,7 @@ export const spliceHost = (
 	createAssetLightningHost<unknown>({
 		store: lightningStore(fakeBackend(), 'tap/ln/'),
 		hrp: 'taprt',
+		...formatHeight(),
 		dualFunding: {
 			contribution: (): bigint => 50_000n,
 			selectContribution: async (): Promise<{

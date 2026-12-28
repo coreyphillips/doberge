@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
 import { lightning } from 'ts-tap';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost } from '../src/lightning';
 import {
 	internals,
@@ -132,6 +133,7 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 				createAssetLightningHost({
 					store: new lightning.MemoryLightningStore(),
 					hrp: 'taprt',
+					...formatHeight(),
 					fixedOutputFees: {},
 					dualFunding: policy({
 						...(payments && { assetSplicePayments: true }),

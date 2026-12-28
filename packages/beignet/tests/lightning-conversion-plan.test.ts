@@ -10,9 +10,11 @@ import {
 	tapchannelmsg,
 	type TapError
 } from 'ts-tap';
+import { otherTree } from '../../../tests/unit/joint_format';
 import { readConversionFinal } from '../src/lightning-conversion-plan';
 import type { ConversionProposal } from '../src/lightning-conversion-propose';
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
+import { versionOfTree } from '../src/lightning-dual-format';
 import {
 	conversionAttemptKey,
 	conversionEraKey,
@@ -429,7 +431,7 @@ describe('describeConversion, prepareConversion and the plan of the wallet host 
 				const peer = proposalOf(pair[index]);
 				const mine = proposalOf(pair[1 - index]);
 				const changes: [string, (p: ConversionProposal) => void][] = [
-					['version', edit((p) => ((p as { version: number }).version = 2))],
+					['version', edit((p) => (p.version = versionOfTree(otherTree())))],
 					['attempt', edit((p) => (p.attempt = 'ee'.repeat(32)))],
 					['channel', edit((p) => (p.channelId = 'ee'.repeat(32)))],
 					['terms digest', edit((p) => (p.termsDigest = 'ee'.repeat(32)))],

@@ -10,6 +10,11 @@ import {
 	type tapsend
 } from 'ts-tap';
 import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
+import {
+	formatHeight,
+	itOlder,
+	madeTree
+} from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import {
 	CONVERSION_HISTORY_CUT,
@@ -41,6 +46,7 @@ import {
 	unbytes,
 	unpack
 } from '../src/lightning-dual-funding-data';
+import { versionOfTree } from '../src/lightning-dual-format';
 import type { AssetLightningWallet } from '../src/lightning-service';
 import {
 	CHANNEL,
@@ -179,7 +185,7 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 				const takerRaw = await w.taker.propose();
 				const [tJoint, tPayout] = await keysOf(21, 2);
 				expect(decoded(takerRaw)).to.deep.equal({
-					version: 1,
+					version: versionOfTree(madeTree()),
 					attempt: id,
 					channelId: CHANNEL,
 					termsDigest: digest,
@@ -212,7 +218,7 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 				expect(change > 546n).to.equal(true);
 				const K = normalized(w.giver.funding.key);
 				expect(proposal).to.deep.equal({
-					version: 1,
+					version: versionOfTree(madeTree()),
 					attempt: id,
 					channelId: CHANNEL,
 					termsDigest: digest,
@@ -363,7 +369,7 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 			}
 		});
 
-		it('a byte golden of both halves in each direction', async () => {
+		itOlder('a byte golden of both halves in each direction', async () => {
 			const goldens: string[] = [];
 			for (const toAsset of [true, false]) {
 				const w = await conversionWorld({ toAsset });
@@ -1787,6 +1793,7 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 			const host = createAssetLightningHost({
 				store: s.store,
 				hrp: 'taprt',
+				...formatHeight(),
 				dualFunding: {
 					contribution: (): undefined => undefined,
 					selectContribution: async (): Promise<never> => {
@@ -1855,6 +1862,7 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 			const host = createAssetLightningHost({
 				store: s.store,
 				hrp: 'taprt',
+				...formatHeight(),
 				dualFunding: {
 					contribution: (): undefined => undefined,
 					selectContribution: async (): Promise<never> => {

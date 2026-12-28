@@ -1,6 +1,7 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { lightning, type TapError } from 'ts-tap';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,
 	type AssetConversionQuoteView,
@@ -177,6 +178,7 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 			const host = createAssetLightningHost<unknown>({
 				store: new lightning.MemoryLightningStore(),
 				hrp: 'taprt',
+				...formatHeight(),
 				dualFunding: {
 					contribution: (): bigint => 50_000n,
 					selectContribution: async (): Promise<never> => {
