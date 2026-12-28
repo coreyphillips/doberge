@@ -40,6 +40,15 @@ export interface BeignetAdapterOptions extends ChainOptions, FeeLimits {
 	 * not in `proof.ACTIVATION_HEIGHTS`.
 	 */
 	activationHeight?: number;
+	/**
+	 * Overrides the network's split tree activation height, the block from
+	 * which a transfer needs the newer transition proof format. A wallet with
+	 * such a height makes that format at every height, and its asset channels
+	 * need a peer that makes it too. Only for a chain whose height is not in
+	 * `proof.SPLIT_TREE_ACTIVATION_HEIGHTS`, such as regtest, where an asset
+	 * Lightning host needs the same `splitTreeActivationHeight`.
+	 */
+	splitTreeActivationHeight?: number;
 	/** Confirmations before proofs are built and delivered. 1 on regtest, 6 elsewhere. */
 	minConfirmations?: number;
 	/** Depth below which repairProofs() re-checks proofs. 6 by default. */
@@ -172,7 +181,7 @@ export const createBeignetAdapter = (
 			'keyIndexes is required when stores is supplied'
 		);
 	}
-	// The address prefix, activation height and confirmation depth follow it.
+	// The address prefix, activation heights and confirmation depth follow it.
 	const network = resolveTapNetwork(wallet.network, options.tapNetwork);
 	const stores = options.stores ?? tapfreighter.memoryFreighterStores();
 	const keyIndexes = options.keyIndexes ?? new MemoryKeyIndexStore();
@@ -199,6 +208,7 @@ export const createBeignetAdapter = (
 		lock,
 		network,
 		activationHeight: options.activationHeight,
+		splitTreeActivationHeight: options.splitTreeActivationHeight,
 		minConfirmations: options.minConfirmations,
 		reorgSafeDepth: options.reorgSafeDepth
 	};
