@@ -583,8 +583,10 @@ process exit, stays queued whatever stage it stopped at. `resume` finishes
 it, and `cancel(id)` abandons it instead, as long as it has not reached the
 `Broadcast` stage. A cancelled parcel keeps its record with the `Cancelled`
 state, and `advance` on it throws `ERR_TAPFREIGHTER_PARCEL_CANCELLED`. Cancelling
-at or after `Broadcast` throws `ERR_TAPFREIGHTER_NOT_CANCELLABLE`. Cancelling twice
-is harmless, and repeats the releases if a crash interrupted the first call.
+at or after `Broadcast` throws `ERR_TAPFREIGHTER_NOT_CANCELLABLE`, except for
+[a send of an earlier version that is not out](#units-in-the-older-proof-format).
+Cancelling twice is harmless, and repeats the releases if a crash interrupted
+the first call.
 
 `freighter.resume()` and `minter.resume()` advance every unfinished parcel or
 batch at the same time, so one confirmation wait does not hold up another.
@@ -641,9 +643,16 @@ change among it.
   cannot be sent yet: a transfer moves all that an output holds. A send that
   needs them fails with `ERR_TAPFREIGHTER_INPUT_UNAVAILABLE`, and a channel's
   funding does not count on them.
-- A send of an earlier version that was not broadcast yet is refused before it
-  is. `cancel(id)` frees its units, and they can be sent again. One that was
-  broadcast is finished, and what it left is marked.
+- A send or a burn of an earlier version whose transaction is not out is not
+  sent any more once it would lose units. That holds for one never broadcast,
+  and for one that left the mempool, which the wallet sees by its inputs being
+  unspent. It fails with `ERR_VM_SPLIT_TREE_V1_REQUIRED`. `cancel(id)` takes it
+  past `Broadcast` too and frees its units, and they can be sent again.
+- One whose transaction is out is followed to its end, not broadcast again, and
+  what it left is marked. While the chain server does not answer, nothing is
+  sent and nothing is cancelled.
+- An app that hands a parcel's `signedTx` to the network itself passes over all
+  this. Call `advance(id)` for it, which sends it again where that is right.
 
 An app needs one line for it, such as: "These units were moved in a format
 the network no longer accepts. They can no longer be sent."
@@ -762,9 +771,12 @@ Beignet subpath (`beignet/lightning`, from one module).
   (and in the `details.reason` of the error `openChannel()` rejects with),
   and is said to `onError` once. A peer that takes asset channels but does
   not make the [transition proof format](#networks) of this wallet is
-  `ERR_BEIGNET_LN_PEER_UNSUPPORTED` with a `reason` too, which says what to
-  update. `peerSupports()` is the same answer as a boolean. An open such a
-  peer asks for is turned down at once and said to `onError`.
+  `ERR_BEIGNET_LN_PEER_UNSUPPORTED` with a `reason` too, and with one word in
+  `reasonCode`, for an app that says it in words of its own: `peer-outdated`
+  when the other side has to be updated, and `peer-requires-proofs` when it
+  requires proofs this library does not make in a channel yet, as tapd does
+  from v0.8.9 on. `peerSupports()` is the same answer as a boolean. An open
+  such a peer asks for is turned down at once and said to `onError`.
 - `quotePayment()` and `quoteInvoice()` refuse with
   `ERR_BEIGNET_LN_PEER_OFFLINE` when a channel could carry the amount and
   its peer is not connected, and with their insufficient balance codes only
@@ -1015,6 +1027,15 @@ ended. A node that already has the funding transaction takes the spend only
 as a replacement, so the fee rate must then be above the funding's own. It
 is also the way out for an open that `cancelChannel` cannot give up because
 the engine holds its funding transaction.
+
+It is the way out for an open of an earlier version too, whose funding would
+make a channel [of the older proof
+format](#channels-of-the-older-proof-format). From the split tree activation
+height on, such a funding transaction is not published while all the anchors it
+spends are unspent: `rebroadcastFunding()` fails with
+`ERR_VM_SPLIT_TREE_V1_REQUIRED`, and `onError` hears it once from `resume()`.
+Take the inputs back, and open the channel again once the open has ended. One
+that is out is followed, and not published again.
 
 The spend is made of the coins the funding set aside and of nothing else.
 When they do not hold the fee at `feeRate`, `reclaimFundingInputs` refuses
@@ -3344,8 +3365,13 @@ that no upgraded wallet takes, so:
   updated, `closeChannel()` refuses with `ERR_BEIGNET_LN_CLOSE`, reason
   `peer-outdated`. A close which that side asks for is not joined either:
   `onError` hears the same, and the channel stays as it is.
-- **The outdated side must not ask first.** A Beignet node whose close is not
-  joined closes by force on its own about ten blocks later.
+- **No close may be under way when either side is updated, and the outdated
+  side must not ask for one.** A Beignet node closes by force on its own when a
+  close is not finished after ten blocks, whichever side asked for it. This
+  wallet's own node does too, and asks nobody. If a close is under way, update
+  the other side at once, and keep both running until it is done.
+- **Do not leave such a channel lying.** A Beignet node also closes by force
+  when its peer has been away for 2,016 blocks, about two weeks.
 - **A force close loses the units of both sides**, unless one side holds them
   all. It gives back the bitcoin of both, but this wallet's comes in one
   output with its units, which nothing here can spend yet
@@ -3353,6 +3379,11 @@ that no upgraded wallet takes, so:
   say so before it.
 - A channel with all its units on one side closes together with a peer of any
   version: nothing is split.
+
+A close that both sides signed before the update, or a commitment that was
+published before it, is not covered by any of this. The node sends such a
+transaction again at each start until it confirms, as it did before, and the
+units that it splits are lost.
 
 A channel has `refused: 'old-format'` beside it when its own funding confirmed
 at or after the height in the older format. Its units are lost however it

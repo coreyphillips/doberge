@@ -18,6 +18,15 @@ published yet; both packages are at 0.0.1 and marked private.
   bytes as before; `splitTreeActivationHeight`, of the adapter, the minter and
   the freighter, turns the new format on there
   ([networks](docs/beignet.md#networks)).
+- What an earlier version signed and could not send is not sent by this one
+  where that would lose units. `advance()` and `resume()` broadcast a stored
+  transfer again; from that block on, a send, a burn or the funding of a
+  channel in the older format fails with `ERR_VM_SPLIT_TREE_V1_REQUIRED`
+  instead, as long as its inputs are unspent. `cancel(id)` then takes the
+  transfer past `Broadcast` too, and `reclaimFundingInputs()` the funding, and
+  the units can be sent again. An app must not broadcast a parcel's `signedTx`
+  itself, which passes over this
+  ([what an app shows](docs/beignet.md#units-in-the-older-proof-format)).
 - Units that an earlier version left in the older format after that block no
   longer stop a wallet. `reconcile()` threw at the first such record; now it
   marks each with `refused: 'old-format'` and goes on. Balances, sends and
@@ -27,17 +36,20 @@ published yet; both packages are at 0.0.1 and marked private.
   ([what an app shows](docs/beignet.md#units-in-the-older-proof-format)).
 - Asset Lightning: a channel uses the new format from its opening on, and
   opens only between two sides that both make it. `peerRefusal()` says which
-  side to update, and an open that an outdated peer asks for is turned down at
-  once. A channel that an earlier version opened keeps the older format while
-  it is open. `channels()` lists it with `oldFormat`, it carries no more
-  payments (`ERR_BEIGNET_LN_OLD_CHANNEL`), and it has to be closed: **update
-  both sides, then close it together**, and every unit comes back good. Before
-  that a close which would lose units is refused (`ERR_BEIGNET_LN_CLOSE`,
-  reason `peer-outdated`) or not joined. A force close gives back its bitcoin
-  and loses the units while both sides hold some. An earlier version cannot
-  read a channel that this one opened on those networks, so do not go back to
-  one until it is closed
-  ([channels of the older proof format](docs/beignet.md#channels-of-the-older-proof-format)).
+  side to update, with one word for it in `reasonCode` (`peer-outdated`,
+  `peer-requires-proofs`), and an open that an outdated peer asks for is
+  turned down at once. A channel that an earlier version opened keeps the
+  older format while it is open. `channels()` lists it with `oldFormat`, it
+  carries no more payments (`ERR_BEIGNET_LN_OLD_CHANNEL`), and it has to be
+  closed: **update both sides, then close it together**, and every unit comes
+  back good. Before that a close which would lose units is refused
+  (`ERR_BEIGNET_LN_CLOSE`, reason `peer-outdated`) or not joined. A force
+  close gives back its bitcoin and loses the units while both sides hold some.
+  Either side's node makes one on its own when a close is not finished after
+  ten blocks, so have no close under way when you update. An earlier version
+  cannot read a channel that this one opened on those networks, so do not go
+  back to one until it is closed ([channels of the older proof
+  format](docs/beignet.md#channels-of-the-older-proof-format)).
 - Asset Lightning: channels with tapd v0.8.9 or later are refused at their
   opening until they have been run with this library, and `dualFunding` is
   refused together with `splitTreeActivationHeight` until its channels make the

@@ -974,10 +974,15 @@ made that format keeps the older one until it closes
 
 - It carries no more payments.
 - It closes together, with every unit good, only once both sides are updated.
-- A force close of it, by either side or by a node that waited too long for a
-  close, loses the units of both sides while both hold some. Nothing brings
-  them back. The bitcoin that shares an output with such units stays there
-  until this library can spend it without them.
+- A force close of it loses the units of both sides while both hold some.
+  Nothing brings them back. The bitcoin that shares an output with such units
+  stays there until this library can spend it without them.
+- Either side's node makes that force close on its own when a close is not
+  finished after ten blocks, or when its peer has been away for 2,016. Nothing
+  in this library can hold it back.
+- A close that both sides signed before the update and that has not confirmed
+  is sent again by the node at each start. It is in the older format, and no
+  new one can be agreed: the units it splits are lost.
 - A channel whose funding confirmed from that block on in the older format,
   while its opener kept some of the units, has lost them already.
 
