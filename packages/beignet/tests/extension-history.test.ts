@@ -224,7 +224,8 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 		// Each is changed where it stands, whichever began later.
 		wallet.clock.ms += 5_000;
 		payIn(wallet, asked, 25n);
-		const { rows } = await page(wallet);
+		const { rows, now } = await page(wallet);
+		expect(now).to.equal(START + 10_000);
 		expect(rows).to.deep.equal([
 			sending,
 			{ ...receiving, phase: 'paid', updatedAt: START + 10_000 }

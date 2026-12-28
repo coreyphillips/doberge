@@ -871,13 +871,17 @@ describe('the reads of @ts-tap/beignet/extension', function () {
 				expect(cues()).to.deep.equal([{}, {}]);
 				await pass(123);
 				expect(cues()).to.deep.equal([{}, {}]);
-				booted.channels[0].conversion = { state: 'released' };
+				booted.channels[0].conversion = { state: 'pending' };
 				await pass(124);
 				expect(cues()).to.have.length(3);
-				// The wallet's own time beside a switch is no change of it.
-				ms += 60_000;
+				// Only the phase of the switch is another.
+				booted.channels[0].conversion = { state: 'released' };
 				await pass(125);
-				expect(cues()).to.have.length(3);
+				expect(cues()).to.have.length(4);
+				// The wallet's own time beside it is no change of it.
+				ms += 60_000;
+				await pass(126);
+				expect(cues()).to.have.length(4);
 				expect((await state(booted)).conversion).to.include({ now: ms });
 			} finally {
 				flows.undo();
