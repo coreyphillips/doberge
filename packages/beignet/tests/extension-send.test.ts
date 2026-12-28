@@ -389,10 +389,13 @@ describe('sending units, in @ts-tap/beignet/extension', function () {
 			expect(await refused(9_000_000n)).to.include({
 				code: 'INSUFFICIENT_OUTBOUND'
 			});
-			// Two words of a primary are about being paid, and mean nothing here.
-			for (const says of ['rate-too-coarse', 'channel-short']) {
+			for (const [says, code] of [
+				['channel-short', 'INSUFFICIENT_OUTBOUND'],
+				// This one is about being paid, and means nothing here.
+				['rate-too-coarse', 'PEER_GAVE_NO_PRICE']
+			]) {
 				wallet.primary.refuses = says;
-				expect(await refused(FACE)).to.include({ code: 'PEER_GAVE_NO_PRICE' });
+				expect(await refused(FACE), says).to.include({ code });
 			}
 			delete wallet.primary.refuses;
 			delete wallet.primary.rate;

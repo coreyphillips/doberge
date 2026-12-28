@@ -120,6 +120,9 @@ export const CODE_OF_RECEIVE_WORD: ReadonlyMap<
 	string,
 	BeignetLightningErrorCode
 > = new Map(Object.entries(RECEIVE_REJECT_WORDS));
+/** The same for a request to pay: the units the primary misses are on the wallet's own side. */
+export const CODE_OF_PAY_WORD: ReadonlyMap<string, BeignetLightningErrorCode> =
+	new Map([['channel-short', BeignetLightningErrorCode.InsufficientOutbound]]);
 
 /** All that the reject of a payment's quote may say: a limit is said as for a conversion. */
 export const PAYMENT_REJECT_WORDS = Object.freeze({

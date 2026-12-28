@@ -3058,7 +3058,10 @@ if (selectedId) {
   few units beside the wallet's live quotes. The wallet's `quoteInvoice` then
   refuses with `ERR_BEIGNET_LN_RATE_TOO_COARSE` or
   `ERR_BEIGNET_LN_INSUFFICIENT_INBOUND`, and with `ERR_BEIGNET_LN_NO_QUOTE`
-  for any other text. A missing price keeps the usual text.
+  for any other text. A missing price keeps the usual text. The reject of a
+  request to pay says `channel-short` when the wallet's side of its channels
+  holds fewer units than the payment takes, and `quotePayment` then refuses
+  with `ERR_BEIGNET_LN_INSUFFICIENT_OUTBOUND`.
 - Each forward is checked against its quote (the asset, the units, the
   rate, the expiry, the peer) and reserved by its incoming HTLC before
   anything is offered. An expired or used quote, a second payment on one
@@ -3678,6 +3681,7 @@ quote with its own code.
 |`QUOTE_EXPIRED`|ask for a new quote|
 |`QUOTE_CHANGED`|more than `maxUnits` would leave: show a new quote|
 |`RATE_TOO_COARSE`|choose another amount, or ask for an invoice for more: this one is worth less than a unit or a sat, or no whole number of units|
+|`INSUFFICIENT_OUTBOUND`|pay less, or ask for an invoice for less: the payment and its fee take more units than the wallet has|
 |`INSUFFICIENT_INBOUND`|ask for fewer units, or later: the primary's side of the channel holds too few beside the quotes and invoices the wallet has. A quote nobody used and an unpaid invoice hold their units for ten minutes|
 |`PEER_GAVE_NO_PRICE`|try later: the primary has no price now. It also keeps no more than eight unused quotes of a wallet, so ask at the review and not at each key|
 |`PRIMARY_LIMIT`|choose a smaller amount, or ask for an invoice for less: the primary never trades so many units at a time|

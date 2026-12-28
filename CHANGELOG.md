@@ -99,6 +99,12 @@ published yet; both packages are at 0.0.1 and marked private.
   had never left. Only a record the engine marks as a payment in units is one of
   the try now. While the payment in bitcoin is out the try stays open, and once
   it has completed the try is `failed`.
+- Asset Lightning: a wallet that asks to pay more units than it has is told so.
+  A primary refuses such a quote before it names a price, and its reject now
+  says `channel-short`, as that of a request to be paid does. `quotePayment`
+  then refuses with `ERR_BEIGNET_LN_INSUFFICIENT_OUTBOUND` and `/send/quote`
+  with `INSUFFICIENT_OUTBOUND`, no longer with `ERR_BEIGNET_LN_NO_QUOTE` and
+  `PEER_GAVE_NO_PRICE`, also where the payment passes a limit of the primary's.
 - Asset Lightning: a conversion says why it cannot start, what became of it
   and when it changes. A refused `quoteConversion` or `startConversion`
   names its reason in `details.reason`, one word of the new

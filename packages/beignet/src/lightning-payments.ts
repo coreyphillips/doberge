@@ -58,6 +58,7 @@ import {
 	NO_CONVERSION_QUOTE
 } from './lightning-conversion-quote';
 import {
+	CODE_OF_PAY_WORD,
 	CODE_OF_RECEIVE_WORD,
 	CONVERSION_REJECT_WORDS,
 	PAYMENT_REJECT_WORDS,
@@ -5004,17 +5005,22 @@ export class AssetPayments {
 				fail('Invalid quote lifetime');
 			let response: rfq.AcceptedQuote;
 			try {
-				response = await this.ask(client, peerKey(peer), {
-					version: 1,
-					id: rfq.generateQuoteId(this.random),
-					transferType: rfq.TransferType.PayInvoice,
-					expiry: this.now() + BigInt(lifetime),
-					inAsset: { assetId: Buffer.alloc(32) },
-					outAsset: params.asset,
-					maxInAsset: milliSatoshi,
-					minOutAsset: milliSatoshi,
-					executionPolicy: rfq.ExecutionPolicy.FillOrKill
-				});
+				response = await this.ask(
+					client,
+					peerKey(peer),
+					{
+						version: 1,
+						id: rfq.generateQuoteId(this.random),
+						transferType: rfq.TransferType.PayInvoice,
+						expiry: this.now() + BigInt(lifetime),
+						inAsset: { assetId: Buffer.alloc(32) },
+						outAsset: params.asset,
+						maxInAsset: milliSatoshi,
+						minOutAsset: milliSatoshi,
+						executionPolicy: rfq.ExecutionPolicy.FillOrKill
+					},
+					CODE_OF_PAY_WORD
+				);
 			} catch (error) {
 				if (refusedForSize(error)) {
 					rejected.set(peer, error);
@@ -6420,8 +6426,8 @@ const quotedTerms = (
  *   ask: the node takes each part at what its units are worth, up to R in
  *   all. A request is refused when the peer's channels hold fewer than
  *   those units on its side together, and when all live quotes of the
- *   asset and those units pass `maxUnitsIn`. The node's bitcoin is the
- *   engine's to refuse at the add.
+ *   asset and those units pass `maxUnitsIn`; the reject says these in a word
+ *   too. The node's bitcoin is the engine's to refuse at the add.
  *
  * A quote counts its full fill while it is unexpired and unspent, or while
  * it holds a reservation still reserved, and a quote to pay its parts'
@@ -6904,18 +6910,18 @@ export const primaryNodePrice = (
 				info.state === native.channel.ChannelState.NORMAL &&
 				payments.matches(info, asset)
 		);
+		/** With no channel that takes a payment, fewer units would not do. */
+		const short = (code: BeignetLightningErrorCode, text: string): never =>
+			channels.length ? told('channel-short', code, text) : refuse(code, text);
 		let rate: rfq.FixedPoint;
 		let units: bigint;
 		if (buy) {
 			units = request.maxInAsset;
-			if (!channels.some((info) => info.localAssetBalance >= units)) {
-				const code = BeignetLightningErrorCode.InsufficientOutbound;
-				const text =
-					'no asset channel with the peer holds that many units on this side';
-				// With no channel that takes a payment, fewer units would not do.
-				if (channels.length) told('channel-short', code, text);
-				refuse(code, text);
-			}
+			if (!channels.some((info) => info.localAssetBalance >= units))
+				short(
+					BeignetLightningErrorCode.InsufficientOutbound,
+					'no asset channel with the peer holds that many units on this side'
+				);
 			const bid = rates.bid.coefficient;
 			const carrier = channels.reduce((most, info) => {
 				const own = carrierMsat(info.dustLimitSatoshis);
@@ -6968,7 +6974,7 @@ export const primaryNodePrice = (
 				channels.reduce((sum, info) => sum + info.remoteAssetBalance, 0n) <
 				units
 			)
-				refuse(
+				short(
 					BeignetLightningErrorCode.InsufficientInbound,
 					"the peer's asset channels hold fewer units on its side than the payment takes"
 				);
