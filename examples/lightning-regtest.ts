@@ -59,6 +59,7 @@ import {
 	type PrimaryPricePolicy
 } from '@ts-tap/beignet/lightning';
 import {
+	activationHeights,
 	bitcoin,
 	COURIER_URI,
 	configureTapd,
@@ -460,6 +461,7 @@ export const startHost = async (
 	const host = createAssetLightningHost({
 		store,
 		hrp: 'taprt',
+		splitTreeActivationHeight: activationHeights.splitTreeActivationHeight,
 		// An engine that offers no fixed HTLC outputs opens a channel only
 		// with a peer the wallet allows the tapd form of HTLC signatures
 		// for. That is asked for by name (LIGHTNING_REGTEST_LEGACY_HTLC=1),
@@ -2759,7 +2761,11 @@ const restoreGroupWallet = async (
 		snapshot.stores,
 		host.adapter.keyIndexes
 	);
-	const restoredHost = createAssetLightningHost({ store, hrp: 'taprt' });
+	const restoredHost = createAssetLightningHost({
+		store,
+		hrp: 'taprt',
+		splitTreeActivationHeight: activationHeights.splitTreeActivationHeight
+	});
 	// The matching engine retains the confirmed close and sweep transactions.
 	// Give the fresh service exclusive access to it for this recovery.
 	host.service.close();

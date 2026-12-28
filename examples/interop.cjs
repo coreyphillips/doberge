@@ -228,6 +228,12 @@ async function runInterop() {
 			console.log(
 				`Interop: Beignet/ts-tap sent to tapd V${version}, receive completed.`
 			);
+			if (version === 2 && process.env.TAP_ACTIVATION_HEIGHT) {
+				console.log(
+					'Interop: V2 receive left out, the released tapd closes the mailbox stream (docs/beignet.md).'
+				);
+				continue;
+			}
 
 			const incoming = await adapter.freighter.createAddress({
 				genesis: known.genesis,

@@ -10,11 +10,20 @@
 #
 # The stack runs under its own compose project and ports, so it never
 # touches the volumes of the default project or anyone else's containers.
+#
+# REGTEST_ACTIVATION=1 runs it with the proof rules mainnet has now: tapd
+# v0.8.9 and every wallet have both activation heights at block 1.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+compose=(docker compose -f docker/compose.yml)
+if [ "${REGTEST_ACTIVATION:-}" = 1 ]; then
+	compose+=(-f docker/compose.activation.yml)
+	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ts-tap-regtest-ln-activation}"
+	export TAP_ACTIVATION_HEIGHT=1
+fi
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ts-tap-regtest-ln}"
 case "$COMPOSE_PROJECT_NAME" in
-	docker | ts-tap-regtest)
+	docker | ts-tap-regtest | ts-tap-regtest-activation)
 		echo "COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME is not this run's to use" >&2
 		exit 2
 		;;
@@ -23,7 +32,6 @@ export TAP_BITCOIND_PORT="${TAP_BITCOIND_PORT:-18743}"
 export TAP_ELECTRUM_PORT="${TAP_ELECTRUM_PORT:-60701}"
 export TAPD_REST_PORT="${TAPD_REST_PORT:-18389}"
 export TAPD_RPC_PORT="${TAPD_RPC_PORT:-10329}"
-compose=(docker compose -f docker/compose.yml)
 scratch=
 up=
 finish() {
@@ -60,7 +68,9 @@ up=1
 "${run[@]}" examples/run.ts --bootstrap
 # The tapd image takes most of a run to compile. One built for the default
 # project is reused under this project's name.
-if docker image inspect ts-tap-regtest-tapd:latest > /dev/null 2>&1; then
+if [ "${REGTEST_ACTIVATION:-}" = 1 ]; then
+	tapd_build=--no-build
+elif docker image inspect ts-tap-regtest-tapd:latest > /dev/null 2>&1; then
 	docker tag ts-tap-regtest-tapd:latest "$COMPOSE_PROJECT_NAME-tapd:latest"
 	tapd_build=--no-build
 else

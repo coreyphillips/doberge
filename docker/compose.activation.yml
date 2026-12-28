@@ -1,0 +1,25 @@
+# compose.yml with the proof rules mainnet has now, which REGTEST_ACTIVATION=1
+# adds to a regtest run: tapd v0.8.9 holds every transfer to both activation
+# heights from block 1 on. The wallets of the run get the same heights from
+# TAP_ACTIVATION_HEIGHT (examples/helpers.ts).
+#
+# This is the released image, without tapd-mailbox-websocket.patch: a wallet of
+# the run cannot receive to a V2 address through it.
+services:
+  tapd:
+    build: !reset null
+    image: lightninglabs/taproot-assets:v0.8.9@sha256:754433ec571aaa288e119c9a6a1895f1367a0369929a3f4fbb91ab10fb2782eb
+    command:
+      - --network=regtest
+      - --lnd.host=lnd:10009
+      - --lnd.macaroonpath=/root/.lnd/data/chain/bitcoin/regtest/admin.macaroon
+      - --lnd.tlspath=/root/.lnd/tls.cert
+      - --rpclisten=0.0.0.0:10029
+      - --restlisten=0.0.0.0:8089
+      - --restcors=*
+      - --tlsextradomain=tapd
+      - --proofcourieraddr=universerpc://tapd:10029
+      - --universe.public-access=rw
+      - --universe.no-default-federation
+      - --proofactivationheight=1
+      - --splittreeactivationheight=1

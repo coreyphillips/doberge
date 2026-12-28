@@ -60,6 +60,15 @@ project `ts-tap-regtest-ln` with ports of its own (`TAP_BITCOIND_PORT`
 10329), reuses a tapd image built for the default project, and removes its
 volumes when the run passes.
 
+Regtest has no [activation heights](#networks) of its own. With
+`REGTEST_ACTIVATION=1` both commands run with the rules mainnet has now: the
+wallets make the newer proof format, and tapd is the released v0.8.9 image,
+which takes no other from block 1 on
+([`compose.activation.yml`](../docker/compose.activation.yml)). The stack has a
+Compose project of its own, `ts-tap-regtest-activation` or
+`ts-tap-regtest-ln-activation`. That image has no fix for the defect below, so
+the receipt to a V2 address is left out.
+
 tapd has a WebSocket routing defect, at the pinned commit and on upstream
 `main`. Its REST proxy is not told that mailbox receipt is bidirectional, so
 it closes the request after the initial message, before the client can
