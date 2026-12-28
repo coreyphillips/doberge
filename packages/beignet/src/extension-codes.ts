@@ -54,6 +54,11 @@ export const ASSET_EXTENSION_CODES = {
 		status: 502,
 		message: 'The primary gave no price, so nothing was done.'
 	},
+	PRIMARY_LIMIT: {
+		status: 409,
+		message:
+			'That is more than the primary trades at a time, so nothing was done.'
+	},
 	QUOTE_EXPIRED: {
 		status: 410,
 		message: 'That quote is over: ask for a new one.'
@@ -220,6 +225,67 @@ export const ASSET_EXTENSION_CODES = {
 		status: 409,
 		message:
 			'Invoices in the old unit are not paid yet, and cannot be after a switch.'
+	},
+	// What a primary offers, and what its operator has to look after.
+	PRICE_MISSING: {
+		status: 409,
+		message: 'The asset has no price, so it is not offered.'
+	},
+	PRICE_STALE: {
+		status: 409,
+		message: 'The price of the asset is too old to quote by.'
+	},
+	CAP_MISSING: {
+		status: 409,
+		message: 'The asset has no daily limit, so it is not offered.'
+	},
+	CAP_NEAR: {
+		status: 409,
+		message: 'Most of what the asset may trade in a day is used.'
+	},
+	LIMIT_LOW: {
+		status: 409,
+		message: 'A limit of the asset is below what the largest channel needs.'
+	},
+	OFFER_MISSING: {
+		status: 409,
+		message:
+			'Channels hold an asset that the primary does not buy, so their wallets cannot switch back.'
+	},
+	UNITS_SHORT: {
+		status: 409,
+		message: 'One switch can take fewer units than the largest channel needs.'
+	},
+	BITCOIN_SHORT: {
+		status: 409,
+		message:
+			'The free coins do not buy back what the wallets hold: add bitcoin, or join small coins, as a switch takes only eight.'
+	},
+	NO_FREE_COIN: {
+		status: 409,
+		message: 'No free coin is large enough to pay for a switch.'
+	},
+	SPARE_COINS_LOW: {
+		status: 409,
+		message:
+			'Few spare coins are left for claims, and without them payments stop.'
+	},
+	ROUTING_TERMS_LOW: {
+		status: 409,
+		message:
+			'The forwarding terms stated to wallets are below what the node charges, so nothing is quoted.'
+	},
+	TERMS_UNCHECKED: {
+		status: 409,
+		message: 'No ordinary channel shows yet what the node charges.'
+	},
+	COURIER_MISSING: {
+		status: 409,
+		message: 'The app has set no proof courier, so there is no address to give.'
+	},
+	COURIER_UNREACHABLE: {
+		status: 502,
+		message: 'The proof courier gave no usable answer: try again soon.'
 	}
 } satisfies Record<string, { status: number; message: string }>;
 
@@ -286,6 +352,8 @@ const read = (
 const detailed = (error: unknown): AssetExtensionCode | undefined => {
 	const { details, cause } = read(error);
 	if (details?.noRoute) return 'NO_ROUTE';
+	if (details?.wait === 'day') return 'PRIMARY_DAILY_LIMIT';
+	if (details?.peerMessage === 'primary-short') return 'PRIMARY_LIMIT';
 	return (details ?? read(cause).details)?.tooSmall
 		? 'RATE_TOO_COARSE'
 		: undefined;

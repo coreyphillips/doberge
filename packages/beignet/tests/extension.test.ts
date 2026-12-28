@@ -148,8 +148,20 @@ describe('@ts-tap/beignet/extension', function () {
 			]);
 			// A primary holds no units of its own to pay with, and switches no channel.
 			const other: IBeignetExtension = entry.createAssetExtension(primary());
-			expect(shown(other)).to.have.deep.members(reads);
-			expect(other.events).to.have.members(['status', 'error', 'state']);
+			expect(shown(other)).to.have.deep.members([
+				...reads,
+				['GET', '/primary', 'readonly'],
+				['POST', '/primary/offers', 'admin alone'],
+				['POST', '/primary/stop', 'admin alone'],
+				['POST', '/primary/resume', 'admin alone'],
+				['POST', '/primary/address', 'admin alone']
+			]);
+			expect(other.events).to.have.members([
+				'status',
+				'error',
+				'primary',
+				'state'
+			]);
 		});
 	});
 
@@ -169,6 +181,12 @@ describe('@ts-tap/beignet/extension', function () {
 				wallet({ forwardingTerms: {} }),
 				/"forwardingTerms" is an option of a primary/
 			],
+			[
+				'a price given to a wallet',
+				wallet({ price: () => null }),
+				/"price" is an option of a primary/
+			],
+			['a price that is no function', primary({ price: 5 }), /price must be/],
 			[
 				"a wallet's option of a primary",
 				primary({ primaryPeer: () => PRIMARY }),
@@ -295,6 +313,7 @@ describe('@ts-tap/beignet/extension', function () {
 			entry.createAssetExtension(
 				primary({
 					...every,
+					price: () => null,
 					forwardingTerms: {
 						feeBaseMsat: 0,
 						feeProportionalMillionths: 0,

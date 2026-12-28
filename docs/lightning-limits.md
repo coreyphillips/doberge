@@ -806,7 +806,8 @@ For a primary:
   ([#252](https://github.com/coreyphillips/ts-tap/issues/252)). Quotes a
   peer asked for and never used can stay in the primary's quote book after
   they expire. Enough such peers would fill the book, and every next quote
-  would then be refused ("quote store is full").
+  would then be refused ("quote store is full"). The app module
+  (`@ts-tap/beignet/extension`) drops them when it starts.
 
 ## What a backup restores
 

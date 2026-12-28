@@ -45,9 +45,10 @@ export const BeignetLightningErrorCode = {
 	 * peer says to a payment worth more than the largest channel of the
 	 * wallet with it holds), and `details.peerMessage` its message, read as
 	 * UTF-8 without control characters, line or paragraph separators or
-	 * direction characters, trimmed and cut to 200 code points. When it gave
-	 * no answer, or one that could not be taken, there is no `peerCode`, and
-	 * the cause says why.
+	 * direction characters, trimmed and cut to 200 code points. Where a
+	 * primary refused for what begins anew at midnight UTC, `details.wait` is
+	 * `'day'`. When it gave no answer, or one that could not be taken, there
+	 * is no `peerCode`, and the cause says why.
 	 */
 	NoQuote: 'ERR_BEIGNET_LN_NO_QUOTE',
 	/** The quote is used up, too old, or was never given. */

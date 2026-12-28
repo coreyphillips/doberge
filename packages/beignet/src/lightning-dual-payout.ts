@@ -9,6 +9,7 @@ import {
 } from 'ts-tap';
 import {
 	fundingFiles,
+	hex,
 	ownedScript,
 	payoutValue,
 	point,
@@ -69,6 +70,23 @@ const keyFor = (ctx: IAssetOpeningPayout): string =>
 	ctx.parent.getId() +
 	(ctx.walletGeneration === 5 ? '/' + ctx.outputIndex : '');
 const decode = (raw: string): PendingPayout => JSON.parse(raw) as PendingPayout;
+/**
+ * The outputs that this wallet's claims of a closed channel pay, each with
+ * the script key of its units: signed, and not said to be confirmed.
+ */
+export const claimedOutputs = (
+	store: lightning.LightningStore,
+	channelId: string
+): Pick<tapgarden.OwnedAssetRecord, 'anchorOutPoint' | 'scriptKey'>[] =>
+	store.transaction((tx) =>
+		tx.keys(prefix + channelId + '/').map((key) => {
+			const { transaction, script } = decode(tx.get(key)!);
+			return {
+				anchorOutPoint: Transaction.fromHex(transaction).getId() + ':0',
+				scriptKey: hex(ownedScript(script))
+			};
+		})
+	);
 const delayLimit = 65535;
 const settled = (): void => undefined;
 

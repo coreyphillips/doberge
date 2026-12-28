@@ -5,6 +5,30 @@ published yet; both packages are at 0.0.1 and marked private.
 
 ## Unreleased
 
+- Asset Lightning: `@ts-tap/beignet/extension` now runs a primary, the node
+  that sells, buys and forwards an asset for its wallets. Its app gives it
+  `price(assetId)`, and its operator says with
+  `POST /x/assets/primary/offers` what it trades: the spread, the most at a
+  time, the most on one UTC day each way, and the units of its own it brings
+  to a wallet's switch. No quote is given on a price older than 120 seconds,
+  and what was traded is counted in the write that trades it. A quote ends
+  with the daemon that gave it, so a request to be paid takes no payment any
+  more once the primary has started again.
+  `/primary/stop` refuses every new trade at once until `/primary/resume`,
+  `/primary/address` gives an address to stock it, and `GET /primary` says
+  where each unit is, what the coins are good for and what runs short; the
+  event `assets:primary` says when to read it again. A primary's cancel of a
+  switch that does not confirm no longer fails for good because the engine
+  asked for it while the daemon was starting. And for any primary, a quote
+  that its book refuses, as a wallet's ninth, no longer holds a part of
+  `maxUnitsOut` or `maxUnitsIn` for as long as it would have lived. Where a
+  limit is in the way, a primary's reject says in a word whether less, a wait
+  or the next day would help, for a payment as for a switch, and an
+  application that counts a day gives `startOfDay` beside its limits. A
+  wallet's `/send/quote` and `/receive/quote` then refuse with
+  `PRIMARY_LIMIT`, or with `PRIMARY_DAILY_LIMIT` and the time to try again,
+  and no longer with `PEER_GAVE_NO_PRICE`. A wallet has none of the routes of
+  a primary, no other entry changes, and no stored byte format does.
 - Asset Lightning: the extension an app loads switches the wallet's channel
   between bitcoin and an asset. `GET /x/assets/switch` says whether it can
   now, `POST /x/assets/switch/quote` what a switch gives, gets and costs,

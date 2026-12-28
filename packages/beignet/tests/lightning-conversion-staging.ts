@@ -23,6 +23,7 @@ import type {
 	IAssetConversionFundingConfirmation,
 	IConversionStatus
 } from '../src/lightning-engine';
+import type { KeptIn } from './lightning-conversion-fixture';
 import {
 	conversionWorld,
 	exactOf,
@@ -344,6 +345,8 @@ export const staged = async (o: {
 	rate?: rfq.FixedPoint;
 	/** To an asset (#2151 T5b4b): the parent's state N, the world's 7 when left out. */
 	parentState?: string;
+	/** The giver's own store, as a world takes it. */
+	giverStore?: KeptIn;
 	/**
 	 * To bitcoin (#2151 T5b4c): a converted era as the parent, its
 	 * candidate mined on `env`, the chain the era's histories are on.
@@ -367,6 +370,7 @@ export const staged = async (o: {
 		...(o.room !== undefined && { room: o.room }),
 		...(o.rate && { rate: o.rate }),
 		...(o.parentState !== undefined && { parentState: o.parentState }),
+		giverStore: o.giverStore,
 		...(o.converted && { converted: o.converted }),
 		coins: [
 			{

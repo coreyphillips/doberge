@@ -20,6 +20,7 @@ import {
 } from '../src/extension';
 import { lightningStore, type LightningStoreBackend } from '../src/lightning';
 import { engineApi, type IConversionStatus } from '../src/lightning-engine';
+import type { StoredHtlc } from '../src/lightning-dual-update-state';
 import { AssetRecoveryService } from '../src/lightning-recovery-service';
 import { AssetLightningService } from '../src/lightning-service';
 import {
@@ -195,7 +196,11 @@ export interface ChannelRow {
 	state: `${native.channel.ChannelState}` | 'CHANNEL_READY';
 	auxiliary?: true;
 	conversion?: IConversionStatus;
+	/** What a switch goes by. */
+	isOpener?: boolean;
+	fundingSatoshis?: bigint;
 	localBalanceMsat?: bigint;
+	remoteBalanceMsat?: bigint;
 }
 export interface LogLine {
 	level: string;
@@ -419,6 +424,8 @@ export const asset = (
 		/** This side's units and the other's. Null leaves the ledger out. */
 		units?: [bigint, bigint] | null;
 		more?: ProfileUnits[];
+		/** The payments under way. */
+		htlcs?: StoredHtlc[];
 		group?: Buffer;
 		/** Of the channel's info, `NORMAL` while the channel takes payments. */
 		info?: object;
@@ -433,6 +440,7 @@ export const asset = (
 		assetId = FUNDED_ASSET,
 		units = [600n, 400n],
 		more = [],
+		htlcs,
 		group
 	} = given;
 	const channel = fakeProfileChannel(seed, PRIMARY, ...(given.msat ?? []));
@@ -450,7 +458,8 @@ export const asset = (
 			...(group ? { group } : {}),
 			head: {
 				stateNumber: given.round ?? 1n,
-				balances: [{ assetId, local: units[0], peer: units[1] }, ...more]
+				balances: [{ assetId, local: units[0], peer: units[1] }, ...more],
+				htlcs
 			}
 		});
 	return plain(booted, seed, {

@@ -60,9 +60,10 @@ import {
 import {
 	CODE_OF_RECEIVE_WORD,
 	CONVERSION_REJECT_WORDS,
-	RECEIVE_REJECT_WORDS,
+	PAYMENT_REJECT_WORDS,
 	rejecting,
 	rejectWordOf,
+	waitOf,
 	type RejectWord
 } from './lightning-conversion-reasons';
 import {
@@ -2904,7 +2905,7 @@ export class AssetPayments {
 						error,
 						isConversionRequest(request)
 							? CONVERSION_REJECT_WORDS
-							: RECEIVE_REJECT_WORDS
+							: PAYMENT_REJECT_WORDS
 					),
 				now: this.now,
 				onError: (error): void => this.options.onError?.(error)
@@ -3343,7 +3344,7 @@ export class AssetPayments {
 			throw new TapError(
 				words?.get(peerMessage) ?? BeignetLightningErrorCode.NoQuote,
 				'the peer refused to price the asset',
-				{ details: { peerCode: code, peerMessage } }
+				{ details: { peerCode: code, peerMessage, ...waitOf(peerMessage) } }
 			);
 		}
 		return response as rfq.AcceptedQuote;
@@ -6061,6 +6062,13 @@ export interface PrimaryAssetPrice {
 	 * (`PayInvoice`: units in, bitcoin out) may commit it to take in.
 	 */
 	maxUnitsIn: bigint;
+	/**
+	 * What `maxUnitsOut` and `maxUnitsIn` are as a UTC day begins, for an
+	 * application that lowers them by what the day traded. A wallet that asks
+	 * for more than is left, and no more than this, is told that the next day
+	 * has room for it.
+	 */
+	startOfDay?: { out: bigint; in: bigint };
 	/** Seconds a quote lives, at most and by default 3600. A request's own expiry stands when it is sooner. */
 	lifetimeSeconds?: number;
 	/**
@@ -6307,6 +6315,40 @@ interface PricedQuote {
 }
 
 /**
+ * The units a quote this node gave commits it to at `now`: its full fill
+ * while it is unexpired and unspent, or while it holds a reservation still
+ * reserved, and none after that.
+ */
+export const quotedUnits = (
+	quote: lightning.StoredQuote,
+	now: bigint
+): bigint => {
+	const terms = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
+	const accept = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
+	// A conversion quote a start used is spent, and still commits the
+	// node until it expires, as before its spend (#251).
+	if (
+		(accept.expiry <= now || (quote.spent && !isConversionRequest(terms))) &&
+		!quote.reservations.some((r) => r.state === 'reserved')
+	)
+		return 0n;
+	const fill = accept.maxInAsset || terms.maxInAsset;
+	if (terms.transferType === rfq.TransferType.ReceivePayment) return fill;
+	let units = 0n;
+	try {
+		units = lightning.quotePaymentUnits(terms, accept, fill);
+	} catch {
+		// A fill that comes to no unit commits the node to none.
+	}
+	// The parts of a payment in parts each bring up to a unit more than
+	// they come to: their units, where those pass.
+	const parts = quote.reservations
+		.filter((reservation) => reservation.state !== 'failed')
+		.reduce((sum, reservation) => sum + BigInt(reservation.assetAmount), 0n);
+	return parts > units ? parts : units;
+};
+
+/**
  * The terms a start of the quote `price` makes would build now, over the
  * listing row; undefined where they do not build, which the asking wallet
  * finds by the same rule.
@@ -6367,8 +6409,7 @@ const quotedTerms = (
  *   unit, for instance), when no channel with the peer holds U on this
  *   side, when the peer's live quotes and U pass what those channels hold,
  *   and when all live quotes of the asset and U pass `maxUnitsOut`. The
- *   reject says the first three in a word (`RECEIVE_REJECT_WORDS`), which the
- *   wallet can find out for itself, and never the last.
+ *   reject says each in a word (`PAYMENT_REJECT_WORDS`).
  * - **To pay** (`PayInvoice`: the peer pays R millisatoshis through the
  *   node with units) at the ask, the mid and the spread, rounded up. The
  *   payer sends the units R comes to at the rate, rounded down, and the
@@ -6386,7 +6427,8 @@ const quotedTerms = (
  * it holds a reservation still reserved, and a quote to pay its parts'
  * units where they pass what its fill comes to: counted from the book, and from
  * the quotes priced here that the book does not hold yet, since the rfq
- * server stores a quote only once its price is answered. A request whose
+ * server stores a quote only once its price is answered. It does so before
+ * the loop turns, or refuses the quote for good. A request whose
  * quote ID gives a short channel id that another quote already has is
  * refused, so that no peer can make a wallet's alias ambiguous.
  */
@@ -6407,8 +6449,14 @@ export const primaryNodePrice = (
 	};
 	const clock =
 		policy.now ?? ((): bigint => BigInt(Math.floor(Date.now() / 1000)));
-	/** By peer and quote ID: dropped once the book holds one, or its time is over. */
+	/** By peer and quote ID: dropped once the book holds one, or has refused it. */
 	const priced = new Map<string, PricedQuote>();
+	const answered = (key: string): void => {
+		const quoted = priced.get(key);
+		setImmediate(() => {
+			if (priced.get(key) === quoted) priced.delete(key);
+		});
+	};
 	/** The book as it is now, the priced quotes it holds or whose time is over dropped. */
 	const current = (now: bigint): lightning.StoredQuote[] => {
 		const book = payments.quotes.list();
@@ -6496,40 +6544,13 @@ export const primaryNodePrice = (
 			if (quote.origin !== 'local' || (onlyPeer && quote.peer !== onlyPeer))
 				continue;
 			const terms = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
-			const accept = rfq.decodeAccept(Buffer.from(quote.accept, 'hex'));
 			if (
 				(terms.transferType === rfq.TransferType.ReceivePayment) !== buy ||
 				(onlyPeer && isConversionRequest(terms)) ||
 				!countsFor(entry, terms)
 			)
 				continue;
-			// A conversion quote a start used is spent, and still commits the
-			// node until it expires, as before its spend (#251).
-			if (
-				(accept.expiry <= now ||
-					(quote.spent && !isConversionRequest(terms))) &&
-				!quote.reservations.some((r) => r.state === 'reserved')
-			)
-				continue;
-			const fill = accept.maxInAsset || terms.maxInAsset;
-			if (buy) total += fill;
-			else {
-				let units = 0n;
-				try {
-					units = lightning.quotePaymentUnits(terms, accept, fill);
-				} catch {
-					// A fill that comes to no unit commits the node to none.
-				}
-				// The parts of a payment in parts each bring up to a unit
-				// more than they come to: their units, where those pass.
-				const parts = quote.reservations
-					.filter((reservation) => reservation.state !== 'failed')
-					.reduce(
-						(sum, reservation) => sum + BigInt(reservation.assetAmount),
-						0n
-					);
-				total += parts > units ? parts : units;
-			}
+			total += quotedUnits(quote, now);
 		}
 		for (const quote of priced.values())
 			if (
@@ -6539,6 +6560,37 @@ export const primaryNodePrice = (
 			)
 				total += quote.units;
 		return total;
+	};
+	/**
+	 * Refuses units that pass the entry's limit beside those of the live
+	 * quotes. The word says what helps: nothing now, another amount or
+	 * channel, the next day, or the end of those quotes.
+	 */
+	const requireLimit = (
+		book: readonly lightning.StoredQuote[],
+		now: bigint,
+		entry: PrimaryAssetPrice,
+		buy: boolean,
+		units: bigint
+	): void => {
+		const limit = buy ? entry.maxUnitsOut : entry.maxUnitsIn;
+		if (committed(book, now, entry, buy) + units <= limit) return;
+		const most = entry.startOfDay?.[buy ? 'out' : 'in'] ?? limit;
+		throw rejecting(
+			most === 0n
+				? 'no-price'
+				: units > most
+					? 'primary-short'
+					: units > limit
+						? 'daily-limit'
+						: 'live-quote',
+			new TapError(
+				BeignetLightningErrorCode.PriceBound,
+				buy
+					? 'live quotes would commit this node to pay out more of the asset than maxUnitsOut'
+					: 'live quotes would commit this node to take in more of the asset than maxUnitsIn'
+			)
+		);
 	};
 	/**
 	 * What the node's unexpired quotes of conversions to `assetId` may take
@@ -6753,22 +6805,8 @@ export const primaryNodePrice = (
 				BeignetLightningErrorCode.RateTooCoarse,
 				'at this rate the channel converts no unit'
 			);
-		if (
-			committed(book, now, entry, toAsset) + units >
-			(toAsset ? entry.maxUnitsOut : entry.maxUnitsIn)
-		) {
-			const code = BeignetLightningErrorCode.PriceBound;
-			if (toAsset)
-				told(
-					'primary-short',
-					code,
-					'live quotes would commit this node to pay out more of the asset than maxUnitsOut'
-				);
-			refuse(
-				code,
-				'live quotes would commit this node to take in more of the asset than maxUnitsIn'
-			);
-		}
+		requireLimit(book, now, entry, toAsset, units);
+		payments.quotes.requirePlace(peer);
 		// Counted in its own transaction before the quote is priced: a
 		// store fault leaves no quote in the map, only a count.
 		host.countQuote(marker.channelId, now);
@@ -6831,12 +6869,15 @@ export const primaryNodePrice = (
 		return price;
 	};
 	return (peer, request) => {
+		const peerHex = peer.toString('hex');
+		const key = `${peerHex}:${request.id.toString('hex')}`;
 		if (isConversionRequest(request))
 			return conversions
-				? conversionPrice(conversions, peer, request)
+				? conversionPrice(conversions, peer, request).finally(() =>
+						answered(key)
+					)
 				: refuse(BeignetLightningErrorCode.NoQuote, NO_CONVERSION_QUOTE);
 		const now = clock();
-		const peerHex = peer.toString('hex');
 		const asset = lightning.quoteAssetSpecifier(request);
 		const entry = policy.assets.find((candidate) =>
 			sameAsset(candidate.asset, asset)
@@ -6912,11 +6953,7 @@ export const primaryNodePrice = (
 					BeignetLightningErrorCode.InsufficientOutbound,
 					"the peer's live quotes and this one pass what its channels hold on this side"
 				);
-			if (committed(book, now, entry, buy) + units > entry.maxUnitsOut)
-				refuse(
-					BeignetLightningErrorCode.PriceBound,
-					'live quotes would commit this node to pay out more of the asset than maxUnitsOut'
-				);
+			requireLimit(book, now, entry, buy, units);
 		} else {
 			const milliSatoshi = request.maxInAsset;
 			const need = ceilDiv(milliSatoshi * rates.ask.coefficient, btc);
@@ -6935,16 +6972,12 @@ export const primaryNodePrice = (
 					BeignetLightningErrorCode.InsufficientInbound,
 					"the peer's asset channels hold fewer units on its side than the payment takes"
 				);
-			if (committed(book, now, entry, buy) + units > entry.maxUnitsIn)
-				refuse(
-					BeignetLightningErrorCode.PriceBound,
-					'live quotes would commit this node to take in more of the asset than maxUnitsIn'
-				);
+			requireLimit(book, now, entry, buy, units);
 		}
 		const limit =
 			now + BigInt(entry.lifetimeSeconds ?? PRIMARY_QUOTE_MAX_LIFETIME_SECONDS);
 		const expiry = request.expiry < limit ? request.expiry : limit;
-		priced.set(`${peerHex}:${request.id.toString('hex')}`, {
+		priced.set(key, {
 			peer: peerHex,
 			scid,
 			asset: entry.asset,
@@ -6952,45 +6985,58 @@ export const primaryNodePrice = (
 			units,
 			expiry
 		});
+		answered(key);
 		return { assetRate: rate, expiry };
 	};
 };
 
+const TERM_FIELDS = [
+	'feeBaseMsat',
+	'feeProportionalMillionths',
+	'cltvExpiryDelta'
+] as const;
+
 /**
- * What the terms a primary states fall short of its node's own forwarding
- * policy by, one text for each field below it: the node's answer for any
- * raw `Channel` that keeps no override (`source: 'default'`), the highest
- * where several answer, since a lease only lowers its fees. The terms are
- * `stated`, or lnd's defaults when the primary states none. Empty when the
- * node has no such read or no such channel.
+ * The node's own forwarding policy, as far as its channels show it: its
+ * answer for any raw `Channel` that keeps no override (`source: 'default'`),
+ * the highest where several answer, since a lease only lowers its fees.
+ * Undefined when the node has no such read or no such channel.
+ */
+export const chargedForwardingTerms = (
+	node: Pick<IAssetNode, 'listChannels' | 'getRawChannel' | 'getChannelPolicy'>
+): AssetForwardingTerms | undefined => {
+	let most: AssetForwardingTerms | undefined;
+	for (const { channelId } of node.listChannels()) {
+		if (!node.getRawChannel(channelId)) continue;
+		const policy = node.getChannelPolicy?.(channelId);
+		if (policy?.source !== 'default') continue;
+		most ??= {
+			feeBaseMsat: 0,
+			feeProportionalMillionths: 0,
+			cltvExpiryDelta: 0
+		};
+		for (const field of TERM_FIELDS)
+			if (Number.isSafeInteger(policy[field]))
+				most[field] = Math.max(most[field], policy[field]);
+	}
+	return most;
+};
+
+/**
+ * What the terms a primary states fall short of its node's own by
+ * (`chargedForwardingTerms`), one text for each field below it. The terms
+ * are `stated`, or lnd's defaults when the primary states none. Empty when
+ * the node's own are not known.
  */
 export const forwardingTermsBelow = (
 	node: Pick<IAssetNode, 'listChannels' | 'getRawChannel' | 'getChannelPolicy'>,
 	stated: AssetForwardingTerms | undefined
 ): string[] => {
 	const terms = stated ?? ASSET_HINT_DEFAULT_TERMS;
-	const fields = [
-		'feeBaseMsat',
-		'feeProportionalMillionths',
-		'cltvExpiryDelta'
-	] as const;
-	const most = {
-		feeBaseMsat: -1,
-		feeProportionalMillionths: -1,
-		cltvExpiryDelta: -1
-	};
-	for (const { channelId } of node.listChannels()) {
-		if (!node.getRawChannel(channelId)) continue;
-		const policy = node.getChannelPolicy?.(channelId);
-		if (policy?.source !== 'default') continue;
-		for (const field of fields)
-			if (Number.isSafeInteger(policy[field]))
-				most[field] = Math.max(most[field], policy[field]);
-	}
-	return fields
-		.filter((field) => terms[field] < most[field])
-		.map(
-			(field) =>
-				`the forwarding terms this primary states are below the node's: ${field} ${terms[field]} under ${most[field]}; its wallets' asset invoices over the profile would be refused`
-		);
+	const charged = chargedForwardingTerms(node);
+	if (!charged) return [];
+	return TERM_FIELDS.filter((field) => terms[field] < charged[field]).map(
+		(field) =>
+			`the forwarding terms this primary states are below the node's: ${field} ${terms[field]} under ${charged[field]}; its wallets' asset invoices over the profile would be refused`
+	);
 };

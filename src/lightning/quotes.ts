@@ -228,6 +228,11 @@ export const quotePartUnits = (
 	return high;
 };
 
+/** Whether the time of a quote is over, with nothing reserved under it. */
+const isOver = ({ accept, reservations }: StoredQuote, now: bigint): boolean =>
+	decodeAccept(Buffer.from(accept, 'hex')).expiry <= now &&
+	!reservations.some((r) => r.state === 'reserved');
+
 /**
  * Durable accepted quotes and atomically reserved per-HTLC budgets. A settled
  * reservation never releases capacity; a durable failure or proof of no admission does. Keep
@@ -299,32 +304,7 @@ export class QuoteBook {
 					fail(E.QuoteConflict, 'quote ID already has different terms');
 				return old;
 			}
-			// An issued quote whose accepted time is over, with nothing
-			// reserved under it, is no longer live and makes room. The peer
-			// picks the request's own expiry, so that is not waited for here.
-			const over = (stored: StoredQuote): boolean =>
-				decodeAccept(Buffer.from(stored.accept, 'hex')).expiry <= now &&
-				!stored.reservations.some((r) => r.state === 'reserved');
-			if (origin === 'local') {
-				// Issued here because a peer asked: bounded for each peer, so
-				// one peer cannot use the book up.
-				let held = 0;
-				for (const other of tx.keys(
-					`${prefix}${quote.peer.toString('hex')}/`
-				)) {
-					const stored = parse(tx.get(other)!);
-					if (stored.origin !== 'local') continue;
-					if (over(stored)) tx.remove(other);
-					// A quote whose payment is over takes no further HTLC:
-					// the peer no longer holds it.
-					else if (!stored.spent) held++;
-				}
-				if (held >= this.maxIssuedPerPeer)
-					fail(
-						E.TooManyRequests,
-						'the peer holds as many quotes of this node as one peer may'
-					);
-			}
+			if (origin === 'local') this.makePlace(tx, quote.peer, now);
 			// Each origin has the book's room to itself: the quotes this node
 			// asked for are never refused because of ones a peer asked for.
 			const all = tx.keys(prefix);
@@ -344,7 +324,7 @@ export class QuoteBook {
 						({ stored }) =>
 							stored.spent &&
 							!stored.reservations.some((r) => r.state === 'reserved') &&
-							(!this.keepSpent(stored) || over(stored))
+							(!this.keepSpent(stored) || isOver(stored, now))
 					);
 					if (!done.length) fail(E.TooManyRequests, 'quote store is full');
 					for (const { other } of done) tx.remove(other);
@@ -353,6 +333,41 @@ export class QuoteBook {
 			tx.put(storageKey, JSON.stringify(record));
 			return record;
 		});
+	}
+
+	/**
+	 * Refuses as `put` does while a peer holds as many live quotes of this
+	 * node as one peer may: for a node that spends something on a quote before
+	 * it is given.
+	 */
+	requirePlace(peer: Buffer): void {
+		this.store.transaction((tx) => this.makePlace(tx, peer, this.now()));
+	}
+
+	/**
+	 * What this node issues because a peer asked is bounded for each peer, so
+	 * that one cannot use the book up. A quote that is over makes room: the
+	 * peer picks the request's own expiry, so that is not waited for.
+	 */
+	private makePlace(
+		tx: LightningStoreTransaction,
+		peer: Buffer,
+		now: bigint
+	): void {
+		let held = 0;
+		for (const other of tx.keys(`${prefix}${peer.toString('hex')}/`)) {
+			const stored = parse(tx.get(other)!);
+			if (stored.origin !== 'local') continue;
+			if (isOver(stored, now)) tx.remove(other);
+			// A quote whose payment is over takes no further HTLC:
+			// the peer no longer holds it.
+			else if (!stored.spent) held++;
+		}
+		if (held >= this.maxIssuedPerPeer)
+			fail(
+				E.TooManyRequests,
+				'the peer holds as many quotes of this node as one peer may'
+			);
 	}
 
 	get(peer: Buffer, id: Buffer): StoredQuote | undefined {

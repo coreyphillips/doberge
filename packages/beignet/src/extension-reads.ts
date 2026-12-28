@@ -181,7 +181,7 @@ const infoOf = async (core: ExtensionCore): Promise<AssetExtensionInfo> => {
 };
 
 /** A row of the engine's channel list, as far as it is read here. */
-interface ChannelRow {
+export interface ChannelRow {
 	channelId: Buffer;
 	peerPubkey: string;
 	state: string;
@@ -189,7 +189,7 @@ interface ChannelRow {
 	auxiliary?: boolean;
 	conversion?: IConversionStatus;
 }
-interface Channel {
+export interface Channel {
 	row: ChannelRow;
 	/** The host's view, of a channel that holds an asset. */
 	view?: AssetChannelView;
@@ -199,7 +199,8 @@ interface Channel {
 	conversion: AssetExtensionSwitch | null;
 }
 
-const channelsOf = (
+/** The channels that are not over yet, each with the host's view of it. */
+export const channelsOf = (
 	core: ExtensionCore,
 	rows: readonly ChannelRow[],
 	service: AssetLightningService

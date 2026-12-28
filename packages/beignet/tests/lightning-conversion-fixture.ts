@@ -263,11 +263,17 @@ export interface ConversionSide {
 	ledger(initiator: boolean, units: readonly ProfileUnits[]): void;
 }
 
+/** What a host keeps its records in, given the store a fixture made for it. */
+export type KeptIn = (
+	store: lightning.LightningStore
+) => lightning.LightningStore;
+
 export const conversionSide = async (
-	options: { linked?: boolean; attached?: boolean } = {}
+	options: { linked?: boolean; attached?: boolean; keptIn?: KeptIn } = {}
 ): Promise<ConversionSide> => {
 	const backend = fakeBackend();
-	const store = lightningStore(backend, 'tap/ln/');
+	const plain = lightningStore(backend, 'tap/ln/');
+	const store = options.keptIn?.(plain) ?? plain;
 	const clock = { now: NOW };
 	const book = new lightning.QuoteBook(store, { now: (): bigint => clock.now });
 	const errors: unknown[] = [];

@@ -81,6 +81,17 @@ const readClosed = (raw: string): ConversionClosedRow => {
 	return row;
 };
 
+/** What a conversion pays this side though its channel closed before the lock, as the pass below imports it. */
+export const closedConversionOutputs = (
+	store: lightning.LightningStore,
+	attempt: string
+): tapgarden.OwnedAssetRecord[] =>
+	store.transaction((tx) => {
+		const digest = readConversionAttempt(tx, attempt)?.finalDigest;
+		const raw = digest && tx.get(conversionClosedKey(digest));
+		return raw ? readClosed(raw).imports : [];
+	});
+
 /**
  * The cue: each attempt the listing names `funded`, `released` or
  * `cancelled` on a channel it lists `CLOSED` or `FORCE_CLOSED`, which the
