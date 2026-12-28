@@ -3,14 +3,17 @@
 A TypeScript implementation of the [Taproot Assets Protocol](https://github.com/lightninglabs/taproot-assets)
 (TAP), modelled on [rust-tap](https://github.com/coreyphillips/rust-tap) and
 built to be consumed by [beignet](https://github.com/coreyphillips/beignet).
+It implements on-chain minting, sending, receiving, burning, proof
+import/export and proof delivery, and with Beignet it carries assets over
+Lightning channels.
 
-> **Young, and not ready for mainnet.** One person writes ts-tap and runs it,
-> and nobody has reviewed its security independently. It implements on-chain
-> minting, sending, receiving, burning, proof import/export and proof
-> delivery, and with Beignet it carries assets over Lightning channels. The
-> Beignet adapter and isolated regtest examples exercise these operations
-> with real Bitcoin transactions. This is experimental protocol software; do
-> not use it to hold or move real assets. Read the
+> **Young: use small amounts only.** One person writes ts-tap and runs it, and
+> nobody has reviewed its security independently. It has been run on regtest
+> and not on mainnet, so use no more than you can afford to lose. The units in
+> an open Lightning channel have no way back once the device that runs the
+> channel is lost: neither a backup nor the recovery phrase brings them home.
+> A channel that both sides fund, and so the switch of a channel between
+> bitcoin and an asset, works on regtest only. Read the
 > [known limitations](#known-limitations) first, and
 > [those of asset channels](docs/lightning-limits.md).
 >

@@ -1,6 +1,7 @@
 # Security policy
 
-ts-tap is experimental and young. Do not use it to hold or move real assets.
+ts-tap is experimental and young. Use it for small amounts only: the
+[README](README.md) says why.
 Reports are welcome, for `main` and for the latest release.
 
 ## Reporting a vulnerability
