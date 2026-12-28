@@ -161,7 +161,9 @@ describe('the codes of @ts-tap/beignet/extension', () => {
 		expect(SWITCH_CODES).to.include({
 			nothing: 'SWITCH_NOTHING',
 			busy: 'SWITCH_BUSY',
-			changed: 'SWITCH_CHANGED'
+			changed: 'SWITCH_CHANGED',
+			'peer-outdated': 'PRIMARY_OUTDATED',
+			outdated: 'WALLET_OUTDATED'
 		});
 		// That it failed says less than most codes of the host do.
 		expect(refused(Timeout, 'failed')).to.equal('PEER_UNREACHABLE');

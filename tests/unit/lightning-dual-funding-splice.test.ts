@@ -12,7 +12,7 @@ import {
 import { checkSplitTrees, pub, secret, sign } from './dual_funding_fixtures';
 import { fund, groupedFundingFixture } from './dual_grouped_funding_fixture';
 import { spendWithdrawal } from './dual_conversion_fixture';
-import { itOlder } from './joint_format';
+import { itOlder, otherTree } from './joint_format';
 
 type SpliceMode = 'asset in' | 'asset out' | 'bitcoin only';
 
@@ -288,6 +288,16 @@ describe('splicing a joint anchor with two independently issued group assets', f
 				...lightning.completeDualFunding(plan, consent, shares)
 			};
 		});
+	});
+
+	it('binds the split tree also where only bitcoin moves, since the commitments on the new funding follow it', async function () {
+		const { request, verification } = await groupedSplice('bitcoin only');
+		const [own, other] = await Promise.all(
+			[request.splitTree, otherTree()].map((splitTree) =>
+				lightning.prepareDualFunding({ ...request, splitTree }, verification)
+			)
+		);
+		assert(!own.layoutDigest.equals(other.layoutDigest));
 	});
 
 	it('retires an entire unencumbered issuance while the other issuance keeps its joint funding history', async function () {

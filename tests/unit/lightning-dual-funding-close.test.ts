@@ -591,6 +591,22 @@ describe('a cooperative close: determinism', function () {
 		});
 	});
 
+	it('binds the split tree in its digest also where one side holds every unit, so that nothing is divided', async () => {
+		const { request, verification } = await close(K3);
+		const digests = await Promise.all(
+			[request.splitTree, otherTree()].map(
+				async (splitTree) =>
+					(
+						await lightning.prepareChannelClose(
+							{ ...request, splitTree },
+							verification
+						)
+					).layoutDigest
+			)
+		);
+		assert(!digests[0].equals(digests[1]));
+	});
+
 	it('D2: every field of the plan digest that can change alone changes it', async () => {
 		const fx = await close();
 		const r = fx.request;

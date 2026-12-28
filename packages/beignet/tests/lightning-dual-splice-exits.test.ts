@@ -8,9 +8,15 @@ import {
 	payments as bitcoinPayments,
 	script
 } from 'bitcoinjs-lib';
-import { asset, encoding, proof, tapchannelmsg } from '../../../src';
+import { asset, encoding, mssmt, proof, tapchannelmsg } from '../../../src';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
-import { spliceBundle } from '../../../tests/unit/joint_format';
+import {
+	fromTree,
+	inFormat,
+	jointFormat,
+	madeTree,
+	spliceBundle
+} from '../../../tests/unit/joint_format';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
 import { isSpliceParentObservationPending } from '../src/lightning-dual-splice-proposal';
 import {
@@ -60,6 +66,7 @@ import type { WalletSpliceObservation } from '../src/lightning-dual-splice-adopt
 import { assetLightningBackup } from '../src/lightning-backup';
 import { recoverFromSpliceBackups } from './lightning-dual-backup-fixture';
 import type { FinalOpeningFunding } from '../src/lightning-dual-funding';
+import { readProfileChannel } from '../src/lightning-profile-view';
 import {
 	readSpliceRecord,
 	spliceEvidence,
@@ -197,19 +204,26 @@ describe('splice commitment proof retention', function () {
 		'deposit with restored wallets',
 		'withdrawal with restored wallets',
 		'deposit, version 1 bundle',
-		'withdrawal, version 1 bundle'
+		'withdrawal, version 1 bundle',
+		'deposit by updated wallets',
+		'withdrawal by updated wallets'
 	] as const)
 		it(
 			'retains, adopts and retracts all four verified commitments on both devices for ' +
 				scenario,
-			async function () {
+			async function exercise(): Promise<void> {
+				const updated = scenario.endsWith('by updated wallets');
+				if (updated && jointFormat() !== 'updated')
+					return inFormat('updated', () => exercise.call(this));
 				const mode =
 					scenario === 'deposit with restored wallets' ||
-					scenario === 'deposit, version 1 bundle'
+					scenario === 'deposit, version 1 bundle' ||
+					scenario === 'deposit by updated wallets'
 						? 'deposit'
 						: scenario === 'interrupted reorg' ||
 							  scenario === 'withdrawal with restored wallets' ||
-							  scenario === 'withdrawal, version 1 bundle'
+							  scenario === 'withdrawal, version 1 bundle' ||
+							  scenario === 'withdrawal by updated wallets'
 							? 'withdrawal'
 							: scenario;
 				// The bundle form a splice of this build finalizes, or version 1
@@ -384,6 +398,14 @@ describe('splice commitment proof retention', function () {
 							}
 						)
 				);
+				// The channel is of the older format while one of its fundings is.
+				const older = (i: number): boolean | undefined =>
+					readProfileChannel(
+						devices[i].store,
+						unhex(ctx[i].channelId),
+						[]
+					)?.older?.();
+				const { V0 } = mssmt.BranchVersion;
 				const raw = tuple(
 					await Promise.all(wallet.map((w, i) => w.proposeSplice(ctx[i])))
 				);
@@ -690,6 +712,7 @@ describe('splice commitment proof retention', function () {
 						fundingSigs
 					);
 					assert.equal(fundingSigs.length, indices.length);
+					assert.equal(older(i), fromTree() === V0);
 					for (const [k, stack] of fundingSigs.entries()) {
 						const n = indices[k];
 						if (stack.length === 1)
@@ -1110,7 +1133,8 @@ describe('splice commitment proof retention', function () {
 						/already been spent/
 					);
 					fundingSpent = false;
-					if (scenario === 'deposit') await refusesOtherFiles(i, observation);
+					if (scenario === 'deposit' || (updated && mode === 'deposit'))
+						await refusesOtherFiles(i, observation);
 					await provider.verifySpliceFunding(observation);
 					await assert.rejects(provider.confirmSpliceFunding(observation));
 					state.localBlockHash = blockHash;
@@ -1143,6 +1167,7 @@ describe('splice commitment proof retention', function () {
 
 					await provider.confirmSpliceFunding(observation);
 					await provider.confirmSpliceFunding(observation);
+					assert.equal(older(i), madeTree() === V0);
 					fundingSpent = true;
 					await provider.verifySpliceFunding(observation);
 					await assert.rejects(

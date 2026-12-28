@@ -13,7 +13,7 @@ import {
 	type lightning
 } from 'ts-tap';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
-import { inFormat } from '../../../tests/unit/joint_format';
+import { inFormat, type JointFormat } from '../../../tests/unit/joint_format';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	hex,
@@ -652,10 +652,13 @@ describe('a claim has the format of the commitment that it claims from', functio
 				}
 			}));
 
-		it(`${when}: an HTLC's units go by the format of the commitment that holds them, through both of its transactions`, async function () {
+		const htlcAsks = async (
+			test: Mocha.Context,
+			format: JointFormat
+		): Promise<Tree[] | undefined> => {
 			let asked: Tree[] | undefined;
-			await inFormat('updated', () =>
-				exerciseUpdate.call(this, false, 0, async (w): Promise<void> => {
+			await inFormat(format, () =>
+				exerciseUpdate.call(test, false, 0, async (w): Promise<void> => {
 					const { ctx } = plainClaim(w);
 					const mined = await w.wallet.chain.txBlockHeight(
 						ctx.commitment.getHash()
@@ -685,7 +688,11 @@ describe('a claim has the format of the commitment that it claims from', functio
 					}
 				})
 			);
-			expect(asked).to.deep.equal([V0, V0]);
+			return asked;
+		};
+		it(`${when}: an HTLC's units go by the format of the commitment that holds them, through both of its transactions`, async function () {
+			expect(await htlcAsks(this, 'updated')).to.deep.equal([V0, V0]);
+			expect(await htlcAsks(this, 'newer')).to.deep.equal([V1, V1]);
 		});
 	}
 });

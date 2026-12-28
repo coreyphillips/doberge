@@ -625,6 +625,10 @@ describe('the reasons of a conversion', () => {
 			).to.deep.equal([]);
 			// A proof in the primary's wallet, which says nothing of the channel.
 			expect(reasonOfText(CONVERSION_PROPOSE_TEXTS.history)).to.equal('failed');
+			// Which of the two has to be updated.
+			const { peerOutdated, outdated } = CONVERSION_VERIFY_TEXTS;
+			expect(reasonOfText(peerOutdated)).to.equal('peer-outdated');
+			expect(reasonOfText(outdated)).to.equal('outdated');
 			// Those of the call's own arguments are the app's to get right.
 			const own = CONVERSION_START_TEXTS;
 			for (const [code, text, reason] of [
@@ -692,6 +696,9 @@ describe('the reasons of a conversion', () => {
 				// Busy for the rest of the day, not for a moment.
 				['daily-limit', 'busy', { wait: 'day' }],
 				['below-reserve', 'below-reserve'],
+				// Of the wallet that asks, and of the primary itself.
+				['outdated', 'outdated'],
+				['peer-outdated', 'peer-outdated'],
 				// An earlier version's, a later version's, and what is no word.
 				['Quote is unavailable', 'declined'],
 				['no-units', 'declined'],

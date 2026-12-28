@@ -1,7 +1,12 @@
 import { expect } from 'chai';
 import { lightning, mssmt, type TapError } from 'ts-tap';
 import { BeignetLightningErrorCode as E } from '../src/lightning';
-import { FORMAT_TEXTS } from '../src/lightning-dual-format';
+import {
+	FORMAT_TEXTS,
+	treeOfVersion,
+	versionOfTree,
+	type FormatVersion
+} from '../src/lightning-dual-format';
 import type {
 	IAssetCloseContext,
 	IAuxiliaryDualFunding
@@ -81,6 +86,20 @@ describe('the transition proof format that both sides of a jointly funded channe
 				start({ formats: [tree, tree] }).host.attachment.auxiliaryChannels
 					.initCustomRecords
 			).to.deep.equal(lightning.nativeAssetFeatures(tree));
+	});
+
+	it('is told by the version of a proposal, and any version but the two is refused', () => {
+		for (const [version, tree] of [
+			[1, V0],
+			[2, V1]
+		] as const) {
+			expect(treeOfVersion(version)).to.equal(tree);
+			expect(versionOfTree(tree)).to.equal(version);
+		}
+		for (const unknown of [0, 3, '2', undefined])
+			expect(() => treeOfVersion(unknown as FormatVersion)).to.throw(
+				'Unknown version of a channel proposal'
+			);
 	});
 
 	it('is asked before an opening is offered or answered, and not for a channel without units', async () => {
@@ -235,5 +254,13 @@ describe('the transition proof format that both sides of a jointly funded channe
 					tree === V1 ? 2 : 1
 				);
 			}
+	});
+
+	it('is not asked of a peer that is not here, whose close the engine refuses in its own words', async () => {
+		const made = start({ formats: [V1, V1] });
+		channelOf(made, V1);
+		made.node.peers.splice(0);
+		await made.service.closeChannel({ channelId: CHANNEL });
+		expect(made.node.closed.map(([how]) => how)).to.deep.equal(['close']);
 	});
 });

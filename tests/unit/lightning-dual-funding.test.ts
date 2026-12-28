@@ -5,7 +5,7 @@ import {
 	completeDualFunding,
 	prepareDualFunding
 } from '../../src/lightning/dual-funding';
-import type { BranchVersion } from '../../src/mssmt';
+import { BranchVersion } from '../../src/mssmt';
 import * as proof from '../../src/proof';
 import { jointFundingScript } from '../../src/tapchannel';
 import {
@@ -140,6 +140,26 @@ describe('dual-funded virtual transfer of an asset into a channel', () => {
 				),
 				/unsupported dual funding terms/
 			);
+	});
+
+	it('binds the split tree also where nothing is divided, since the commitments on the funding follow it', async () => {
+		const { request, verification } = await fixture();
+		const [{ assetId }] = request.balances;
+		const digest = async (splitTree: BranchVersion): Promise<Buffer> =>
+			(
+				await prepareDualFunding(
+					{
+						...request,
+						splitTree,
+						balances: [{ assetId, initiator: 600n, acceptor: 400n }],
+						outputs: request.outputs.filter((o) => o.role === 'funding')
+					},
+					verification
+				)
+			).layoutDigest;
+		expect(await digest(BranchVersion.V0)).not.deep.equal(
+			await digest(BranchVersion.V1)
+		);
 	});
 
 	it('refuses an absent owner acknowledgement, a substituted layout and any spend without a verified history and live prevout', async () => {

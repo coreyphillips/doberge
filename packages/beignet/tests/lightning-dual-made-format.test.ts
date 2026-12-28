@@ -149,6 +149,20 @@ describe('a jointly funded channel of the older transition proof format, once it
 			}
 		}));
 
+	it('is of the older one where it was converted from bitcoin before that', () =>
+		inFormat('older', async () => {
+			const x = await staged({
+				toAsset: true,
+				takerRole: 'opener',
+				room: 10n,
+				attempt: 0xd3
+			});
+			for (const p of [x.taker, x.giver]) {
+				await confirm(x, p);
+				expect(older(p.s.store, p.s.ctx.channelId)).to.equal(true);
+			}
+		}));
+
 	it('is closed together in the newer one', () =>
 		inFormat('updated', async () => {
 			const { opening } = await openedParent();
