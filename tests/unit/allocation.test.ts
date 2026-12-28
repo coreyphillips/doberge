@@ -3,7 +3,7 @@ import distributionVectors from '../fixtures/distribute-coins-go.json';
 import { sortAllocations } from '../../src/tapchannel';
 import allocationProofVectors from '../fixtures/allocation-tapscript-go.json';
 import channelAllocationVectors from '../fixtures/channel-allocation-go.json';
-import { BranchNode } from '../../src/mssmt';
+import { BranchNode, BranchVersion } from '../../src/mssmt';
 import {
 	AssetType,
 	assetId,
@@ -392,7 +392,7 @@ describe('allocation and input funding', () => {
 				);
 				expect(out.altLeaves.length).to.equal(1);
 			}
-			prepareOutputAssets(packet);
+			prepareOutputAssets(packet, BranchVersion.V0);
 			await signVirtualTransaction(packet, env.keys);
 			const commitments = createOutputCommitments([packet], {
 				noSTXOProofs: version === 0,
@@ -633,7 +633,7 @@ describe('allocation and input funding', () => {
 			144n
 		]);
 		expect(packet.outputs.map((o) => o.lockTime)).deep.equal([0n, 0n, 500n]);
-		prepareOutputAssets(packet);
+		prepareOutputAssets(packet, BranchVersion.V0);
 		await signVirtualTransaction(packet, env.keys);
 		const commitments = createOutputCommitments([packet]);
 		assignOutputCommitments(allocations, commitments);

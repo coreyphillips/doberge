@@ -1,7 +1,10 @@
 import * as bitcoin from 'bitcoinjs-lib';
 import { expect } from 'chai';
 import {
+	encoding,
 	keys,
+	lightning,
+	mssmt,
 	proof,
 	tapchannel,
 	tapchannelmsg as cmsg,
@@ -27,6 +30,7 @@ import {
 
 const PEER = KEY.toString('hex');
 const CLOSE = entry.BeignetLightningErrorCode.Close;
+const { V0, V1 } = mssmt.BranchVersion;
 const ASSET = FUNDED_ASSET.toString('hex');
 const DUST = 354n;
 const pub = (n: number): Buffer =>
@@ -76,33 +80,37 @@ const allocation = (
 	};
 };
 /** The last commitment both sides signed: `local` of the channel's units are this wallet's. */
-const commitmentOf = (local: bigint): cmsg.Commitment => {
+const commitmentOf = (local: bigint, opener: boolean): cmsg.Commitment => {
 	const { ToLocal, ToRemote } = tapsend.AllocationType;
 	const allocations: tapsend.Allocation[] = [];
+	const splits = local > 0n && local < FUNDED_AMOUNT;
+	// Both sides give the split root to the output of the opener.
 	if (local > 0n)
 		allocations.push({
 			...allocation(ToLocal, local, 0, 3),
-			...(local < FUNDED_AMOUNT ? { splitRoot: true } : {})
+			...(splits && opener ? { splitRoot: true } : {})
 		});
 	if (local < FUNDED_AMOUNT)
-		allocations.push(
-			allocation(ToRemote, FUNDED_AMOUNT - local, allocations.length, 4)
-		);
+		allocations.push({
+			...allocation(ToRemote, FUNDED_AMOUNT - local, allocations.length, 4),
+			...(splits && !opener ? { splitRoot: true } : {})
+		});
 	return tapchannel.buildCommitment({
 		fundingProofs: [FUNDING],
 		fundingOutpoint: proof.proofOutPoint(FUNDING),
 		allocations,
 		chainParamsHrp: 'taprt',
 		stxo: true,
-		spender: true
+		spender: true,
+		splitTree: V0
 	}).commitment;
 };
-const COMMITMENTS = new Map<bigint, Buffer>();
-const signed = (local: bigint): Buffer => {
-	const known = COMMITMENTS.get(local);
+const COMMITMENTS = new Map<string, Buffer>();
+const signed = (local: bigint, opener = true): Buffer => {
+	const known = COMMITMENTS.get(`${local}:${opener}`);
 	if (known) return known;
-	const made = cmsg.encodeCommitment(commitmentOf(local));
-	COMMITMENTS.set(local, made);
+	const made = cmsg.encodeCommitment(commitmentOf(local, opener));
+	COMMITMENTS.set(`${local}:${opener}`, made);
 	return made;
 };
 
@@ -117,6 +125,17 @@ interface Asked {
 	opener?: boolean;
 	localDust?: bigint;
 	remoteDust?: bigint;
+	/**
+	 * Whether the peer makes V1 split trees, for a wallet that makes them
+	 * itself. Left out for one that makes V0 ones.
+	 */
+	peer?: boolean;
+	/** The split trees the channel was opened with: V0 by default. */
+	splitTree?: mssmt.BranchVersion;
+	/** Whether the shutdown of this side, and of the peer, says the close has V1 ones. */
+	marked?: [boolean, boolean];
+	/** The channel as the peer holds it. */
+	mirrored?: boolean;
 }
 interface Closing {
 	provider: AssetChannelProvider;
@@ -130,6 +149,23 @@ interface Closing {
 		change?: Partial<IAuxiliaryCloseContext>
 	): ReturnType<AssetChannelProvider['buildClose']>;
 }
+/** A shutdown to `destination`, which says with `marked` that the close has V1 split trees. */
+const shutdownOf = (
+	destination: Destination,
+	marked = false
+): { scriptPubkey: Buffer; customRecords: Map<bigint, Buffer> } => ({
+	scriptPubkey: p2trKey(destination.btcInternalKey),
+	customRecords: new Map(
+		encoding
+			.decodeTlvStream(
+				cmsg.encodeAuxShutdownMsg({
+					...destination,
+					...(marked ? { splitTreeV1: true } : {})
+				})
+			)
+			.map(({ type, value }) => [type, value])
+	)
+});
 /** A channel both sides sent their shutdown for, and the close the engine asks about. */
 const closing = (asked: Asked = {}): Closing => {
 	const units = asked.units ?? 50n;
@@ -141,19 +177,24 @@ const closing = (asked: Asked = {}): Closing => {
 	const provider = new AssetChannelProvider('taprt', {
 		onCloseRefused: (error): void => {
 			refused.push(error);
-		}
+		},
+		...(asked.peer === undefined
+			? {}
+			: { peerMakesV1: (): boolean => asked.peer! })
 	});
-	const of = (destination: Destination): ReturnType<typeof fakeChannel> => {
-		const channel = fakeChannel(1, PEER, 'NORMAL', units, { proof: FUNDING });
-		const data = decodeAssetFunding(channel.info.channelData);
-		(channel.state.auxiliaryState as { channelData: Buffer }).channelData =
-			encodeAssetFunding({ ...data, destination });
-		return channel;
-	};
-	const channel = of(OURS);
+	const channel = fakeChannel(1, PEER, 'NORMAL', units, {
+		proof: FUNDING,
+		splitTree: asked.splitTree
+	});
 	const state = channel.state as Closing['state'];
-	const ours = provider.prepareShutdown(state as never);
-	const theirs = provider.prepareShutdown(of(THEIRS).state as never);
+	const [own, other] = asked.mirrored ? [THEIRS, OURS] : [OURS, THEIRS];
+	state.auxiliaryState.channelData = encodeAssetFunding({
+		...decodeAssetFunding(channel.info.channelData),
+		destination: own
+	});
+	const [ourMark, theirMark] = asked.marked ?? [false, false];
+	const ours = shutdownOf(own, ourMark);
+	const theirs = shutdownOf(other, theirMark);
 	Object.assign(state, {
 		role: opener
 			? native.channel.ChannelRole.OPENER
@@ -165,7 +206,7 @@ const closing = (asked: Asked = {}): Closing => {
 	});
 	Object.assign(state.auxiliaryState, {
 		localCommitments: new Map([
-			[state.localCommitmentNumber, { customData: signed(units) }]
+			[state.localCommitmentNumber, { customData: signed(units, opener) }]
 		]),
 		remoteCommitments: new Map(),
 		localShutdownRecords: ours.customRecords,
@@ -570,6 +611,145 @@ describe('the cooperative close the provider lays out', () => {
 		});
 		expect(refusal(() => loud.buildClose({ ...bare.context }))).to.include({
 			reason: 'state'
+		});
+	});
+
+	describe('of a channel opened with the older proof format, by a wallet that makes the newer one', () => {
+		const OUTDATED = { code: CLOSE, reason: 'peer-outdated', permanent: false };
+		const payload = (
+			close: ReturnType<AssetChannelProvider['buildClose']>
+		): cmsg.Commitment => cmsg.decodeCommitment(close.customData);
+		/** The transaction of a close: each output's value and script. */
+		const outputs = (
+			close: ReturnType<AssetChannelProvider['buildClose']>
+		): string[] =>
+			close.outputs!.map(
+				(output) => `${output.value}:${output.script.toString('hex')}`
+			);
+		const verdict = (made: Closing, marked: boolean): unknown =>
+			made.provider.verifyShutdown(
+				made.state as never,
+				shutdownOf(THEIRS, marked)
+			);
+		const asks = (made: Closing): boolean | undefined =>
+			cmsg.decodeAuxShutdownMsg(
+				encoding.encodeTlvStreamSorted(
+					[
+						...made.provider.prepareShutdown(made.state as never).customRecords
+					].map(([type, value]) => ({ type, value }))
+				)
+			).splitTreeV1;
+
+		it('says in its shutdown that the close has the newer one when the peer makes it, and both sides then lay out the same transaction', () => {
+			expect(asks(closing({ peer: true }))).to.equal(true);
+			// A channel of the newer format, and a wallet of the older one,
+			// send what they always did.
+			expect(asks(closing({ peer: true, splitTree: V1 }))).to.equal(undefined);
+			expect(asks(closing())).to.equal(undefined);
+			const old = outputs(closing().build());
+			// Either side's word makes the close new for both, whichever sent
+			// its shutdown before it was updated.
+			for (const marked of [
+				[true, true],
+				[true, false],
+				[false, true]
+			] as [boolean, boolean][]) {
+				const [a, b] = marked;
+				const made = closing({ peer: false, marked });
+				const mine = made.build();
+				expect(payload(mine).splitTreeV1).to.equal(true);
+				const theirs = closing({
+					units: FUNDED_AMOUNT - 50n,
+					localAmount: 10_000n,
+					remoteAmount: 89_000n,
+					opener: false,
+					peer: false,
+					marked: [b, a],
+					mirrored: true
+				}).build();
+				expect(outputs(theirs)).to.deep.equal(outputs(mine));
+				expect(outputs(mine)).to.not.deep.equal(old);
+				expect(paid(mine, 'local')).to.deep.equal([
+					'1000:asset',
+					'88000:bitcoin'
+				]);
+				expect(made.refused).to.deep.equal([]);
+			}
+			// Neither shutdown says it, as when both sides sent theirs before
+			// the update: that both make it now is enough.
+			expect(outputs(closing({ peer: true }).build())).to.deep.equal(
+				outputs(closing({ peer: true, marked: [true, true] }).build())
+			);
+		});
+
+		it('takes no part in a close that would split its units in the older one: not asked for, not answered, not signed', () => {
+			const made = closing({ peer: false });
+			expect(refusal(() => asks(made))).to.deep.equal(OUTDATED);
+			// A throw, and not false: false fails the channel.
+			expect(refusal(() => verdict(made, false))).to.deep.equal(OUTDATED);
+			expect(refusal(() => made.build())).to.deep.equal(OUTDATED);
+			expect(made.provider.awaitsPeerUpdate(made.state as never)).to.equal(
+				true
+			);
+			expect(made.refused).to.have.length(1);
+			expect(made.refused[0].message).to.include('update the other side');
+			// The peer's word, or a peer that was updated since.
+			expect(verdict(made, true)).to.equal(true);
+			const updated = closing({ peer: true });
+			expect(verdict(updated, false)).to.equal(true);
+			expect(
+				updated.provider.awaitsPeerUpdate(updated.state as never)
+			).to.equal(false);
+			// What was a refusal before is one still, and fails the channel.
+			expect(
+				made.provider.verifyShutdown(made.state as never, shutdownOf(OURS))
+			).to.equal(false);
+			// A channel of the newer format waits for no update.
+			const fresh = closing({ peer: false, splitTree: V1 });
+			expect(asks(fresh)).to.equal(undefined);
+			expect(verdict(fresh, false)).to.equal(true);
+			expect(payload(fresh.build()).splitTreeV1).to.equal(true);
+			// A wallet of the older one closes as it did.
+			const before = closing();
+			expect(verdict(before, false)).to.equal(true);
+			expect(payload(before.build()).splitTreeV1).to.equal(undefined);
+		});
+
+		it('closes with such a peer where one side holds all the units: they move whole, in the same transaction under both formats', () => {
+			for (const units of [0n, FUNDED_AMOUNT]) {
+				const made = closing({ units, peer: false });
+				expect(asks(made)).to.equal(undefined);
+				expect(verdict(made, false)).to.equal(true);
+				const close = made.build();
+				expect(outputs(close)).to.deep.equal(
+					outputs(closing({ units, marked: [true, true] }).build())
+				);
+				const { localAssets, remoteAssets, splitTreeV1 } = payload(close);
+				expect(splitTreeV1).to.equal(undefined);
+				const [output, ...rest] = [...localAssets, ...remoteAssets];
+				expect(rest).to.deep.equal([]);
+				expect(output.amount).to.equal(FUNDED_AMOUNT);
+				expect(output.proof.asset.splitCommitmentRoot).to.equal(undefined);
+				expect(
+					output.proof.asset.prevWitnesses.map((w) => !!w.splitCommitment)
+				).to.deep.equal([false]);
+				expect(made.refused).to.deep.equal([]);
+				// Units in an HTLC may still end on the other side.
+				(made.state as unknown as { htlcs: Map<string, unknown> }).htlcs =
+					new Map([
+						[
+							'offered-0',
+							{
+								customRecords: lightning.htlcToCustomRecords({
+									balances: [{ assetId: FUNDED_ASSET, amount: 1n }],
+									rfqId: Buffer.alloc(32, 6)
+								})
+							}
+						]
+					]);
+				expect(refusal(() => asks(made))).to.deep.equal(OUTDATED);
+				expect(refusal(() => verdict(made, false))).to.deep.equal(OUTDATED);
+			}
 		});
 	});
 });

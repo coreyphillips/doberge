@@ -60,6 +60,16 @@ project `ts-tap-regtest-ln` with ports of its own (`TAP_BITCOIND_PORT`
 10329), reuses a tapd image built for the default project, and removes its
 volumes when the run passes.
 
+Regtest has no [activation heights](#networks) of its own. With
+`REGTEST_ACTIVATION=1` both commands run with the rules mainnet has now: the
+wallets make the newer proof format, and tapd is the released v0.8.9 image,
+which takes no other from block 1 on
+([`compose.activation.yml`](../docker/compose.activation.yml)). The stack has a
+Compose project of its own, `ts-tap-regtest-activation` or
+`ts-tap-regtest-ln-activation`. That image has no fix for the defect below, so
+the receipt to a V2 address is left out. So is a V2 delivery made twice, which
+its mailbox refuses once the recipient has read the first.
+
 tapd has a WebSocket routing defect, at the pinned commit and on upstream
 `main`. Its REST proxy is not told that mailbox receipt is bidirectional, so
 it closes the request after the initial message, before the client can
@@ -148,17 +158,17 @@ restart it has forgotten its assets and reuses keys.
 ### Networks
 
 The adapter reads `wallet.network` and gives the minter and the freighter
-their `network` from it. The address prefix (`hrp`), the activation height
+their `network` from it. The address prefix (`hrp`), the activation heights
 and the default confirmation depth all follow that network. `tap.network`
 is the one it chose.
 
-| `wallet.network` | `tapNetwork` option | `network`  | `hrp`   | Activation height |
-| ---------------- | ------------------- | ---------- | ------- | ----------------- |
-| `bitcoin`        | not needed          | `mainnet`  | `tapbc` | 971,750           |
-| `testnet`        | `testnet3`          | `testnet3` | `taptb` | 5,183,000         |
-| `testnet`        | `testnet4`          | `testnet4` | `taptb` | 157,000           |
-| `signet`         | not needed          | `signet`   | `taptb` | 326,200           |
-| `regtest`        | not needed          | `regtest`  | `taprt` | none              |
+| `wallet.network` | `tapNetwork` option | `network`  | `hrp`   | Activation height | Split tree activation height |
+| ---------------- | ------------------- | ---------- | ------- | ----------------- | ---------------------------- |
+| `bitcoin`        | not needed          | `mainnet`  | `tapbc` | 971,750           | 978,493                      |
+| `testnet`        | `testnet3`          | `testnet3` | `taptb` | 5,183,000         | 5,360,000                    |
+| `testnet`        | `testnet4`          | `testnet4` | `taptb` | 157,000           | 164,500                      |
+| `signet`         | not needed          | `signet`   | `taptb` | 326,200           | 331,000                      |
+| `regtest`        | not needed          | `regtest`  | `taprt` | none              | none                         |
 
 Beignet has a single `testnet`, which is testnet3 or testnet4 depending on
 the Electrum server the wallet is pointed at. The two have different
@@ -174,6 +184,25 @@ The `activationHeight` option overrides the network's height for both the
 minter and the freighter. It is for a chain whose height is not in that
 table, such as a regtest chain that should apply the rules, and does not
 replace `tapNetwork`.
+
+The split tree activation height is where an upgrade of the transition proof
+format takes effect (`proof.SPLIT_TREE_ACTIVATION_HEIGHTS`), which tapd has
+made since v0.8.9. From that block on upgraded wallets refuse a transfer in
+the format from before it, and below it they take both. A wallet on a network
+with such a height makes the new format at every height, as tapd does, so
+what it sends is good whenever it confirms. The receiver needs this version
+or tapd v0.8.9 at least: an earlier one waits, and completes the receive once
+it is upgraded. What an earlier version of this library sends from that block
+on is lost, its change included, so update before you send, and
+[see what one left](#units-in-the-older-proof-format).
+
+On regtest a wallet makes the older format and takes both.
+`splitTreeActivationHeight` is the option for a regtest chain that should
+make and require the newer one, for the minter and the freighter alike. An
+asset Lightning host needs the same option
+(`createAssetLightningHost({ store, hrp, splitTreeActivationHeight })`), and
+`start` refuses a wallet and a host that differ. Two nodes open a channel
+only when both have it or neither has.
 
 A host that builds `Minter` and `Freighter` itself must give each a
 `network`: one of `mainnet`, `testnet3`, `testnet4`, `signet`, `regtest` or
@@ -416,7 +445,8 @@ gives the same anchor by anchor: a map from each anchor's outpoint
 (`txid:index`, as `freighter.listUtxos()` names it) to the sats it holds,
 and `tapLockedSats()` is its sum. An anchor holds what its output pays,
 which is more than 1,000 sats where the output also carries the wallet's
-Bitcoin, as the sweep of a channel closed by force does.
+Bitcoin, as the sweep of a channel closed by force does. Both count an anchor
+whose units are [`refused`](#units-in-the-older-proof-format) too.
 
 Three chain calls work around Beignet behaviour first met in 0.36.1, pass
 the adapter's tests unchanged on 0.45.1 and 0.46.0, and are marked in
@@ -452,7 +482,7 @@ holding the same transaction now, verified, stored, and published or
 delivered again. `freighter.repairProof(locator)` and
 `minter.repairBatch(id)` check one file or batch at any depth, for a host
 that was offline during a reorg. A transaction that does not confirm again
-is not handled.
+is not handled, unless another send of the same units confirms in its place.
 
 An asset channel's funding keeps copies of its inputs' proofs with its
 flow, on both sides, where the repair does not look. When the funding
@@ -563,8 +593,12 @@ process exit, stays queued whatever stage it stopped at. `resume` finishes
 it, and `cancel(id)` abandons it instead, as long as it has not reached the
 `Broadcast` stage. A cancelled parcel keeps its record with the `Cancelled`
 state, and `advance` on it throws `ERR_TAPFREIGHTER_PARCEL_CANCELLED`. Cancelling
-at or after `Broadcast` throws `ERR_TAPFREIGHTER_NOT_CANCELLABLE`. Cancelling twice
-is harmless, and repeats the releases if a crash interrupted the first call.
+at or after `Broadcast` throws `ERR_TAPFREIGHTER_NOT_CANCELLABLE`, except for
+[a send of an earlier version that is not
+out](#units-in-the-older-proof-format), and for the one of two sends of the
+same units or fee coin that such a cancel leaves without a chance to confirm.
+Cancelling twice is harmless, and repeats the releases if a crash interrupted
+the first call.
 
 `freighter.resume()` and `minter.resume()` advance every unfinished parcel or
 batch at the same time, so one confirmation wait does not hold up another.
@@ -600,6 +634,51 @@ its anchor, until its proof is moved to the block that holds its anchor
 transaction now (`freighter.repairProofs()` at each block moves it). A
 header the chain cannot return counts as off the chain: the mark stays
 until a later check reads it.
+
+#### Units in the older proof format
+
+A record's `refused` says why its units can be given to nobody. It has one
+value, `'old-format'`: a transfer of them confirmed at or after an
+[activation height](#networks) in the transition proof format from before it.
+That is what a send, a burn or a channel of an earlier version leaves, its
+change among it.
+
+- `reconcile()` marks such a record, and so does a send that meets one, and
+  goes on with the others. The mark goes when the proof verifies, as after a
+  reorganisation.
+- `listBalances()` leaves the units out. A send never picks them, and one that
+  names them fails with `ERR_TAPFREIGHTER_INPUT_UNAVAILABLE`.
+- `listUtxos()` still lists their output, with `refused` on each asset it is
+  true of. The output is the wallet's and holds its bitcoin, which nothing
+  here can spend yet. Keep the anchor protected.
+- Good units in the same output have no mark and are in the balance, but
+  cannot be sent yet: a transfer moves all that an output holds. A send that
+  needs them fails with `ERR_TAPFREIGHTER_INPUT_UNAVAILABLE`, and a channel's
+  funding does not count on them.
+- A send or a burn of an earlier version whose transaction is not out is not
+  sent any more once it would lose units. That holds for one never broadcast,
+  and for one that left the mempool, which the wallet sees by its inputs being
+  unspent. It fails with `ERR_VM_SPLIT_TREE_V1_REQUIRED`. `cancel(id)` takes it
+  past `Broadcast` too and frees its units, and they can be sent again. Wait
+  some blocks before you cancel: a chain server that has just started, or is a
+  block behind, shows the inputs of a transaction that is out as unspent.
+- Such a cancel is not final. If the transaction comes out after all,
+  `reconcile()` puts the parcel back to `WaitTxConf`, and `resume()` follows it
+  to its end. So an app that keeps a row of its own for each transfer keeps
+  that of a cancelled one, and goes on with it when its state changes.
+- It gives the fee coin free as well. If another send took the same units or
+  the same coin in the meantime, only one of the two can confirm. Once it has,
+  the other fails with `ERR_TAPFREIGHTER_PARCEL_OVERTAKEN`, with the id of the
+  one that confirmed in `details.by`. `cancel(id)` takes it and frees what else
+  it held, and an app can do that without asking.
+- One whose transaction is out is followed to its end, not broadcast again, and
+  what it left is marked. While the chain server does not answer, nothing is
+  sent and nothing is cancelled.
+- An app that hands a parcel's `signedTx` to the network itself passes over all
+  this. Call `advance(id)` for it, which sends it again where that is right.
+
+An app needs one line for it, such as: "These units were moved in a format
+the network no longer accepts. They can no longer be sent."
 
 A mint batch whose `finalize` fails stays frozen, and the next `queue` starts
 a new batch. `resume` still mints the frozen one, so queuing the same
@@ -646,7 +725,10 @@ old proof is imported. With `{ markSpentExternally: true }` as the fourth
 argument the anchor is marked `spentExternally` instead, and `reconcile()`
 brings its units back once the server lists it. A receive and the units of a
 closed channel are imported this way, because the server may only be late to
-list them.
+list them. A proof that only an activation height refuses throws as any other
+invalid one does. With `{ keepRefused: true }` it is stored with
+[`refused`](#units-in-the-older-proof-format) on its record: use it to restore
+the wallet's own records, so that one of them does not stop the rest.
 
 MS-SMT trees remain synchronous because they are deterministic in-memory
 computations rebuilt from stored assets and proofs. Database reads and writes
@@ -710,8 +792,14 @@ Beignet subpath (`beignet/lightning`, from one module).
   own: its engine and the peer agree no HTLC mode, or its own
   advertisement is off. That one carries the engine's words in `reason`
   (and in the `details.reason` of the error `openChannel()` rejects with),
-  and is said to `onError` once. `peerSupports()` is the same answer as a
-  boolean.
+  and is said to `onError` once. A peer that takes asset channels but does
+  not make the [transition proof format](#networks) of this wallet is
+  `ERR_BEIGNET_LN_PEER_UNSUPPORTED` with a `reason` too, and with one word in
+  `reasonCode`, for an app that says it in words of its own: `peer-outdated`
+  when the other side has to be updated, and `peer-requires-proofs` when it
+  requires proofs this library does not make in a channel yet, as tapd does
+  from v0.8.9 on. `peerSupports()` is the same answer as a boolean. An open
+  such a peer asks for is turned down at once and said to `onError`.
 - `quotePayment()` and `quoteInvoice()` refuse with
   `ERR_BEIGNET_LN_PEER_OFFLINE` when a channel could carry the amount and
   its peer is not connected, and with their insufficient balance codes only
@@ -963,6 +1051,15 @@ as a replacement, so the fee rate must then be above the funding's own. It
 is also the way out for an open that `cancelChannel` cannot give up because
 the engine holds its funding transaction.
 
+It is the way out for an open of an earlier version too, whose funding would
+make a channel [of the older proof
+format](#channels-of-the-older-proof-format). From the split tree activation
+height on, such a funding transaction is not published while all the anchors it
+spends are unspent: `rebroadcastFunding()` fails with
+`ERR_VM_SPLIT_TREE_V1_REQUIRED`, and `onError` hears it once from `resume()`.
+Take the inputs back, and open the channel again once the open has ended. One
+that is out is followed, and not published again.
+
 The spend is made of the coins the funding set aside and of nothing else.
 When they do not hold the fee at `feeRate`, `reclaimFundingInputs` refuses
 with `ERR_BEIGNET_LN_FUNDING_INPUTS` and the same `details` as an open:
@@ -1044,10 +1141,12 @@ says which:
 | `payout` | The amounts are not the channel's two balances less the fee for one side, the units of the last signed commitment are not the channel's, or the transaction would not pay this wallet its amount to its own script. |
 | `anchor-unfunded` | A side that holds units would be left with under 330 satoshis, so its units have no output to ride. `details.side` and `details.satoshis` say which and how much. |
 | `pending-htlcs` | The last signed commitment still carries units in HTLCs. |
+| `peer-outdated` | The channel is [of the older proof format](#channels-of-the-older-proof-format), both sides hold units, and the peer does not make the newer one yet. |
 | `state` | The channel holds no signed commitment to close from, or its asset data does not read. |
 
-`details.permanent` is `false` for `pending-htlcs` alone, which passes
-when the HTLCs end. For every other reason asking again brings the same
+`details.permanent` is `false` for `pending-htlcs`, which passes when the
+HTLCs end, and for `peer-outdated`, which passes when the other side is
+updated. For every other reason asking again brings the same
 answer while the channel's balances and the fee are what they are, and the
 way out is a force close. For a channel of the private splice profile, see
 [its own reasons](#a-cooperative-close-on-regtest).
@@ -1102,6 +1201,8 @@ is recorded or sent, and the same quote pays once the peer is back.
 reconnecting after `payInvoice` waited 5 seconds for it, its peer connected
 and the channel awaiting its reestablish: nothing is recorded or sent, and
 the same quote pays once the channel is usable.
+`ERR_BEIGNET_LN_OLD_CHANNEL` is a payment, or an invoice, that only a channel
+[of the older proof format](#channels-of-the-older-proof-format) could carry.
 `ERR_BEIGNET_LN_CARRIER_UNFUNDED` is this side of the channel without the
 Bitcoin a payment carries, though it has the units: every asset payment
 moves a few hundred satoshis to the payee's side for good. Its `details`
@@ -3271,6 +3372,52 @@ three distinct fungible IDs issued into the same authenticated group.
   other. `npm run regtest:lightning` force closes a channel of a grouped
   asset with an HTLC in flight and has tapd verify the proofs.
 
+### Channels of the older proof format
+
+A channel keeps the transition proof format it was opened with for as long as
+it is open. One that an earlier version opened on a network with a [split tree
+activation height](#networks) has `oldFormat: true` in `channels()`. An update
+changes nothing in such a channel, and each stored commitment, a revoked one
+too, stays claimable. But a commitment that splits its units leaves proofs
+that no upgraded wallet takes, so:
+
+- **It carries no more payments.** Quotes, payments and invoices use another
+  channel, or fail with `ERR_BEIGNET_LN_OLD_CHANNEL`. A payment that still
+  arrives for an invoice of before the update is taken.
+- **Update both sides, then close it together.** The close is made in the
+  newer format, and every unit comes back good. Until the other side is
+  updated, `closeChannel()` refuses with `ERR_BEIGNET_LN_CLOSE`, reason
+  `peer-outdated`. A close which that side asks for is not joined either:
+  `onError` hears the same, and the channel stays as it is.
+- **No close may be under way when either side is updated, and the outdated
+  side must not ask for one.** A Beignet node closes by force on its own when a
+  close is not finished after ten blocks, whichever side asked for it. This
+  wallet's own node does too, and asks nobody. If a close is under way, update
+  the other side at once, and keep both running until it is done.
+- **Do not leave such a channel lying.** A Beignet node also closes by force
+  when its peer has been away for 2,016 blocks, about two weeks.
+- **A force close loses the units of both sides**, unless one side holds them
+  all. It gives back the bitcoin of both, but this wallet's comes in one
+  output with its units, which nothing here can spend yet
+  ([`refused`](#units-in-the-older-proof-format)). It is never refused, so
+  say so before it.
+- A channel with all its units on one side closes together with a peer of any
+  version: nothing is split.
+
+A close that both sides signed before the update, or a commitment that was
+published before it, is not covered by any of this. The node sends such a
+transaction again at each start until it confirms, as it did before, and the
+units that it splits are lost.
+
+A channel has `refused: 'old-format'` beside it when its own funding confirmed
+at or after the height in the older format. Its units are lost however it
+closes. Close it together for its bitcoin.
+
+Do not go back to an earlier version while a channel opened with this one is
+open on such a network: it cannot read it, and could not defend it. Nor while
+a close of an older one is under way: the two sides would sign different
+closes, and the channel would be closed by force.
+
 ### Channels with the upstream implementation
 
 A peer that runs lnd with tapd signs HTLCs another way than a Beignet peer:
@@ -3311,6 +3458,14 @@ const host = createAssetLightningHost({
   `createAssetLightningHost`, answers `true` for it. The service asks it
   each time it reads the peer's features, for an open of either side. A
   throw is a `false`, and is said to `onError`.
+- Bit 10 or 11 of that record says that a peer makes the newer [transition
+  proof format](#networks), which this wallet says with bit 11 wherever it
+  makes it. tapd sets it from v0.8.9 on, and from then on also requires STXO
+  and spender proofs (bits 2 and 4) and opens channels only with a peer that
+  makes the format. A channel with such a tapd has not been run with this
+  library yet, so an open of either side is refused with
+  `ERR_BEIGNET_LN_PEER_UNSUPPORTED`. An earlier tapd does not make the format,
+  so on mainnet no asset channel with a tapd can be opened for now.
 
 `npm run regtest:lightning:upstream` runs `examples/lightning-upstream.ts`
 against the peer `docker/native-interop` builds at the pinned tapd commit

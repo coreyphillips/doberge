@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { asset, lightning, proof, tapchannel, tapsend } from '../../src';
+import { BranchVersion } from '../../src/mssmt';
 import { pub, sign } from './dual_funding_fixtures';
 import { fund, groupedFundingFixture } from './dual_grouped_funding_fixture';
 
@@ -33,6 +34,7 @@ describe('dual funding with independent issuances in the same group', function (
 				secondKey: request.acceptorKey,
 				stxo: true,
 				spender: true,
+				splitTree: BranchVersion.V0,
 				fundingProofs: funded.map((r) => r.proof),
 				fundingOutpoint: proof.proofOutPoint(funded[0].proof),
 				balances: request.balances.map((b) => ({
@@ -102,7 +104,8 @@ describe('dual funding with independent issuances in the same group', function (
 					lockTime: 0n,
 					relativeLockTime: 0n,
 					stxo: true,
-					spender: true
+					spender: true,
+					splitTree: BranchVersion.V0
 				});
 				assert.equal(sweep.packets.length, 1);
 				const [packet] = sweep.packets;

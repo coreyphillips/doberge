@@ -30,7 +30,10 @@ export const SendState = {
 	StorePostAnchorTxConf: 8,
 	TransferProofs: 9,
 	Complete: 10,
-	/** Abandoned before Broadcast. Terminal, and ordered after Complete like it. */
+	/**
+	 * Abandoned before Broadcast, or once it could not go on past it. Ordered
+	 * after Complete, and terminal like it unless `mayBeOut` is set.
+	 */
 	Cancelled: 11
 } as const;
 export type SendState = (typeof SendState)[keyof typeof SendState];
@@ -194,6 +197,11 @@ export interface SendParcel {
 	}[];
 	/** Why send() or burn() failed and cancelled the parcel. */
 	error?: string;
+	/**
+	 * Set on a parcel cancelled at or past Broadcast. Its transaction may come
+	 * out all the same, and reconcile() takes the parcel up again then.
+	 */
+	mayBeOut?: boolean;
 	/** Milliseconds since the Unix epoch, set by the Freighter on each write. */
 	createdAt?: number;
 	updatedAt?: number;
@@ -267,6 +275,8 @@ export interface ParcelFilter {
 	activeOnly?: boolean;
 	/** Only parcels at TransferProofs or Complete that are not yet buried. */
 	unburiedOnly?: boolean;
+	/** Only cancelled parcels whose transaction may still come out. */
+	mayBeOutOnly?: boolean;
 }
 export interface SendParcelStore {
 	putParcel(parcel: SendParcel): Promise<void>;
@@ -339,6 +349,13 @@ export interface FreighterConfig {
 	 * not in `proof.ACTIVATION_HEIGHTS`.
 	 */
 	activationHeight?: number;
+	/**
+	 * Overrides the network's split tree activation height, the block from
+	 * which a transfer's split tree must have V1 branches. Where there is one
+	 * this wallet makes V1 split trees, at every height. Only for a chain
+	 * whose height is not in `proof.SPLIT_TREE_ACTIVATION_HEIGHTS`.
+	 */
+	splitTreeActivationHeight?: number;
 	/**
 	 * Called for every address before a send is stored, and again each time a
 	 * stored send advances before its transaction is sent. Throw for a courier the
@@ -483,6 +500,13 @@ export interface ImportProofOptions {
 	 * chain's server may only be late to list them.
 	 */
 	markSpentExternally?: boolean;
+	/**
+	 * Store a proof that only a proof activation height refuses, with
+	 * `refused` on its record, instead of throwing. For a transfer that is on
+	 * the chain already: its units can be given to nobody, but the record
+	 * keeps the output that holds them, and its bitcoin, in view.
+	 */
+	keepRefused?: boolean;
 }
 export interface OwnershipProofRequest {
 	assetId: Buffer;

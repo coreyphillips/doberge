@@ -12,6 +12,8 @@ import { TapCommitment } from '../commitment';
 import { TapError, WalletErrorCode, type TapErrorCode } from '../errors';
 import { expectLength, U64_MAX } from '../encoding';
 import { parseCompressedPubKey } from '../crypto/keys';
+import { BranchVersion } from '../mssmt/node';
+import { splitTreeVersions } from '../vm/vm';
 import {
 	fromPsbtKeyDescriptor,
 	toPsbtKeyDescriptor,
@@ -26,7 +28,10 @@ import {
 	decodeProof,
 	encodeProof,
 	proofOutPoint,
+	proofRefusal,
+	splitTreeToMake,
 	verifyFile,
+	verifyKept,
 	decodeTx,
 	encodeTx,
 	txid,
@@ -34,6 +39,7 @@ import {
 	type Proof,
 	type MsgTx,
 	type AnchorBlock,
+	type ProofRefusal,
 	type VerifierContext
 } from '../proof';
 import { TapHrp, type TapNetwork } from '../address';
@@ -274,7 +280,16 @@ const canonical = (saved: string): string => {
 	// controller reads them back.
 	if (request.terms && request.terms.decimalDisplay === undefined)
 		request.terms.decimalDisplay = 0;
+	// Terms stored without a split tree have a V0 one.
+	if (request.terms && request.terms.splitTree === undefined)
+		request.terms.splitTree = BranchVersion.V0;
 	return JSON.stringify(ordered(request));
+};
+/** What a flow was asked for. Terms stored without a split tree have a V0 one. */
+const requestOf = (flow: Flow): FundingWalletRequest => {
+	const request = decode<FundingWalletRequest>(flow.request);
+	request.terms.splitTree ??= BranchVersion.V0;
+	return request;
 };
 const recordKey = (
 	record: Pick<OwnedAssetRecord, 'assetId' | 'scriptKey' | 'anchorOutPoint'>
@@ -375,7 +390,7 @@ export class FundingWallet {
 	get(id: Buffer): FundingWalletSnapshot {
 		const flow = this.load(id);
 		return {
-			...decode<FundingWalletRequest>(flow.request),
+			...requestOf(flow),
 			stage: flow.stage,
 			inputs: flow.inputs,
 			packets: this.packets(flow),
@@ -401,7 +416,11 @@ export class FundingWallet {
 	 * reorg repair stores one: under the wallet's lock, and only over the
 	 * bytes it was read from. The next read finds it moved.
 	 */
-	private async file(record: OwnedAssetRecord, refresh = false): Promise<File> {
+	private async file(
+		record: OwnedAssetRecord,
+		refresh = false,
+		context = this.cfg.verifierContext
+	): Promise<File> {
 		const get = (): Promise<Buffer | undefined> =>
 			this.cfg.stores.proofs.getProofFile(
 				record.assetId,
@@ -414,14 +433,14 @@ export class FundingWallet {
 		const file = decodeFile(raw);
 		let moved = false;
 		try {
-			await verifyFile(file, this.cfg.verifierContext);
+			await verifyFile(file, context);
 		} catch (error) {
 			if (
 				!refresh ||
 				!(await refreshChainInclusion(this.cfg.chain, { files: [file] }))
 			)
 				throw error;
-			await verifyFile(file, this.cfg.verifierContext);
+			await verifyFile(file, context);
 			moved = true;
 		}
 		const proof = fileLastProof(file);
@@ -444,17 +463,20 @@ export class FundingWallet {
 		return file;
 	}
 	/**
-	 * The verified file of a record that selection may take, or undefined
-	 * when a proof of it names a block that left the best chain. The peer
-	 * and a universe refuse such a proof, so the record is passed over until
-	 * the reorg repair moves it. Any other failure fails the selection.
+	 * The verified file of a record that selection may take, or why it may
+	 * not. `stale`: a proof of it names a block that left the best chain. The
+	 * peer and a universe refuse such a proof, so the record is passed over
+	 * until the reorg repair moves it. `old-format`: an activation height
+	 * refuses it, for good. Any other failure fails the selection.
 	 */
 	private async selectable(
 		record: OwnedAssetRecord
-	): Promise<File | undefined> {
+	): Promise<File | 'stale' | ProofRefusal> {
 		try {
 			return await this.file(record);
 		} catch (error) {
+			const refused = proofRefusal(error);
+			if (refused) return refused;
 			let stale = false;
 			try {
 				const raw = await this.cfg.stores.proofs.getProofFile(
@@ -470,7 +492,7 @@ export class FundingWallet {
 			} catch {
 				// Not shown to be stale: the first failure stands.
 			}
-			if (stale) return undefined;
+			if (stale) return 'stale';
 			throw error;
 		}
 	}
@@ -555,7 +577,7 @@ export class FundingWallet {
 				await this.cfg.lock('wallet', () => this.select(flow));
 			if (flow.stage === 'selected') await this.signPackets(flow);
 			if (flow.stage === 'signed') {
-				const terms = decode<FundingWalletRequest>(flow.request).terms;
+				const terms = requestOf(flow).terms;
 				const outputs = this.packets(flow)
 					.slice(0, flow.activePackets)
 					.map(
@@ -575,7 +597,7 @@ export class FundingWallet {
 	}
 
 	private async select(flow: Flow): Promise<void> {
-		const { terms } = decode<FundingWalletRequest>(flow.request);
+		const { terms } = requestOf(flow);
 		const owner = ownerOf(flow.id);
 		// As in a send, records marked spentExternally come last, and count
 		// only if the chain lists their anchor again.
@@ -589,23 +611,36 @@ export class FundingWallet {
 			);
 		const selected: OwnedAssetRecord[] = [];
 		const files = new Map<OwnedAssetRecord, File>();
+		// Outputs that hold refused units. The funding moves all an output
+		// holds, and the proof of those cannot be carried on.
+		const mixed = new Set(
+			all
+				.filter((record) => record.refused && !record.spent)
+				.map((record) => record.anchorOutPoint)
+		);
 		for (const wanted of terms.assets) {
 			let total = 0n;
 			let stale = 0n;
+			let stuck = 0n;
 			for (const record of all) {
 				if (
 					record.assetId !== hex(wanted.assetId) ||
 					record.spent ||
+					record.refused ||
 					record.watchOnly ||
 					(record.reservedBy && record.reservedBy !== owner) ||
 					isPrunable(decodeAsset(unhex(record.asset)))
 				)
 					continue;
+				if (mixed.has(record.anchorOutPoint)) {
+					stuck += BigInt(record.amount);
+					continue;
+				}
 				// Verified as it is taken: a wallet checks the proofs of what it
 				// funds with, and of what it passes over, no others.
 				const file = await this.selectable(record);
-				if (!file) {
-					stale += BigInt(record.amount);
+				if (typeof file === 'string') {
+					if (file === 'stale') stale += BigInt(record.amount);
 					continue;
 				}
 				if (record.spentExternally && !(await unspent(fileLastProof(file))))
@@ -620,7 +655,9 @@ export class FundingWallet {
 					E.AssetMismatch,
 					stale
 						? `insufficient spendable assets for channel funding: ${stale} more are held by proofs that name a block that left the best chain, until the reorg repair moves them`
-						: 'insufficient spendable assets for channel funding'
+						: stuck
+							? `insufficient spendable assets for channel funding: ${stuck} more are in outputs that also hold units whose proof is in an older format, and cannot be spent yet`
+							: 'insufficient spendable assets for channel funding'
 				);
 		}
 		const chosen: FundingInput[] = [];
@@ -682,7 +719,7 @@ export class FundingWallet {
 						);
 					}
 				}
-				prepareOutputAssets(packet);
+				prepareOutputAssets(packet, terms.splitTree);
 				active.push(packet);
 			}
 		}
@@ -756,6 +793,19 @@ export class FundingWallet {
 		flow.stage = 'selected';
 		this.save(flow);
 	}
+	/**
+	 * Refuses a funding whose split tree this wallet's own proofs may not
+	 * have, as one an older version of it began.
+	 */
+	private checkSplitTrees(packets: VPacket[]): void {
+		const made = splitTreeToMake(
+			this.cfg.verifierContext.splitTreeActivationHeight
+		);
+		validateSplitRootLocators(
+			packets,
+			splitTreeVersions(made === BranchVersion.V1)
+		);
+	}
 	private async signPackets(flow: Flow): Promise<void> {
 		// Still held: reserving again is a check, and changes nothing.
 		if (
@@ -786,12 +836,12 @@ export class FundingWallet {
 			}
 		for (const packet of packets)
 			await signVirtualTransaction(packet, this.cfg.signer);
-		const { terms } = decode<FundingWalletRequest>(flow.request);
+		const { terms } = requestOf(flow);
 		createOutputCommitments(packets, {
 			noSTXOProofs: !terms.stxo,
 			spenderLeaves: terms.spender
 		});
-		validateSplitRootLocators(packets);
+		this.checkSplitTrees(packets);
 		const ownership: Proof[] = [];
 		for (const packet of packets.slice(0, flow.activePackets))
 			for (const input of packet.inputs) {
@@ -843,6 +893,7 @@ export class FundingWallet {
 				].includes(state.phase)
 			)
 				fail(E.InvalidState, 'native channel keys have not been negotiated');
+			this.checkSplitTrees(this.packets(flow));
 			await this.cfg.funding.waitForPhase(id, [state.phase], 1);
 			if (flow.stage === 'proposed') await this.fundAnchor(flow);
 			if (flow.stage === 'funded') {
@@ -868,7 +919,7 @@ export class FundingWallet {
 		});
 	}
 	private async fundAnchor(flow: Flow): Promise<void> {
-		const request = decode<FundingWalletRequest>(flow.request);
+		const request = requestOf(flow);
 		const negotiation = this.cfg.funding.get(unhex(flow.id)).negotiation!;
 		const packets = this.packets(flow);
 		for (const packet of packets)
@@ -1020,7 +1071,7 @@ export class FundingWallet {
 			noSTXOProofs: true
 		});
 		const template = decode<AnchorTemplate>(flow.template!);
-		const request = decode<FundingWalletRequest>(flow.request);
+		const request = requestOf(flow);
 		return packets.slice(0, flow.activePackets).map((packet) => {
 			const index = packet.outputs.findIndex(
 				(output) => output.anchorOutputIndex === 0
@@ -1040,7 +1091,9 @@ export class FundingWallet {
 	}
 	/**
 	 * The record and the whole proof file of every output the packets made,
-	 * as the confirmed transaction anchors them. Each file is verified.
+	 * as the confirmed transaction anchors them. Each file is verified. One
+	 * that only an activation height refuses is kept, its record marked: the
+	 * transaction is on the chain, and holds the wallet's other units too.
 	 */
 	private async transitionOutputs(
 		parts: {
@@ -1067,7 +1120,10 @@ export class FundingWallet {
 						record.scriptKey === hex(input.prevId.scriptKey)
 				);
 				if (!prior) fail(E.InvalidProof, 'funding history input is missing');
-				files.push(await this.file(prior!, true));
+				const kept = await verifyKept(this.cfg.verifierContext, (context) =>
+					this.file(prior!, true, context)
+				);
+				files.push(kept.result);
 			}
 			for (let index = 0; index < packet.outputs.length; index++) {
 				const output = packet.outputs[index];
@@ -1084,7 +1140,10 @@ export class FundingWallet {
 				});
 				const file = decodeFile(encodeFile(files[0]));
 				appendProof(file, p);
-				await verifyFile(file, this.cfg.verifierContext);
+				const { refused } = await verifyKept(
+					this.cfg.verifierContext,
+					(context) => verifyFile(file, context)
+				);
 				const loc = locator(p);
 				const prior = parts.inputs.find(
 					(record) =>
@@ -1110,6 +1169,7 @@ export class FundingWallet {
 						anchorKeyDescriptor,
 						watchOnly: !scriptKeyDescriptor || !anchorKeyDescriptor,
 						spent: isBurn(p.asset) || isUnSpendable(p.asset),
+						...(refused ? { refused } : {}),
 						...(output.scriptKey.tweakedScriptKey?.tweak.length
 							? {
 									scriptKeyTweak: hex(output.scriptKey.tweakedScriptKey.tweak)
@@ -1131,7 +1191,7 @@ export class FundingWallet {
 	changeRecord(id: Buffer): FundingChangeRecord | undefined {
 		const flow = this.load(id);
 		if (!flow.signedTx || !flow.template) return undefined;
-		const { terms } = decode<FundingWalletRequest>(flow.request);
+		const { terms } = requestOf(flow);
 		return {
 			version: 1,
 			pendingChannelId: flow.id,
@@ -1247,7 +1307,7 @@ export class FundingWallet {
 			const block = await this.cfg.chain.waitForConfirmation(transaction);
 			await this.cfg.chain.verifyHeader(block.header, block.height);
 			const fundingOutputs = this.suffixes(flow, block);
-			const { terms } = decode<FundingWalletRequest>(flow.request);
+			const { terms } = requestOf(flow);
 			const results = await this.transitionOutputs(
 				{
 					packets: this.packets(flow),

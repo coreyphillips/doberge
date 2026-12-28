@@ -23,6 +23,7 @@ import {
 	address as tapAddress,
 	asset,
 	encoding,
+	mssmt,
 	proof,
 	tappsbt,
 	tapsend,
@@ -93,13 +94,15 @@ describe('createBeignetAdapter network mapping', function () {
 		hrp: string;
 		coinType: number;
 		activationHeight: number | undefined;
+		splitTreeActivationHeight: number | undefined;
 	}[] = [
 		{
 			network: Network.bitcoin,
 			is: 'mainnet',
 			hrp: 'tapbc',
 			coinType: 0,
-			activationHeight: 971_750
+			activationHeight: 971_750,
+			splitTreeActivationHeight: 978_493
 		},
 		{
 			network: Network.bitcoin,
@@ -107,7 +110,8 @@ describe('createBeignetAdapter network mapping', function () {
 			is: 'mainnet',
 			hrp: 'tapbc',
 			coinType: 0,
-			activationHeight: 971_750
+			activationHeight: 971_750,
+			splitTreeActivationHeight: 978_493
 		},
 		{
 			network: Network.testnet,
@@ -115,7 +119,8 @@ describe('createBeignetAdapter network mapping', function () {
 			is: 'testnet3',
 			hrp: 'taptb',
 			coinType: 1,
-			activationHeight: 5_183_000
+			activationHeight: 5_183_000,
+			splitTreeActivationHeight: 5_360_000
 		},
 		{
 			network: Network.testnet,
@@ -123,25 +128,28 @@ describe('createBeignetAdapter network mapping', function () {
 			is: 'testnet4',
 			hrp: 'taptb',
 			coinType: 1,
-			activationHeight: 157_000
+			activationHeight: 157_000,
+			splitTreeActivationHeight: 164_500
 		},
 		{
 			network: Network.signet,
 			is: 'signet',
 			hrp: 'taptb',
 			coinType: 1,
-			activationHeight: 326_200
+			activationHeight: 326_200,
+			splitTreeActivationHeight: 331_000
 		},
 		{
 			network: Network.regtest,
 			is: 'regtest',
 			hrp: 'taprt',
 			coinType: 1,
-			activationHeight: undefined
+			activationHeight: undefined,
+			splitTreeActivationHeight: undefined
 		}
 	];
 	for (const c of cases) {
-		it(`maps ${c.network}${c.tapNetwork ? ` with tapNetwork ${c.tapNetwork}` : ''} to ${c.is}: its address prefix, coin type and activation height`, async () => {
+		it(`maps ${c.network}${c.tapNetwork ? ` with tapNetwork ${c.tapNetwork}` : ''} to ${c.is}: its address prefix, coin type and activation heights`, async () => {
 			const wallet = await openWallet(c.network);
 			try {
 				const tap = createBeignetAdapter(
@@ -150,11 +158,18 @@ describe('createBeignetAdapter network mapping', function () {
 				);
 				expect(tap.network).to.equal(c.is);
 				expect(tap.keys.coinType).to.equal(c.coinType);
-				expect(tap.minter.verifierContext().activationHeight).to.equal(
-					c.activationHeight
-				);
-				expect(tap.freighter.verifierContext().activationHeight).to.equal(
-					c.activationHeight
+				for (const flow of [tap.minter, tap.freighter]) {
+					const ctx = flow.verifierContext();
+					expect(ctx.activationHeight).to.equal(c.activationHeight);
+					expect(ctx.splitTreeActivationHeight).to.equal(
+						c.splitTreeActivationHeight
+					);
+				}
+				// Where the network names a height, its format is made already.
+				expect(tap.freighter.splitTree).to.equal(
+					c.splitTreeActivationHeight === undefined
+						? mssmt.BranchVersion.V0
+						: mssmt.BranchVersion.V1
 				);
 				const addr = await tap.freighter.createAddress({
 					genesis: {
@@ -175,6 +190,23 @@ describe('createBeignetAdapter network mapping', function () {
 			}
 		});
 	}
+	it('hands both flows the activation heights a regtest wallet names', async () => {
+		const wallet = await openWallet(Network.regtest);
+		try {
+			const tap = createBeignetAdapter(wallet, {
+				activationHeight: 1,
+				splitTreeActivationHeight: 2
+			});
+			for (const flow of [tap.minter, tap.freighter]) {
+				const ctx = flow.verifierContext();
+				expect(ctx.activationHeight).to.equal(1);
+				expect(ctx.splitTreeActivationHeight).to.equal(2);
+			}
+			expect(tap.freighter.splitTree).to.equal(mssmt.BranchVersion.V1);
+		} finally {
+			await wallet.stop();
+		}
+	});
 	it('refuses to guess which testnet a Beignet testnet wallet is on', async () => {
 		const wallet = await openWallet(Network.testnet);
 		try {

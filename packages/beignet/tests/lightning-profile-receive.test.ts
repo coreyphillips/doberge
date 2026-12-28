@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, rfq } from 'ts-tap';
+import { lightning, mssmt, rfq } from 'ts-tap';
 import { NOMINAL_ASSET_RATE } from '../src/lightning';
 import type { IAuxiliaryIncomingHtlc } from '../src/lightning-engine';
 import { AssetPayments } from '../src/lightning-payments';
@@ -330,6 +330,7 @@ describe('receives over a channel of the private splice profile', () => {
 		const before = new AssetPayments({
 			store: made.made.store,
 			chainParamsHrp: 'taprt',
+			splitTree: mssmt.BranchVersion.V0,
 			now: (): bigint => made.made.clock.now,
 			ready: (): boolean => false
 		});

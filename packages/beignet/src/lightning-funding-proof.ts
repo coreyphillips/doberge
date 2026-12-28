@@ -174,17 +174,25 @@ export interface ConfirmAssetFundingOptions extends AssetFundingProofOptions {
 
 /**
  * Idempotent confirmation, watch-only provenance import and recovery
- * registration. The controller takes the funding as confirmed last.
+ * registration. The controller takes the funding as confirmed last. A
+ * funding that only a proof activation height refuses is confirmed like any
+ * other, with its record marked: the channel is there, and its bitcoin comes
+ * back through it.
  */
 export async function confirmAssetFunding(
 	options: ConfirmAssetFundingOptions
 ): Promise<ConfirmedAssetFunding> {
-	const result = await reconstructAssetFundingProofs(
-		options.controller.get(options.pendingChannelId),
-		options
+	const { verification } = options;
+	const { result } = await proof.verifyKept(verification.context, (context) =>
+		reconstructAssetFundingProofs(
+			options.controller.get(options.pendingChannelId),
+			{ ...options, verification: { ...verification, context } }
+		)
 	);
 	for (const file of result.files)
-		await options.freighter.importProof(file, undefined, result.groupProofs);
+		await options.freighter.importProof(file, undefined, result.groupProofs, {
+			keepRefused: true
+		});
 	await options.recovery.registerFunding(options.channelId, result.files);
 	// Last: a host confirms a funding the controller holds active no
 	// further, so an import or a registration that failed is tried again.

@@ -237,6 +237,37 @@ describe('tapchannelmsg pinned Go interoperability', () => {
 		);
 		expect(cmsg.outputSum(channel.fundedAssets)).to.equal(amount);
 	});
+	it('says in a shutdown that the close has V1 split trees by an odd record of its own, and leaves every other shutdown as it was', () => {
+		const pinned = bytes('shutdown');
+		const plain = cmsg.decodeAuxShutdownMsg(pinned);
+		expect(plain.splitTreeV1).to.equal(undefined);
+		const marked = cmsg.encodeAuxShutdownMsg({ ...plain, splitTreeV1: true });
+		expect(marked).to.deep.equal(
+			replace(
+				pinned,
+				cmsg.ChannelRecordType.SplitTreeV1Shutdown,
+				Buffer.from([1])
+			)
+		);
+		// Odd, so that a peer from before it passes over it.
+		expect(cmsg.ChannelRecordType.SplitTreeV1Shutdown % 2n).to.equal(1n);
+		const back = cmsg.decodeAuxShutdownMsg(marked);
+		expect(back.splitTreeV1).to.equal(true);
+		expect(
+			cmsg.encodeAuxShutdownMsg({ ...back, splitTreeV1: undefined })
+		).to.deep.equal(pinned);
+		throwsCode(
+			() =>
+				cmsg.decodeAuxShutdownMsg(
+					replace(
+						pinned,
+						cmsg.ChannelRecordType.SplitTreeV1Shutdown,
+						Buffer.from([2])
+					)
+				),
+			cmsg.TapchannelmsgErrorCode.InvalidRecord
+		);
+	});
 	it('dispatches the four pinned custom message types', () => {
 		for (const [type, name] of [
 			[53140, 'tx-asset-input-proof'],

@@ -10,6 +10,7 @@ import type { Asset, OutPoint } from '../asset/types';
 import type { TapCommitment } from '../commitment/tap-commitment';
 import type { KeyDescriptor, KeyRing } from '../keychain';
 import { fromPsbtKeyDescriptor, toPsbtKeyDescriptor } from '../keychain';
+import { BranchVersion } from '../mssmt/node';
 import type { Proof } from '../proof/proof';
 import { TAPROOT_ASSETS_KEY_FAMILY } from '../tapgarden/interface';
 import { setAnchorInternalKey, setInputAsset } from '../tappsbt/create';
@@ -191,7 +192,8 @@ export const createPassivePacket = (
 		);
 	}
 	vPkt.outputs.push(out);
-	prepareOutputAssets(vPkt);
+	// The asset moves whole, so no split tree is made.
+	prepareOutputAssets(vPkt, BranchVersion.V1);
 	return vPkt;
 };
 

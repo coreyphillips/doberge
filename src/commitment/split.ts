@@ -1,6 +1,6 @@
 import { TapError } from '../errors';
 import { ByteWriter, sha256 } from '../encoding';
-import type { LeafNode, Tree } from '../mssmt';
+import type { BranchVersion, LeafNode, Tree } from '../mssmt';
 import type { Proof } from '../mssmt/proof';
 import { CompactedTree, MemoryTreeStore, checkedAdd } from '../mssmt';
 import { parseCompressedPubKey } from '../crypto/keys';
@@ -103,6 +103,10 @@ const spendTemplate = (a: Asset): Asset => ({
  * every input. Each split asset carries a proof of its leaf in that tree.
  * Amounts must add up exactly; a zero-amount root must use the NUMS key.
  *
+ * `splitTree` is the version of the tree's branches. From a network's split
+ * tree activation height on only V1 verifies; a wallet from before that
+ * format takes only V0.
+ *
  * Every leaf commits to `rootLockTimes`, because the VM rebuilds each split
  * leaf with the root asset's lock times. Go commits zero here, so it cannot
  * split a spend whose root is time-locked.
@@ -111,6 +115,7 @@ export const newSplitCommitment = (
 	inputs: readonly SplitCommitmentInput[],
 	rootLocator: SplitLocator,
 	externalLocators: readonly SplitLocator[],
+	splitTree: BranchVersion,
 	rootLockTimes?: { lockTime: bigint; relativeLockTime: bigint }
 ): SplitCommitment => {
 	if (inputs.length === 0) {
@@ -142,7 +147,7 @@ export const newSplitCommitment = (
 	const locators = [...externalLocators, rootLocator];
 	const rootIdx = locators.length - 1;
 	const splitAssets = new Map<string, SplitAsset>();
-	const tree = new CompactedTree(new MemoryTreeStore());
+	const tree = new CompactedTree(new MemoryTreeStore(), splitTree);
 	let remaining = total;
 	locators.forEach((l, idx) => {
 		if (idx !== rootIdx && l.amount === 0n) {

@@ -278,6 +278,7 @@ describe('confirming the funding of an asset channel', () => {
 				}
 			},
 			chain,
+			verification: { context: {} },
 			fetchProvenance: async (): Promise<never> => {
 				steps.push('provenance');
 				throw new Error('not reached');

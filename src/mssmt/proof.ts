@@ -4,6 +4,7 @@ import { MssmtErrorCode } from './errors';
 import type { Node } from './node';
 import {
 	BranchNode,
+	BranchVersion,
 	ComputedNode,
 	EMPTY_TREE,
 	HASH_SIZE,
@@ -11,6 +12,7 @@ import {
 	MAX_TREE_LEVELS,
 	bitIndex,
 	branchHash,
+	branchHashV1,
 	checkHash
 } from './node';
 
@@ -28,7 +30,11 @@ export class Proof {
 	}
 
 	/** Recomputes the root from the leaf at `key`. Throws on a bad proof or key. */
-	root(key: Uint8Array, leaf: Node): BranchNode {
+	root(
+		key: Uint8Array,
+		leaf: Node,
+		version: BranchVersion = BranchVersion.V0
+	): BranchNode {
 		checkHash(key, 'key');
 		if (this.nodes.length !== MAX_TREE_LEVELS) {
 			throw new TapError(
@@ -41,8 +47,8 @@ export class Proof {
 			const sibling = this.nodes[LAST_BIT_INDEX - i];
 			current =
 				bitIndex(i, key) === 0
-					? new BranchNode(current, sibling)
-					: new BranchNode(sibling, current);
+					? new BranchNode(current, sibling, version)
+					: new BranchNode(sibling, current, version);
 		}
 		return current as BranchNode;
 	}
@@ -158,15 +164,16 @@ export const decodeProof = (b: Buffer): Proof =>
 	CompressedProof.decode(b).decompress();
 
 /**
- * Checks that `leaf` sits at `key` under `root`. Pass the empty leaf to check
- * an exclusion proof. Never throws: a malformed or overflowing proof is
- * simply not valid.
+ * Checks that `leaf` sits at `key` under `root`, in a tree of `version`
+ * branches. Pass the empty leaf to check an exclusion proof. Never throws: a
+ * malformed or overflowing proof is simply not valid.
  */
 export const verifyMerkleProof = (
 	key: Uint8Array,
 	leaf: Node,
 	proof: Proof,
-	root: Node
+	root: Node,
+	version: BranchVersion = BranchVersion.V0
 ): boolean => {
 	if (proof.nodes.length !== MAX_TREE_LEVELS || key.length !== HASH_SIZE) {
 		return false;
@@ -176,9 +183,14 @@ export const verifyMerkleProof = (
 	for (let i = LAST_BIT_INDEX; i >= 0; i--) {
 		const sibling = proof.nodes[LAST_BIT_INDEX - i];
 		const sh = sibling.nodeHash();
-		s += sibling.nodeSum();
-		if (s > U64_MAX_SUM) return false;
-		h = bitIndex(i, key) === 0 ? branchHash(h, sh, s) : branchHash(sh, h, s);
+		const ss = sibling.nodeSum();
+		const sum = s + ss;
+		if (sum > U64_MAX_SUM) return false;
+		const isLeft = bitIndex(i, key) === 0;
+		if (version === BranchVersion.V1)
+			h = isLeft ? branchHashV1(h, s, sh, ss) : branchHashV1(sh, ss, h, s);
+		else h = isLeft ? branchHash(h, sh, sum) : branchHash(sh, h, sum);
+		s = sum;
 	}
 	return h.equals(root.nodeHash()) && s === root.nodeSum();
 };

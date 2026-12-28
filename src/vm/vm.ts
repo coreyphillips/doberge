@@ -1,5 +1,5 @@
 import { TapError, type TapErrorCode } from '../errors';
-import type { Asset, Witness } from '../asset/types';
+import type { Asset, SplitCommitmentRoot, Witness } from '../asset/types';
 import { AssetType, ScriptVersionV0 } from '../asset/types';
 import { assetId, assetLeaf, isSameGroup } from '../asset/commitment';
 import {
@@ -10,8 +10,8 @@ import {
 	ZERO_PREV_ID
 } from '../asset/predicates';
 import { splitLocatorHash, type SplitAsset } from '../commitment/split';
-import { ComputedNode } from '../mssmt/node';
-import { verifyMerkleProof } from '../mssmt/proof';
+import { BranchVersion, ComputedNode, type LeafNode } from '../mssmt/node';
+import { verifyMerkleProof, type Proof } from '../mssmt/proof';
 import type { ChainLookup } from '../asset/chain';
 import type { MsgTx, TxOut } from '../tx';
 import {
@@ -53,6 +53,11 @@ export interface EngineOptions {
 	/** Required unless time lock validation is skipped. */
 	chainLookup?: ChainLookup;
 	skipTimeLockValidation?: boolean;
+	/**
+	 * Versions a split tree's branches may have. {@link splitTreeVersions}
+	 * without an activation height by default: V0 and V1.
+	 */
+	splitTreeVersions?: readonly BranchVersion[];
 	/**
 	 * Require each witness to verify at least one signature, and every
 	 * signature to commit to the virtual output. Go has no such rule. A
@@ -113,13 +118,47 @@ const matchesAssetParams = (
 };
 
 /**
+ * Go's SplitTreeVersions: the versions the branches of a split tree may have,
+ * V1 alone where a split tree activation height requires it.
+ */
+export const splitTreeVersions = (
+	v1Required: boolean
+): readonly BranchVersion[] =>
+	v1Required ? [BranchVersion.V1] : [BranchVersion.V0, BranchVersion.V1];
+
+/**
+ * Whether `leaf` is at `key` in the split tree under `root`, with branches of
+ * one of `versions`. A leaf that is there in a V0 tree alone, where only V1
+ * is taken, throws SplitTreeV1Required, which tells a proof in the older
+ * format from a wrong one.
+ */
+export const isInSplitTree = (
+	key: Buffer,
+	leaf: LeafNode,
+	proof: Proof,
+	root: SplitCommitmentRoot,
+	versions: readonly BranchVersion[]
+): boolean => {
+	const node = new ComputedNode(root.hash, root.sum);
+	const found = (version: BranchVersion): boolean =>
+		verifyMerkleProof(key, leaf, proof, node, version);
+	if (versions.some(found)) return true;
+	if (!versions.includes(BranchVersion.V0) && found(BranchVersion.V0)) {
+		throw new VmError(VmErrorCode.SplitTreeV1Required);
+	}
+	return false;
+};
+
+/**
  * Checks a split asset's split commitment proof against the root asset's
- * split commitment root. The split leaf is the split asset without its split
- * commitment and with the root's lock times.
+ * split commitment root, for a split tree of one of `versions`. The split
+ * leaf is the split asset without its split commitment and with the root's
+ * lock times.
  */
 export const verifySplitCommitmentProof = (
 	rootAsset: Asset,
-	splitAsset: SplitAsset
+	splitAsset: SplitAsset,
+	versions: readonly BranchVersion[]
 ): void => {
 	const root = rootAsset.splitCommitmentRoot;
 	if (!root) throw new VmError(VmErrorCode.NoSplitCommitment);
@@ -142,13 +181,13 @@ export const verifySplitCommitmentProof = (
 		scriptKey: split.scriptKey,
 		amount: split.amount
 	});
-	const rootNode = new ComputedNode(root.hash, root.sum);
 	if (
-		!verifyMerkleProof(
+		!isInSplitTree(
 			key,
 			assetLeaf(leafAsset),
 			splitWitness.splitCommitment!.proof,
-			rootNode
+			root,
+			versions
 		)
 	) {
 		throw new VmError(VmErrorCode.InvalidSplitCommitmentProof);
@@ -307,7 +346,11 @@ export class Engine {
 		if (splitAsset.asset.amount === 0n && !isUnSpendable(splitAsset.asset)) {
 			throw new VmError(VmErrorCode.InvalidRootAsset);
 		}
-		verifySplitCommitmentProof(a, splitAsset);
+		verifySplitCommitmentProof(
+			a,
+			splitAsset,
+			this.opts.splitTreeVersions ?? splitTreeVersions(false)
+		);
 	}
 
 	private async validateStateTransition(): Promise<void> {

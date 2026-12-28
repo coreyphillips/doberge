@@ -252,7 +252,10 @@ const listed = (
 	message: failure.message
 });
 
-/** Durable close recovery. Every import follows full proof verification. */
+/**
+ * Durable close recovery. Every import follows full proof verification: see
+ * `check` for the one failure that does not end it.
+ */
 export class AssetRecoveryService {
 	private readonly running = new Map<string, Promise<AssetRecoveryReport>>();
 	private timer?: ReturnType<typeof setInterval>;
@@ -366,7 +369,7 @@ export class AssetRecoveryService {
 					BeignetLightningErrorCode.Recovery,
 					'Funding history must match the exact asset ID, outpoint and script key'
 				);
-			await proof.verifyFile(file, this.options.verifier);
+			await this.check(file);
 			this.saveFile(id, file);
 			keys.push(key);
 		}
@@ -937,6 +940,17 @@ export class AssetRecoveryService {
 		return { ...block, txMerkleProof: merkle };
 	}
 
+	/**
+	 * Verifies a file whose transactions are on the chain. One that only a
+	 * proof activation height refuses is followed to its end like any other:
+	 * its units can be given to nobody, but the output that holds them, and
+	 * its bitcoin, are the wallet's. Its record is marked `refused`.
+	 */
+	private async check(file: proof.File): Promise<void> {
+		await proof.verifyKept(this.options.verifier, (context) =>
+			proof.verifyFile(file, context)
+		);
+	}
 	/** Refresh only chain inclusion evidence while preserving every asset transition. */
 	refreshProofHistory(file: proof.File): Promise<proof.File> {
 		return this.refreshHistory(file);
@@ -959,7 +973,7 @@ export class AssetRecoveryService {
 			refreshed.push(p);
 		}
 		const result = proof.newFile(file.version, refreshed);
-		await proof.verifyFile(result, this.options.verifier);
+		await this.check(result);
 		return result;
 	}
 
@@ -1000,7 +1014,7 @@ export class AssetRecoveryService {
 			proof.encodeFile(file),
 			ownership,
 			undefined,
-			{ markSpentExternally: true }
+			{ markSpentExternally: true, keepRefused: true }
 		);
 		return key;
 	}
@@ -1103,7 +1117,7 @@ export class AssetRecoveryService {
 							BeignetLightningErrorCode.Recovery,
 							'Recovered proof history is missing'
 						);
-					await proof.verifyFile(file, this.options.verifier);
+					await this.check(file);
 				}
 				if (job.kind === 'commitment')
 					this.supersedeConflicting(
@@ -1180,7 +1194,7 @@ export class AssetRecoveryService {
 					);
 				const file = proof.decodeFile(proof.encodeFile(history));
 				proof.appendProof(file, output.proof);
-				await proof.verifyFile(file, this.options.verifier);
+				await this.check(file);
 				completed.push(file);
 			}
 		} else {
@@ -1206,18 +1220,24 @@ export class AssetRecoveryService {
 					noAssetAllocations: await this.options.noAssetAllocations?.(parentTx)
 				};
 			}
-			const finalized = await finalizeAssetSweep({
-				auxiliaryData,
-				transaction: bitcoin.Transaction.fromBuffer(
-					proof.encodeTx(transaction)
-				),
-				block,
-				inputFiles: histories,
-				verifier: this.options.verifier,
-				secondLevelParent: parent,
-				noAssetAllocations: await this.options.noAssetAllocations?.(transaction)
-			});
-			completed.push(...finalized.map((result) => result.file));
+			const noAssetAllocations =
+				await this.options.noAssetAllocations?.(transaction);
+			const finalized = await proof.verifyKept(
+				this.options.verifier,
+				(verifier) =>
+					finalizeAssetSweep({
+						auxiliaryData,
+						transaction: bitcoin.Transaction.fromBuffer(
+							proof.encodeTx(transaction)
+						),
+						block,
+						inputFiles: histories,
+						verifier,
+						secondLevelParent: parent,
+						noAssetAllocations
+					})
+			);
+			completed.push(...finalized.result.map((output) => output.file));
 		}
 		if (
 			this.read<RecoveryJob>(this.jobKey(job.channelId, job.txid))?.status ===

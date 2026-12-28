@@ -30,6 +30,7 @@ import {
 	type Proof,
 	type AssetSnapshot
 } from '../proof';
+import type { BranchVersion } from '../mssmt/node';
 import { newInputSet, inputSetKey } from '../tapscript/tx';
 import { Engine } from '../vm';
 import { ownershipProofPacket, type TweakedScriptKey } from '../tappsbt';
@@ -264,12 +265,17 @@ export const fundingCommitment = (
 	return trimSplitWitnesses(2, commitment);
 };
 
-/** Check all outputs together so no input can back two channel balances. */
+/**
+ * Check all outputs together so no input can back two channel balances. Their
+ * split trees have the version of the terms, or, while a proposal waits for
+ * the terms, one of `versions`.
+ */
 export const verifyFundingOutputs = async (
 	terms: FundingTerms,
 	outputs: readonly Asset[],
 	inputs: readonly Proof[],
-	verification: FundingVerification
+	verification: FundingVerification,
+	versions: readonly BranchVersion[] = [terms.splitTree]
 ): Promise<TapCommitment> => {
 	if (outputs.length !== terms.assets.length)
 		fail('funding output count differs from agreed assets');
@@ -320,7 +326,10 @@ export const verifyFundingOutputs = async (
 					return { prevId: fundingInputId(p), asset: p.asset };
 				})
 			),
-			{ chainLookup: verification.context.chainLookup }
+			{
+				chainLookup: verification.context.chainLookup,
+				splitTreeVersions: versions
+			}
 		).execute();
 	}
 	if (consumed.size !== previous.size)

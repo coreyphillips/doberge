@@ -22,12 +22,10 @@ import {
 
 type Context = IAuxiliarySweepContext;
 type Input = IAuxiliarySweepInput;
-export interface AssetSweepOptions {
+export interface AssetSweepOptions extends tapchannel.StxoFeatures {
 	chainParamsHrp: string;
 	destination: tapchannelmsg.AuxShutdownMsg;
 	funding: tapchannelmsg.OpenChannel;
-	stxo: boolean;
-	spender: boolean;
 }
 const fail = (message: string): never => {
 	throw new TapError(
@@ -291,7 +289,8 @@ function parentSecondLevel(
 		lockTime: source.locktime,
 		chainParamsHrp: options.chainParamsHrp,
 		stxo: options.stxo,
-		spender: options.spender
+		spender: options.spender,
+		splitTree: options.splitTree
 	});
 	if (
 		!tapsend
@@ -554,7 +553,8 @@ export const prepareAssetSweep = (
 		lockTime: BigInt(context.transaction.locktime),
 		relativeLockTime,
 		stxo: options.stxo,
-		spender: options.spender
+		spender: options.spender,
+		splitTree: options.splitTree
 	});
 	for (const packet of prepared.packets) {
 		const witnesses = packet.inputs.map((vin, index) => {

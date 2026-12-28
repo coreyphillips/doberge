@@ -204,7 +204,7 @@ export const buildCooperativeClose = (
 	const packets = [...packetsById.entries()]
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([, packet]) => packet);
-	signCommitVirtualPackets(packets);
+	signCommitVirtualPackets(packets, request.splitTree);
 	const outputCommitments = createOutputCommitments(packets, {
 		noSTXOProofs: !request.stxo,
 		spenderLeaves: request.spender
@@ -257,7 +257,8 @@ export const buildCooperativeClose = (
 		template,
 		commitment: toCommitment(allocations, packets, request),
 		stxo: request.stxo,
-		spender: request.spender
+		spender: request.spender,
+		splitTree: request.splitTree
 	};
 };
 

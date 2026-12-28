@@ -388,6 +388,7 @@ export function updateRequest(
 		chainParamsHrp: 'taprt',
 		stxo: true,
 		spender: true,
+		splitTree: tapchannel.JOINT_SPLIT_TREE,
 		fundingProofs: fundingFiles(m.fundingProofs)
 			.files.map(proof.fileLastProof)
 			.filter(
@@ -484,7 +485,8 @@ export function updateOutputs(
 			lockTime: d.child.locktime,
 			chainParamsHrp: 'taprt',
 			stxo: true,
-			spender: true
+			spender: true,
+			splitTree: tapchannel.JOINT_SPLIT_TREE
 		});
 		const sl = tapsend.allocationAuxLeaf(second.allocation);
 		edge.secondLevelLeaf = {

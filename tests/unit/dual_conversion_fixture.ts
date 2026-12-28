@@ -18,6 +18,7 @@ import {
 import { fund, groupedFundingFixture } from './dual_grouped_funding_fixture';
 import { newEnv, type Env, type TestKeys } from './tapgarden_fixtures';
 import { keyFromRecord, type KeyDescriptor } from '../../src/tapgarden';
+import { BranchVersion } from '../../src/mssmt';
 
 type Owner = 'initiator' | 'acceptor';
 type Witness = lightning.DualFundingSpend & { signature: Buffer };
@@ -186,7 +187,7 @@ async function oneCoin(
 			tappsbt.VPacketVersion.V1
 		);
 		tappsbt.setInputAsset(p, 0, tip.asset, derivation(gfx.keys[n]));
-		tapsend.prepareOutputAssets(p);
+		tapsend.prepareOutputAssets(p, BranchVersion.V0);
 		return p;
 	});
 	for (const [n, p] of packets.entries())
@@ -423,7 +424,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 		),
 		tweak: Buffer.alloc(0)
 	});
-	tapsend.prepareOutputAssets(packet);
+	tapsend.prepareOutputAssets(packet, BranchVersion.V0);
 	await tapsend.signVirtualTransaction(packet, env.keys);
 	const commitments = tapsend.createOutputCommitments([packet], {
 		noSTXOProofs: false,
@@ -811,7 +812,8 @@ export async function spendWithdrawal(
 		lockTime: 0n,
 		relativeLockTime: 0n,
 		stxo: true,
-		spender: true
+		spender: true,
+		splitTree: BranchVersion.V0
 	});
 	const [packet] = sweep.packets;
 	const signing = tapchannel.virtualSigningRequest(

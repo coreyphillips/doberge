@@ -1,7 +1,7 @@
 import { TapError, isTapError, type TapErrorCode } from '../errors';
 import { ecc } from '../crypto/keys';
-import { ComputedNode } from '../mssmt/node';
-import { verifyMerkleProof, type Proof as MerkleProof } from '../mssmt/proof';
+import type { BranchVersion } from '../mssmt/node';
+import type { Proof as MerkleProof } from '../mssmt/proof';
 import type { Asset, OutPoint, PrevId } from '../asset/types';
 import { genesisId } from '../asset/genesis';
 import {
@@ -24,6 +24,7 @@ import {
 	type TapCommitment
 } from '../commitment/tap-commitment';
 import { splitLocatorFromAsset, splitLocatorHash } from '../commitment/split';
+import { isInSplitTree } from '../vm/vm';
 import { ProofErrorCode } from './errors';
 import { txSpendsPrevOut, type BlockHeader, type MsgTx } from './tx';
 import { verifyTxMerkleProof, type TxMerkleProof } from './merkle';
@@ -42,7 +43,12 @@ import {
 	type ProofCommitmentKeys,
 	type TaprootProof
 } from './taproot';
-import { verifyActivation, type ChainLookup } from './activation';
+import {
+	proofSplitTreeVersions,
+	verifyActivation,
+	type ActivationHeights,
+	type ChainLookup
+} from './activation';
 import type { AssetSnapshot } from './verify';
 
 /**
@@ -50,7 +56,7 @@ import type { AssetSnapshot } from './verify';
  * resolve to signal success and reject to fail verification; a rejection is
  * passed through unchanged.
  */
-export interface VerifierContext {
+export interface VerifierContext extends ActivationHeights {
 	/** Checks that the header is on the best chain at the given height. */
 	headerVerifier(header: BlockHeader, height: number): Promise<void>;
 	/** Checks the transaction merkle proof. Defaults to {@link defaultMerkleVerifier}. */
@@ -66,11 +72,6 @@ export interface VerifierContext {
 	 * the VM in {@link verifyProof}, which needs it as Go's does.
 	 */
 	chainLookup?: ChainLookup;
-	/**
-	 * Height from which the activation rules apply. Unset turns them off; see
-	 * {@link ACTIVATION_HEIGHTS} for the network values.
-	 */
-	activationHeight?: number;
 	/**
 	 * Verifies the proof file of an additional input, resolving to its last
 	 * snapshot. Defaults to a full verifyFile under this context. Supply it
@@ -379,7 +380,10 @@ const verifySplitRootProof = (p: Proof): void => {
  * own split commitment tree. Lock times are taken from the root, as the VM
  * does for every split leaf.
  */
-const verifyRootLocatorProof = (p: Proof): void => {
+const verifyRootLocatorProof = (
+	p: Proof,
+	versions: readonly BranchVersion[]
+): void => {
 	const locatorProof: MerkleProof | undefined = p.rootLocatorProof;
 	if (!locatorProof) return;
 	let root: Asset;
@@ -407,8 +411,7 @@ const verifyRootLocatorProof = (p: Proof): void => {
 		prevWitnesses: [{ prevId, txWitness: [] }]
 	};
 	const key = splitLocatorHash(splitLocatorFromAsset(root, outputIndex));
-	const rootNode = new ComputedNode(scr.hash, scr.sum);
-	if (!verifyMerkleProof(key, assetLeaf(leafAsset), locatorProof, rootNode)) {
+	if (!isInSplitTree(key, assetLeaf(leafAsset), locatorProof, scr, versions)) {
 		throw new TapError(ProofErrorCode.InvalidRootLocatorProof);
 	}
 };
@@ -487,7 +490,10 @@ const verifyExclusionProofs = (p: Proof): number | undefined => {
 };
 
 /** Steps 2 to 4: inclusion, split root, root locator and exclusion proofs. */
-const verifyProofs = (p: Proof): TapCommitment => {
+const verifyProofs = (
+	p: Proof,
+	versions: readonly BranchVersion[]
+): TapCommitment => {
 	validateAsset(p.asset);
 	const c = verifyInclusionProof(p);
 	if (hasSplitCommitmentWitness(p.asset)) {
@@ -495,7 +501,7 @@ const verifyProofs = (p: Proof): TapCommitment => {
 			throw new TapError(ProofErrorCode.MissingSplitRootProof);
 		verifySplitRootProof(p);
 	}
-	verifyRootLocatorProof(p);
+	verifyRootLocatorProof(p, versions);
 	const exclusionVersion = verifyExclusionProofs(p);
 	if (
 		exclusionVersion !== undefined &&
@@ -629,7 +635,15 @@ export const verifyProofIntegrity = async (
 	}
 
 	// 2 to 4. Inclusion, split root, root locator and exclusion proofs.
-	const tapCommitment = verifyProofs(p);
+	const tapCommitment = verifyProofs(
+		p,
+		await proofSplitTreeVersions(
+			p,
+			ctx.splitTreeActivationHeight,
+			ctx.chainLookup,
+			skipChain
+		)
+	);
 
 	// 5. A genesis asset reveals its genesis and meta; nothing else may.
 	const genesis = isGenesisAsset(p.asset);

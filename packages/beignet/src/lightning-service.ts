@@ -1,6 +1,7 @@
 import {
 	asset as taprootAsset,
 	lightning,
+	mssmt,
 	proof,
 	TapError,
 	tapgarden,
@@ -10,7 +11,8 @@ import {
 	type rfq,
 	type tapchannelmsg,
 	type tapfreighter,
-	type tapsend
+	type tapsend,
+	vm
 } from 'ts-tap';
 import { BeignetErrorCode } from './keys';
 import {
@@ -497,6 +499,20 @@ export interface AssetChannelView {
 	 */
 	undeliveredOutcomes?: number;
 	/**
+	 * Set on a channel opened with the older transition proof format, which
+	 * carries no more payments (`ERR_BEIGNET_LN_OLD_CHANNEL`): update both
+	 * sides, then close it together. A force close gives back its bitcoin,
+	 * and loses its units while both sides hold some.
+	 */
+	oldFormat?: true;
+	/**
+	 * Set, beside `oldFormat`, when the funding itself confirmed at or after
+	 * the network's activation height in that format: the units of the
+	 * channel can be given to nobody, however it closes. Its bitcoin comes
+	 * back with the close.
+	 */
+	refused?: proof.ProofRefusal;
+	/**
 	 * Set from the moment an open this wallet began selects its inputs until
 	 * its funding has confirmed: the wallet's on-chain records still list
 	 * those inputs, unspent, with this name as their `reservedBy`. They are
@@ -889,6 +905,7 @@ const {
 	NORMAL,
 	SHUTTING_DOWN
 } = native.channel.ChannelState;
+const { V1 } = mssmt.BranchVersion;
 /**
  * How long `quotePayment` and `payInvoice` wait, in milliseconds, for a
  * channel that becomes usable on its own.
@@ -964,6 +981,17 @@ export const ASSET_OPEN_ENDED_REASONS = Object.freeze([
 ] as const);
 /** One of `ASSET_OPEN_ENDED_REASONS`. */
 export type AssetOpenEndedReason = (typeof ASSET_OPEN_ENDED_REASONS)[number];
+/**
+ * Why a peer that takes asset channels cannot open one with this wallet, as
+ * `peerRefusal().reasonCode` names it:
+ *
+ * - `peer-outdated`: it does not make the newer transition proof format. The
+ *   other side has to be updated.
+ * - `peer-requires-proofs`: it requires STXO and spender proofs in a
+ *   channel, as tapd does from 0.8.9 on, which this library does not
+ *   support yet.
+ */
+export type AssetPeerRefusal = 'peer-outdated' | 'peer-requires-proofs';
 /** What the peer's node said, as the engine reports it, when it ended a channel by an error. */
 const REMOTE_ERROR = 'Remote error';
 /** The reason an open this wallet began ends with when the peer ended its side. */
@@ -1039,6 +1067,7 @@ export const ASSET_PAYMENT_REFUSALS: readonly BeignetLightningErrorCode[] = [
 	BeignetLightningErrorCode.ServiceDraining,
 	BeignetLightningErrorCode.InsufficientOutbound,
 	BeignetLightningErrorCode.CarrierUnfunded,
+	BeignetLightningErrorCode.OldChannel,
 	BeignetLightningErrorCode.PeerOffline,
 	BeignetLightningErrorCode.ChannelSettling,
 	BeignetLightningErrorCode.BadInvoice,
@@ -1166,7 +1195,9 @@ export class AssetLightningService {
 			verification: this.verification(),
 			acceptIncoming: async (
 				offered
-			): Promise<false | lightning.IncomingFundingAcceptance> => {
+			): Promise<
+				false | { refused: string } | lightning.IncomingFundingAcceptance
+			> => {
 				// A channel of a grouped asset is a channel of its group, on
 				// this side as on the side that funds it. The asset and its
 				// group were verified before this is asked.
@@ -1182,9 +1213,17 @@ export class AssetLightningService {
 					this.options.onError?.(error)
 				);
 				if (!(await accept(proposal))) return false;
-				const features = this.findChannel(proposal.pendingChannelId)
-					? this.peerFeatures(proposal.peer)
-					: this.requirePeer(proposal.peer);
+				let features: lightning.AssetChannelFeatures;
+				try {
+					features = this.findChannel(proposal.pendingChannelId)
+						? this.peerFeatures(proposal.peer)
+						: this.requirePeer(proposal.peer);
+				} catch (error) {
+					// An outdated peer may take this wallet for one it can open
+					// with. Told no, it ends its open and releases its units.
+					this.options.onError?.(error);
+					return { refused: message(error) };
+				}
 				await this.prepareDestination(
 					proposal.pendingChannelId,
 					proposal.assets
@@ -1192,6 +1231,7 @@ export class AssetLightningService {
 				return {
 					stxo: features.stxo,
 					spender: features.spender,
+					splitTree: this.wallet.freighter.splitTree,
 					...(group ? { groupKey: Buffer.from(group) } : {})
 				};
 			},
@@ -1673,7 +1713,8 @@ export class AssetLightningService {
 			},
 			destination: this.shutdown(state.terms.pendingChannelId),
 			stxo: state.terms.stxo,
-			spender: state.terms.spender
+			spender: state.terms.spender,
+			splitTree: state.terms.splitTree
 		});
 	}
 
@@ -1700,6 +1741,19 @@ export class AssetLightningService {
 			flow = this.funding.get(id);
 		if (!flow.terms.peer.equals(unhex(peer)))
 			fail('the peer of the channel is not the peer of its asset funding');
+		const end = async (
+			reason: string,
+			because: AssetOpenEndedReason
+		): Promise<void> => {
+			await this.funding.failNegotiation(id, reason);
+			this.write('because/' + hex(id), because);
+		};
+		if (flow.terms.splitTree !== this.wallet.freighter.splitTree) {
+			const reason =
+				'the open was begun with another transition proof format than this wallet makes now: open the channel again';
+			await end(reason, 'FUNDING_FAILED');
+			return fail(reason);
+		}
 		try {
 			await this.options.validateAcceptedChannel?.({
 				peer: unhex(peer),
@@ -1709,11 +1763,7 @@ export class AssetLightningService {
 				remoteConfig: { ...state.remoteConfig }
 			});
 		} catch (error) {
-			await this.funding.failNegotiation(id, message(error));
-			this.write(
-				'because/' + hex(id),
-				'POLICY_REFUSED' satisfies AssetOpenEndedReason
-			);
+			await end(message(error), 'POLICY_REFUSED');
 			throw error;
 		}
 		const pubkeys = channel.getFundingPubkeys();
@@ -1847,13 +1897,15 @@ export class AssetLightningService {
 	 * reestablish, and the engine marked it to return to the open state,
 	 * which it does without the wallet doing anything. Undefined for any
 	 * other: its peer not connected, or a channel that closes, is not open,
-	 * or awaits a reestablish that does not return it to the open state.
+	 * is of the older proof format, or awaits a reestablish that does not
+	 * return it to the open state.
 	 */
 	private readiness(
 		info: PaymentChannelInfo,
 		connected: ReadonlySet<string>
 	): 'usable' | 'reconnecting' | undefined {
-		if (!connected.has(info.peerPubkey)) return undefined;
+		if (!connected.has(info.peerPubkey) || this.payments.oldFormat(info))
+			return undefined;
 		if (info.state === NORMAL) return 'usable';
 		// A channel of the profile names no reestablish: it is counted only
 		// while it takes an add.
@@ -1994,6 +2046,31 @@ export class AssetLightningService {
 				error
 			);
 		}
+		const unsupported = (
+			reasonCode: AssetPeerRefusal,
+			reason: string
+		): never => {
+			throw new TapError(
+				BeignetLightningErrorCode.PeerUnsupported,
+				`no asset channel opens with the peer: ${reason}`,
+				{ details: { reason, reasonCode } }
+			);
+		};
+		if (this.wallet.freighter.splitTree === V1) {
+			if (features.splitTree !== V1)
+				unsupported(
+					'peer-outdated',
+					'it does not make the newer transition proof format, which a new channel needs: update the other side'
+				);
+			if (features.requiresProofs)
+				unsupported(
+					'peer-requires-proofs',
+					'it requires STXO and spender proofs, as tapd does from 0.8.9 on, which is not supported yet'
+				);
+		} else if (features.splitTree === V1)
+			return this.unavailable(
+				'the peer makes the newer transition proof format, and this wallet was not made to (splitTreeActivationHeight)'
+			);
 		try {
 			this.node.getAuxiliaryHtlcMode(hex(peer));
 		} catch (error) {
@@ -2015,11 +2092,18 @@ export class AssetLightningService {
 	 * the peer takes no asset channels, or
 	 * `ERR_BEIGNET_LN_MODE_UNAVAILABLE` for a refusal of this node's own,
 	 * which has the engine's words in `reason` and is said to `onError`
-	 * once.
+	 * once. A peer that takes asset channels, and none in the transition
+	 * proof format of this wallet, is `ERR_BEIGNET_LN_PEER_UNSUPPORTED` with
+	 * what stands in the way in `reason`, and as one word in `reasonCode`.
 	 */
-	peerRefusal(
-		peer: Buffer
-	): { code: string; message: string; reason?: string } | undefined {
+	peerRefusal(peer: Buffer):
+		| {
+				code: string;
+				message: string;
+				reason?: string;
+				reasonCode?: AssetPeerRefusal;
+		  }
+		| undefined {
 		this.active();
 		try {
 			this.requirePeer(peer);
@@ -2028,8 +2112,12 @@ export class AssetLightningService {
 			const code = String(
 				codeOf(error) ?? BeignetLightningErrorCode.PeerUnsupported
 			);
-			const reason = (error as { details?: { reason?: unknown } }).details
-				?.reason;
+			const { reason, reasonCode } =
+				(
+					error as {
+						details?: { reason?: unknown; reasonCode?: AssetPeerRefusal };
+					}
+				).details ?? {};
 			if (code === BeignetLightningErrorCode.ModeUnavailable) {
 				const note = `mode:${hex(peer)}:${message(error)}`;
 				if (!this.noted.has(note)) {
@@ -2040,7 +2128,8 @@ export class AssetLightningService {
 			return {
 				code,
 				message: message(error),
-				...(typeof reason === 'string' ? { reason } : {})
+				...(typeof reason === 'string' ? { reason } : {}),
+				...(reasonCode ? { reasonCode } : {})
 			};
 		}
 	}
@@ -2137,6 +2226,9 @@ export class AssetLightningService {
 		)
 			fail('invalid funding quote request', BeignetLightningErrorCode.Invalid);
 		const records = await this.wallet.stores.assets.listAssets();
+		const mixed = new Set(
+			records.filter((a) => a.refused).map((a) => a.anchorOutPoint)
+		);
 		// A single zero-unit quote estimates the Bitcoin funding overhead.
 		this.channelAssets(request.assets, request.groupKey, records, 'quote');
 		const anchors = new Set<string>();
@@ -2149,7 +2241,8 @@ export class AssetLightningService {
 						!record.spent &&
 						!record.spentExternally &&
 						!record.reservedBy &&
-						!record.watchOnly
+						!record.watchOnly &&
+						!mixed.has(record.anchorOutPoint)
 				)
 				.sort((a, b) => (BigInt(a.amount) > BigInt(b.amount) ? -1 : 1));
 			for (const record of held) {
@@ -2320,6 +2413,7 @@ export class AssetLightningService {
 			expiresAt: this.now() + 1800n,
 			stxo: features.stxo,
 			spender: features.spender,
+			splitTree: this.wallet.freighter.splitTree,
 			decimalDisplay: request.decimalDisplay,
 			groupKey: group
 		};
@@ -2516,8 +2610,24 @@ export class AssetLightningService {
 			await this.rebroadcastFunding(id);
 			this.announce(id);
 		} catch (error) {
-			this.options.onError?.(error);
+			this.unpublished(id, error);
 		}
+	}
+
+	/** Why a funding was not published. That it never will be is said once. */
+	private unpublished(id: Buffer, error: unknown): void {
+		if (codeOf(error) === vm.VmErrorCode.SplitTreeV1Required)
+			this.sayOnce(id, error);
+		else this.options.onError?.(error);
+	}
+
+	/** Says what an open met once, not on every look, and with the open. */
+	private sayOnce(id: Buffer, error: unknown): void {
+		const note = `${hex(id)}:${message(error)}`;
+		if (this.noted.has(note)) return;
+		this.noted.add(note);
+		this.options.onError?.(error);
+		this.announce(id, { error: message(error) });
 	}
 
 	/**
@@ -3047,12 +3157,7 @@ export class AssetLightningService {
 				}
 				await this.resumeFlow(flow);
 			} catch (error) {
-				// Said once, not on every look.
-				const note = `${hex(id)}:${message(error)}`;
-				if (this.noted.has(note)) continue;
-				this.noted.add(note);
-				this.options.onError?.(error);
-				this.announce(id, { error: message(error) });
+				this.sayOnce(id, error);
 			}
 		}
 		this.recoveryChanged();
@@ -3526,7 +3631,7 @@ export class AssetLightningService {
 			// the node never got out is not left.
 			if (flow.initiator && !unbooked)
 				await this.rebroadcastFunding(id).catch((error) =>
-					this.options.onError?.(error)
+					this.unpublished(id, error)
 				);
 			void this.confirmChannel(id).catch((error) =>
 				this.options.onError?.(error)
@@ -3610,16 +3715,51 @@ export class AssetLightningService {
 	}
 
 	/**
+	 * Whether the funding transaction of an open is still to be published.
+	 * One of an earlier version, which opens a channel of the older proof
+	 * format, is not from the split tree activation height on: refused while
+	 * every anchor it spends is unspent, so that it is in no block and not
+	 * in the mempool, and followed without another broadcast once one is
+	 * spent.
+	 */
+	private async publishes(flow: lightning.FundingSnapshot): Promise<boolean> {
+		const { chain, freighter } = this.wallet;
+		if (
+			flow.terms.splitTree === freighter.splitTree ||
+			!(await proof.appliesToNextBlock(
+				freighter.verifierContext().splitTreeActivationHeight,
+				chain
+			))
+		)
+			return true;
+		const id = flow.terms.pendingChannelId;
+		for (const { inputs } of this.walletFlow(id)?.packets ?? [])
+			for (const { prevId, anchor } of inputs)
+				if (!(await chain.isAnchorUnspent(prevId.outPoint, anchor.pkScript)))
+					return false;
+		throw new TapError(
+			vm.VmErrorCode.SplitTreeV1Required,
+			'the open was begun by an earlier version, its funding transaction is not out, and units would be lost with it now: take its inputs back (reclaimFundingInputs) and open the channel again'
+		);
+	}
+
+	/**
 	 * Publishes the signed funding transaction of an open again, and resolves
 	 * to its ID. Allowed only once the peer's signature on the first
 	 * commitment is held, and only while the engine holds the channel:
 	 * without either, the funds of a confirmed funding could not be taken
 	 * back out. The bytes are the ones first signed.
+	 *
+	 * The funding of a channel of the older proof format
+	 * (`AssetChannelView.oldFormat`) that is not out is refused with
+	 * `ERR_VM_SPLIT_TREE_V1_REQUIRED` where the network requires the newer
+	 * one: `reclaimFundingInputs` ends that open.
 	 */
 	async rebroadcastFunding(pendingChannelId: Buffer): Promise<string> {
 		this.active();
-		if (!this.flow(pendingChannelId))
-			fail(
+		const flow = this.flow(pendingChannelId);
+		if (!flow)
+			return fail(
 				'no channel open is on record under this ID',
 				BeignetLightningErrorCode.UnknownChannel
 			);
@@ -3629,11 +3769,12 @@ export class AssetLightningService {
 				'the engine holds no channel for this funding, so it is not published'
 			);
 		await this.markCommitted(pendingChannelId, channel?.getFullState());
+		const publishes = await this.publishes(flow);
 		let txid = '';
 		// Refused by the controller unless the peer's commitment is stored.
 		await this.funding.broadcast(pendingChannelId, async (transaction) => {
 			txid = displayTxid(proof.txid(transaction));
-			await this.wallet.anchor.broadcast(transaction);
+			if (publishes) await this.wallet.anchor.broadcast(transaction);
 		});
 		return txid;
 	}
@@ -4128,6 +4269,24 @@ export class AssetLightningService {
 		return total;
 	}
 
+	/** Whether an activation height refuses the proof of a confirmed funding. */
+	private refusedFunding(
+		flow: lightning.FundingSnapshot | undefined
+	): Pick<AssetChannelView, 'refused'> {
+		const heights = this.wallet.freighter.verifierContext();
+		return flow?.phase === 'active' &&
+			flow.fundingOutputs.some(
+				({ proof: p }) =>
+					proof.activationApplies(p, {
+						splitTreeActivationHeight: heights.splitTreeActivationHeight
+					}) &&
+					(p.asset.splitCommitmentRoot !== undefined ||
+						taprootAsset.hasSplitCommitmentWitness(p.asset))
+			)
+			? { refused: 'old-format' }
+			: {};
+	}
+
 	/** The on-chain records an open of this wallet's still holds, if any. */
 	private reservation(
 		wallet: lightning.FundingWalletSnapshot | undefined
@@ -4229,7 +4388,7 @@ export class AssetLightningService {
 			const flow = flows.get(pending);
 			const wallet = wallets.get(pending);
 			const state = this.node.getRawChannel(info.channelId)?.getFullState();
-			const data = decodeAssetFunding(info.channelData).channel;
+			const { channel: data, splitTree } = decodeAssetFunding(info.channelData);
 			const signed = this.past(flow, wallet, state);
 			const status = statuses.get(hex(info.channelId));
 			listed.add(pending);
@@ -4269,6 +4428,9 @@ export class AssetLightningService {
 				...(typeof info.undeliveredOutcomes === 'number' &&
 				info.undeliveredOutcomes > 0
 					? { undeliveredOutcomes: info.undeliveredOutcomes }
+					: {}),
+				...(this.payments.outdated(splitTree)
+					? { oldFormat: true as const, ...this.refusedFunding(flow) }
 					: {}),
 				...this.reservation(wallet),
 				recovery: this.recoveryOf(
@@ -4508,6 +4670,12 @@ export class AssetLightningService {
 	 * was opened, and the assets to keys of the asset key ring: they come
 	 * back through `recovery.resume()` once the close confirms.
 	 *
+	 * A channel of the older proof format (`oldFormat`) in which both sides
+	 * hold units closes cooperatively once its peer makes the newer one too,
+	 * and is refused before that (`ERR_BEIGNET_LN_CLOSE`, reason
+	 * `peer-outdated`). A force close of it is not refused: it gives back the
+	 * bitcoin of both sides and loses the units of both.
+	 *
 	 * With `dualFunding.assetClose` on, a channel of the private splice
 	 * profile closes too: the Bitcoin goes to a taproot address of the
 	 * wallet, and the assets come back by themselves once a cooperative
@@ -4528,6 +4696,7 @@ export class AssetLightningService {
 		if (!info)
 			return fail(NO_CHANNEL, BeignetLightningErrorCode.UnknownChannel);
 		this.remember(info);
+		if (request.force !== true) this.requireProvableClose(info);
 		// The key the channel itself carries for the payout, which is the one
 		// the provider answers the peer's shutdown with.
 		const script = p2trKey(
@@ -4537,6 +4706,23 @@ export class AssetLightningService {
 		this.closing.add(hex(request.channelId));
 		this.announce(info.temporaryChannelId, { phase: 'closing' });
 		this.recoveryChanged();
+	}
+
+	/**
+	 * Refuses a cooperative close the provider would refuse for a peer that
+	 * is not updated yet (`oldFormat`), before the engine is asked. What a
+	 * peer makes is known only while it is connected.
+	 */
+	private requireProvableClose(info: IAuxiliaryChannelInfo): void {
+		const state = this.node.getRawChannel(info.channelId)?.getFullState();
+		const { provider } = this.payments;
+		if (!state || !provider.awaitsPeerUpdate(state)) return;
+		if (!this.connected(unhex(info.peerPubkey)))
+			fail(
+				"the channel's peer is not connected",
+				BeignetLightningErrorCode.PeerOffline
+			);
+		provider.prepareShutdown(state);
 	}
 
 	/** Asks the engine for a close: its refusal keeps the engine's text. */
@@ -4784,6 +4970,10 @@ export class AssetLightningService {
 					"the channel's peer is not connected",
 					BeignetLightningErrorCode.PeerOffline
 				);
+			this.payments.refuseOldFormat(
+				params.asset,
+				(info) => !params.peer || info.peerPubkey === hex(params.peer)
+			);
 			return fail(
 				'no open asset channel can receive that much of the asset',
 				BeignetLightningErrorCode.InsufficientInbound
@@ -5021,11 +5211,16 @@ export class AssetLightningService {
 				"the channel's peer is not connected",
 				BeignetLightningErrorCode.PeerOffline
 			);
-		if (!reachable.length)
+		if (!reachable.length) {
+			this.payments.refuseOldFormat(
+				params.asset,
+				(info) => !params.channelId || info.channelId.equals(params.channelId)
+			);
 			fail(
 				'no open asset channel carries this asset',
 				BeignetLightningErrorCode.InsufficientOutbound
 			);
+		}
 		const quote = await this.payments.quotePayment({
 			channelIds: reachable.map((info) => info.channelId),
 			invoice: params.invoice,

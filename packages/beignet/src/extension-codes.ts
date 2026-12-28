@@ -331,6 +331,7 @@ const CODES = new Map<string, AssetExtensionCode>([
 	[BeignetLightningErrorCode.PriceBound, 'QUOTE_CHANGED'],
 	[BeignetLightningErrorCode.RateTooCoarse, 'RATE_TOO_COARSE'],
 	[BeignetLightningErrorCode.UnknownChannel, 'NO_CHANNEL'],
+	[BeignetLightningErrorCode.OldChannel, 'NO_CHANNEL'],
 	[BeignetLightningErrorCode.ChannelSettling, 'CHANNEL_SETTLING'],
 	[BeignetLightningErrorCode.HtlcLimit, 'CHANNEL_PAYMENTS_FULL'],
 	[BeignetLightningErrorCode.InsufficientInbound, 'INSUFFICIENT_INBOUND'],

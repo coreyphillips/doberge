@@ -296,12 +296,13 @@ export const encodeCommitment = (commitment: Commitment): Buffer => {
 	];
 	optionalField(rows, 5, commitment.stxo, boolean);
 	optionalField(rows, 7, commitment.spender, boolean);
-	return encodeRecords(commitment, rows, [0, 1, 2, 3, 4, 5, 7]);
+	optionalField(rows, 9, commitment.splitTreeV1, boolean);
+	return encodeRecords(commitment, rows, [0, 1, 2, 3, 4, 5, 7, 9]);
 };
 export const decodeCommitment = (bytes: Buffer): Commitment => {
 	const { fields, unknownRecords } = decodeRecords(
 		bytes,
-		[0, 1, 2, 3, 4, 5, 7]
+		[0, 1, 2, 3, 4, 5, 7, 9]
 	);
 	return {
 		localAssets: decodeAssetOutputList(required(fields, 0)),
@@ -311,6 +312,7 @@ export const decodeCommitment = (bytes: Buffer): Commitment => {
 		auxLeaves: decodeAuxLeavesValue(required(fields, 4)),
 		stxo: optional(fields, 5, readBoolean),
 		spender: optional(fields, 7, readBoolean),
+		splitTreeV1: optional(fields, 9, readBoolean),
 		unknownRecords
 	};
 };
@@ -422,7 +424,7 @@ export const decodeScriptKeyMap = (bytes: Buffer): Map<string, Buffer> => {
 	reader.end();
 	return keys;
 };
-const SHUTDOWN_TYPES = [65539, 65540, 65541, 65542];
+const SHUTDOWN_TYPES = [65539, 65540, 65541, 65542, 65611];
 export const encodeAuxShutdownMsg = (message: AuxShutdownMsg): Buffer => {
 	const rows = [
 		field(65539, parseCompressedPubKey(message.btcInternalKey)),
@@ -430,6 +432,7 @@ export const encodeAuxShutdownMsg = (message: AuxShutdownMsg): Buffer => {
 		field(65541, encodeScriptKeyMap(message.scriptKeys))
 	];
 	optionalField(rows, 65542, message.proofDeliveryAddress, recordLimit);
+	optionalField(rows, 65611, message.splitTreeV1, boolean);
 	return encodeRecords(message, rows, SHUTDOWN_TYPES);
 };
 export const decodeAuxShutdownMsg = (bytes: Buffer): AuxShutdownMsg => {
@@ -439,6 +442,7 @@ export const decodeAuxShutdownMsg = (bytes: Buffer): AuxShutdownMsg => {
 		assetInternalKey: parseCompressedPubKey(required(fields, 65540)),
 		scriptKeys: decodeScriptKeyMap(required(fields, 65541)),
 		proofDeliveryAddress: optional(fields, 65542, recordLimit),
+		splitTreeV1: optional(fields, 65611, readBoolean),
 		unknownRecords
 	};
 };

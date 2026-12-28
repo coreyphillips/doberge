@@ -1,5 +1,6 @@
 import { expect } from 'chai';
-import { isTapError, lightning, rfq, type TapError } from '../../src';
+import { isTapError, lightning, mssmt, rfq, type TapError } from '../../src';
+const { V0, V1 } = mssmt.BranchVersion;
 const peer = Buffer.from(
 	'0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',
 	'hex'
@@ -309,10 +310,12 @@ describe('native asset invoice settlement policy', () => {
 	});
 	it('negotiates pinned auxiliary features and rejects missing dependencies', () => {
 		expect(
-			lightning.negotiateAssetFeatures(lightning.nativeAssetFeatures())
+			lightning.negotiateAssetFeatures(lightning.nativeAssetFeatures(V0))
 		).to.deep.equal({
 			stxo: true,
 			spender: true,
+			splitTree: V0,
+			requiresProofs: false,
 			negotiatedChannelConfig: true
 		});
 		expect(
@@ -322,6 +325,8 @@ describe('native asset invoice settlement policy', () => {
 		).to.deep.equal({
 			stxo: true,
 			spender: true,
+			splitTree: V0,
+			requiresProofs: false,
 			negotiatedChannelConfig: true
 		});
 		expect(() => lightning.negotiateAssetFeatures(new Map())).to.throw(
@@ -880,6 +885,8 @@ describe('asset HTLC valuation guards', () => {
 		).to.deep.equal({
 			stxo: true,
 			spender: false,
+			splitTree: V0,
+			requiresProofs: false,
 			negotiatedChannelConfig: true
 		});
 		expect(() =>
@@ -889,6 +896,53 @@ describe('asset HTLC valuation guards', () => {
 			expect(() =>
 				lightning.negotiateAssetFeatures(features(...bytes))
 			).to.throw('ERR_LIGHTNING_INVALID_RECORD');
+	});
+
+	it('signals the split trees this side makes, and reads those of a peer from bit 10 or 11', () => {
+		const signals = (...bytes: number[]): Map<bigint, Buffer> =>
+			new Map([[lightning.AUXILIARY_FEATURES_RECORD, Buffer.from(bytes)]]);
+		// With V0 trees the record is the one of every version before.
+		expect(lightning.nativeAssetFeatures(V0)).to.deep.equal(
+			signals(0, 1, 0x68)
+		);
+		expect(lightning.nativeAssetFeatures(V1)).to.deep.equal(
+			signals(0, 2, 0x08, 0x68)
+		);
+		const read = (...bytes: number[]): lightning.AssetChannelFeatures =>
+			lightning.negotiateAssetFeatures(signals(...bytes), {
+				assumeNegotiatedChannelConfig: true
+			});
+		const both = { stxo: true, spender: true, negotiatedChannelConfig: true };
+		// Bits 1, 2, 4 and 11 of tapd 0.8.9, and 1, 2, 4, 7, 9 and 10 of 0.9.
+		for (const bytes of [
+			[0, 2, 0x08, 0x16],
+			[0, 2, 0x06, 0x96]
+		]) {
+			expect(read(...bytes)).to.deep.equal({
+				...both,
+				splitTree: V1,
+				requiresProofs: true
+			});
+			expect(lightning.peerSplitTree(signals(...bytes))).to.equal(V1);
+		}
+		expect(read(0, 2, 0x08, 0x68)).to.deep.equal({
+			...both,
+			splitTree: V1,
+			requiresProofs: false
+		});
+		// The bits beside them say nothing of the trees.
+		expect(read(0, 2, 0x02, 0x68).splitTree).to.equal(V0);
+		expect(() => read(0, 2, 0x01, 0x68)).to.throw(
+			'unsupported required asset feature 8'
+		);
+		expect(() => read(0, 2, 0x10, 0x68)).to.throw(
+			'unsupported required asset feature 12'
+		);
+		// The trees of a peer that asks for more than this side has, and none
+		// for a record that is missing or cannot be read.
+		expect(lightning.peerSplitTree(signals(0, 2, 0x18, 0x68))).to.equal(V1);
+		for (const none of [new Map(), signals(0, 3, 0x08, 0x68), signals(0)])
+			expect(lightning.peerSplitTree(none)).to.equal(V0);
 	});
 
 	it('takes a peer that signals neither way of deriving the first commitment only when told it uses the negotiated configs', () => {
@@ -908,6 +962,8 @@ describe('asset HTLC valuation guards', () => {
 		expect(lightning.negotiateAssetFeatures(litd, assumed)).to.deep.equal({
 			stxo: true,
 			spender: true,
+			splitTree: V0,
+			requiresProofs: false,
 			negotiatedChannelConfig: true
 		});
 		// Nothing else is assumed: bits it does not set are not taken, and a
@@ -917,6 +973,8 @@ describe('asset HTLC valuation guards', () => {
 		).to.deep.equal({
 			stxo: false,
 			spender: false,
+			splitTree: V0,
+			requiresProofs: false,
 			negotiatedChannelConfig: true
 		});
 		expect(() =>

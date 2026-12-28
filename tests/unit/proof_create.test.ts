@@ -25,6 +25,7 @@ import {
 	tapscriptPreimageTapHash,
 	type TapscriptPreimage
 } from '../../src/commitment/tapscript';
+import { BranchVersion } from '../../src/mssmt';
 import type { TaprootProof } from '../../src/proof/taproot';
 import {
 	anchorOutputKey,
@@ -431,7 +432,8 @@ const split = (m: Mint, spenderLeaves: boolean): Split => {
 				scriptKey: pub(priv(8)),
 				amount: 300n
 			}
-		]
+		],
+		BranchVersion.V0
 	);
 	const prevId = sc.rootAsset.prevWitnesses[0].prevId as NonNullable<
 		Asset['prevWitnesses'][number]['prevId']

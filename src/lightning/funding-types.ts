@@ -1,4 +1,5 @@
 import type { Asset } from '../asset';
+import type { BranchVersion } from '../mssmt';
 import type { File, Proof, VerifierContext, MsgTx } from '../proof';
 import type { AssetOutput } from '../tapchannelmsg';
 import type { AssetBalance } from './htlc';
@@ -38,6 +39,8 @@ export interface FundingTerms {
 	assets: readonly AssetBalance[];
 	stxo: boolean;
 	spender: boolean;
+	/** The version of the split trees of the funding and of the channel. */
+	splitTree: BranchVersion;
 	decimalDisplay?: number;
 	/** Required for multiple asset IDs; every funded tranche must authenticate this group. */
 	groupKey?: Buffer;
@@ -111,6 +114,8 @@ export interface IncomingFundingAcceptance {
 	/** Features negotiated with this peer through the native host. */
 	stxo: boolean;
 	spender: boolean;
+	/** The version of the split trees both sides make. */
+	splitTree: BranchVersion;
 	decimalDisplay?: number;
 	groupKey?: Buffer;
 }
@@ -122,10 +127,14 @@ export interface FundingControllerOptions {
 	now?: () => bigint;
 	/** Maximum serialized state per flow, including trusted input histories. */
 	maxStoredBytes?: number;
-	/** Enables unknown incoming sessions. Called only after ownership and output VM checks. */
+	/**
+	 * Enables unknown incoming sessions. Called only after ownership and
+	 * output VM checks. The peer is told of a refusal, not of its reason,
+	 * which `refused` puts on record here in the place of a general one.
+	 */
 	acceptIncoming?: (
 		proposal: IncomingFundingProposal
-	) => Promise<false | IncomingFundingAcceptance>;
+	) => Promise<false | { refused: string } | IncomingFundingAcceptance>;
 	/** Maximum pre-acceptance lifetime, in seconds. Default and maximum 1800. */
 	incomingTimeoutSeconds?: bigint;
 	onError?: (error: unknown, message?: PeerMessage) => void;

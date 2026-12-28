@@ -3,6 +3,7 @@ import * as native from 'beignet/lightning';
 import {
 	asset as tapAsset,
 	lightning,
+	mssmt,
 	proof,
 	rfq,
 	tapchannel,
@@ -40,7 +41,11 @@ const PEER = KEY.toString('hex');
 const ROWS = 'tap/ln/tap/channel/v1/';
 const CODE = 'ERR_BEIGNET_LN_CHANNEL_ASSETS';
 const peers = (): Started['node']['peers'] => [
-	{ pubkey: PEER, remoteInit: {}, records: lightning.nativeAssetFeatures() }
+	{
+		pubkey: PEER,
+		remoteInit: {},
+		records: lightning.nativeAssetFeatures(mssmt.BranchVersion.V0)
+	}
 ];
 const settle = async (): Promise<void> => {
 	for (let i = 0; i < 5; i++) await tick();

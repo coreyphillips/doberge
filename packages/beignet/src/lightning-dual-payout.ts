@@ -821,7 +821,8 @@ export class PayoutWallet {
 			lockTime: 0n,
 			relativeLockTime: 0n,
 			stxo: true,
-			spender: true
+			spender: true,
+			splitTree: tapchannel.JOINT_SPLIT_TREE
 		});
 		for (const packet of prepared.packets) {
 			if (packet.inputs.length !== 1) throw Error('Ambiguous payout input');

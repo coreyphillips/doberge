@@ -112,7 +112,7 @@ export const prepareSecondLevelHtlc = (
 		true,
 		VPacketVersion.V1
 	);
-	for (const packet of packets) prepareOutputAssets(packet);
+	for (const packet of packets) prepareOutputAssets(packet, request.splitTree);
 	const outputCommitments = createOutputCommitments(packets, {
 		noSTXOProofs: !request.stxo,
 		spenderLeaves: request.spender
@@ -124,7 +124,8 @@ export const prepareSecondLevelHtlc = (
 		outputCommitments,
 		assetTree,
 		stxo: request.stxo,
-		spender: request.spender
+		spender: request.spender,
+		splitTree: request.splitTree
 	};
 };
 
