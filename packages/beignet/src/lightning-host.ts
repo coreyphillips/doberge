@@ -765,7 +765,16 @@ export const createAssetLightningHost = <F = unknown>(
 				);
 			// Before anything reads the chain, and where this start is refused
 			// below too: the wallet goes on with its sends and receives.
-			adapter.chain.proveBlocksWith?.(node, options.store);
+			const { chain } = adapter;
+			chain.proveBlocksWith?.(node, options.store);
+			const missing = (['confirmed', 'spender'] as const).filter(
+				(read) => chain.provenBlocks && !chain[read]
+			);
+			if (missing.length)
+				return refuse(
+					BeignetLightningErrorCode.Unsupported,
+					`A wallet's chain with provenBlocks needs ${missing.join(' and ')} as well, or its host would end nothing for good`
+				);
 			if (adapter.freighter.splitTree !== splitTree)
 				return refuse(
 					BeignetLightningErrorCode.Invalid,

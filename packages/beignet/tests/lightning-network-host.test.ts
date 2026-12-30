@@ -239,6 +239,45 @@ describe('the network of an asset Lightning host', () => {
 			});
 	});
 
+	it('does not start over a chain that proves blocks and cannot say by them what is over', async () => {
+		await inSetting({ network: 'regtest' }, async () => {
+			const made = entry.createAssetLightningHost({
+				store: watchedStore().store!,
+				hrp: 'taprt',
+				...askedHeight()
+			});
+			const read = async (): Promise<undefined> => undefined;
+			const reads = { confirmed: read, spender: read };
+			for (const [without, missing] of [
+				[['confirmed', 'spender'], 'confirmed and spender'],
+				[['confirmed'], 'confirmed'],
+				[['spender'], 'spender'],
+				[[], undefined]
+			] as const)
+				for (const has of [
+					{ provenBlocks: {} },
+					// It proves them from the start on.
+					{
+						proveBlocksWith(this: { provenBlocks?: object }): void {
+							this.provenBlocks = {};
+						}
+					}
+				]) {
+					const chain: Record<string, unknown> = { ...has, ...reads };
+					for (const one of without) delete chain[one];
+					const wallet = { ...fakeWallet(), chain: chain as never };
+					made.attachment.bind(fakeNode());
+					expect(refusal(() => made.start(wallet, start))).to.equal(
+						missing &&
+							`${E.Unsupported}: A wallet's chain with provenBlocks needs ${missing} as well, or its host would end nothing for good`
+					);
+					expect(!!made.service()).to.equal(!missing);
+					await tick();
+					made.close();
+				}
+		});
+	});
+
 	it('is not made for a prefix that no network has', () => {
 		for (const hrp of PREFIXES.filter((p) => !OF[p])) {
 			const { store, rows } = watchedStore();

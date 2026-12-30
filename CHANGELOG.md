@@ -33,7 +33,9 @@ together under one version.
   store, so that a long proof is not checked anew at every start. Without such a
   node all of this stays as it was ([chain trust](docs/beignet.md#chain-trust)).
 - `ChainLookup`, and so `ChainBridge`, has a new optional member,
-  `provenBlocks`, for a bridge that can prove blocks.
+  `provenBlocks`, for a bridge that can prove blocks. An asset Lightning host
+  reads from `confirmed` and `spender` of such a bridge what is over for good,
+  and `start()` refuses one that lacks either (`ERR_BEIGNET_LN_UNSUPPORTED`).
 - `proof.verifyTxMerkleProof` takes no 64 bytes that read as a transaction for
   a pair of hashes.
 - The extension can keep a primary's bitcoin in coins of the right size.

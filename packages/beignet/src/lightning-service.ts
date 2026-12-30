@@ -200,7 +200,8 @@ export interface AssetLightningWallet {
 		): void;
 		/**
 		 * The block that a transaction is in now, once it is that deep, by one
-		 * look. Where blocks are proved, nothing ends for good without it.
+		 * look. Where blocks are proved a host needs it, and `spender`: nothing
+		 * would end for good without them.
 		 */
 		confirmed?(
 			transaction: proof.MsgTx,

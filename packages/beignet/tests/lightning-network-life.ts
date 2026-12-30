@@ -491,6 +491,9 @@ class Life {
 					get: (_, at): unknown => {
 						if (at === 'proveBlocksWith') return () => undefined;
 						const real = chain[at as keyof typeof chain] as unknown;
+						// No host starts without it over a chain that proves blocks.
+						if (at === 'spender' && !real && chain.provenBlocks)
+							return async () => undefined;
 						if (typeof real !== 'function') return real;
 						return (...args: unknown[]): unknown => {
 							this.asked[this.name].push(

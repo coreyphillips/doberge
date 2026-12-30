@@ -505,6 +505,11 @@ at its word:
   them. `assetLightningBackup` leaves them out, and a backup goes into a store
   that has them.
 
+A `ChainBridge` of your own that has `provenBlocks` needs
+`confirmed(transaction, depth)` and `spender(outPoint)` as well: from these the
+host reads what is over for good. `start()` refuses one that lacks either with
+`ERR_BEIGNET_LN_UNSUPPORTED`.
+
 A flow waits for `minConfirmations` (1 on regtest, 6 elsewhere) before
 proofs are built, stored, published and delivered, and a receive waits for
 the same depth before it imports. Call `minter.repairProofs()` and
