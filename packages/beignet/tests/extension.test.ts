@@ -158,7 +158,8 @@ describe('@doberge/beignet/extension', function () {
 				['POST', '/primary/offers', 'admin alone'],
 				['POST', '/primary/stop', 'admin alone'],
 				['POST', '/primary/resume', 'admin alone'],
-				['POST', '/primary/address', 'admin alone']
+				['POST', '/primary/address', 'admin alone'],
+				['POST', '/primary/coins', 'admin alone']
 			]);
 			expect(other.events).to.have.members([
 				'status',
