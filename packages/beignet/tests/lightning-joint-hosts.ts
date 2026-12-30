@@ -1,5 +1,7 @@
 import type { lightning } from 'doberge';
-import { hrp } from '../../../tests/unit/joint_network';
+import { createRequire } from 'module';
+import type { mainnetDualFunding } from '../../../src/lightning/dual-funding-network';
+import { hrp, switchAlso } from '../../../tests/unit/joint_network';
 import { DualCloseHost } from '../src/lightning-dual-close';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type { PeerTree } from '../src/lightning-dual-format';
@@ -34,6 +36,14 @@ export interface Makers {
 	) => DualConversionHost;
 	close: (store: lightning.LightningStore) => DualCloseHost;
 }
+// The adapter runs the built core, and the fixtures its source.
+switchAlso(
+	(
+		createRequire(__filename)(
+			'../../../dist/lightning/dual-funding-network.js'
+		) as { mainnetDualFunding: typeof mainnetDualFunding }
+	).mainnetDualFunding
+);
 /** The record of the tests' network, which a host hands to all that it makes. */
 export const jointRecord = (): JointNetwork => {
 	const network = jointNetwork(hrp());

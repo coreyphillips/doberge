@@ -8,8 +8,8 @@ import * as proof from '../../src/proof';
 import { keyFromRecord } from '../../src/tapgarden';
 import * as psbt from '../../src/tappsbt';
 import * as send from '../../src/tapsend';
-import { formatHeight, fromTree, madeTree } from './joint_format';
-import { hrp } from './joint_network';
+import { fromTree, madeTree } from './joint_format';
+import { hrp, knownHeights } from './joint_network';
 import { newEnv, testKeys, type Env } from './tapgarden_fixtures';
 
 export const secret = (byte: number): Buffer => Buffer.alloc(32, byte);
@@ -20,7 +20,7 @@ export const sign = (digest: Buffer, byte: number): Buffer =>
 
 /** One mint split between two independent key rings with a confirmed history each. */
 export async function fixture() {
-	const env = newEnv({ activationHeight: 1, ...formatHeight() });
+	const env = newEnv(knownHeights());
 	const owners = [env.keys, testKeys(Buffer.alloc(32, 21))];
 	await env.minter.queue({
 		name: 'opening input',
@@ -83,8 +83,7 @@ export async function fixture() {
 	await env.wallet.broadcast(template.tx);
 	const block = await env.chain.waitForConfirmation(template.tx);
 	const context: proof.VerifierContext = {
-		activationHeight: 1,
-		...formatHeight(),
+		...knownHeights(),
 		chainLookup: env.chain,
 		headerVerifier: env.chain.verifyHeader.bind(env.chain),
 		groupVerifier: async () => {

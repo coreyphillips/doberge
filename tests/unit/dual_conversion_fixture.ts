@@ -16,8 +16,8 @@ import {
 	sign
 } from './dual_funding_fixtures';
 import { fund, groupedFundingFixture } from './dual_grouped_funding_fixture';
-import { formatHeight, fromTree, madeTree } from './joint_format';
-import { hrp } from './joint_network';
+import { fromTree, madeTree } from './joint_format';
+import { hrp, knownHeights } from './joint_network';
 import { newEnv, type Env, type TestKeys } from './tapgarden_fixtures';
 import { keyFromRecord, type KeyDescriptor } from '../../src/tapgarden';
 
@@ -380,7 +380,7 @@ export async function toAsset(opts: {
  * return as change.
  */
 export async function threeCoins(): Promise<ConversionFixture> {
-	const env = newEnv({ activationHeight: 1, ...formatHeight() });
+	const env = newEnv(knownHeights());
 	await env.minter.queue({
 		name: 'three coins',
 		type: asset.AssetType.Normal,
@@ -439,8 +439,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 	await env.wallet.broadcast(template.tx);
 	const block = await env.chain.waitForConfirmation(template.tx);
 	const context: proof.VerifierContext = {
-		activationHeight: 1,
-		...formatHeight(),
+		...knownHeights(),
 		chainLookup: env.chain,
 		headerVerifier: env.chain.verifyHeader.bind(env.chain),
 		groupVerifier: async () => {

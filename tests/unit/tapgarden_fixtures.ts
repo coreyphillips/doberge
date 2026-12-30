@@ -195,7 +195,7 @@ const filler: MsgTx = {
 
 /** Mines each broadcast transaction into its own block of [filler, tx]. */
 export class FakeChain implements ChainBridge {
-	private tip = 100;
+	private tip = jointNetwork().tip;
 	private readonly heights = new Map<string, number>();
 	private readonly headers = new Map<string, number>();
 	private readonly wallet: FakeWallet;

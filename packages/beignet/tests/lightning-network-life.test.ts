@@ -3,15 +3,23 @@ import { expect } from 'chai';
 import { readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { inFormat } from '../../../tests/unit/joint_format';
+import type { JointNetworkName } from '../../../tests/unit/joint_network';
 import { withAssetEngine } from './lightning-fakes';
-import { networkLife, type Told } from './lightning-network-life';
+import {
+	formOf,
+	networkLife,
+	type NetworkLife,
+	type Told
+} from './lightning-network-life';
 
 /*
  * The whole life of wallets with jointly funded channels, its bytes as they
  * were when each fixture was made: a digest, a message, a stored row, an
  * address or a key that moves is a channel that two versions no longer
- * agree on. LIFE_FIXTURES=write makes the fixtures anew, and LIFE_CLEAR
- * names a folder for what the digests stand for.
+ * agree on. Regtest's was made before the network came from a record, and
+ * mainnet's life is held against it but for its bytes. LIFE_FIXTURES=write
+ * makes the fixtures anew, and LIFE_CLEAR names a folder for what the
+ * digests stand for.
  */
 const SURFACES = [
 	'dualFunding:v1',
@@ -21,6 +29,10 @@ const SURFACES = [
 	'assetConversion:v1',
 	'assetClose:v1'
 ];
+const PREFIX = { regtest: 'taprt', mainnet: 'tapbc' } satisfies Record<
+	JointNetworkName,
+	string
+>;
 
 describe('the whole life of jointly funded channels', function () {
 	this.timeout(600000);
@@ -38,19 +50,52 @@ describe('the whole life of jointly funded channels', function () {
 	});
 	after(() => undo());
 
-	for (const network of ['regtest'] as const)
+	const lives = new Map<JointNetworkName, Promise<NetworkLife>>();
+	const lifeOn = (
+		network: JointNetworkName,
+		test: Mocha.Context
+	): Promise<NetworkLife> => {
+		const life =
+			lives.get(network) ?? inFormat('newer', () => networkLife(network, test));
+		lives.set(network, life);
+		return life;
+	};
+
+	for (const network of ['regtest', 'mainnet'] as const)
 		it(`${network}: every answer, row, address and key as it was`, async function () {
-			const { told, clear } = await inFormat('newer', () =>
-				networkLife(network, this)
-			);
+			const { told, clear, prefixes } = await lifeOn(network, this);
 			if (process.env.LIFE_CLEAR)
 				writeFileSync(
 					path.join(process.env.LIFE_CLEAR, `${network}.json`),
-					JSON.stringify({ told, clear }, null, '\t')
+					JSON.stringify({ told, clear, prefixes }, null, '\t')
 				);
 			const at = path.join(__dirname, `fixtures/network-life-${network}.json`);
 			if (process.env.LIFE_FIXTURES === 'write')
 				writeFileSync(at, JSON.stringify(told, null, '\t') + '\n');
 			expect(told).to.deep.equal(JSON.parse(readFileSync(at, 'utf8')) as Told);
+			expect(Object.keys(prefixes)).to.deep.equal([PREFIX[network]]);
 		});
+
+	it('is the same on mainnet as on regtest but for its bytes', async function () {
+		const [regtest, mainnet] = [
+			await lifeOn('regtest', this),
+			await lifeOn('mainnet', this)
+		];
+		expect(mainnet.told.said).to.deep.equal(regtest.told.said);
+		expect(Object.values(mainnet.prefixes)).to.deep.equal(
+			Object.values(regtest.prefixes)
+		);
+		expect(Object.keys(mainnet.clear)).to.deep.equal(
+			Object.keys(regtest.clear)
+		);
+		for (const [name, value] of Object.entries(regtest.clear))
+			expect(formOf(mainnet.clear[name]), name).to.deep.equal(formOf(value));
+		// What both sides sign under a tag of the network is another's on each.
+		const tags = Object.values(regtest.told.tags);
+		expect(Object.keys(mainnet.told.tags)).to.deep.equal(
+			Object.keys(regtest.told.tags)
+		);
+		for (const tag of Object.values(mainnet.told.tags))
+			expect(tags).not.to.include(tag);
+	});
 });

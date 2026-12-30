@@ -9,8 +9,8 @@ import {
 	tapsend
 } from '../../src';
 import { acknowledge, pub, secret } from './dual_funding_fixtures';
-import { formatHeight, fromTree, madeTree } from './joint_format';
-import { hrp } from './joint_network';
+import { fromTree, madeTree } from './joint_format';
+import { hrp, knownHeights } from './joint_network';
 import {
 	newEnv,
 	testKeys,
@@ -33,7 +33,7 @@ interface GroupedFundingFixture {
 export async function groupedFundingFixture(
 	transferAnchorValue = 1000n
 ): Promise<GroupedFundingFixture> {
-	const env = newEnv({ activationHeight: 1, ...formatHeight() });
+	const env = newEnv(knownHeights());
 	const bob = testKeys(Buffer.alloc(32, 63));
 	async function mint(
 		name: string,
@@ -183,8 +183,7 @@ export async function groupedFundingFixture(
 		]
 	};
 	const context: proof.VerifierContext = {
-		activationHeight: 1,
-		...formatHeight(),
+		...knownHeights(),
 		chainLookup: env.chain,
 		headerVerifier: env.chain.verifyHeader.bind(env.chain),
 		groupVerifier: async (key) => {

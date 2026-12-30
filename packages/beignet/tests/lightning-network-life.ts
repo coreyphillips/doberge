@@ -3,10 +3,12 @@ import type { Wallet } from 'beignet';
 import { BIP32Factory, type BIP32Interface } from 'bip32';
 import { Transaction } from 'bitcoinjs-lib';
 import { createHash } from 'crypto';
+import { createRequire } from 'module';
 import { address, asset, lightning, proof, tapchannelmsg } from 'doberge';
 import { pub } from '../../../tests/unit/dual_funding_fixtures';
-import { formatHeight, peerFormat } from '../../../tests/unit/joint_format';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import {
+	askedHeight,
 	hrp,
 	inSetting,
 	jointNetwork,
@@ -217,6 +219,64 @@ export interface Told {
 }
 /** Everything that `Told` has a digest of, in the clear. */
 export type Clear = Record<string, unknown>;
+export interface NetworkLife {
+	told: Told;
+	clear: Clear;
+	/** How often the library was given each address prefix. */
+	prefixes: Record<string, number>;
+}
+
+/** Counts the prefixes that both copies of the library are given while `run` runs. */
+const countingPrefixes = async <T>(
+	prefixes: NetworkLife['prefixes'],
+	run: () => Promise<T>
+): Promise<T> => {
+	const undo = ['dist', 'src'].map((copy) => {
+		// Every packet and every derivation path in one passes this check.
+		const tappsbt = createRequire(__filename)(
+			`../../../${copy}/tappsbt/interface`
+		) as { checkChainParamsHrp: (hrp: string) => string };
+		const check = tappsbt.checkChainParamsHrp;
+		tappsbt.checkChainParamsHrp = (given): string => {
+			prefixes[given] = (prefixes[given] ?? 0) + 1;
+			return check(given);
+		};
+		return (): void => {
+			tappsbt.checkChainParamsHrp = check;
+		};
+	});
+	try {
+		return await run();
+	} finally {
+		for (const u of undo) u();
+	}
+};
+
+/**
+ * What a life looks like without its bytes: every name, count, amount and
+ * yes or no that its hosts answered or stored, so that two networks can be
+ * held against each other. Heights are left out as well: a coin waits for
+ * six blocks where regtest's waits for one.
+ */
+export const formOf = (value: unknown): unknown => {
+	if (typeof value === 'string') {
+		if (/^[[{"]/.test(value)) return formOf(JSON.parse(value));
+		if (/^\d{1,15}$/.test(value)) return value;
+		return value
+			.replace(/^[\w+/]{16,}=*$/, 'bytes')
+			.replace(/[0-9a-f]{40,}/g, '#');
+	}
+	if (Array.isArray(value)) return value.map(formOf);
+	if (!value || typeof value !== 'object') return value;
+	return Object.entries(value)
+		.map(([key, v]): [string, unknown] => [
+			key.replace(/[0-9a-f]{40,}/g, '#'),
+			/^at$|height$/i.test(key) ? 'a height' : formOf(v)
+		])
+		.map((row): [string, unknown] => [JSON.stringify(row), row])
+		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+		.map(([, row]) => row);
+};
 
 /** One wallet's Lightning host over a store that a world made, as an app has it. */
 class WholeHost {
@@ -235,7 +295,7 @@ class WholeHost {
 		this.host = createAssetLightningHost({
 			store: this.store,
 			hrp: hrp(),
-			...formatHeight(),
+			...askedHeight(),
 			now: () => NOW,
 			onError: this.said,
 			dualFunding: {
@@ -886,20 +946,22 @@ const opened = async (life: Life): Promise<void> => {
 export const networkLife = async (
 	network: JointNetworkName,
 	test: Mocha.Context
-): Promise<{ told: Told; clear: Clear }> => {
+): Promise<NetworkLife> => {
 	const life = new Life();
+	const prefixes: NetworkLife['prefixes'] = {};
+	const whole = async (): Promise<void> => {
+		await opened(life);
+		await life.act('splice an opened channel', async () => {
+			await adoptedSplice(await openChannel());
+		});
+		await switched(life);
+		await unlocked(life);
+		await life.act('claim a payment under way', () =>
+			exerciseUpdate.call(test, false, 0)
+		);
+	};
 	await inSetting({ network, keys: (seed) => new WalletKeys(seed) }, () =>
-		madeBy(life.makers, async () => {
-			await opened(life);
-			await life.act('splice an opened channel', async () => {
-				await adoptedSplice(await openChannel());
-			});
-			await switched(life);
-			await unlocked(life);
-			await life.act('claim a payment under way', () =>
-				exerciseUpdate.call(test, false, 0)
-			);
-		})
+		madeBy(life.makers, () => countingPrefixes(prefixes, whole))
 	);
-	return life;
+	return { told: life.told, clear: life.clear, prefixes };
 };

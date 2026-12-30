@@ -1,8 +1,7 @@
 import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
 import { proof, tapfreighter, tapgarden, type rfq } from 'doberge';
-import { formatHeight } from '../../../tests/unit/joint_format';
-import { jointNetwork } from '../../../tests/unit/joint_network';
+import { askedHeight, jointNetwork } from '../../../tests/unit/joint_network';
 import {
 	conversionOutcome,
 	type ConversionOutcome
@@ -320,7 +319,7 @@ export const freighterOver = (
 			receives: stores.receives ?? empty.receives
 		},
 		network: jointNetwork().name,
-		...formatHeight()
+		...askedHeight()
 	} as tapfreighter.FreighterConfig);
 };
 export const freighterOf = (p: Party): tapfreighter.Freighter =>
