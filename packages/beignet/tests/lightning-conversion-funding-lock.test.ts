@@ -104,6 +104,10 @@ const outcome = async (call: () => Promise<unknown>): Promise<string> => {
 	return 'answered';
 };
 const refused = (text: string): string => `${R} ${text}`;
+const silent = new TapError(
+	tapgarden.TapgardenErrorCode.ChainNoAnswer,
+	SILENCE
+);
 /** Revocable payouts and a generation 5 parent need the engine's payout revocation keys. */
 const revocable = (): boolean => 'assetPayoutRevocationKey' in native.channel;
 const digestKey = (digest: string): string =>
@@ -1249,17 +1253,13 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 
 		it('a confirm whose chain gives no answer after the asset store leaves what it wrote and opens no era, so nobody pays with it: the units of the channel are in no balance, and no send takes the rest; its repeat goes on from there', async function () {
 			if (!revocable()) return this.skip();
-			const silence = new TapError(
-				tapgarden.TapgardenErrorCode.ChainNoAnswer,
-				SILENCE
-			);
 			const waited = Object.assign(
 				new TapError(BeignetErrorCode.Timeout, 'timed out'),
-				{ cause: silence }
+				{ cause: silent }
 			);
 			for (const [d, toAsset] of [true, false].entries())
 				for (const [n, read, error] of [
-					[0, 'verifyHeader', silence],
+					[0, 'verifyHeader', silent],
 					[1, 'waitForConfirmation', waited]
 				] as const) {
 					const name = `${toAsset ? 'to an asset' : 'to bitcoin'}, ${read}`;
@@ -1314,7 +1314,7 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 								outcome(() =>
 									freighter.send({ addresses: [address], feeRate: 1 })
 								);
-							const heals = failingRead(p, 'verifyHeader', silence);
+							const heals = failingRead(p, 'verifyHeader', silent);
 							expect(await send(), name).to.equal(NO_ANSWER);
 							heals();
 						}
@@ -1328,6 +1328,39 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 						);
 					}
 				}
+		});
+
+		it('a check or a confirm whose chain falls silent, at whichever block of the files, says that there was no answer', async function () {
+			if (!revocable()) return this.skip();
+			for (const [d, toAsset] of [true, false].entries()) {
+				const x = await staged({ toAsset, change: true, attempt: 0xae + d });
+				for (const p of [x.giver, x.taker])
+					for (const call of [verify, confirm]) {
+						const { chain } = p.s.wallet;
+						const { verifyHeader } = chain;
+						let looks = 0;
+						let from = 0;
+						do {
+							from++;
+							looks = 0;
+							chain.verifyHeader = (...block): Promise<void> =>
+								++looks < from
+									? verifyHeader.apply(chain, block)
+									: Promise.reject(silent);
+							const error = await call(x, p).then(
+								() => undefined,
+								(e: Error) => e
+							);
+							chain.verifyHeader = verifyHeader;
+							const name = `${call.name} ${toAsset ? 'to an asset' : 'to bitcoin'}, look ${from} of ${looks}`;
+							if (looks < from) expect(error, name).to.equal(undefined);
+							else expect(error?.cause, name).to.equal(silent);
+						} while (looks >= from);
+						// The candidate's own block, then those of its units' histories.
+						if (toAsset || p === x.giver)
+							expect(looks, call.name).to.be.above(4);
+					}
+			}
 		});
 
 		it("the to-asset taker's import stopped between a file and its record is repaired by the repeat", async function () {
