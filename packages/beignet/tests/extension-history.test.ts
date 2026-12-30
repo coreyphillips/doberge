@@ -59,6 +59,22 @@ const switched = (number: number, more: object = {}): object => ({
 	feeSats: 300,
 	...more
 });
+/** The close of a channel, long over. */
+const closeActOf = (number: number): object => ({
+	id: id(number),
+	kind: 'close',
+	phase: 'done',
+	at: START - 1_000,
+	updatedAt: START - 500,
+	assetId: HELD,
+	units: '600',
+	sats: 9_670,
+	feeSats: 0,
+	txid: '7a'.repeat(32),
+	confirmations: 6,
+	needed: 6,
+	reason: null
+});
 /** An invoice of long ago that nobody paid. */
 const invoiced = (number: number, phase = 'expired'): object => ({
 	id: id(number),
@@ -395,26 +411,25 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 	});
 
 	describe('what is kept', () => {
-		it('is the newest two thousand, every act that is still open, and every switch', async () => {
+		it('is the newest two thousand, every act that is still open, and every switch and close', async () => {
 			const rows = newRows();
 			// Open for as long as its writer says so, however old.
 			write(rows, 1, invoiced(1, 'waiting'), true);
 			write(rows, 2, switched(2));
-			for (let n = 3; n <= 2_000; n++) write(rows, n);
+			write(rows, 3, closeActOf(3));
+			for (let n = 4; n <= 2_000; n++) write(rows, n);
 			const wallet = await up(rows);
 			// Nothing is dropped before there are more.
 			expect(kept(rows)).to.have.length(2_000);
-			await receive(wallet);
-			expect(kept(rows)).to.have.length(2_001);
-			await receive(wallet);
-			expect(kept(rows)).to.have.length(2_002);
-			await receive(wallet);
-			expect(kept(rows)).to.have.length(2_002);
-			expect(kept(rows).slice(0, 3)).to.deep.equal([1, 2, 4]);
+			for (const length of [2_001, 2_002, 2_003, 2_003]) {
+				await receive(wallet);
+				expect(kept(rows)).to.have.length(length);
+			}
+			expect(kept(rows).slice(0, 4)).to.deep.equal([1, 2, 3, 5]);
 			const seen = await walk(wallet, 100);
-			expect(seen).to.have.length(2_002);
-			expect(new Set(seen).size).to.equal(2_002);
-			expect(seen.slice(-3)).to.deep.equal([id(4), id(2), id(1)]);
+			expect(seen).to.have.length(2_003);
+			expect(new Set(seen).size).to.equal(2_003);
+			expect(seen.slice(-4)).to.deep.equal([id(5), id(3), id(2), id(1)]);
 		});
 
 		it('has a receive that is waiting and a payment that is out, however old', async () => {

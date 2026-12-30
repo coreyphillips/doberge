@@ -15,6 +15,8 @@ import {
 	asset,
 	boot,
 	engineFits,
+	features,
+	hostStore,
 	plain,
 	PRIMARY,
 	unnamed,
@@ -23,6 +25,7 @@ import {
 	type Booted,
 	type ChannelRow
 } from './extension-harness';
+import { takenIn } from './lightning-close-service-fixture';
 import { fakeNode, FUNDED, FUNDED_ASSET, GROUP } from './lightning-fakes';
 import { relayDiscovery } from './lightning-profile-fixture';
 
@@ -127,7 +130,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 				onChain: { assets: [], reason: null },
 				...both(NOTHING),
 				othersClosing: 0,
-				conversion: null
+				conversion: null,
+				close: null
 			});
 			await onChain(booted, ASSET, 70n);
 			expect((await state(booted)).onChain).to.deep.equal({
@@ -152,7 +156,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 				onChain: { assets: [], reason: null },
 				...both(NOTHING),
 				othersClosing: 0,
-				conversion: null
+				conversion: null,
+				close: null
 			};
 			expect(await state(booted)).to.deep.equal(single);
 			// One of two is not picked by a guess, unless the other closes.
@@ -184,7 +189,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 				send: { maxUnits: '600', reason: null },
 				receive: { maxUnits: '400', reason: null },
 				othersClosing: 0,
-				conversion: null
+				conversion: null,
+				close: null
 			});
 		});
 
@@ -399,7 +405,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 					...both(none('CHANNEL_HELD')),
 					othersClosing: 0,
 					// Its block has left the chain. The hold stays, also when it is back.
-					conversion: known({ phase: 'uncertain', held: true })
+					conversion: known({ phase: 'uncertain', held: true }),
+					close: null
 				});
 			}
 			// A bitcoin channel can be held as well: its row alone says so.
@@ -467,6 +474,77 @@ describe('the reads of @doberge/beignet/extension', function () {
 			});
 		});
 
+		describe('of a channel without units', () => {
+			/** The wallet has spent them all, and then the channel ended as `state`. */
+			const ended = (
+				booted: Booted,
+				word: 'CLOSED' | 'FORCE_CLOSED'
+			): { channelId: string; closing: object } => {
+				const channelId = asset(booted, 2, {
+					units: [0n, 1000n],
+					info: { state: word },
+					row: { state: word }
+				});
+				return {
+					channelId,
+					closing: {
+						unit: UNIT,
+						channel: {
+							channelId,
+							state: 'closing',
+							held: false,
+							closing: true
+						},
+						assetBalance: balance('0', { receivableUnits: '0' }),
+						...both(none('CHANNEL_CLOSING')),
+						othersClosing: 0
+					}
+				};
+			};
+			const over = { unit: null, channel: null, othersClosing: 0 };
+
+			it('says it closes, until its bitcoin is out of it', async () => {
+				const booted = await up();
+				const { channelId, closing } = ended(booted, 'FORCE_CLOSED');
+				expect(await state(booted)).to.deep.include(closing);
+				// The engine's word on the wallet's output of the commitment. It has
+				// none after a restart, until it has read the chain again.
+				let payoutSpent: boolean | undefined;
+				booted.node.getChannelManager = (): object => ({
+					assetOpeningCollateral: (id: Buffer): object | undefined =>
+						payoutSpent !== undefined && id.toString('hex') === channelId
+							? { funded: true, payoutSpent }
+							: undefined
+				});
+				expect(await state(booted)).to.deep.include(closing);
+				payoutSpent = false;
+				expect(await state(booted)).to.deep.include(closing);
+				payoutSpent = true;
+				expect(await state(booted)).to.deep.include(over);
+				payoutSpent = undefined;
+				// What it has on record, six blocks deep.
+				Object.assign(booted.node.channels[0].info, { closeRecovered: true });
+				expect(await state(booted)).to.deep.include(over);
+			});
+
+			it('says one that both sides closed does, until the host has taken the close in', async () => {
+				const booted = await up();
+				const { channelId, closing } = ended(booted, 'CLOSED');
+				expect(await state(booted)).to.deep.include(closing);
+				takenIn(hostStore(booted.rows), channelId, '01'.repeat(32), TXID);
+				expect(await state(booted)).to.deep.include(over);
+			});
+
+			it('is about the open channel beside it, and counts it', async () => {
+				const booted = await up();
+				ended(booted, 'FORCE_CLOSED');
+				const channelId = plain(booted, 3);
+				const answer = await state(booted);
+				expect(answer.channel).to.include({ channelId, state: 'open' });
+				expect(answer).to.include({ unit: 'bitcoin', othersClosing: 1 });
+			});
+		});
+
 		it('is about the live channel while another one closes', async () => {
 			const booted = await up();
 			asset(booted, 2, { info: { state: 'FORCE_CLOSED' } });
@@ -489,7 +567,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 				onChain: { assets: [], reason: null },
 				...both({ maxUnits: null, reason: 'SEVERAL_CHANNELS' }),
 				othersClosing: 0,
-				conversion: null
+				conversion: null,
+				close: null
 			});
 			for (const { info } of booted.node.channels)
 				Object.assign(info, { state: 'FORCE_CLOSED' });
@@ -519,7 +598,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 					onChain: { assets: [], reason: null },
 					...both({ maxUnits: null, reason: 'RECORDS_UNREADABLE' }),
 					othersClosing: 0,
-					conversion: null
+					conversion: null,
+					close: null
 				});
 			}
 		});
@@ -697,7 +777,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 									phase: 'closed',
 									to: direction === 'to-asset' ? null : 'bitcoin',
 									txid: TXID
-								})
+								}),
+								close: null
 							});
 							// Until the host says which side of the switch came back.
 							for (const close of ['asset', 'bitcoin'])
@@ -892,10 +973,6 @@ describe('the reads of @doberge/beignet/extension', function () {
 	});
 
 	describe('GET /info', () => {
-		const features = (...bits: number[]): object => ({
-			hasFeature: (bit: number): boolean =>
-				bits.some((each) => each - (each % 2) === bit)
-		});
 		const info = (booted: Booted): Promise<AssetExtensionInfo> =>
 			booted.get<AssetExtensionInfo>('/info');
 

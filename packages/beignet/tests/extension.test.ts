@@ -121,13 +121,15 @@ describe('@doberge/beignet/extension', function () {
 					...(route.scopes ?? ['admin alone']),
 					...(route.idempotent ? ['once'] : [])
 				]);
-			const reads = [
+			const either = [
 				['GET', '/info', 'readonly'],
 				['GET', '/state', 'readonly'],
-				['GET', '/assets', 'readonly']
+				['GET', '/assets', 'readonly'],
+				['GET', '/close', 'readonly'],
+				['POST', '/close', 'admin alone', 'once']
 			];
 			expect(shown(extension)).to.have.deep.members([
-				...reads,
+				...either,
 				['POST', '/receive/quote', 'invoice'],
 				['POST', '/receive', 'invoice', 'once'],
 				['GET', '/receive', 'readonly', 'invoice'],
@@ -151,7 +153,7 @@ describe('@doberge/beignet/extension', function () {
 			// A primary holds no units of its own to pay with, and switches no channel.
 			const other: IBeignetExtension = entry.createAssetExtension(primary());
 			expect(shown(other)).to.have.deep.members([
-				...reads,
+				...either,
 				['GET', '/primary', 'readonly'],
 				['POST', '/primary/offers', 'admin alone'],
 				['POST', '/primary/stop', 'admin alone'],
@@ -630,9 +632,9 @@ describe('@doberge/beignet/extension', function () {
 					assetSpliceRecoveryVersion: 1,
 					assetSplicePaymentsVersion: 1,
 					assetConversionVersion: 1,
-					conversionFeerateMarginPerKw: 250
+					conversionFeerateMarginPerKw: 250,
+					assetCloseVersion: 1
 				});
-				expect(dual?.assetCloseVersion).to.equal(undefined);
 			}
 		});
 

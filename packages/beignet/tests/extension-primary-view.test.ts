@@ -40,6 +40,7 @@ import {
 	type Listed,
 	type Primary
 } from './extension-primary-fixture';
+import { keptClose, takenIn } from './lightning-close-service-fixture';
 import { staged, type Staged } from './lightning-conversion-staging';
 import { mintedCoin } from './lightning-conversion-world';
 
@@ -959,6 +960,41 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 			claim(p, other, 0, paid);
 			await put(p, paid);
 			expect(await places(p)).to.deep.equal(['5', '600', '600']);
+		});
+
+		it('come back by the close that both sides signed, of several by the one in a block, and are counted once before the host has written down that it is in', async () => {
+			const p = await closed({
+				info: { state: 'CLOSED' },
+				row: { ...MILLION, state: 'CLOSED' }
+			});
+			const store = hostStore(p.rows);
+			const signed = await Promise.all(
+				[1, 2].map(async (seed) => {
+					const coin = await coinOf(seed, 600n, 330n);
+					const [txid] = coin.record.anchorOutPoint.split(':');
+					const transaction = Buffer.from(coin.transaction, 'hex');
+					const attempt = keptClose(
+						store,
+						p.channelId,
+						{ transaction: transaction.toString('base64'), txid },
+						{
+							seed,
+							units: {
+								index: 0,
+								assetId: ASSET,
+								key: coin.record.scriptKeyDescriptor!
+							}
+						}
+					);
+					return { coin, txid, attempt };
+				})
+			);
+			expect(await places(p)).to.deep.equal(['0', '600', '0']);
+			const [, { coin, txid, attempt }] = signed;
+			await put(p, coin);
+			expect(await places(p)).to.deep.equal(['0', '0', '600']);
+			takenIn(store, p.channelId, attempt, txid);
+			expect(await places(p)).to.deep.equal(['0', '0', '600']);
 		});
 
 		it('come back by the switch, where the channel closed on it', async () => {

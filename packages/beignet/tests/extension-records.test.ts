@@ -4,6 +4,7 @@ import { BeignetErrorCode } from '../src';
 import { ASSET_EXTENSION_CODES } from '../src/extension';
 import {
 	AssetRefusal,
+	closeCodeFor,
 	codeFor,
 	isFenced,
 	isNotYet,
@@ -172,6 +173,32 @@ describe('the codes of @doberge/beignet/extension', () => {
 		expect(refused(NotReady)).to.equal('ASSETS_STARTING');
 		for (const reason of ['a later one', undefined])
 			expect(refused(ConversionRefused, reason)).to.equal('WALLET_ERROR');
+	});
+	it('stand for what the host and the engine say of a close of both sides', () => {
+		const { Channel, Close, NotReady, PeerOffline, Recovery, Unsupported } =
+			BeignetLightningErrorCode;
+		for (const [code, reason, expected] of [
+			// This side does not do it, or came from a backup.
+			[Unsupported, undefined, 'CLOSE_NOT_OFFERED'],
+			[Recovery, undefined, 'CLOSE_NOT_OFFERED'],
+			[Close, 'peer-outdated', 'CLOSE_NOT_OFFERED'],
+			[Close, 'anchor-unfunded', 'CLOSE_FEE_SHORT'],
+			[Close, 'state', 'RECORDS_UNREADABLE'],
+			// No address of its own to be paid at.
+			[Close, 'own-shutdown', 'WALLET_ERROR'],
+			[Close, 'a later one', 'WALLET_ERROR'],
+			// The engine is at something else.
+			[Channel, undefined, 'CHANNEL_SETTLING'],
+			[PeerOffline, undefined, 'PEER_UNREACHABLE'],
+			[NotReady, undefined, 'ASSETS_STARTING']
+		] as const)
+			expect(
+				closeCodeFor(
+					new TapError(code, 'x', reason ? { details: { reason } } : {})
+				),
+				`${code} ${reason}`
+			).to.equal(expected);
+		expect(closeCodeFor(undefined)).to.equal('WALLET_ERROR');
 	});
 
 	it('go by the details where one code of the host says several things', () => {

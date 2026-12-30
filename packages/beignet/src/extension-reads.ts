@@ -1,3 +1,9 @@
+import {
+	closeOf,
+	closesByChannel,
+	isOver,
+	type AssetExtensionClose
+} from './extension-closing';
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionRole } from './extension-networks';
@@ -8,6 +14,7 @@ import {
 	type AssetExtensionSwitch
 } from './extension-standing';
 import type { ExtensionCore, ExtensionPart } from './extension-types';
+import { connection, states } from './extension-wait';
 import { carrierMsat } from './lightning-carrier';
 import type { IAssetNode, IConversionStatus } from './lightning-engine';
 import type {
@@ -96,10 +103,12 @@ export interface AssetExtensionState {
 	};
 	send: AssetExtensionLimit;
 	receive: AssetExtensionLimit;
-	/** How many other channels close with units that have still to come back, or may have. */
+	/** How many other channels that held an asset close, with units or bitcoin that has still to come back, or may have. */
 	othersClosing: number;
 	/** The switch of the channel, while one is under way. */
 	conversion: AssetExtensionSwitch | null;
+	/** How the channel closes. Null for one that is open, that never held an asset, or that closed during its switch. */
+	close: AssetExtensionClose | null;
 }
 
 type ChannelWord = 'opening' | 'open' | 'waiting' | 'closing' | 'failed';
@@ -130,24 +139,8 @@ const CONVERSION_FEATURE = 462;
 
 const hex = (bytes: Buffer): string => bytes.toString('hex');
 
-const converts = (features: unknown): boolean | null => {
-	const flags = features as
-		{ hasFeature?: (bit: number) => boolean } | undefined;
-	return typeof flags?.hasFeature === 'function'
-		? flags.hasFeature(CONVERSION_FEATURE)
-		: null;
-};
-
-/** What the peer said at its connect. Undefined while it is not connected. */
-export const connection = (
-	core: ExtensionCore,
-	peer: string | undefined
-): { features?: unknown } | undefined =>
-	core
-		.node()
-		?.listPeers()
-		.find(({ pubkey }) => pubkey === peer)?.remoteInit as
-		{ features?: unknown } | undefined;
+const converts = (features: unknown): boolean | null =>
+	states(features, CONVERSION_FEATURE);
 
 const primaryOf = async (
 	core: ExtensionCore
@@ -197,29 +190,34 @@ export interface Channel {
 	held: boolean;
 	/** The switch that is under way in it. */
 	conversion: AssetExtensionSwitch | null;
+	/** It has closed, and nothing of it has to come back any more. */
+	over: boolean;
 }
 
-/** The channels that are not over yet, each with the host's view of it. */
-export const channelsOf = (
+/** Every channel in the engine's list, with the host's view of it. */
+export const everyChannel = (
 	core: ExtensionCore,
-	rows: readonly ChannelRow[],
+	node: IAssetNode,
 	service: AssetLightningService
 ): Channel[] => {
+	const rows = node.listChannels() as unknown as ChannelRow[];
+	const closes = closesByChannel(core);
 	const views = new Map(
 		service
 			.channels()
 			.map((view) => [view.channelId && hex(view.channelId), view])
 	);
-	return rows.flatMap((row): Channel[] => {
+	return rows.map((row): Channel => {
 		const { shown: conversion = null, decided } = switchOf(core, service, row);
-		const view = row.auxiliary ? views.get(hex(row.channelId)) : undefined;
-		if (
-			decided ||
+		const id = hex(row.channelId);
+		const view = row.auxiliary ? views.get(id) : undefined;
+		const over =
+			decided === true ||
+			// Once said it stays so, whatever becomes of the last blocks.
+			closes.get(id)?.open === false ||
 			(view
-				? view.recovery === 'complete'
-				: !conversion && OVER.includes(row.state))
-		)
-			return [];
+				? isOver(core, node, view)
+				: !conversion && OVER.includes(row.state));
 		// A channel that takes payments of an asset is open by the host's
 		// view alone: the engine lists it as ready.
 		const word = WORDS.get(view?.state ?? row.state) ?? 'waiting';
@@ -229,9 +227,20 @@ export const channelsOf = (
 			(view?.held === true || row.conversion?.held === true);
 		// The engine lists a channel it holds for a switch as failed too.
 		const waits = word === 'failed' && (held || conversion);
-		return [{ row, view, word: waits ? 'waiting' : word, held, conversion }];
+		return {
+			row,
+			view,
+			word: waits ? 'waiting' : word,
+			held,
+			conversion,
+			over
+		};
 	});
 };
+/** The channels that are not over yet. */
+export const channelsOf = (
+	...given: Parameters<typeof everyChannel>
+): Channel[] => everyChannel(...given).filter(({ over }) => !over);
 
 const live = ({ word }: Channel): boolean => word !== 'closing';
 /**
@@ -239,12 +248,15 @@ const live = ({ word }: Channel): boolean => word !== 'closing';
  * takes decides what comes back, and nothing here says which.
  */
 const undecided = (each: Channel): boolean => !live(each) && !!each.conversion;
+/** Whether units may still come back of a channel that closes. */
+const unitsLeft = ({ view }: Channel): boolean => view?.assets[0]?.local !== 0n;
 /**
  * The channels `/state` could be about: those that hold an asset, else the
  * bitcoin channel that is being switched, else the bitcoin channels with the
  * primary. One that closes counts only where no other of its kind is left.
  * One that closed during its switch, whatever it holds, comes after an open
- * bitcoin channel too, since the engine may never say that it is over.
+ * bitcoin channel too, since the engine may never say that it is over. So does
+ * one that closes without units: it is in the way of no switch.
  */
 const candidates = (
 	channels: readonly Channel[],
@@ -255,7 +267,7 @@ const candidates = (
 	const home = plain.filter(({ row }) => row.peerPubkey === primary);
 	const kinds = [
 		asset.filter(live),
-		asset.filter((each) => !undecided(each)),
+		asset.filter((each) => !undecided(each) && unitsLeft(each)),
 		plain.filter((each) => each.conversion && live(each)),
 		home.filter(live),
 		asset,
@@ -268,7 +280,7 @@ const candidates = (
 /** What ends by itself, and leaves the units of a channel as good as usable. */
 const PASSING: Reason[] = ['PEER_UNREACHABLE', 'CHANNEL_SETTLING'];
 /** Why the channel carries no payment now, whatever it holds. */
-const stoppedBy = (
+export const stoppedBy = (
 	{ word, held, conversion }: Channel,
 	connected: boolean
 ): Reason => {
@@ -421,11 +433,7 @@ export const stateOf = async (
 	const node = core.node();
 	if (!service || !node) throw new AssetRefusal('ASSETS_STARTING');
 	// Nothing waits from here on: all of it is of one moment.
-	const channels = channelsOf(
-		core,
-		node.listChannels() as unknown as ChannelRow[],
-		service
-	);
+	const channels = channelsOf(core, node, service);
 	const [channel, ...more] = candidates(channels, primary);
 	const shown = more.length ? undefined : channel;
 	const othersClosing = channels.filter(
@@ -459,7 +467,8 @@ export const stateOf = async (
 			send: limit,
 			receive: limit,
 			othersClosing,
-			conversion: null
+			conversion: null,
+			close: null
 		};
 	}
 	const { row, word, held, conversion } = channel;
@@ -497,7 +506,8 @@ export const stateOf = async (
 		},
 		onChain,
 		othersClosing,
-		conversion
+		conversion,
+		close: closeOf(core, node, service, channel)
 	};
 };
 

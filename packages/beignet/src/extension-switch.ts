@@ -8,7 +8,7 @@ import {
 import type { SwitchAct } from './extension-history';
 import { feeRateOf, idOf, targetOf } from './extension-params';
 import { within } from './extension-pass';
-import { connection, stateOf } from './extension-reads';
+import { stateOf } from './extension-reads';
 import { ROWS } from './extension-rows';
 import {
 	answerOf,
@@ -28,7 +28,7 @@ import type {
 	ExtensionPart,
 	ExtensionRequest
 } from './extension-types';
-import { BeignetErrorCode } from './keys';
+import { Again, blocksOf } from './extension-wait';
 import { CONVERSION_FEERATE_MIN_PER_KW } from './lightning-conversion-quote';
 import type { AssetConversionNeeds } from './lightning-conversion-reasons';
 import type {
@@ -101,10 +101,6 @@ const QUOTE = `${ROWS.app}switch/quote`;
 const CHECK_MS = 3_000;
 /** How long the host is waited for before a start answers with the phase so far. */
 const START_MS = 6_000;
-/** How soon a switch that has all its blocks is looked at again, at first. */
-const SOON_MS = 1_000;
-/** From when on the next pass, which comes in a minute, is soon enough. */
-const LATE_MS = 60_000;
 /** How long a quote is waited for, and the asks before it. */
 const ASK_MS = 20_000;
 /** How long the wallet's fee estimates may take to be read again. */
@@ -113,8 +109,6 @@ const ESTIMATE_MS = 5_000;
 const ESTIMATE_AGE_MS = 1_800_000;
 /** How much above the fast estimate a switch pays: nobody can raise its fee once it is agreed. */
 const FAST = 1.5;
-/** How long the app may take to connect the node. */
-const DIAL_MS = 30_000;
 /** How long after its end a switch still wants the peer back: each side ends the connection as it takes the switch over. */
 const BACK_MS = 600_000;
 
@@ -164,10 +158,11 @@ class Switches {
 	private line: Promise<unknown> = Promise.resolve();
 	/** The starts that run, by their quote's ID. */
 	private readonly starts = new Map<string, Promise<AssetExtensionSwitch>>();
-	private dialing = false;
-	private next?: ReturnType<typeof setTimeout>;
+	private readonly again: Again;
 
-	constructor(private readonly core: ExtensionCore) {}
+	constructor(private readonly core: ExtensionCore) {
+		this.again = new Again(core);
+	}
 
 	/** `GET /switch?to=` */
 	async check({ query }: ExtensionRequest): Promise<AssetExtensionSwitchCheck> {
@@ -268,24 +263,15 @@ class Switches {
 		const acts = this.watched();
 		const away = acts.filter((act) => this.dial(act));
 		for (const act of acts) await this.count(act);
-		clearTimeout(this.next);
+		// Nothing says when the host has taken over one that has all its blocks.
 		const full = acts.find(
 			({ row: { phase, confirmations, needed } }) =>
 				phase === 'confirming' && confirmations === needed
 		);
-		if (full) this.soon(full.row.updatedAt);
+		this.again.after(full?.row.updatedAt);
 		return (
 			away.length > 0 || acts.some(({ row }) => MOVING.includes(row.phase))
 		);
-	}
-
-	/** Asks for a pass, later each time: nothing says when the host has taken a switch over. */
-	private soon(since: number): void {
-		const age = Math.abs(this.core.settings.now() - since);
-		if (age >= LATE_MS) return;
-		this.next = setTimeout(() => this.core.ask(), Math.max(SOON_MS, age));
-		// A process that has nothing else to do may end.
-		(this.next as { unref?: () => void }).unref?.();
 	}
 
 	private service(): AssetLightningService {
@@ -607,52 +593,23 @@ class Switches {
 			phase === 'confirming' ||
 			(held && (phase === 'uncertain' || phase === 'done'));
 		if (!txid || !waits) return;
-		const { chain } = this.core.adapter;
-		const tip = await chain.currentHeight();
-		let height = Infinity;
-		try {
-			height = await chain.txBlockHeight(bytes(txid).reverse());
-		} catch (error) {
-			// The server has no block for it. It says the same of a transaction
-			// that it does not have as when it fails.
-			const { code } = error as { code?: unknown };
-			const unknown =
-				code === BeignetErrorCode.Wallet && !act.row.confirmations;
-			if (code !== BeignetErrorCode.Chain && !unknown) throw error;
-		}
+		const confirmations = await blocksOf(
+			this.core,
+			txid,
+			needed,
+			!!act.row.confirmations
+		);
 		// The host may have moved it on meanwhile.
 		if (act.row.phase !== phase || act.row.txid !== txid) return;
-		this.tell(act, {
-			row: { confirmations: Math.min(needed, Math.max(0, tip - height + 1)) }
-		});
+		this.tell(act, { row: { confirmations } });
 	}
 
 	/** Has the app connect the peer that a switch needs. True while it is away. */
 	private dial({ row: { phase, updatedAt }, own: { peer } }: Switch): boolean {
-		const { core } = this;
-		const { reconnect, now } = core.settings;
 		const over =
-			(phase === 'done' || phase === 'returned') && now() - updatedAt < BACK_MS;
-		if (
-			!reconnect ||
-			!(over || MOVING.includes(phase)) ||
-			connection(core, peer)
-		)
-			return false;
-		const run = async (): Promise<void> => {
-			try {
-				await within(reconnect(peer), DIAL_MS, undefined);
-			} catch (error) {
-				core.fault(error);
-			} finally {
-				this.dialing = false;
-			}
-		};
-		if (!this.dialing) {
-			this.dialing = true;
-			void run();
-		}
-		return true;
+			(phase === 'done' || phase === 'returned') &&
+			this.core.settings.now() - updatedAt < BACK_MS;
+		return (over || MOVING.includes(phase)) && this.core.dial(peer);
 	}
 
 	/**

@@ -4,7 +4,7 @@ import type { AssetExtensionCode } from './extension-codes';
 import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionOffer } from './extension-primary';
 import type { Prices } from './extension-price';
-import { channelsOf, type Channel, type ChannelRow } from './extension-reads';
+import { channelsOf, type Channel } from './extension-reads';
 import type { Direction, Trades } from './extension-trades';
 import type { ExtensionCore } from './extension-types';
 import {
@@ -260,12 +260,7 @@ const readChannels = (
 	held: HeldOf
 ): Channels => {
 	const found: Channels = { widest: 0n, closing: [], unreadable: false };
-	const channels = channelsOf(
-		core,
-		node.listChannels() as unknown as ChannelRow[],
-		service
-	);
-	for (const channel of channels) {
+	for (const channel of channelsOf(core, node, service)) {
 		const { view, word, conversion } = channel;
 		const row = channel.row as unknown as ConversionChannelInfo;
 		const { host } =
