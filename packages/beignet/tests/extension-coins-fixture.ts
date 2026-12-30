@@ -52,6 +52,8 @@ export class FakeServer {
 	answers: 'well' | 'refuses' | 'loses' = 'well';
 	/** Its blocks have no room for what waits. */
 	full = false;
+	/** It answers for no script in time, for which the engine has an empty list. */
+	slow = false;
 	private made = 0;
 
 	constructor(readonly chain: FakeChain) {}
@@ -74,6 +76,14 @@ export class FakeServer {
 	/** As if nobody had ever heard of it. */
 	forget(txid: string): void {
 		this.has.delete(txid);
+	}
+	/** It is behind, and has none of these. Answers what brings them back. */
+	lacks(...txids: string[]): () => void {
+		const kept = [...this.has].filter(([txid]) => txids.includes(txid));
+		for (const [txid] of kept) this.has.delete(txid);
+		return (): void => {
+			for (const [txid, each] of kept) this.has.set(txid, each);
+		};
 	}
 	/** Somebody pays these scripts, each from a coin of its own. Answers its ID. */
 	pay(outs: { script: Buffer; sats: number }[], height = 0): string {
@@ -165,13 +175,25 @@ export class FakeServer {
 			return scriptHash;
 		};
 		Object.assign(wallet.electrum, {
-			subscribeToHeader: answers(() =>
-				ok({ height: this.chain.height, hash: '', hex: '' })
-			),
-			getAddressHistory: answers<{ scriptHashes: { scriptHash: string }[] }>(
-				({ scriptHashes: [{ scriptHash }] }) =>
-					ok(this.history(about(scriptHash)))
-			),
+			// The last header that the wallet knows, whether the server answers or not.
+			subscribeToHeader: async (): Promise<unknown> =>
+				life.over
+					? err('the daemon has ended')
+					: ok({ height: this.chain.height, hash: '', hex: '' }),
+			// Only `answered` says whether the server did.
+			getAddressHistory: async ({
+				scriptHashes: [{ scriptHash }],
+				answered
+			}: {
+				scriptHashes: { scriptHash: string }[];
+				answered?: Map<string, unknown>;
+			}): Promise<unknown> => {
+				if (life.over) return err('the daemon has ended');
+				if (this.chain.down || this.slow) return ok([]);
+				const history = this.history(about(scriptHash));
+				answered?.set(scriptHash, history);
+				return ok(history);
+			},
 			listUnspentAddressScriptHashes: answers<{ addresses: object }>(
 				({ addresses }) =>
 					ok({

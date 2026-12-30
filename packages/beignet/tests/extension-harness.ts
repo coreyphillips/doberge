@@ -175,14 +175,17 @@ const offlineWallet = async (
 		subscribeToHeader: answers(() =>
 			ok({ height: chain.height, hash: '', hex: '' })
 		),
-		getAddressHistory: answers(() =>
-			ok(
-				Object.entries(chain.blocks ?? {}).map(([tx_hash, height]) => ({
-					tx_hash,
-					height
-				}))
-			)
-		)
+		getAddressHistory: answers((asked) => {
+			const { scriptHashes, answered } = asked as unknown as {
+				scriptHashes: { scriptHash: string }[];
+				answered?: Map<string, unknown>;
+			};
+			const history = Object.entries(chain.blocks ?? {}).map(
+				([tx_hash, height]) => ({ tx_hash, height })
+			);
+			answered?.set(scriptHashes[0].scriptHash, history);
+			return ok(history);
+		})
 	});
 	Object.assign(wallet, {
 		fetchTransactionDetails: answers((txid) =>

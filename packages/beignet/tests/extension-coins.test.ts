@@ -15,6 +15,7 @@ import {
 	watchPasses,
 	type CoinsPrimary,
 	type Keep,
+	type Sent,
 	type Wish
 } from './extension-coins-fixture';
 import { catchLooks, coinOf, NOON, put } from './extension-primary-fixture';
@@ -117,6 +118,12 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			tag
 		} as never);
 		expect(frozen.isOk()).to.be.true;
+	};
+	/** As the daemon's `POST /utxo/unfreeze` does. */
+	const unfreeze = async (p: CoinsPrimary, point: string): Promise<void> => {
+		const [txid, vout] = point.split(':');
+		const free = await p.wallet.unfreezeUtxo({ txid, vout: Number(vout) });
+		expect(free.isOk()).to.be.true;
 	};
 	const frozen = (p: CoinsPrimary): unknown[] =>
 		p.wallet.listFrozenUtxos().map(({ freezeTag }) => freezeTag);
@@ -657,6 +664,78 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			}
 		});
 
+		it('for quotes an hour at the most, whatever other looks find in between', async () => {
+			const units = await Promise.all(
+				Array.from({ length: 9 }, (_, n) => coinOf(n + 1, 9_000_000n))
+			);
+			const p = await up({ units });
+			await p.receives(5_000_000);
+			await p.keep(null);
+			for (let minutes = 0; minutes < 66; minutes += 11) {
+				// The last quote is over, which the app sees and the module as it asks for prices.
+				await p.price();
+				expect((await p.view()).coins.free!.count).to.equal(1);
+				expect(await p.ask(p.toAsset(plain(p, ++seed, MILLION)))).not.to.equal(
+					undefined
+				);
+				if (minutes) await p.pass();
+				else await p.keep(WISH);
+				expect(p.splits(), `${minutes} minutes`).to.deep.equal([]);
+				expect((await p.kept()).reason).to.equal('SPLIT_AFTER_SWITCH');
+				p.clock.now += 11 * 60_000;
+			}
+			await p.price();
+			await p.ask(p.toAsset(plain(p, ++seed, MILLION)));
+			await p.pass();
+			expect(p.splits()).to.have.length(1);
+		});
+
+		it('for a later quote as long as for the first, where something else held it up in between', async () => {
+			const p = await up({
+				units: [await coinOf(1, 9_000_000n), await coinOf(2, 9_000_000n)]
+			});
+			const quote = async (): Promise<unknown> =>
+				p.ask(p.toAsset(plain(p, ++seed, MILLION)));
+			await p.receives(5_000_000);
+			expect(await quote()).not.to.equal(undefined);
+			await p.keep(WISH);
+			p.claims = { rate: 10, needed: 1 };
+			p.clock.now += 600_000;
+			await p.price();
+			await p.mine();
+			expect((await p.kept()).reason).to.equal('SPLIT_AFTER_PAYMENT');
+			p.clock.now += 2 * HOUR;
+			await p.price();
+			expect(await quote()).not.to.equal(undefined);
+			p.claims = { rate: 10, needed: 0 };
+			await p.mine();
+			expect((await p.kept()).reason).to.equal('SPLIT_AFTER_SWITCH');
+			expect(p.splits()).to.deep.equal([]);
+		});
+
+		it('for a quote an hour from when a split is due, however long there were quotes before', async () => {
+			const units = await Promise.all(
+				Array.from({ length: 9 }, (_, n) => coinOf(n + 1, 9_000_000n))
+			);
+			const p = await up({ units });
+			await p.receives(5_000_000);
+			await p.keep(WISH);
+			await p.mine(6);
+			const next = async (): Promise<void> => {
+				p.clock.now += 11 * 60_000;
+				await p.price();
+				await p.ask(p.toAsset(plain(p, ++seed, MILLION)));
+				await p.pass();
+			};
+			for (let looks = 0; looks < 7; looks++) await next();
+			await claimed(p, 6);
+			await next();
+			expect(p.splits()).to.have.length(1);
+			expect((await p.kept()).reason).to.equal('SPLIT_AFTER_SWITCH');
+			for (let looks = 0; looks < 6; looks++) await next();
+			expect(p.splits()).to.have.length(2);
+		});
+
 		it('for no wallet that has a quote for a payment', async () => {
 			const p = await up({ units: [await coinOf(1, 9_000_000n)] });
 			asset(p, ++seed, { units: [600_000n, 400_000n], row: MILLION });
@@ -664,6 +743,64 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			expect(await p.ask(p.toBePaid(1_000))).not.to.equal(undefined);
 			await p.keep(WISH);
 			expect(p.splits()).to.have.length(1);
+		});
+
+		it('while payments need the coin', async () => {
+			const p = await up({ claims: { rate: 10, needed: 1 } });
+			await p.receives(5_000_000);
+			await p.keep(WISH);
+			await p.mine(3);
+			expect(p.server.sent).to.deep.equal([]);
+			expect(await p.kept()).to.deep.include({
+				enoughFor: 0,
+				missingSats: 0,
+				reason: 'SPLIT_AFTER_PAYMENT'
+			});
+			p.claims!.needed = 0;
+			await p.mine();
+			expect(p.splits()).to.have.length(1);
+		});
+
+		it('for no payment where the coin is of taproot, which pays for none', async () => {
+			const p = await up({ claims: { rate: 10, needed: 2 } });
+			await p.receives(4_100);
+			await p.receives(5_000_000, { to: p.scripts.taproot });
+			await p.keep(WISH);
+			expect(p.splits()).to.have.length(1);
+		});
+
+		it('and are looked at again in a minute where no block says that the wait is over', async () => {
+			const p = await up({ claims: { rate: 10, needed: 1 } });
+			const looksAgain = async (): Promise<boolean> => {
+				const { setTimeout } = globalThis;
+				let soon = false;
+				globalThis.setTimeout = ((run: () => void, ms?: number) => {
+					soon ||= ms === 60_000;
+					return setTimeout(run, ms);
+				}) as typeof setTimeout;
+				await p.pass().finally(() => Object.assign(globalThis, { setTimeout }));
+				return soon;
+			};
+			await p.keep(WISH);
+			expect((await p.kept()).reason).to.equal('COINS_SHORT');
+			expect(await looksAgain()).to.equal(false);
+			await p.receives(NEEDS, { height: 0 });
+			expect((await p.kept()).reason).to.equal('COINS_UNCONFIRMED');
+			expect(await looksAgain()).to.equal(true);
+			p.server.mine();
+			await p.refresh();
+			expect((await p.kept()).reason).to.equal('SPLIT_AFTER_PAYMENT');
+			expect(await looksAgain()).to.equal(true);
+			switching(p, { state: 'pending' });
+			expect((await p.kept()).reason).to.equal('SPLIT_AFTER_SWITCH');
+			expect(await looksAgain()).to.equal(true);
+			p.channels.pop();
+			p.claims!.needed = 0;
+			for (const answers of ['refuses', 'well'] as const) {
+				p.server.answers = answers;
+				expect(await looksAgain()).to.equal(answers === 'refuses');
+				expect((await p.kept()).split).not.to.equal(null);
+			}
 		});
 
 		it('while the primary is stopped, for as long as that is', async () => {
@@ -839,6 +976,123 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			// Nothing else gets the coin meanwhile, also after a restart.
 			p = await again(p);
 			expect(frozen(p)).to.have.length(1);
+			p.server.answers = 'well';
+			await isDone(p);
+		});
+
+		/** Has a server know less of a split than it did. Answers what ends that. */
+		const LESS: [
+			string,
+			(p: CoinsPrimary, split: Sent) => Promise<() => void>
+		][] = [
+			[
+				'is too slow for a look',
+				async (p): Promise<() => void> => {
+					p.server.slow = true;
+					await p.pass();
+					return () => void (p.server.slow = false);
+				}
+			],
+			[
+				'is five blocks behind',
+				async (p, { txid, coin }): Promise<() => void> => {
+					const back = p.server.lacks(txid, coin.slice(0, 64));
+					await p.mine(5);
+					return back;
+				}
+			],
+			[
+				'is another that catches up from ten blocks behind',
+				async (p, { txid, coin }): Promise<() => void> => {
+					const back = p.server.lacks(txid, coin.slice(0, 64));
+					p.chain.height -= 10;
+					await p.mine(9);
+					return back;
+				}
+			]
+		];
+		for (const [server, less] of LESS)
+			for (const stands of [
+				'refused so far',
+				'without a block',
+				'two blocks deep',
+				'dropped with a switch that rests on it'
+			])
+				it(`where one is ${stands} and the server ${server}`, async () => {
+					const p = await up();
+					if (stands === 'refused so far') p.server.answers = 'refuses';
+					await p.receives(NEEDS);
+					await p.keep(WISH);
+					const [split] = p.splits();
+					if (stands === 'two blocks deep') await p.mine(2);
+					if (stands === 'dropped with a switch that rests on it')
+						for (const txid of [p.server.spend(`${split.txid}:8`), split.txid])
+							p.server.forget(txid);
+					const back = await less(p, split);
+					expect(await p.kept()).to.deep.include({
+						lastDay: { splits: 1, feeSats: FEE }
+					});
+					expect((await p.kept()).split!.txid).to.equal(split.txid);
+					expect(frozen(p)).to.deep.equal([claimOf(p)]);
+					back();
+					// Another split would be another transaction now.
+					p.server.answers = 'well';
+					p.claims = { rate: 30, needed: 0 };
+					await p.pass();
+					expect(p.splits()).to.deep.equal([split]);
+					expect(p.server.blocksOf(split.txid)).not.to.equal(undefined);
+					p.claims = { rate: 10, needed: 0 };
+					await isDone(p);
+				});
+
+		for (const [who, tag] of [
+			['a switch', 'ts-tap-fee:ln:77'],
+			['the operator', undefined]
+		] as const)
+			for (const restarts of [false, true])
+				it(`and not while ${who} has its coin, which was let go by hand${restarts ? ' under an older version' : ''}`, async () => {
+					let p = await up();
+					p.server.answers = 'refuses';
+					const point = await p.receives(NEEDS);
+					await p.keep(WISH);
+					await unfreeze(p, point);
+					await freeze(p, point, tag);
+					// An older version knows nothing of the split, and left its row.
+					if (restarts) p = await again(p);
+					p.server.answers = 'well';
+					const { length } = p.server.sent;
+					await p.mine(3);
+					// The switch is out, and the mempool drops it before the wallet looks again.
+					const other = p.server.spend(point);
+					await p.refresh();
+					await p.pass();
+					p.server.forget(other);
+					await p.pass();
+					expect(p.server.sent).to.have.length(length);
+					expect(frozen(p)).to.deep.equal([tag]);
+					expect((await p.kept()).split!.confirmations).to.equal(0);
+					await p.refresh();
+					await unfreeze(p, point);
+					await p.pass();
+					expect(frozen(p)).to.deep.equal([claimOf(p)]);
+					await isDone(p);
+				});
+
+		it('with a coin that was let go by hand and that nobody has taken', async () => {
+			const p = await up();
+			p.server.answers = 'refuses';
+			const point = await p.receives(NEEDS);
+			await p.keep(WISH);
+			await unfreeze(p, point);
+			// Payments may count on it by now, and never wait for a split.
+			p.claims!.needed = 1;
+			const { length } = p.server.sent;
+			await p.pass();
+			expect(frozen(p)).to.deep.equal([]);
+			expect(p.server.sent).to.have.length(length);
+			p.claims!.needed = 0;
+			await p.pass();
+			expect(frozen(p)).to.deep.equal([claimOf(p)]);
 			p.server.answers = 'well';
 			await isDone(p);
 		});
@@ -1047,8 +1301,11 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			await p.keep(WISH);
 			expect(p.coinRows()).to.have.property('split');
 			p.server.answers = 'well';
+			const { length } = p.server.sent;
 			p.server.spend(point);
+			await p.pass();
 			await p.mine(5);
+			expect(p.server.sent).to.have.length(length);
 			expect(p.coinRows()).to.have.property('split');
 			expect((await p.kept()).lastDay!.splits).to.equal(1);
 			await p.mine();
@@ -1062,16 +1319,23 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			});
 		});
 
-		it('where the coin itself is on no chain any more, but by no server that fails', async () => {
+		it('where the coin itself is on no chain for six blocks, but by no server that fails', async () => {
 			const p = await paid(NEEDS);
 			const [{ txid, coin }] = p.splits();
+			const its = [txid, coin.slice(0, 64)];
 			p.chain.down = true;
-			await p.mine(3);
+			await p.mine(7);
 			expect(p.coinRows()).to.have.property('split');
 			p.chain.down = false;
-			p.server.unmine(3);
-			p.server.forget(txid);
-			p.server.forget(coin.slice(0, 64));
+			p.server.unmine(7);
+			const back = p.server.lacks(...its);
+			await p.mine(5);
+			// There again for one look, and the six blocks begin anew.
+			back();
+			await p.pass();
+			p.server.lacks(...its);
+			await p.mine(5);
+			expect(p.coinRows()).to.have.property('split');
 			await p.mine();
 			expect(p.coinRows()).to.not.have.property('split');
 			expect(frozen(p)).to.deep.equal([]);
