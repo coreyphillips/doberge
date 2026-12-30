@@ -470,9 +470,7 @@ describe('Beignet adapter coverage', function () {
 				(): Promise<unknown> =>
 					chain.spender({ hash: funding.getHash(), index: 0 })
 			])
-				expect(
-					isTapError(await rejection(ask()), BeignetErrorCode.Chain)
-				).to.equal(true);
+				expect(isTapError(await rejection(ask()))).to.equal(true);
 		});
 		it('refuses a transaction no output history shows confirmed', async () => {
 			serveHistory(

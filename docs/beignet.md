@@ -4245,7 +4245,8 @@ engine pays for claims: one and a half times its estimate for six blocks, and
   change comes back.
 - `split`: the one under way, as `{ txid, feeSats, at, confirmations, needed }`.
   It is over with 6 confirmations, which is `needed`.
-- `reason`: why nothing is split though something is missing.
+- `reason`: why nothing is split though something is missing. It is null too in
+  the minute before a split begins.
 - `lastDay`: how many `splits` there were in the last 24 hours, and their
   `feeSats`.
 

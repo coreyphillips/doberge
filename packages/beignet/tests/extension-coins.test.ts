@@ -268,6 +268,7 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			});
 			await p.mine(10);
 			expect(p.splits()).to.deep.equal([split]);
+			expect(p.server.sent).to.have.length(1);
 		});
 
 		it('from the coin of 111,010 sats on that makes a primary work for payments, and from none below', async () => {
@@ -1045,6 +1046,22 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 					await isDone(p);
 				});
 
+		it('where it is there again between two questions of one look', async () => {
+			const p = await paid(NEEDS);
+			await p.mine(5);
+			const back = p.server.lacks(p.splits()[0].txid);
+			const { electrum } = p.wallet;
+			const ask = electrum.getAddressHistory;
+			electrum.getAddressHistory = async (asked): ReturnType<typeof ask> => {
+				const answer = await ask(asked);
+				back();
+				return answer;
+			};
+			await p.mine();
+			expect((await p.kept()).lastDay!.splits).to.equal(1);
+			await isDone(p);
+		});
+
 		for (const [who, tag] of [
 			['a switch', 'ts-tap-fee:ln:77'],
 			['the operator', undefined]
@@ -1053,7 +1070,11 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 				it(`and not while ${who} has its coin, which was let go by hand${restarts ? ' under an older version' : ''}`, async () => {
 					let p = await up();
 					p.server.answers = 'refuses';
-					const point = await p.receives(NEEDS);
+					// A second coin of the same payment, which is none of the split's.
+					const script = p.scripts.home;
+					const outs = [NEEDS, 1_000].map((sats) => ({ script, sats }));
+					const point = `${p.server.pay(outs, p.chain.height)}:0`;
+					await p.refresh();
 					await p.keep(WISH);
 					await unfreeze(p, point);
 					await freeze(p, point, tag);
