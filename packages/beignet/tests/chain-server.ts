@@ -56,6 +56,23 @@ export const payTo = (
 	txOut: scripts.map((pkScript) => ({ value: 1000n, pkScript }))
 });
 
+const hash256 = (bytes: Buffer): Buffer =>
+	createHash('sha256')
+		.update(createHash('sha256').update(bytes).digest())
+		.digest();
+/** The tip of a server, as the engine's wallet keeps it. */
+const tipOf = ({
+	tip,
+	header
+}: {
+	tip: number;
+	header: Buffer;
+}): { height: number; hash: string; hex: string } => ({
+	height: tip,
+	hash: display(hash256(header)),
+	hex: header.toString('hex')
+});
+
 export class TestServer {
 	readonly headers: proof.BlockHeader[] = [];
 	private readonly blocks: proof.MsgTx[][] = [];
@@ -271,10 +288,15 @@ export class TestServer {
 					};
 				})
 		});
+		const header = (): object =>
+			tipOf({ tip: this.tip, header: this.header(this.tip)! });
 		const wallet = {
 			remainOffline: false,
 			sendMessage: () => undefined,
 			data: {
+				get header(): object {
+					return header();
+				},
 				addresses: {},
 				changeAddresses: {},
 				addressIndex: {},
@@ -344,10 +366,6 @@ export class TestNode implements BlockProver {
 	};
 }
 
-const hash256 = (bytes: Buffer): Buffer =>
-	createHash('sha256')
-		.update(createHash('sha256').update(bytes).digest())
-		.digest();
 /** That many headers, each with regtest's work on the one before, of blocks that nobody looks into. */
 export const headerChain = (length: number): Buffer[] => {
 	const headers: Buffer[] = [];
@@ -409,14 +427,8 @@ export const engineOver = (
 	const electrum = {
 		electrumNetwork: 'bitcoinRegtest',
 		connectedServer: 'one',
-		getBlockHeader: (): object => {
-			const header = server.header(server.tip)!;
-			return {
-				height: server.tip,
-				hash: display(hash256(header)),
-				hex: header.toString('hex')
-			};
-		},
+		getBlockHeader: (): object =>
+			tipOf({ tip: server.tip, header: server.header(server.tip)! }),
 		requestFromServer: async (
 			_method: string,
 			[first, count]: [number, number]

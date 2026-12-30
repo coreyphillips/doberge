@@ -32,6 +32,8 @@ const MINUTE = 60_000;
 const FORGOTTEN = 180 * MINUTE;
 /** How many rows are read again at each new tip. */
 const REREAD = 5;
+/** How often blocks go out again at once, when another tip came before the answer. */
+const AGAIN = 3;
 
 interface Asked {
 	header: Buffer;
@@ -126,6 +128,8 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 		private readonly node: BlockProver,
 		/** The header that the chain server has at a height. */
 		private readonly read: (height: number) => Promise<Buffer>,
+		/** Names the block that is the wallet's tip now. */
+		private readonly walletTip: () => string | undefined,
 		private readonly store?: Pick<lightning.LightningStore, 'transaction'>
 	) {
 		const rows =
@@ -207,7 +211,25 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 			: undefined;
 	}
 
+	/**
+	 * As `proveOnce`, but a tip that came before the answer is no reason to have
+	 * none: the node drops what it was reading by the one before.
+	 */
 	private async prove(
+		blocks: readonly Asked[],
+		fresh: ReadonlySet<string>
+	): Promise<ReadonlyMap<string, BlockAnswer>> {
+		const answers = new Map<string, BlockAnswer>();
+		for (let left = AGAIN; ; left--) {
+			const tip = this.walletTip();
+			for (const [key, answer] of await this.proveOnce(blocks, fresh))
+				answers.set(key, answer);
+			blocks = blocks.filter(({ key }) => isSilence(answers.get(key)!));
+			if (!blocks.length || !left || tip === this.walletTip()) return answers;
+		}
+	}
+
+	private async proveOnce(
 		blocks: readonly Asked[],
 		fresh: ReadonlySet<string>
 	): Promise<[key: string, answer: BlockAnswer][]> {
@@ -245,6 +267,7 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 			if (answer.status === 'unavailable' && answer !== TOO_MANY)
 				this.waiting.set(key, { answer, until });
 			else if (answer.status === 'proved') {
+				this.waiting.delete(key);
 				if (answer.reachesTip && answer.confirmations < DEEP)
 					this.shown.add(key);
 				else deep.push(key);

@@ -223,6 +223,7 @@ export class BeignetChain implements tapfreighter.TransferChain {
 			this.provenBlocks = new NodeProvenBlocks(
 				node as BlockProver,
 				async (height) => Buffer.from(await this.readHeader(height), 'hex'),
+				() => this.wallet.electrum.getBlockHeader()?.hash,
 				store
 			);
 	}

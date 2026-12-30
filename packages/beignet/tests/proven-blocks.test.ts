@@ -227,6 +227,58 @@ describe('What a node proved is kept', () => {
 		assert.deepEqual(silent.calls.slice(2), [[1000, 2000]]);
 	});
 
+	it('what another tip came in the way of goes out again at once, three times at most', async () => {
+		/** How many answers come after a block, and say nothing. */
+		let late = 3;
+		const engine = node((height) => {
+			if (height < 3000 || !late) return true;
+			late--;
+			server.mine();
+			return false;
+		});
+		const { provenBlocks } = over(engine);
+		const [one, two, three, four] = far(4);
+		await provenBlocks!.ahead([one, two, three]);
+		const calls = [[1000, 2000, 3000], [3000], [3000], [3000]];
+		assert.deepEqual(engine.calls, calls);
+		await provenBlocks!.ahead([three]);
+		assert.deepEqual(engine.calls, calls);
+
+		late = 5;
+		await assert.rejects(provenBlocks!.ahead([four]), silence);
+		assert.deepEqual(
+			engine.calls,
+			calls.concat(Array.from({ length: 4 }, () => [4000]))
+		);
+		// It is asked for again after the next block or a minute, as any other.
+		await assert.rejects(provenBlocks!.ahead([four]), silence);
+		assert.equal(engine.calls.length, 8);
+		later += MINUTE;
+		await provenBlocks!.ahead([four]);
+		assert.equal(engine.calls.length, 10);
+	});
+
+	it("the engine's own prover drops what it was reading by the tip before, and is asked again", async function () {
+		let late = 2;
+		const prover = engineOver(server, (headers) => {
+			// Two at once: the tip that it hears of does not build on the last.
+			for (let i = 0; late && i < 2; i++) server.mine();
+			late = Math.max(0, late - 1);
+			return headers;
+		});
+		if (!prover) return this.skip();
+		const [alone] = await prover.proveBlocks([
+			{ header: proof.encodeBlockHeader(server.headers[199]), height: 199 }
+		]);
+		assert.equal(alone.status, 'unavailable');
+		assert.equal(await standing(over(prover), 199), 'there');
+		assert.deepEqual(prover.lists, [
+			[199, 2],
+			[199, 4],
+			[199, 6]
+		]);
+	});
+
 	it('no more headers go out than a server gives, and neighbours share theirs', async () => {
 		const engine = node(() => true, 1_100_000);
 		const { provenBlocks } = over(engine, undefined);
@@ -531,7 +583,7 @@ describe('What a node proved is kept', () => {
 		const honest = await chain.meanBlockTimestamp(150);
 		assert.equal(honest, server.headers[145].timestamp);
 		assert.deepEqual(engine.calls, [[150]]);
-		// Made up below the newest: it does not link.
+		// One below the newest that does not link to it.
 		server.headers[143] = { ...server.headers[143], timestamp: 1 };
 		await assert.rejects(
 			over(engine).meanBlockTimestamp(150),
