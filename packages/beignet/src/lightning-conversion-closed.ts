@@ -1,4 +1,4 @@
-import { proof, TapError, tapgarden, type lightning } from 'ts-tap';
+import { proof, TapError, tapgarden, type lightning } from 'doberge';
 import {
 	CONVERSION_LOCK_TEXTS,
 	conversionFundingCore,

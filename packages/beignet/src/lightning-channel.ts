@@ -30,7 +30,7 @@ import {
 	tapchannelmsg as cmsg,
 	tapsend,
 	TapError
-} from 'ts-tap';
+} from 'doberge';
 
 type State = IChannelState;
 type AuxiliaryProvider = IChannelAuxiliaryProvider;

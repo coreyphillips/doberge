@@ -1,4 +1,4 @@
-import { asset, lightning, proof, tapchannel, tapgarden } from 'ts-tap';
+import { asset, lightning, proof, tapchannel, tapgarden } from 'doberge';
 import {
 	bytes,
 	fundingFiles,

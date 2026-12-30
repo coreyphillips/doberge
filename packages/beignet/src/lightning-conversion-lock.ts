@@ -1,4 +1,4 @@
-import { asset, proof, tapchannel, tapgarden, type lightning } from 'ts-tap';
+import { asset, proof, tapchannel, tapgarden, type lightning } from 'doberge';
 import {
 	readConversionParts,
 	type ConversionParts

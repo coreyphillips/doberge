@@ -1,4 +1,4 @@
-import { address, courier, tapfreighter, type rfq } from 'ts-tap';
+import { address, courier, tapfreighter, type rfq } from 'doberge';
 import { AssetRefusal, isNotYet } from './extension-codes';
 import { within } from './extension-pass';
 import { Prices } from './extension-price';

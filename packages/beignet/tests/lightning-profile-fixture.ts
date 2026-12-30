@@ -4,7 +4,7 @@ import { expect } from 'chai';
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
 import path from 'path';
-import { lightning, rfq, type mssmt } from 'ts-tap';
+import { lightning, rfq, type mssmt } from 'doberge';
 import { formatHeight, madeTree } from '../../../tests/unit/joint_format';
 import { versionOfTree } from '../src/lightning-dual-format';
 import {

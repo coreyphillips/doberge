@@ -7,7 +7,7 @@ import {
 	rfq,
 	type tapchannelmsg,
 	TapError
-} from 'ts-tap';
+} from 'doberge';
 import {
 	createAssetInvoice,
 	native,

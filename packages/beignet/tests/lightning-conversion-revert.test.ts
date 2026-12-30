@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import * as native from 'beignet/lightning';
 import { Transaction } from 'bitcoinjs-lib';
-import { proof, tapgarden, type TapError } from 'ts-tap';
+import { proof, tapgarden, type TapError } from 'doberge';
 import { formatHeight, peerFormat } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import { DualConversionHost } from '../src/lightning-dual-conversion';

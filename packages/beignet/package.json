@@ -1,7 +1,7 @@
 {
-  "name": "@ts-tap/beignet",
+  "name": "@doberge/beignet",
   "version": "0.1.0",
-  "description": "Beignet wallet adapter for ts-tap",
+  "description": "Beignet wallet adapter for doberge",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
@@ -34,7 +34,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/coreyphillips/ts-tap.git",
+    "url": "git+https://github.com/coreyphillips/doberge.git",
     "directory": "packages/beignet"
   },
   "engines": {
@@ -43,12 +43,12 @@
   "author": "coreyphillips",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/coreyphillips/ts-tap/issues"
+    "url": "https://github.com/coreyphillips/doberge/issues"
   },
-  "homepage": "https://github.com/coreyphillips/ts-tap/blob/main/docs/beignet.md",
+  "homepage": "https://github.com/coreyphillips/doberge/blob/main/docs/beignet.md",
   "peerDependencies": {
     "beignet": ">=0.47.11 <0.48.0",
-    "ts-tap": "0.1.0"
+    "doberge": "0.1.0"
   },
   "dependencies": {
     "@bitcoinerlab/secp256k1": "1.0.5",
@@ -58,6 +58,6 @@
   },
   "devDependencies": {
     "beignet": "0.47.11",
-    "ts-tap": "file:../.."
+    "doberge": "file:../.."
   }
 }

@@ -84,7 +84,7 @@ const write = (
 ): void =>
 	viewOf(rows).set(keyOf(number), JSON.stringify({ row, own: OWN, open }));
 
-describe("the wallet's history in units, in @ts-tap/beignet/extension", function () {
+describe("the wallet's history in units, in @doberge/beignet/extension", function () {
 	this.timeout(60000);
 	before(function () {
 		if (!engineFits()) this.skip();

@@ -883,12 +883,12 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 	});
 
 	describe('the signatures', () => {
-		/** `ts-tap`'s lightning exports as the source reads them, some replaced while `run` runs. */
+		/** `doberge`'s lightning exports as the source reads them, some replaced while `run` runs. */
 		const withCore = async <V>(
 			over: Partial<typeof lightning>,
 			run: () => Promise<V>
 		): Promise<V> => {
-			const tap = createRequire(__filename)('ts-tap') as {
+			const tap = createRequire(__filename)('doberge') as {
 				lightning: typeof lightning;
 			};
 			const real = tap.lightning;
@@ -905,7 +905,7 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 
 		it("only a spend of this parent, at its joint script key and of an issuance it holds, takes this side's share", async () => {
 			const real = (
-				createRequire(__filename)('ts-tap') as { lightning: typeof lightning }
+				createRequire(__filename)('doberge') as { lightning: typeof lightning }
 			).lightning.authorizeDualFunding;
 			const changes: Record<
 				string,

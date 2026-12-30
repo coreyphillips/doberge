@@ -13,7 +13,7 @@ import {
 	type tapfreighter,
 	type tapsend,
 	vm
-} from 'ts-tap';
+} from 'doberge';
 import { BeignetErrorCode } from './keys';
 import {
 	abandonAssetOpen,

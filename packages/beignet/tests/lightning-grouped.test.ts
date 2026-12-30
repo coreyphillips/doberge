@@ -8,7 +8,7 @@ import {
 	rfq,
 	tapchannel,
 	tapchannelmsg
-} from 'ts-tap';
+} from 'doberge';
 import {
 	decodeAssetFunding,
 	encodeAssetFunding

@@ -1,6 +1,6 @@
 import { Transaction } from 'bitcoinjs-lib';
 import { delayedAssetPayout } from './lightning-dual-revocation';
-import { proof, tapchannel, tapchannelmsg, tapsend, tapscript } from 'ts-tap';
+import { proof, tapchannel, tapchannelmsg, tapsend, tapscript } from 'doberge';
 import {
 	native,
 	openingScripts,

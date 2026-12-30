@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { message } from 'beignet/lightning';
 import { BeignetNode } from 'beignet/node';
-import { BeignetChain, BeignetErrorCode } from '@ts-tap/beignet';
+import { BeignetChain, BeignetErrorCode } from '@doberge/beignet';
 import { err, ok, type Wallet } from 'beignet';
-import { TapError, tapchannelmsg } from 'ts-tap';
+import { TapError, tapchannelmsg } from 'doberge';
 import {
 	nativeSpliceCases,
 	NativeSplicePolicy,

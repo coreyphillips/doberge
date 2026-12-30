@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { createHash } from 'crypto';
-import { asset as taproot, encoding, proof, rfq } from 'ts-tap';
+import { asset as taproot, encoding, proof, rfq } from 'doberge';
 import { formatHeight } from '../../../tests/unit/joint_format';
 import type { AssetExtensionOptions } from '../src/extension';
 import {

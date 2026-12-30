@@ -6,7 +6,7 @@ compose=(docker compose -f docker/compose.yml)
 # project of its own.
 if [ "${REGTEST_ACTIVATION:-}" = 1 ]; then
 	compose+=(-f docker/compose.activation.yml)
-	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ts-tap-regtest-activation}"
+	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-doberge-regtest-activation}"
 	export TAP_ACTIVATION_HEIGHT=1
 fi
 cert_dir=

@@ -15,12 +15,12 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import type { BeignetNode } from 'beignet/node';
-import type { lightning } from 'ts-tap';
+import type { lightning } from 'doberge';
 import {
 	assetLightningBackup,
 	restoreAssetLightningBackup,
 	type AssetLightningBackup
-} from '@ts-tap/beignet/lightning';
+} from '@doberge/beignet/lightning';
 import type { Role } from './lightning-dual-funding-regtest';
 
 type SnapshotStage = 'before-splices' | 'after-signed-splice';

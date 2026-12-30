@@ -8,7 +8,7 @@ import {
 	proof,
 	tapgarden,
 	type tappsbt
-} from 'ts-tap';
+} from 'doberge';
 import { treeOfVersion, type FormatVersion } from './lightning-dual-format';
 import type { AssetOpenPair, IAssetOpenContext } from './lightning-engine';
 

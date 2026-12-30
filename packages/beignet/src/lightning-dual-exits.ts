@@ -1,4 +1,4 @@
-import { asset, proof, tapchannel, tapchannelmsg, tapsend } from 'ts-tap';
+import { asset, proof, tapchannel, tapchannelmsg, tapsend } from 'doberge';
 import { delayedAssetPayout } from './lightning-dual-revocation';
 import {
 	openingScripts,

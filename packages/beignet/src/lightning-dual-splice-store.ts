@@ -1,4 +1,4 @@
-import { proof, type lightning } from 'ts-tap';
+import { proof, type lightning } from 'doberge';
 import type { EraRows } from './lightning-asset-era';
 import {
 	stored,

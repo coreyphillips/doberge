@@ -1,5 +1,5 @@
 {
-  "name": "ts-tap",
+  "name": "doberge",
   "version": "0.1.0",
   "description": "A TypeScript implementation of the Taproot Assets Protocol.",
   "main": "dist/index.js",
@@ -22,9 +22,9 @@
     "tsc:check:tests": "tsc -p tsconfig.test.json --noEmit",
     "build": "node scripts/clean.cjs dist && tsc",
     "prepublishOnly": "echo Publish the tarballs of npm run pack:release, see docs/releasing.md && exit 1",
-    "build:all": "npm run build && npm run build --workspace=@ts-tap/beignet",
+    "build:all": "npm run build && npm run build --workspace=@doberge/beignet",
     "pack:release": "node scripts/pack-release.cjs",
-    "test:beignet": "npm test --workspace=@ts-tap/beignet",
+    "test:beignet": "npm test --workspace=@doberge/beignet",
     "check:uri": "node scripts/check-uri.cjs",
     "check:audit": "node scripts/audit.cjs",
     "tsc:check:beignet": "tsc -p packages/beignet/tsconfig.test.json --noEmit",
@@ -41,7 +41,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/coreyphillips/ts-tap.git"
+    "url": "git+https://github.com/coreyphillips/doberge.git"
   },
   "keywords": [
     "Bitcoin",
@@ -63,9 +63,9 @@
   "author": "coreyphillips",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/coreyphillips/ts-tap/issues"
+    "url": "https://github.com/coreyphillips/doberge/issues"
   },
-  "homepage": "https://github.com/coreyphillips/ts-tap#readme",
+  "homepage": "https://github.com/coreyphillips/doberge#readme",
   "dependencies": {
     "@bitcoinerlab/secp256k1": "1.0.5",
     "@noble/hashes": "1.8.0",

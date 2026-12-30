@@ -10,7 +10,7 @@ import {
 	tapchannelmsg,
 	tapgarden,
 	type TapError
-} from 'ts-tap';
+} from 'doberge';
 import { pub } from '../../../tests/unit/dual_funding_fixtures';
 import { spliceBundle } from '../../../tests/unit/joint_format';
 import { lightningStore } from '../src/lightning';

@@ -4,8 +4,8 @@
  */
 const assert = require('assert/strict');
 const { randomBytes } = require('crypto');
-const { asset, address, proof, tapgarden, tapfreighter } = require('ts-tap');
-const { unwrap } = require('@ts-tap/beignet');
+const { asset, address, proof, tapgarden, tapfreighter } = require('doberge');
+const { unwrap } = require('@doberge/beignet');
 const {
 	makeWallet,
 	connectAdapter,
@@ -94,7 +94,7 @@ async function runInterop() {
 			).valid,
 			true
 		);
-		console.log('Interop: tapd verified a Beignet/ts-tap mint.');
+		console.log('Interop: tapd verified a Beignet/doberge mint.');
 
 		// Mint a separate asset in tapd. Export its native proof and run the
 		// TypeScript verifier against Electrum's live headers and merkle branches.
@@ -107,7 +107,7 @@ async function runInterop() {
 				amount: '1000'
 			}
 		});
-		// tapd's fee_rate is sat/kw (500 is 2 sat/vB); ts-tap's feeRate is sat/vB.
+		// tapd's fee_rate is sat/kw (500 is 2 sat/vB); doberge's feeRate is sat/vB.
 		await tapd('/v1/taproot-assets/assets/mint/finalize', { fee_rate: 500 });
 		await mine(6);
 		const native = await until('tapd mint', async () => {
@@ -124,12 +124,12 @@ async function runInterop() {
 		const nativeGenesis = proof.fileLastProof(proof.decodeFile(nativeFile))
 			.asset.genesis;
 		const nativeId = asset.genesisId(nativeGenesis).toString('hex');
-		console.log('Interop: ts-tap verified a tapd mint.');
+		console.log('Interop: doberge verified a tapd mint.');
 
 		// A wallet is usually told no more than an asset ID. It asks tapd's
 		// universe for the issuance and verifies it against the chain, and what
 		// it learns is all an address for the asset needs.
-		const known = await until('ts-tap asset lookup', () =>
+		const known = await until('doberge asset lookup', () =>
 			adapter.freighter.lookupAsset({
 				assetId: bytes(native.asset_genesis.asset_id),
 				proofCourierAddr: COURIER_URI
@@ -142,7 +142,7 @@ async function runInterop() {
 		assert.equal(known.issued, 1000n);
 		assert.equal(known.groupKey, undefined);
 		console.log(
-			'Interop: Beignet/ts-tap learned a tapd asset from its asset ID alone.'
+			'Interop: Beignet/doberge learned a tapd asset from its asset ID alone.'
 		);
 
 		// Ownership proofs in both directions, each bound to a fresh challenge
@@ -167,7 +167,7 @@ async function runInterop() {
 				challenge: otherChallenge.toString('hex')
 			})
 		);
-		console.log('Interop: tapd verified a ts-tap ownership proof.');
+		console.log('Interop: tapd verified a doberge ownership proof.');
 		const tapdOwned = await tapd('/v1/taproot-assets/wallet/ownership/prove', {
 			asset_id: native.asset_genesis.asset_id,
 			script_key: native.script_key,
@@ -188,7 +188,7 @@ async function runInterop() {
 				challenge: otherChallenge
 			})
 		);
-		console.log('Interop: ts-tap verified a tapd ownership proof.');
+		console.log('Interop: doberge verified a tapd ownership proof.');
 
 		// V1 and V2 in both directions. V2 uses the real authenticated mailbox,
 		// including XChaCha20Poly1305 fragments and the WebSocket handshake.
@@ -229,7 +229,7 @@ async function runInterop() {
 				);
 			}
 			console.log(
-				`Interop: Beignet/ts-tap sent to tapd V${version}, receive completed.`
+				`Interop: Beignet/doberge sent to tapd V${version}, receive completed.`
 			);
 			if (version === 2 && !mailbox) {
 				console.log(
@@ -250,7 +250,7 @@ async function runInterop() {
 				fee_rate: 500
 			});
 			await mine(6);
-			const received = await until(`ts-tap V${version} receive`, () =>
+			const received = await until(`doberge V${version} receive`, () =>
 				adapter.freighter.receive(incoming)
 			);
 			assert.equal(received.state, tapfreighter.ReceiveState.Complete);
@@ -260,11 +260,11 @@ async function runInterop() {
 				BigInt(version * 100)
 			);
 			console.log(
-				`Interop: tapd sent to Beignet/ts-tap V${version}, proof verified and imported.`
+				`Interop: tapd sent to Beignet/doberge V${version}, proof verified and imported.`
 			);
 		}
 
-		// Grouped assets. The ts-tap mint and send upload under both the asset
+		// Grouped assets. The doberge mint and send upload under both the asset
 		// ID and the group key.
 		const groupTag = `ts-group-${Date.now()}`;
 		await adapter.minter.queue({
@@ -302,7 +302,7 @@ async function runInterop() {
 		);
 		await tapReceived(groupTarget.encoded);
 		console.log(
-			'Interop: Beignet/ts-tap sent a grouped asset to tapd, receive completed.'
+			'Interop: Beignet/doberge sent a grouped asset to tapd, receive completed.'
 		);
 
 		// tapd sends a reissued tranche of a group the wallet has never seen, so
@@ -341,7 +341,7 @@ async function runInterop() {
 		).asset.genesis;
 		// The reissued asset reveals no group key. The lookup fetches the
 		// group's own issuance from the universe to verify the group with.
-		const knownReissue = await until('ts-tap grouped asset lookup', () =>
+		const knownReissue = await until('doberge grouped asset lookup', () =>
 			adapter.freighter.lookupAsset({
 				assetId: bytes(reissued.asset_genesis.asset_id),
 				proofCourierAddr: COURIER_URI
@@ -358,7 +358,7 @@ async function runInterop() {
 			groupAnchor.asset_genesis.asset_id
 		);
 		console.log(
-			'Interop: Beignet/ts-tap learned a tapd group and an asset reissued into it.'
+			'Interop: Beignet/doberge learned a tapd group and an asset reissued into it.'
 		);
 		const groupIncoming = await adapter.freighter.createAddress({
 			genesis: knownReissue.genesis,
@@ -372,7 +372,7 @@ async function runInterop() {
 			fee_rate: 500
 		});
 		await mine(6);
-		const groupReceived = await until('ts-tap grouped receive', () =>
+		const groupReceived = await until('doberge grouped receive', () =>
 			adapter.freighter.receive(groupIncoming)
 		);
 		assert.equal(groupReceived.state, tapfreighter.ReceiveState.Complete);
@@ -387,7 +387,7 @@ async function runInterop() {
 			[groupAnchor.asset_genesis.asset_id]
 		);
 		console.log(
-			'Interop: tapd sent a reissued grouped asset to Beignet/ts-tap, group anchor fetched and imported.'
+			'Interop: tapd sent a reissued grouped asset to Beignet/doberge, group anchor fetched and imported.'
 		);
 	} finally {
 		await wallet.stop();

@@ -20,7 +20,7 @@ export const CourierErrorCode = {
 	 * register mailbox receipt as bidirectional, so it ends the request after
 	 * the init message and the signed challenge never reaches the server.
 	 * A connection dropped mid-handshake looks the same once, but against
-	 * stock tapd every retry fails this way ([#46](https://github.com/coreyphillips/ts-tap/issues/46)).
+	 * stock tapd every retry fails this way ([#46](https://github.com/coreyphillips/doberge/issues/46)).
 	 */
 	MailboxNotBidirectional: 'ERR_MAILBOX_NOT_BIDIRECTIONAL',
 	InvalidFragment: 'ERR_MAILBOX_FRAGMENT',

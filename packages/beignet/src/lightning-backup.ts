@@ -9,7 +9,7 @@ import {
 	readConversionRecoveryLocator,
 	readDualRecoveryLocator
 } from './lightning-dual-backup';
-import type { lightning } from 'ts-tap';
+import type { lightning } from 'doberge';
 import {
 	conversionNamespace,
 	readConversionAttempt

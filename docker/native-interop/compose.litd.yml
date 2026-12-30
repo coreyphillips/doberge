@@ -5,10 +5,10 @@
 # and tapd's admin macaroons. The flags are those of compose.yml, less
 # --lnd.no-macaroons, --ready-file (tapd-integrated only) and the hidden
 # --lnd.bitcoin.active (--network sets it), plus litd's own.
-name: ts-tap-native-interop-litd
+name: doberge-native-interop-litd
 services:
   integrated:
-    image: ts-tap-native-interop:litd-v0.17.11
+    image: doberge-native-interop:litd-v0.17.11
     build:
       context: .
       dockerfile: Dockerfile.litd

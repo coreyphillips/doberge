@@ -1,4 +1,4 @@
-import { TapError } from 'ts-tap';
+import { TapError } from 'doberge';
 import type {
 	AssetExtensionOptions,
 	AssetExtensionSwitch,

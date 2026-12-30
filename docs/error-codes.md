@@ -203,7 +203,7 @@ the module that throws it. Branch on the code, not the message.
 | `ERR_MAILBOX_PROTOCOL` | `MailboxProtocol` |  |
 | `ERR_MAILBOX_TIMEOUT` | `MailboxTimeout` |  |
 | `ERR_MAILBOX_CLOSED` | `MailboxClosed` | Thrown by a `MailboxStream` from `send` or `receive` once the peer or the network closed it. |
-| `ERR_MAILBOX_NOT_BIDIRECTIONAL` | `MailboxNotBidirectional` | The receive stream closed before authentication finished, without a server error. Stock tapd does this: its REST WebSocket proxy does not register mailbox receipt as bidirectional, so it ends the request after the init message and the signed challenge never reaches the server. A connection dropped mid-handshake looks the same once, but against stock tapd every retry fails this way ([#46](https://github.com/coreyphillips/ts-tap/issues/46)). |
+| `ERR_MAILBOX_NOT_BIDIRECTIONAL` | `MailboxNotBidirectional` | The receive stream closed before authentication finished, without a server error. Stock tapd does this: its REST WebSocket proxy does not register mailbox receipt as bidirectional, so it ends the request after the init message and the signed challenge never reaches the server. A connection dropped mid-handshake looks the same once, but against stock tapd every retry fails this way ([#46](https://github.com/coreyphillips/doberge/issues/46)). |
 | `ERR_MAILBOX_FRAGMENT` | `InvalidFragment` |  |
 | `ERR_ECIES_CIPHERTEXT` | `InvalidCiphertext` |  |
 | `ERR_ECIES_DECRYPTION` | `Decryption` |  |

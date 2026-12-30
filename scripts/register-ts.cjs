@@ -14,7 +14,7 @@
  */
 const fs = require('fs');
 const Module = require('module');
-const ts = require('@ts-tap/typescript6');
+const ts = require('@doberge/typescript6');
 
 const configFile =
 	process.env.TS_REGISTER_PROJECT ??

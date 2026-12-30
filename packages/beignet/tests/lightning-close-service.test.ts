@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import type { TapError } from 'ts-tap';
+import type { TapError } from 'doberge';
 import { p2trKey } from '../src/lightning-channel';
 import {
 	conversionRecoveryPrefix,

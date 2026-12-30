@@ -1,6 +1,6 @@
 import { commitmentView } from '../src/lightning-recovery';
 import { expect } from 'chai';
-import { lightning } from 'ts-tap';
+import { lightning } from 'doberge';
 import * as entry from '../src/lightning';
 import {
 	AssetChannelProvider,

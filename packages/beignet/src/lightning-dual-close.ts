@@ -6,7 +6,7 @@ import {
 	TapError,
 	tapgarden,
 	type mssmt
-} from 'ts-tap';
+} from 'doberge';
 import { SEED_MISMATCH, spliceEra } from './lightning-asset-era';
 import type { AssetCloseRefusal } from './lightning-channel';
 import {

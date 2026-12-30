@@ -1,4 +1,4 @@
-module github.com/coreyphillips/ts-tap/scripts/lightning-check
+module github.com/coreyphillips/doberge/scripts/lightning-check
 
 go 1.27.3
 

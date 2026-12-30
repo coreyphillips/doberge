@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { lightning, rfq, store, TapError, tapgarden } from 'ts-tap';
+import { lightning, rfq, store, TapError, tapgarden } from 'doberge';
 import { BeignetErrorCode } from '../src';
 import { ASSET_EXTENSION_CODES } from '../src/extension';
 import {
@@ -28,7 +28,7 @@ import {
 	type Rows
 } from './extension-harness';
 
-describe('the codes of @ts-tap/beignet/extension', () => {
+describe('the codes of @doberge/beignet/extension', () => {
 	const codes = Object.entries(ASSET_EXTENSION_CODES);
 
 	it('are refusals the engine reads, each with a status and one plain sentence', () => {
@@ -220,7 +220,7 @@ describe('the codes of @ts-tap/beignet/extension', () => {
 	});
 });
 
-describe('the faults of @ts-tap/beignet/extension', () => {
+describe('the faults of @doberge/beignet/extension', () => {
 	it('tell what is not there yet and what was taken away from what is wrong', () => {
 		for (const code of [
 			BeignetErrorCode.Timeout,
@@ -277,7 +277,7 @@ for (const [kind, open] of [
 	['memory', newRows],
 	['SQLite', newSqliteRows]
 ] as const)
-	describe(`the rows of @ts-tap/beignet/extension, in ${kind}`, () => {
+	describe(`the rows of @doberge/beignet/extension, in ${kind}`, () => {
 		const backends = (): {
 			rows: Rows;
 			backend: () => store.KeyValueBackend;
@@ -362,7 +362,7 @@ for (const [kind, open] of [
 		});
 	});
 
-describe('the courier of @ts-tap/beignet/extension', () => {
+describe('the courier of @doberge/beignet/extension', () => {
 	const address = 'universerpc://courier:10029';
 	type Asked = { url: string; method: string };
 	const settings = (

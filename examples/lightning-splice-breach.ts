@@ -15,7 +15,7 @@ import { join } from 'path';
 import { promisify } from 'util';
 import { Transaction } from 'bitcoinjs-lib';
 import * as native from 'beignet/lightning';
-import { asset, proof, tapgarden } from 'ts-tap';
+import { asset, proof, tapgarden } from 'doberge';
 import { bitcoin, configureTapd, mine, tapd, waitForElectrum } from './helpers';
 import { freePort, until } from './lightning-regtest';
 import { stageNativePeerEngine } from './lightning-native-peer';
@@ -143,7 +143,7 @@ function signedExit(hex: string, funding: Point): Transaction {
 async function restartElectrs() {
 	const isolated = process.env.COMPOSE_PROJECT_NAME;
 	assert(
-		isolated && isolated !== 'docker' && isolated !== 'ts-tap-regtest',
+		isolated && isolated !== 'docker' && isolated !== 'doberge-regtest',
 		'The reorg needs its own Compose project'
 	);
 	// Reconnect the wallet subscriptions to an index rebuilt across a replaced tip.

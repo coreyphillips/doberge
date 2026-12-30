@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { lightning, rfq } from 'ts-tap';
+import { lightning, rfq } from 'doberge';
 import { Trades, type Direction } from '../src/extension-trades';
 import {
 	conversionTermsDigest,

@@ -1,5 +1,5 @@
 import { Psbt, Transaction, type PsbtTxInput } from 'bitcoinjs-lib';
-import { isTapError, proof, WalletErrorCode, type lightning } from 'ts-tap';
+import { isTapError, proof, WalletErrorCode, type lightning } from 'doberge';
 import {
 	readConversionParts,
 	type ConversionParts

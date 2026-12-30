@@ -12,7 +12,7 @@ every rule the minter and freighter rely on; the prose in the interfaces only
 explains why. Run it in your own test suite against your store:
 
 ```ts
-import { store } from 'ts-tap';
+import { store } from 'doberge';
 
 await store.runStoreConformance({
 	open: async () => openMyStores(freshDatabase()),

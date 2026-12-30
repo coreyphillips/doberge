@@ -700,7 +700,7 @@ export const internals = (): Internals | undefined => {
 				generation = 5,
 				use
 			): { features: Features; log: unknown[]; used?: unknown } => {
-				const dir = mkdtempSync(path.join(tmpdir(), 'ts-tap-profile-'));
+				const dir = mkdtempSync(path.join(tmpdir(), 'doberge-profile-'));
 				try {
 					const fresh =
 						generation === 6

@@ -3,7 +3,7 @@
  * switch an asset. An app writes a loader that hands its options to
  * `createAssetExtension`, and reads the routes: docs/beignet.md.
  */
-import { address, asset, isTapError, proof, store } from 'ts-tap';
+import { address, asset, isTapError, proof, store } from 'doberge';
 import {
 	AssetRefusal,
 	codeFor,

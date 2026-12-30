@@ -6,7 +6,7 @@ import {
 	tapchannel,
 	tapchannelmsg,
 	tapgarden
-} from 'ts-tap';
+} from 'doberge';
 import type { AssetLightningWallet } from './lightning-service';
 import {
 	bytes,

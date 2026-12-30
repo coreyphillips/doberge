@@ -1,5 +1,5 @@
 import { Transaction } from 'bitcoinjs-lib';
-import { asset, proof, tapgarden } from 'ts-tap';
+import { asset, proof, tapgarden } from 'doberge';
 import type { DualRecoveryLocator } from './lightning-dual-backup';
 import {
 	hex,

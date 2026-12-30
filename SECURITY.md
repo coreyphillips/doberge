@@ -1,13 +1,13 @@
 # Security policy
 
-ts-tap is experimental and young. Use it for small amounts only: the
+doberge is experimental and young. Use it for small amounts only: the
 [README](README.md) says why.
 Reports are welcome, for `main` and for the latest release.
 
 ## Reporting a vulnerability
 
 Report privately through
-[GitHub security advisories](https://github.com/coreyphillips/ts-tap/security/advisories/new).
+[GitHub security advisories](https://github.com/coreyphillips/doberge/security/advisories/new).
 Do not open a public issue, pull request or discussion for a vulnerability.
 
 Include the affected version or commit, what an attacker can do, and the

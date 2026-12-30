@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import * as native from 'beignet/lightning';
-import { encoding, lightning, proof, tapchannelmsg, type rfq } from 'ts-tap';
+import { encoding, lightning, proof, tapchannelmsg, type rfq } from 'doberge';
 import { peerFormat } from '../../../tests/unit/joint_format';
 import * as eras from '../src/lightning-asset-era';
 import { assetLightningBackup } from '../src/lightning-backup';

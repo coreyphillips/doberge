@@ -24,7 +24,7 @@ import {
 type Invoice = ReturnType<typeof invoiceFor>;
 type Quote = AssetExtensionSendQuote;
 
-describe('a payment in units that is cut off, in @ts-tap/beignet/extension', function () {
+describe('a payment in units that is cut off, in @doberge/beignet/extension', function () {
 	this.timeout(120000);
 	before(function () {
 		if (!engineFits()) this.skip();

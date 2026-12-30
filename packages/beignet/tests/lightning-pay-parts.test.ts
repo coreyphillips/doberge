@@ -1,7 +1,7 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { createHash } from 'crypto';
-import { lightning, rfq } from 'ts-tap';
+import { lightning, rfq } from 'doberge';
 import * as entry from '../src/lightning';
 import type { IAuxiliaryChannelConfig } from '../src/lightning-engine';
 import type { AssetPayments } from '../src/lightning-payments';

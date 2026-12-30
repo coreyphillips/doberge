@@ -7,7 +7,7 @@ import {
 	tapgarden,
 	tappsbt,
 	tapsend
-} from 'ts-tap';
+} from 'doberge';
 import {
 	fundingTree,
 	hex,

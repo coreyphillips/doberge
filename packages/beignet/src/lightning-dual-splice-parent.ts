@@ -10,7 +10,7 @@ import {
 	tapgarden,
 	tappsbt,
 	tapsend
-} from 'ts-tap';
+} from 'doberge';
 import type { AssetLightningWallet } from './lightning-service';
 import { spliceEra, type ConversionEra } from './lightning-asset-era';
 import type { FinalOpeningFunding } from './lightning-dual-funding';

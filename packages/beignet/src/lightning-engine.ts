@@ -10,7 +10,7 @@
  */
 import * as native from 'beignet/lightning';
 import type * as bitcoin from 'bitcoinjs-lib';
-import { lightning, TapError } from 'ts-tap';
+import { lightning, TapError } from 'doberge';
 import type { WalletSpliceObservation } from './lightning-dual-splice-adoption';
 import { BeignetLightningErrorCode } from './lightning-errors';
 

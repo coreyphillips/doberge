@@ -1,6 +1,6 @@
 import * as ecc from '@bitcoinerlab/secp256k1';
 import { Transaction } from 'bitcoinjs-lib';
-import { lightning, proof, tapchannelmsg, tapgarden } from 'ts-tap';
+import { lightning, proof, tapchannelmsg, tapgarden } from 'doberge';
 import {
 	scripts,
 	type AssetOpenPair,

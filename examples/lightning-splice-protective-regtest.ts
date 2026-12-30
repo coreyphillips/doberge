@@ -14,7 +14,7 @@ import {
 	tapchannel,
 	tapsend,
 	tapscript
-} from 'ts-tap';
+} from 'doberge';
 import { bitcoin } from './helpers';
 import { observeProtectivePayout } from './lightning-protective-observer';
 

@@ -11,7 +11,7 @@ import {
 	tappsbt,
 	tapscript,
 	tapsend
-} from 'ts-tap';
+} from 'doberge';
 import { scripts, type IAssetOpeningHtlcPayout } from './lightning-engine';
 import { type UpdateScripts } from './lightning-dual-update-holder';
 import {

@@ -1,7 +1,7 @@
 import { execFile } from 'child_process';
 import path from 'path';
 import { promisify } from 'util';
-import { address, asset, store } from 'ts-tap';
+import { address, asset, store } from 'doberge';
 import { EAddressType } from 'beignet';
 import { connectAdapter, makeWallet } from './helpers';
 import { openSqliteBackend } from './sqlite';

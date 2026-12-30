@@ -1,5 +1,11 @@
 import type { Wallet } from 'beignet';
-import { TapError, proof, tapgarden, tapfreighter, type address } from 'ts-tap';
+import {
+	TapError,
+	proof,
+	tapgarden,
+	tapfreighter,
+	type address
+} from 'doberge';
 import {
 	BeignetErrorCode,
 	BeignetKeys,

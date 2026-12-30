@@ -20,7 +20,7 @@ import {
 	tapgarden,
 	tapscript,
 	type TapError
-} from 'ts-tap';
+} from 'doberge';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
 import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
 import { peerFormat } from '../../../tests/unit/joint_format';

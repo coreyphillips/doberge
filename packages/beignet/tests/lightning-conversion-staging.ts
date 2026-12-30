@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
-import { proof, tapfreighter, tapgarden, type rfq } from 'ts-tap';
+import { proof, tapfreighter, tapgarden, type rfq } from 'doberge';
 import {
 	conversionOutcome,
 	type ConversionOutcome

@@ -10,7 +10,7 @@ import {
 	tapchannelmsg as cmsg,
 	tapsend,
 	TapError
-} from 'ts-tap';
+} from 'doberge';
 import * as entry from '../src/lightning';
 import {
 	AssetChannelProvider,

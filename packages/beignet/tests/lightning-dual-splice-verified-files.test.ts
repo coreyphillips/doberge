@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import * as ecc from '@bitcoinerlab/secp256k1';
 import { initEccLib } from 'bitcoinjs-lib';
-import { proof, tapgarden } from 'ts-tap';
+import { proof, tapgarden } from 'doberge';
 import { fundingFiles, unhex } from '../src/lightning-dual-funding-data';
 import type { WalletSpliceObservation } from '../src/lightning-dual-splice-adoption';
 import { loadWalletSpliceExits } from '../src/lightning-dual-splice-exits';

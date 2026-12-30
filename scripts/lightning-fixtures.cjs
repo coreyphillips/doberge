@@ -120,7 +120,7 @@ const UPSTREAM_TEST = [
 	'git -C "$tmp" init -q',
 	`git -C "$tmp" fetch -q --depth 1 https://github.com/lightninglabs/taproot-assets ${commit}`,
 	'git -C "$tmp" checkout -q FETCH_HEAD',
-	'cp "$1" "$tmp/$2/ts_tap_fixture_test.go"',
+	'cp "$1" "$tmp/$2/doberge_fixture_test.go"',
 	'cd "$tmp"',
 	'"$GO" test "./$2" -run "^$3$" -count=1 -v'
 ].join('\n');
@@ -133,7 +133,7 @@ const runGo = ({ args, sh }) => {
 		const version = childProcess.spawnSync(go, ['version'], options);
 		if (version.status !== 0 || !/go1\.27\.3\b/.test(version.stdout))
 			throw new Error('TAP_GO must point to Go 1.27.3, the tapd pin');
-		const env = { ...process.env, TS_TAP_TESTDATA: testdata, GO: go };
+		const env = { ...process.env, DOBERGE_TESTDATA: testdata, GO: go };
 		return sh
 			? childProcess.spawnSync('sh', ['-c', sh.script, 'sh', ...sh.args], {
 					...options,
@@ -154,7 +154,7 @@ const runGo = ({ args, sh }) => {
 			`${testdata}:/testdata:ro`,
 			...(cache ? ['-v', `${path.resolve(cache)}:/go/pkg/mod`] : []),
 			'-e',
-			'TS_TAP_TESTDATA=/testdata',
+			'DOBERGE_TESTDATA=/testdata',
 			'-e',
 			'GO=go',
 			'-w',

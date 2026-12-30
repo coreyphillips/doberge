@@ -1,4 +1,4 @@
-# ts-tap
+# doberge
 
 A TypeScript implementation of the [Taproot Assets Protocol](https://github.com/lightninglabs/taproot-assets)
 (TAP), modelled on [rust-tap](https://github.com/coreyphillips/rust-tap) and
@@ -7,7 +7,7 @@ It implements on-chain minting, sending, receiving, burning, proof
 import/export and proof delivery, and with Beignet it carries assets over
 Lightning channels.
 
-> **Young: use small amounts only.** One person writes ts-tap and runs it, and
+> **Young: use small amounts only.** One person writes doberge and runs it, and
 > nobody has reviewed its security independently. It has been run on regtest
 > and not on mainnet, so use no more than you can afford to lose. The units in
 > an open Lightning channel have no way back once the device that runs the
@@ -26,10 +26,10 @@ Lightning channels.
 
 ## Install
 
-Each [release](https://github.com/coreyphillips/ts-tap/releases) is on npm:
+Each [release](https://github.com/coreyphillips/doberge/releases) is on npm:
 
 ```sh
-npm install ts-tap
+npm install doberge
 ```
 
 It needs Node `^22.23.4 || ^24.22.1 || >=26.12.1`. This prints what a proof
@@ -37,7 +37,7 @@ file, as `tapcli proofs export` writes one, says of its asset:
 
 ```js
 const fs = require('fs');
-const { asset, proof } = require('ts-tap');
+const { asset, proof } = require('doberge');
 
 const file = proof.decodeFile(fs.readFileSync('units.proof'));
 const { asset: units } = proof.fileLastProof(file);
@@ -54,11 +54,11 @@ is true, and there the host checks the block headers.
 
 A [Beignet](https://github.com/coreyphillips/beignet) wallet holds, sends and
 receives assets through the adapter,
-[`@ts-tap/beignet`](packages/beignet/README.md), which is released with
-`ts-tap` under the same version:
+[`@doberge/beignet`](packages/beignet/README.md), which is released with
+`doberge` under the same version:
 
 ```sh
-npm install ts-tap @ts-tap/beignet beignet@0.47
+npm install doberge @doberge/beignet beignet@0.47
 ```
 
 ## Beignet quickstart
@@ -78,11 +78,11 @@ running; `npm run regtest:stop` stops it without deleting its volumes.
 The tapd image includes a small mailbox WebSocket routing fix, documented
 in the walkthrough; protocol rules and the test-vector pin are unchanged.
 Stock tapd lacks that fix, so receiving to a V2 address only works through a
-courier running the patched tapd ([#46](https://github.com/coreyphillips/ts-tap/issues/46)).
+courier running the patched tapd ([#46](https://github.com/coreyphillips/doberge/issues/46)).
 
 ```ts
-import { asset } from 'ts-tap';
-import { createBeignetAdapter } from '@ts-tap/beignet';
+import { asset } from 'doberge';
+import { createBeignetAdapter } from '@doberge/beignet';
 
 // wallet is a connected, funded Beignet Wallet. stores and keyIndexes are
 // the host's durable FreighterStores and KeyIndexStore for this wallet.
@@ -98,7 +98,7 @@ await tap.minter.waitForConfirmation(batch.batchId);
 console.log(await tap.freighter.listBalances());
 ```
 
-Every `feeRate` in ts-tap is in sat/vB. tapd's RPC `fee_rate` fields are in
+Every `feeRate` in doberge is in sat/vB. tapd's RPC `fee_rate` fields are in
 sat/kw, and 1 sat/vB is 250 sat/kw, so divide a rate taken from tapd by 250.
 `finalize`, `send` and `burn` refuse a rate that is not finite and above
 zero. Each also takes `maxFee`, the most sats that one transaction may pay,
@@ -133,8 +133,8 @@ contract in the [Beignet walkthrough](docs/beignet.md).
 
 ## Status
 
-The on-chain scope is tracked in [#13](https://github.com/coreyphillips/ts-tap/issues/13)
-and [#19](https://github.com/coreyphillips/ts-tap/issues/19). Issue checkboxes
+The on-chain scope is tracked in [#13](https://github.com/coreyphillips/doberge/issues/13)
+and [#19](https://github.com/coreyphillips/doberge/issues/19). Issue checkboxes
 refer to merged code; a proposed change is not marked as merged evidence.
 
 | Layer | Implementation | Validation |
@@ -152,7 +152,7 @@ refer to merged code; a proposed change is not marked as merged evidence.
 | tapgarden | Resumable normal/collectible/group minting and reissuance; group anchor seedlings, caller group internal keys, group tapscript roots, caller script keys and a batch tapscript sibling | Mint stage restarts, the "tapgarden mint options" suite and Beignet examples |
 | tapfreighter | Resumable send/receive/burn, import/export, ownership proofs and balances | Stage restarts, reservation races, proof rejection |
 | stores | Async batch, asset, proof, parcel, pending anchor, receive and mailbox contracts | Outpoint identity and spent state. `store.runStoreConformance` defines a correct store; `store.keyValueStores` is a durable reference over any atomic key-value backend ([docs/stores.md](docs/stores.md)) |
-| couriers | Universe REST and authenticated mailbox, V2 encrypted fragments | Wire-format and ECIES tests. [`examples/interop.cjs`](examples/interop.cjs) exchanges proofs and V1, V2 and grouped sends with a real tapd, both ways, as the last part of `npm run regtest`; V2 receipt needs the patched tapd ([#46](https://github.com/coreyphillips/ts-tap/issues/46)) |
+| couriers | Universe REST and authenticated mailbox, V2 encrypted fragments | Wire-format and ECIES tests. [`examples/interop.cjs`](examples/interop.cjs) exchanges proofs and V1, V2 and grouped sends with a real tapd, both ways, as the last part of `npm run regtest`; V2 receipt needs the patched tapd ([#46](https://github.com/coreyphillips/doberge/issues/46)) |
 | Beignet | Keys, signers, funding, Electrum | Actual Wallet tests and live regtest workflows |
 
 ### Done
@@ -163,7 +163,7 @@ titles; `examples/run.ts` and `examples/interop.cjs` run under
 
 - Complete on-chain asset lifecycle with public APIs. Signing uses injected
   interfaces; the core library never receives private keys. Shown by
-  examples 1 to 6 in [`examples/run.ts`](examples/run.ts) and "no ts-tap
+  examples 1 to 6 in [`examples/run.ts`](examples/run.ts) and "no doberge
   source signs or handles a private key" in `tests/unit/tapgarden_mint.test.ts`.
 - Coin selection, uint64 allocation, multiple recipients and group tranches,
   change, passive carry-over and burns. Signed virtual transactions are
@@ -238,7 +238,7 @@ UTXO list, which is rare.
   the regtest image does. Against stock tapd, receipt fails with
   `ERR_MAILBOX_NOT_BIDIRECTIONAL`. The fix has not been proposed upstream
   yet, and there is no transport that avoids the proxy
-  ([#46](https://github.com/coreyphillips/ts-tap/issues/46)).
+  ([#46](https://github.com/coreyphillips/doberge/issues/46)).
 - Store interfaces are async. A host that must survive process termination
   needs durable stores: use `store.keyValueStores` over an atomic key-value
   backend, or its own stores, and run `store.runStoreConformance` against
@@ -247,7 +247,7 @@ UTXO list, which is rare.
   assets and proofs, so there is no hidden database I/O in tree traversal.
 - Channel-only allocations, operating a universe server, federation
   synchronization and `hashmail` delivery are outside this scope
-  ([#57](https://github.com/coreyphillips/ts-tap/issues/57)).
+  ([#57](https://github.com/coreyphillips/doberge/issues/57)).
 
 ### Known limitations
 
@@ -256,9 +256,9 @@ the on-chain scope.
 
 - Reorg repair runs only when the host calls `repairProofs()`. A
   transaction that never confirms again after a reorg is not handled.
-- No backup or restore API, and a seed alone recovers no assets ([#49](https://github.com/coreyphillips/ts-tap/issues/49)).
+- No backup or restore API, and a seed alone recovers no assets ([#49](https://github.com/coreyphillips/doberge/issues/49)).
 - No fee bumping (RBF or CPFP) and no abandon on conflict for a stuck anchor
-  transaction ([#48](https://github.com/coreyphillips/ts-tap/issues/48)).
+  transaction ([#48](https://github.com/coreyphillips/doberge/issues/48)).
 - The query calls (`listTransfers`, `listReceives`, `listAddresses`,
   `listBurns`, `listUtxos`, `listGroups`, `fetchMeta`, `minter.listBatches`)
   filter in memory and do not paginate. A transfer reports its fee rate, not
@@ -267,20 +267,20 @@ the on-chain scope.
   `SealBatch`, with group virtual transactions exported for signing) is
   missing. Group witnesses are signed by the injected `AssetSigner` during
   commit. tapd's interop run does not yet cover the other mint options
-  ([#52](https://github.com/coreyphillips/ts-tap/issues/52)).
+  ([#52](https://github.com/coreyphillips/doberge/issues/52)).
 - Advanced transfers missing: interactive sends to script keys, the vPSBT
   flow, script-path keys, mixed asset IDs and burn by group key
-  ([#53](https://github.com/coreyphillips/ts-tap/issues/53)).
-- No events, logger hook or `AbortSignal` cancellation ([#50](https://github.com/coreyphillips/ts-tap/issues/50)).
+  ([#53](https://github.com/coreyphillips/doberge/issues/53)).
+- No events, logger hook or `AbortSignal` cancellation ([#50](https://github.com/coreyphillips/doberge/issues/50)).
 - A send or mint whose funded transaction can no longer be signed cannot go
-  back to funding ([#31](https://github.com/coreyphillips/ts-tap/issues/31)).
+  back to funding ([#31](https://github.com/coreyphillips/doberge/issues/31)).
 - The default flow lock only excludes coordinators given the same `stores`
   object. Writers that reach one database another way need a host `lock`,
-  and the stores do not detect one that bypasses it ([#42](https://github.com/coreyphillips/ts-tap/issues/42)).
+  and the stores do not detect one that bypasses it ([#42](https://github.com/coreyphillips/doberge/issues/42)).
 - V2 receipt only works through a courier running the patched tapd. See
-  [Boundaries](#boundaries) ([#46](https://github.com/coreyphillips/ts-tap/issues/46)).
+  [Boundaries](#boundaries) ([#46](https://github.com/coreyphillips/doberge/issues/46)).
 - The Beignet adapter trusts its Electrum server for the best chain
-  ([#61](https://github.com/coreyphillips/ts-tap/issues/61)).
+  ([#61](https://github.com/coreyphillips/doberge/issues/61)).
 
 ## Test vectors
 
@@ -360,7 +360,7 @@ npm run pack:release -- <out-dir>
 ```
 
 It installs from the lockfile, builds both packages, and writes
-`ts-tap-<version>.tgz`, `ts-tap-beignet-<version>.tgz` and a `SHA256SUMS`
+`doberge-<version>.tgz`, `doberge-beignet-<version>.tgz` and a `SHA256SUMS`
 file to `<out-dir>`. A release publishes these two files, by the steps in
 [docs/releasing.md](docs/releasing.md), and a host can install them from disk
 to try a commit no release has. Each build is stamped with its commit:
@@ -381,14 +381,14 @@ holds any file but those of a build.
 Before it reports success it installs both tarballs with Beignet into an
 empty CommonJS project, as a host does, and checks that every entry point
 loads, that `npm ls` is clean, and that npm resolved one copy of each package
-whose objects, classes or state cross between them: Beignet, `ts-tap`, the
+whose objects, classes or state cross between them: Beignet, `doberge`, the
 adapter, `bitcoinjs-lib`, `bip32` and `@bitcoinerlab/secp256k1`. A library
 that only turns bytes into bytes, such as `@noble/hashes`, may come in
 several copies and does no harm.
 `--beignet <version>` selects the engine for the smoke test. The default is
 the one the adapter is tested on, its minimum supported version.
 The adapter's peer range is `beignet >=0.47.11 <0.48.0`, and it
-peers on exactly its own version of `ts-tap`, so take the two from one
+peers on exactly its own version of `doberge`, so take the two from one
 release, or the two tarballs from one run.
 
 ## License

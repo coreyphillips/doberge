@@ -55,7 +55,7 @@ jobs:
         if: steps.tapd-cache.outputs.cache-hit != 'true'
         run: |
           docker compose -f docker/compose.yml build tapd
-          docker image save --output "$RUNNER_TEMP/tapd-image.tar" ts-tap-regtest-tapd
+          docker image save --output "$RUNNER_TEMP/tapd-image.tar" doberge-regtest-tapd
 
       - name: Save the tapd image
         if: steps.tapd-cache.outputs.cache-hit != 'true'

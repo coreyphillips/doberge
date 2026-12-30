@@ -6,7 +6,7 @@ import { until } from './extension-harness';
 const quiet = (): Promise<void> =>
 	new Promise((resolve) => setTimeout(resolve, 20));
 
-describe('the pass of @ts-tap/beignet/extension', () => {
+describe('the pass of @doberge/beignet/extension', () => {
 	/** What happened, in order: steps that ran, and what was reported. */
 	let seen: string[];
 	let passes: Pass[];

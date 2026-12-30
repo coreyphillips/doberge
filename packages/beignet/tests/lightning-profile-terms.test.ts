@@ -1,7 +1,7 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { mock } from 'node:test';
-import { rfq } from 'ts-tap';
+import { rfq } from 'doberge';
 import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import { PeerAssetDiscovery } from '../src/lightning-discovery';

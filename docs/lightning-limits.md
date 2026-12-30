@@ -710,7 +710,7 @@ For any wallet:
   close's outputs: they come in by the wallet's own conversion passes at a
   later `resume()`, once the candidate is 6 blocks deep or at its lock depth
   if deeper, whether or not the row was forgotten
-  ([#259](https://github.com/coreyphillips/ts-tap/issues/259)). And after a
+  ([#259](https://github.com/coreyphillips/doberge/issues/259)). And after a
   store fault at the node's write of an HTLC's end on the chain, a close
   can read `complete`, and be forgotten, before that HTLC's outcome
   reaches the wallet, which it then does at the node's next restart
@@ -722,7 +722,7 @@ For any wallet:
   after a reorganisation deeper than 6 blocks, restart the node so that it
   sends what spends that transaction.
 - **Proofs that grow with splices**
-  ([#245](https://github.com/coreyphillips/ts-tap/issues/245)). A Taproot
+  ([#245](https://github.com/coreyphillips/doberge/issues/245)). A Taproot
   Assets proof carries the whole history of every input. So each splice
   that spends asset change of an earlier transaction beside the channel's
   funding, as a splice after a conversion to an asset can, about doubles
@@ -742,7 +742,7 @@ For any wallet:
   payment in its two databases beside that, about 1.5 MB with Beignet
   0.47.11, which it does not remove either (coreyphillips/beignet#2420).
 - **A splice that adds units after a force close**
-  ([#246](https://github.com/coreyphillips/ts-tap/issues/246)). A splice
+  ([#246](https://github.com/coreyphillips/doberge/issues/246)). A splice
   that needs units can pick units whose output holds much bitcoin, as a
   force close's payout can, and is then refused for its fee ("Splice
   exceeds the approved participant fee budget"). Nothing is lost: spend
@@ -824,17 +824,17 @@ For a primary:
   shortens a history. Units with a long one can still be sent on chain; to
   go on with conversions, put newly issued units beside them.
 - **Reservations after a restore**
-  ([#229](https://github.com/coreyphillips/ts-tap/issues/229)). A restored
+  ([#229](https://github.com/coreyphillips/doberge/issues/229)). A restored
   primary's coins and units that a conversion held at the loss stay
   reserved.
 - **Outputs after a deep reorganisation, restored**
-  ([#232](https://github.com/coreyphillips/ts-tap/issues/232)). A primary
+  ([#232](https://github.com/coreyphillips/doberge/issues/232)). A primary
   restored with asset records exported after a conversion was taken keeps
   that conversion's outputs in its balance if a reorganisation deeper than
   3 blocks then ends the conversion, though the chain no longer holds
   them.
 - **Inputs after a deep reorganisation**
-  ([#218](https://github.com/coreyphillips/ts-tap/issues/218)). If a
+  ([#218](https://github.com/coreyphillips/doberge/issues/218)). If a
   reorganisation deeper than 3 blocks undoes a conversion to an asset and
   the conversion then ends stuck, the units the primary put in stay
   on chain under its keys, with their proofs, but out of its balance. This
@@ -850,15 +850,15 @@ For a primary:
   ended: the primary's coins it held stay frozen, and its units too if
   the conversion was never taken.
 - **Work that grows with every conversion**
-  ([#234](https://github.com/coreyphillips/ts-tap/issues/234)). A primary
+  ([#234](https://github.com/coreyphillips/doberge/issues/234)). A primary
   keeps every conversion it ever made, so its work at each payment, splice
   and listing grows with each one, across its channels.
 - **Quotes left in the book**
-  ([#252](https://github.com/coreyphillips/ts-tap/issues/252)). Quotes a
+  ([#252](https://github.com/coreyphillips/doberge/issues/252)). Quotes a
   peer asked for and never used can stay in the primary's quote book after
   they expire. Enough such peers would fill the book, and every next quote
   would then be refused ("quote store is full"). The app module
-  (`@ts-tap/beignet/extension`) drops them when it starts.
+  (`@doberge/beignet/extension`) drops them when it starts.
 
 ## What a backup restores
 
@@ -894,10 +894,10 @@ backup after each opening and after each conversion's release, and the
 asset wallet's records after each adoption: a backup taken before a
 release brings nothing of that era or that conversion home. A restored
 primary's conversion reservations stay reserved
-([#229](https://github.com/coreyphillips/ts-tap/issues/229)), and an asset
+([#229](https://github.com/coreyphillips/doberge/issues/229)), and an asset
 wallet exported after a conversion's confirm keeps that conversion's
 outputs if a deep reorganisation then ends it
-([#232](https://github.com/coreyphillips/ts-tap/issues/232)).
+([#232](https://github.com/coreyphillips/doberge/issues/232)).
 
 A channel the peer force closes after such a restore stays listed as
 missing, with its last balance, for ever: nothing here learns of the

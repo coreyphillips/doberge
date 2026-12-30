@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
 import * as native from 'beignet/lightning';
 import * as ecc from '@bitcoinerlab/secp256k1';
-import { lightning, type tapgarden } from 'ts-tap';
+import { lightning, type tapgarden } from 'doberge';
 import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
 import type { IAssetOpenContext } from '../src/lightning-engine';
 import {

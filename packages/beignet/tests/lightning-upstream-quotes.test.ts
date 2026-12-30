@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { encoding, lightning, mssmt, rfq } from 'ts-tap';
+import { encoding, lightning, mssmt, rfq } from 'doberge';
 import {
 	FUNDED_ASSET,
 	GROUP,

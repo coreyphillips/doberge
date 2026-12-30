@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Builds the tarballs a release publishes: ts-tap and @ts-tap/beignet. It
+ * Builds the tarballs a release publishes: doberge and @doberge/beignet. It
  * publishes nothing itself: docs/releasing.md has the steps.
  *
  *   npm run pack:release -- <out-dir> [--beignet <version>] [--allow-dirty]
@@ -53,9 +53,9 @@ const SHIPPED =
 const ONE_COPY = {
 	beignet:
 		"the host's Wallet and node come from it, and the adapter asks the copy it loads itself what the engine can do and takes its scripts and enums",
-	'ts-tap':
+	doberge:
 		'its errors and tree nodes are told by instanceof, and the locks over one set of stores live in the module',
-	'@ts-tap/beignet':
+	'@doberge/beignet':
 		"its entries share modules, and the extension's refusals are told by instanceof",
 	'bitcoinjs-lib':
 		'its Transaction and Psbt objects go both ways, some told by instanceof, and initEccLib sets the curve library for the whole module',
@@ -236,7 +236,7 @@ const buildTime = () => {
 
 /** Installs the tarballs beside Beignet in an empty project and checks the result. */
 const smokeTest = (tarballs, manifests, beignet, info) => {
-	const project = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-tap-pack-'));
+	const project = fs.mkdtempSync(path.join(os.tmpdir(), 'doberge-pack-'));
 	try {
 		fs.writeFileSync(
 			path.join(project, 'package.json'),
@@ -280,7 +280,7 @@ const smokeTest = (tarballs, manifests, beignet, info) => {
 			const builds = ${JSON.stringify(manifests.map((m) => m.name))}.map(
 				(id) => require(id).buildInfo()
 			);
-			const { version } = require('@ts-tap/beignet/extension')
+			const { version } = require('@doberge/beignet/extension')
 				.createAssetExtension({ role: 'primary' });
 			process.stdout.write(JSON.stringify({ loaded, builds, version }));
 		`;
@@ -319,7 +319,7 @@ const main = () => {
 	step('npm', [
 		'run',
 		'build',
-		'--workspace=@ts-tap/beignet',
+		'--workspace=@doberge/beignet',
 		'--',
 		...RELEASE_TSC_ARGS
 	]);
@@ -369,7 +369,7 @@ const main = () => {
 		]);
 		if (JSON.parse(stamped).commit !== info.commit)
 			problems.push(`${manifests[i].name} is not stamped with ${info.commit}`);
-		const unpacked = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-tap-unpack-'));
+		const unpacked = fs.mkdtempSync(path.join(os.tmpdir(), 'doberge-unpack-'));
 		try {
 			capture('tar', ['-xzf', file, '-C', unpacked]);
 			problems.push(...fileProblems(manifests[i].name, unpacked));

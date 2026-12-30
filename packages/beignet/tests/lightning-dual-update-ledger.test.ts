@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { encoding } from 'ts-tap';
+import { encoding } from 'doberge';
 import {
 	advanceLedger,
 	type FundingInventory,

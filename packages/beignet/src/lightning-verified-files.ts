@@ -1,4 +1,4 @@
-import { asset, encoding, proof, tapgarden } from 'ts-tap';
+import { asset, encoding, proof, tapgarden } from 'doberge';
 import { hex } from './lightning-dual-funding-data';
 
 /** A block a proof of a verified file, or of a file it carries, sits in. */

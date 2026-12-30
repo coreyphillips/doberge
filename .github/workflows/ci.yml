@@ -55,7 +55,7 @@ jobs:
       # Builds again, so it comes last.
       - name: Pack the release tarballs and install them beside Beignet
         if: matrix.node == '24.22.1'
-        run: npm run pack:release -- "$RUNNER_TEMP/ts-tap-pack"
+        run: npm run pack:release -- "$RUNNER_TEMP/doberge-pack"
 
   go:
     name: Go comparisons

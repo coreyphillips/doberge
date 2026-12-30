@@ -1,6 +1,6 @@
 # Set COMPOSE_PROJECT_NAME and the *_PORT variables below to run a second
 # stack beside this one.
-name: ts-tap-regtest
+name: doberge-regtest
 services:
   bitcoind:
     image: btcpayserver/bitcoin:31.0@sha256:a753d6fe3d8051ff03015ec77f068d9698b85b9abe8864a783ed22a572c9dcce

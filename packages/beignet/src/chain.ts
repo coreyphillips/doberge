@@ -1,5 +1,5 @@
 import type { Wallet, Result } from 'beignet';
-import { TapError, asset, encoding, proof, tapfreighter } from 'ts-tap';
+import { TapError, asset, encoding, proof, tapfreighter } from 'doberge';
 import { BeignetErrorCode, unwrap } from './keys';
 
 export interface ChainOptions {

@@ -8,7 +8,7 @@ import {
 	type TapError,
 	type tapfreighter,
 	type tapsend
-} from 'ts-tap';
+} from 'doberge';
 import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
 import {
 	formatHeight,

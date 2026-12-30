@@ -2,7 +2,7 @@ import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { createHash } from 'crypto';
 import { mock } from 'node:test';
-import { lightning, mssmt, rfq } from 'ts-tap';
+import { lightning, mssmt, rfq } from 'doberge';
 import {
 	createAssetLightningHost,
 	lightningStore,

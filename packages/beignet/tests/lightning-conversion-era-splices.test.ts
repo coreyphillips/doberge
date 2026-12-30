@@ -3,7 +3,7 @@ import * as ecc from '@bitcoinerlab/secp256k1';
 import { createRequire } from 'module';
 import path from 'path';
 import { initEccLib, Transaction } from 'bitcoinjs-lib';
-import { encoding, mssmt, proof, tapchannelmsg } from 'ts-tap';
+import { encoding, mssmt, proof, tapchannelmsg } from 'doberge';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
 import { madeTree } from '../../../tests/unit/joint_format';
 import * as eras from '../src/lightning-asset-era';

@@ -20,7 +20,7 @@
 > v0.21.8-beta and tapd from taproot-assets v0.8.8), pinned by the digest of
 > its multi-arch index, with only `native-interop-client` added
 > (`Dockerfile.litd`, built in the v0.8.8 tree) and the flags of
-> `compose.litd.yml` (project `ts-tap-native-interop-litd`). litd checks
+> `compose.litd.yml` (project `doberge-native-interop-litd`). litd checks
 > macaroons and cannot be told not to, so lncli, tapcli and the client are
 > given lnd's and tapd's admin macaroons (`-macaroon` or
 > `NATIVE_INTEROP_MACAROON` for the client). On Beignet 0.43.0 as
@@ -82,7 +82,7 @@ The exported `prepareUpstreamCommitmentImport` helper authenticates the exact co
 
 The test verifies the actual positive Bitcoin-only payout and its exclusion in every asset proof, restarts upstream while the HTLC is still unspent, then reconstructs and verifies the request again. Exact `ListTransfers` transaction bytes and hash prevent duplicate publication. Normal timeout resolution, durable failed-payment status and irrevocable chain recovery conserve all 900 units. This run proactively supplies the valid transfer before the faulty import stage; it does not claim to repair the daemon or demonstrate a previously failed import retry. This operator-assisted workflow requires complete retained funding histories and authorized upstream RPC access.
 
-The project name, volumes and ports are independent of the ordinary regtest stack. The unmodified default project is `ts-tap-native-interop-upstream`; the repaired default is `ts-tap-native-interop-repaired`. Both the runner and direct Compose profiles select separate databases. An explicit `COMPOSE_PROJECT_NAME` overrides this isolation, so reuse it only with the same peer profile. Never start an unmodified binary on databases containing repaired fixed-output channels.
+The project name, volumes and ports are independent of the ordinary regtest stack. The unmodified default project is `doberge-native-interop-upstream`; the repaired default is `doberge-native-interop-repaired`. Both the runner and direct Compose profiles select separate databases. An explicit `COMPOSE_PROJECT_NAME` overrides this isolation, so reuse it only with the same peer profile. Never start an unmodified binary on databases containing repaired fixed-output channels.
 
 Both defaults use Bitcoin RPC 19443, Electrum 61401 and Lightning 19735, bound to loopback. Stop the active default profile before starting the other:
 

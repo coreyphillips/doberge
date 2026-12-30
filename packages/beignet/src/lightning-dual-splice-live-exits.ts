@@ -1,5 +1,5 @@
 import { Transaction } from 'bitcoinjs-lib';
-import { lightning, tapchannelmsg } from 'ts-tap';
+import { lightning, tapchannelmsg } from 'doberge';
 import type { FinalOpeningFunding } from './lightning-dual-funding';
 import { spliceEra } from './lightning-asset-era';
 import { seedRequests } from './lightning-conversion-exits';

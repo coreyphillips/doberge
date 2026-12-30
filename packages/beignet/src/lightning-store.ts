@@ -1,4 +1,4 @@
-import { lightning, TapError } from 'ts-tap';
+import { lightning, TapError } from 'doberge';
 
 /**
  * The rows a Beignet extension is given in the node's database: the shape of

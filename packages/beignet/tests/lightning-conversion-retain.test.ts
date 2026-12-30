@@ -10,7 +10,7 @@ import {
 	tapchannelmsg,
 	tapgarden,
 	type TapError
-} from 'ts-tap';
+} from 'doberge';
 import { peerFormat } from '../../../tests/unit/joint_format';
 import { readConversionFinal } from '../src/lightning-conversion-plan';
 import type { ConversionParentPart } from '../src/lightning-conversion-plan';

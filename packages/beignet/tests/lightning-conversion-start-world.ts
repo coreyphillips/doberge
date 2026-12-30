@@ -1,5 +1,5 @@
 import * as native from 'beignet/lightning';
-import { rfq, type lightning } from 'ts-tap';
+import { rfq, type lightning } from 'doberge';
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {

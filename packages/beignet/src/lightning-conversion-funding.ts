@@ -1,5 +1,5 @@
 import { Psbt, Transaction } from 'bitcoinjs-lib';
-import type { lightning } from 'ts-tap';
+import type { lightning } from 'doberge';
 import {
 	conversionContextRecord,
 	readConversionParts,

@@ -2,7 +2,7 @@ import type { CoreErrorCodes } from './error-codes';
 
 /**
  * The codes of every table, keyed by table. An adapter package adds its own
- * table by augmenting this interface from `declare module 'ts-tap'`, which
+ * table by augmenting this interface from `declare module 'doberge'`, which
  * puts its codes in {@link TapErrorCode}.
  */
 // eslint-disable-next-line @typescript-eslint/no-empty-interface, @typescript-eslint/no-empty-object-type

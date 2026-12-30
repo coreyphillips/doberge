@@ -1,4 +1,4 @@
-import { proof, tapgarden } from 'ts-tap';
+import { proof, tapgarden } from 'doberge';
 import {
 	CONVERSION_LOCK_TEXTS,
 	conversionFundingCore,

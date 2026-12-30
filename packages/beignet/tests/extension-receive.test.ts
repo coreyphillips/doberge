@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { TapError } from 'ts-tap';
+import { TapError } from 'doberge';
 import type {
 	AssetExtensionHistory,
 	AssetExtensionReceive,
@@ -34,7 +34,7 @@ const MINUTES = 60_000;
 const HOURS = 60 * MINUTES;
 const HEX = /^[0-9a-f]{64}$/;
 
-describe('receiving units, in @ts-tap/beignet/extension', function () {
+describe('receiving units, in @doberge/beignet/extension', function () {
 	this.timeout(60000);
 	before(function () {
 		if (!engineFits()) this.skip();

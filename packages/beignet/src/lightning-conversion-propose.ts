@@ -7,7 +7,7 @@ import {
 	tapgarden,
 	tappsbt,
 	type tapsend
-} from 'ts-tap';
+} from 'doberge';
 import {
 	bytes,
 	derivation,

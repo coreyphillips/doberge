@@ -22,7 +22,7 @@ import {
 	tapfreighter,
 	tapsend,
 	tappsbt
-} from 'ts-tap';
+} from 'doberge';
 import {
 	BeignetKeys,
 	BeignetErrorCode,

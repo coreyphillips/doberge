@@ -10,7 +10,7 @@ import {
 	tapchannel,
 	tapchannelmsg,
 	type TapError
-} from 'ts-tap';
+} from 'doberge';
 import { pub } from '../../../tests/unit/dual_funding_fixtures';
 import {
 	enrolledParent,

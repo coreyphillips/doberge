@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import type { tapgarden } from 'ts-tap';
+import type { tapgarden } from 'doberge';
 import {
 	conversionAmount,
 	conversionHistoryFits as fits,

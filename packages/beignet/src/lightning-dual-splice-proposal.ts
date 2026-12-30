@@ -1,4 +1,4 @@
-import { asset, lightning, proof, tapgarden, TapError } from 'ts-tap';
+import { asset, lightning, proof, tapgarden, TapError } from 'doberge';
 import { BeignetLightningErrorCode } from './lightning-errors';
 import {
 	spliceEvidence,

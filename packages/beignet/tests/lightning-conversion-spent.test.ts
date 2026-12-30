@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, rfq, TapError } from 'ts-tap';
+import { lightning, rfq, TapError } from 'doberge';
 import { madeTree, peerFormat } from '../../../tests/unit/joint_format';
 import {
 	conversionTermsDigest,

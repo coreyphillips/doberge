@@ -44,7 +44,7 @@ const u32 = (n: number): Buffer => {
 
 /**
  * A seed-backed key ring and signer, standing in for the wallet. The private
- * keys live here, in the test, and never cross into ts-tap.
+ * keys live here, in the test, and never cross into doberge.
  */
 export class TestKeys implements KeyRing, AssetSigner {
 	private readonly next = new Map<number, number>();

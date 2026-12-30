@@ -1,5 +1,5 @@
 import { Transaction } from 'bitcoinjs-lib';
-import { proof, TapError, tapgarden, type lightning } from 'ts-tap';
+import { proof, TapError, tapgarden, type lightning } from 'doberge';
 import {
 	CONVERSION_CANCEL_TEXTS,
 	readConversionCancelPart,

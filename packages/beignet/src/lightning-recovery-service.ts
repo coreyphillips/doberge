@@ -16,7 +16,7 @@ import {
 	tapfreighter,
 	tapsend,
 	TapError
-} from 'ts-tap';
+} from 'doberge';
 import { decodeAssetFunding } from './lightning-channel';
 import {
 	finalizeAssetSweep,

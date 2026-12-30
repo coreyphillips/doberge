@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { lightning, rfq } from 'ts-tap';
+import { lightning, rfq } from 'doberge';
 import * as entry from '../src/lightning';
 import {
 	FUNDED_ASSET,

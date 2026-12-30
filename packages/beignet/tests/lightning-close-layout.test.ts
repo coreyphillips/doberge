@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import { createRequire } from 'module';
 import path from 'path';
-import { encoding, type tapgarden } from 'ts-tap';
+import { encoding, type tapgarden } from 'doberge';
 import {
 	ungroupedParent,
 	type CloseParent as Funding

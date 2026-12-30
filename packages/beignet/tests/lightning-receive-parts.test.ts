@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, rfq } from 'ts-tap';
+import { lightning, rfq } from 'doberge';
 import type * as entry from '../src/lightning';
 import type {
 	AssetHtlcOutcome,

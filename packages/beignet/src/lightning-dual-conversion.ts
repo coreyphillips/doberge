@@ -8,7 +8,7 @@ import {
 	tapgarden,
 	WalletErrorCode,
 	type asset
-} from 'ts-tap';
+} from 'doberge';
 import { eraNames } from './lightning-asset-era';
 import {
 	CONVERSION_EXIT_TEXTS,

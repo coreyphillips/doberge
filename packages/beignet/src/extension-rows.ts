@@ -1,4 +1,4 @@
-import { encoding, type store } from 'ts-tap';
+import { encoding, type store } from 'doberge';
 import { AssetRefusal } from './extension-codes';
 import type { LightningStoreBackend } from './lightning-store';
 

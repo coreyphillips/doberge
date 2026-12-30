@@ -1,4 +1,4 @@
-import { asset, proof, tapgarden } from 'ts-tap';
+import { asset, proof, tapgarden } from 'doberge';
 import type { ConversionProposal } from './lightning-conversion-propose';
 import {
 	fundingFiles,
@@ -19,7 +19,7 @@ import type {
  * the giver's own, to bitcoin its withdrawal and to an asset its change,
  * and their proof files live only in the host store's conversion parts, so
  * a backup must carry them. This is a leaf: it imports the data module and
- * ts-tap at run time, and only types besides, because the era module,
+ * doberge at run time, and only types besides, because the era module,
  * which projects the backup's rows, and the lock module, whose confirm
  * checks the files, both import it, and the lock module already imports
  * the backup module, which imports the era module. The `ours` check stays

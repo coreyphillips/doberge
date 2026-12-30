@@ -1,6 +1,6 @@
 # Changelog
 
-Notable changes to `ts-tap` and `@ts-tap/beignet`, which are released
+Notable changes to `doberge` and `@doberge/beignet`, which are released
 together under one version.
 
 ## Unreleased
@@ -166,7 +166,7 @@ since. An "earlier version" in them is a build made from this repository before
   reorganization, one with the block its conversion is in. An earlier version
   passes over the second. It removes the first, and may tell `held` once more.
   No other stored byte format changes (#275).
-- Asset Lightning: `@ts-tap/beignet/extension` now runs a primary, the node
+- Asset Lightning: `@doberge/beignet/extension` now runs a primary, the node
   that sells, buys and forwards an asset for its wallets. Its app gives it
   `price(assetId)`, and its operator says with
   `POST /x/assets/primary/offers` what it trades: the spread, the most at a
@@ -258,7 +258,7 @@ since. An "earlier version" in them is a build made from this repository before
   needs a case for it. A primary checks that its units and its bitcoin cover
   a conversion before it quotes it, and its reject carries one of five
   words, which an earlier wallet ignores. `BeignetWallet` gains
-  `previewFunding`, and `RfqServerOptions` in `ts-tap` gains
+  `previewFunding`, and `RfqServerOptions` in `doberge` gains
   `rejectMessage`. `docs/beignet.md` has the reasons, with what a person can
   do. The record of a conversion that ended keeps its reason, and a channel
   has two new rows, its last ended conversion and what the last event told;
@@ -288,14 +288,14 @@ since. An "earlier version" in them is a build made from this repository before
   0.47.11. An older engine is no longer in its peer range.
 - `pack:release` installs its tarballs as a host does, without
   `--prefer-dedupe`, and asks for one copy only of the packages whose
-  objects, classes or state cross between Beignet, the adapter and `ts-tap`.
+  objects, classes or state cross between Beignet, the adapter and `doberge`.
   More copies of a library that turns bytes into bytes, `@noble/hashes`
   above all, are no fault (#190). It also refuses a tarball with any file
   that is no part of a build, and a commit that is on no remote branch,
   which nobody else could pack again.
 - `scripts/engine-from-tarball.cjs` names the engine on stderr, so the output
   of the program it is loaded into stays whole.
-- Asset Lightning: a new entry, `@ts-tap/beignet/extension`, is the one
+- Asset Lightning: a new entry, `@doberge/beignet/extension`, is the one
   extension every app loads into its Beignet daemon to hold an asset.
   `createAssetExtension(options)` takes a role, `wallet` or `primary`, and
   the few things only the app knows. It makes the adapter and the Lightning
@@ -313,7 +313,7 @@ since. An "earlier version" in them is a build made from this repository before
   trade name them as `receiveUnits`: 0 when the primary brings none, as
   with an earlier version at either end. What the wallet pays and keeps in
   bitcoin does not change. The request and the accept carry the units in a
-  new odd TLV, 65,539, and `AssetQuotePrice` in `ts-tap` gains
+  new odd TLV, 65,539, and `AssetQuotePrice` in `doberge` gains
   `unknownOddTypes`, with which a price puts such a record in its accept. A
   primary that sets it must hold more units, and bitcoin on chain for the
   conversion back (`docs/lightning-limits.md`). No stored byte format
@@ -834,7 +834,7 @@ since. An "earlier version" in them is a build made from this repository before
   withdrawal proofs. `conversionMovements` lists the trade's movements in
   the engine's order. Openings and splices keep every byte; nothing calls
   the new entry yet.
-- `@ts-tap/beignet` accepts `>=0.45.1 <0.48.0` as its peer, so it takes
+- `@doberge/beignet` accepts `>=0.45.1 <0.48.0` as its peer, so it takes
   Beignet 0.47.0. It is still built and tested on 0.45.1, the floor, and its
   tests also pass on 0.47.0. 0.47.0 lists `assetConversion:v1` among its
   surfaces and makes four host-facing fields optional; the adapter declares
@@ -880,7 +880,7 @@ since. An "earlier version" in them is a build made from this repository before
   a retired payout that confirms is still imported. On Beignet 0.45.1 and
   0.46.x nothing changes: no claim carries fee inputs and nothing calls
   `retireHtlcPayout`.
-- `@ts-tap/beignet` accepts `>=0.45.1 <0.47.0` as its peer. It is still
+- `@doberge/beignet` accepts `>=0.45.1 <0.47.0` as its peer. It is still
   built and tested on 0.45.1, the floor, and its tests also pass on
   Beignet 0.46.0. On 0.46.0 a wallet enrolled in the
   engine's regtest asset splice recovery profile keeps the peer's new
@@ -922,7 +922,7 @@ since. An "earlier version" in them is a build made from this repository before
   an HTLC of an asset channel that the wallet leaves unanswered, such as
   one without asset records for a payment hash the engine has no invoice
   of, a keysend among them. Bitcoin never settles an asset invoice, over
-  any channel. `@ts-tap/beignet` is built and tested on Beignet 0.45.1,
+  any channel. `@doberge/beignet` is built and tested on Beignet 0.45.1,
   which settles, claims and sweeps an HTLC so taken as on an ordinary
   channel, and accepts `beignet >=0.45.1 <0.46.0` as its peer. That range
   is all that holds a host to 0.45.1 for this: `assetLightningSupport()`
@@ -1018,7 +1018,7 @@ since. An "earlier version" in them is a build made from this repository before
   holds no forwarding policy of its peer for the channel, as for a channel
   a Lightning Labs peer opened to it: the hint names lnd's default terms, a
   base fee of 1,000 msat, 1 ppm and a CLTV delta of 80
-  (`ASSET_HINT_DEFAULT_TERMS`, exported from `@ts-tap/beignet/lightning`),
+  (`ASSET_HINT_DEFAULT_TERMS`, exported from `@doberge/beignet/lightning`),
   where it named no fee and a delta of 40. Lightning Labs peers keep those
   terms unless their operator changes them. A payer that took the lower
   delta from the hint was refused at the peer: one that pays with one HTLC
@@ -1548,7 +1548,7 @@ since. An "earlier version" in them is a build made from this repository before
   every proof, and a revoked commitment punished. The engine is taken from
   the tarball named in `BEIGNET_ENGINE_TARBALL`; with an engine that has
   no asset channels the run stops at the capability check. It uses the
-  Compose project `ts-tap-regtest-ln` and ports of its own.
+  Compose project `doberge-regtest-ln` and ports of its own.
 - Asset Lightning, the read-back after a send: a payment the engine listed
   no HTLC of was flagged `assetRecordsUnconfirmed` and its `payInvoice`
   rejected, though an engine lists nothing of a payment whose record has
@@ -1698,7 +1698,7 @@ feeRate })` is the way out for a stuck open: it publishes a spend of the
   transaction on record spent them and is buried, and kept, with the
   reason, otherwise. `forgetChannel` also drops an open that ended, by its
   pending channel ID.
-- Asset Lightning, the adapter entry: `@ts-tap/beignet/lightning` carries
+- Asset Lightning, the adapter entry: `@doberge/beignet/lightning` carries
   Taproot Asset channels on a Beignet node that has auxiliary channels.
   `assetLightningSupport()` says whether the installed engine does, and the
   entry loads on one that does not. `lightningStore(backend, prefix)` keeps
@@ -1810,7 +1810,7 @@ feeRate })` is the way out for a stuck open: it publishes a spend of the
   installs them with Beignet into an empty project to check they load with
   one copy of every shared library. Both packages export `buildInfo()`,
   which returns the `{ commit, builtAt }` a packed build was stamped with.
-  `@ts-tap/beignet` is now built and tested on Beignet 0.41.0, and its peer
+  `@doberge/beignet` is now built and tested on Beignet 0.41.0, and its peer
   dependency is the range `>=0.41.0 <0.43.0` in place of the exact 0.36.1.
   Its `bitcoinjs-lib` moves from 6.1.4 to Beignet's 6.1.10, which ends the
   audit exception for `GHSA-8vv3-6qpc-gpw6`.
@@ -1874,7 +1874,7 @@ feeRate })` is the way out for a stuck open: it publishes a spend of the
 - Error codes (breaking): every code is `ERR_<AREA>_<NAME>`, `TapError.code`
   is typed as the `TapErrorCode` union, and `new TapError(code, message, {
 cause })` keeps the wrapped error. Adapters add their codes to the union by
-  augmenting `TapErrorCodes`, as `@ts-tap/beignet` does. Sends whose assets
+  augmenting `TapErrorCodes`, as `@doberge/beignet` does. Sends whose assets
   another unfinished send holds now throw
   `ERR_TAPFREIGHTER_RESERVATION_CONFLICT` rather than insufficient balance, as
   does naming a held input. A non-minimal CompactSize in a tapscript preimage
@@ -1911,15 +1911,15 @@ includeReserved })`. `minter.listBatches(query)` now returns `BatchView`
   its `error`.
 - `store.runStoreConformance` checks a host's stores against the store
   contract, and `store.keyValueStores` is a durable reference store over any
-  atomic key-value backend. `KeyIndexStore` moved into ts-tap's `store`
-  module; `@ts-tap/beignet` still exports it. See [docs/stores.md](docs/stores.md).
+  atomic key-value backend. `KeyIndexStore` moved into doberge's `store`
+  module; `@doberge/beignet` still exports it. See [docs/stores.md](docs/stores.md).
 - On-chain asset lifecycle: minting, sending, receiving, burning, proof
   import and export, ownership proofs and proof delivery through universe
   and mailbox couriers. See [Status](README.md#status).
 - Reorg safety: proofs wait for `minConfirmations` before they are built
   and delivered, and `repairProofs()` moves stored, published and
   delivered proofs to the replacement block after a reorg.
-- `@ts-tap/beignet`, an adapter for Beignet wallets. `ts-tap` and `beignet`
+- `@doberge/beignet`, an adapter for Beignet wallets. `doberge` and `beignet`
   are peer dependencies.
 - V2 receipt against a tapd without bidirectional mailbox streaming fails
   with `ERR_MAILBOX_NOT_BIDIRECTIONAL`. A `MailboxStream` must now reject

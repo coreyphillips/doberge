@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as ecc from '@bitcoinerlab/secp256k1';
 import { initEccLib } from 'bitcoinjs-lib';
-import type { lightning } from 'ts-tap';
+import type { lightning } from 'doberge';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	pack,

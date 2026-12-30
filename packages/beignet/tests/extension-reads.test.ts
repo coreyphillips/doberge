@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { asset as assets, store } from 'ts-tap';
+import { asset as assets, store } from 'doberge';
 import type {
 	AssetExtensionAssets,
 	AssetExtensionInfo,
@@ -37,7 +37,7 @@ const NOTHING = { maxUnits: '0', reason: 'NO_CHANNEL' };
 const none = (reason: string): object => ({ maxUnits: '0', reason });
 const both = (limit: object): object => ({ send: limit, receive: limit });
 
-describe('the reads of @ts-tap/beignet/extension', function () {
+describe('the reads of @doberge/beignet/extension', function () {
 	this.timeout(60000);
 	before(function () {
 		if (!engineFits()) this.skip();

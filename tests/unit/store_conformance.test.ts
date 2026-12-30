@@ -92,7 +92,7 @@ conformance(
 	)
 );
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-tap-store-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doberge-store-'));
 let files = 0;
 conformance(
 	'key-value over a SQLite file',

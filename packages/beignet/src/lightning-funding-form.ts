@@ -1,5 +1,5 @@
 import { Psbt } from 'bitcoinjs-lib';
-import { proof } from 'ts-tap';
+import { proof } from 'doberge';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 import { isWitnessProgram } from './witness';
 

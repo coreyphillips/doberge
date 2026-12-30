@@ -1,4 +1,4 @@
-import { readBuildInfo, type BuildInfo } from 'ts-tap';
+import { readBuildInfo, type BuildInfo } from 'doberge';
 import info from './build-info.json';
 
 /**

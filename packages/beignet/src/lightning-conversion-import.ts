@@ -1,4 +1,4 @@
-import { proof, TapError, tapgarden } from 'ts-tap';
+import { proof, TapError, tapgarden } from 'doberge';
 import {
 	CONVERSION_LOCK_TEXTS,
 	matchedFiles,

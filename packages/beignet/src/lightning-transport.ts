@@ -1,4 +1,4 @@
-import { lightning, rfq, tapchannelmsg, TapError } from 'ts-tap';
+import { lightning, rfq, tapchannelmsg, TapError } from 'doberge';
 import { requireAssetNode, type IAssetNode } from './lightning-engine';
 import type { IRawCustomMessage } from './lightning-engine';
 

@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { lightning, rfq } from 'ts-tap';
+import { lightning, rfq } from 'doberge';
 import type { AssetExtensionOffer, AssetPrice } from '../src/extension';
 import { Trades } from '../src/extension-trades';
 import {
@@ -55,7 +55,7 @@ const rejected = async (work: () => unknown): Promise<string> => {
 	throw new Error('it was not refused');
 };
 
-describe('the primary of @ts-tap/beignet/extension', function () {
+describe('the primary of @doberge/beignet/extension', function () {
 	this.timeout(60000);
 	before(function () {
 		if (!engineFits()) this.skip();

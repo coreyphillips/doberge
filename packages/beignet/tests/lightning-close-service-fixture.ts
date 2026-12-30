@@ -2,7 +2,7 @@ import * as native from 'beignet/lightning';
 import { readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
-import { lightning, mssmt, type proof } from 'ts-tap';
+import { lightning, mssmt, type proof } from 'doberge';
 import { madeTree } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,

@@ -1,5 +1,5 @@
 import { Transaction } from 'bitcoinjs-lib';
-import { encoding, lightning, tapgarden } from 'ts-tap';
+import { encoding, lightning, tapgarden } from 'doberge';
 import {
 	bytes,
 	hex,

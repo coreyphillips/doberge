@@ -6072,7 +6072,7 @@ const countChain = (
 
 describe('tapfreighter verification cost', function () {
 	this.timeout(240_000);
-	const hops = Number(process.env.TS_TAP_BENCH_HOPS ?? 16);
+	const hops = Number(process.env.DOBERGE_BENCH_HOPS ?? 16);
 	/** Pays `n` single-unit sends, each growing the sender's change history by one proof. */
 	const grow = async (
 		e: Awaited<ReturnType<typeof env>>,

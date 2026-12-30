@@ -13,7 +13,7 @@ import {
 	type rfq,
 	type tapfreighter,
 	type tapsend
-} from 'ts-tap';
+} from 'doberge';
 import {
 	fixture as fundingFixture,
 	pub

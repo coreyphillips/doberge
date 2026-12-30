@@ -2,7 +2,7 @@ import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { createRequire } from 'module';
 import path from 'path';
-import { lightning, mssmt } from 'ts-tap';
+import { lightning, mssmt } from 'doberge';
 import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import { DualCloseHost } from '../src/lightning-dual-close';

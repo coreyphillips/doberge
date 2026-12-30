@@ -8,9 +8,9 @@ import {
 	proof,
 	tapgarden,
 	tapfreighter
-} from 'ts-tap';
+} from 'doberge';
 import { EAddressType, generateMnemonic } from 'beignet';
-import { unwrap } from '@ts-tap/beignet';
+import { unwrap } from '@doberge/beignet';
 import {
 	bitcoin,
 	bootstrap,
@@ -55,7 +55,7 @@ export const runExamples = async (): Promise<void> => {
 	];
 	// B keeps its stores in a SQLite file, which example 7 reopens after
 	// another process has written to it.
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-tap-example-'));
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doberge-example-'));
 	const fileB = path.join(dir, 'example-B.sqlite');
 	let durableB = openDurable(fileB);
 	let a = connectAdapter(wallets[0]);

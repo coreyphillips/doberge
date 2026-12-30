@@ -1,4 +1,4 @@
-import { asset, proof, tapgarden, type lightning } from 'ts-tap';
+import { asset, proof, tapgarden, type lightning } from 'doberge';
 import {
 	closeFinal,
 	closePartKey,

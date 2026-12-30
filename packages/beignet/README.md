@@ -1,14 +1,14 @@
-# @ts-tap/beignet
+# @doberge/beignet
 
 Connects a [Beignet](https://github.com/coreyphillips/beignet) wallet to
-[ts-tap](https://github.com/coreyphillips/ts-tap), so that it can hold, send
+[doberge](https://github.com/coreyphillips/doberge), so that it can hold, send
 and receive Taproot Assets. It has three entries:
 
-- `@ts-tap/beignet`: assets on chain. Keys, signing, fee funding, chain
+- `@doberge/beignet`: assets on chain. Keys, signing, fee funding, chain
   access and protection of the coins that carry assets.
-- `@ts-tap/beignet/lightning`: asset channels, for a host that runs Beignet's
+- `@doberge/beignet/lightning`: asset channels, for a host that runs Beignet's
   own Lightning node.
-- `@ts-tap/beignet/extension`: both of them as the extension a Beignet daemon
+- `@doberge/beignet/extension`: both of them as the extension a Beignet daemon
   loads, with HTTP routes for an app. It runs on regtest only. The daemon has
   to run the Beignet installed beside the module, so start it from the
   loader's own folder.
@@ -20,18 +20,18 @@ and receive Taproot Assets. It has three entries:
 > channel is lost: neither a backup nor the recovery phrase brings them home.
 > A channel that both sides fund, and so the switch of a channel between
 > bitcoin and an asset, works on regtest only. Read
-> [the limits](https://github.com/coreyphillips/ts-tap/blob/main/docs/lightning-limits.md)
+> [the limits](https://github.com/coreyphillips/doberge/blob/main/docs/lightning-limits.md)
 > first.
 
 ## Install
 
 ```sh
-npm install @ts-tap/beignet ts-tap beignet@0.47
+npm install @doberge/beignet doberge beignet@0.47
 ```
 
-`ts-tap` and `beignet` are peer dependencies: the adapter works on the
+`doberge` and `beignet` are peer dependencies: the adapter works on the
 host's own `Wallet` instance. It takes Beignet 0.47.11 or a later 0.47, and
-exactly its own version of `ts-tap`, so update the two together.
+exactly its own version of `doberge`, so update the two together.
 
 npm 12 does not build Beignet's SQLite module by itself. For a daemon or a
 store on disk, run
@@ -43,7 +43,7 @@ This runs as it is, offline and in memory:
 
 ```js
 const { Wallet, generateMnemonic } = require('beignet');
-const { createBeignetAdapter } = require('@ts-tap/beignet');
+const { createBeignetAdapter } = require('@doberge/beignet');
 
 (async () => {
 	const created = await Wallet.create({
@@ -62,7 +62,7 @@ An app opens its own wallet and gives the adapter durable stores,
 time the adapter is rebuilt, or it forgets its assets and hands out keys it
 has already used. The wallet's recovery phrase alone brings no asset back, so
 back these stores up too. The
-[Beignet walkthrough](https://github.com/coreyphillips/ts-tap/blob/main/docs/beignet.md)
+[Beignet walkthrough](https://github.com/coreyphillips/doberge/blob/main/docs/beignet.md)
 covers persistence, couriers, fees, recovery, asset channels and the
 extension.
 

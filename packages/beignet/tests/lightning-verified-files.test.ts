@@ -3,7 +3,7 @@ import * as ecc from '@bitcoinerlab/secp256k1';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Wallet } from 'beignet';
-import { proof, tapgarden } from 'ts-tap';
+import { proof, tapgarden } from 'doberge';
 import * as lib from '../../../src';
 import { createBeignetAdapter } from '../src';
 import { newEnv, type Env } from '../../../tests/unit/tapgarden_fixtures';

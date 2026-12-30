@@ -1,5 +1,5 @@
 import { Transaction } from 'bitcoinjs-lib';
-import { asset, type lightning, mssmt, proof, tapgarden } from 'ts-tap';
+import { asset, type lightning, mssmt, proof, tapgarden } from 'doberge';
 import { hex, storedFundingTree, unbytes } from './lightning-dual-funding-data';
 import {
 	headlessHold,

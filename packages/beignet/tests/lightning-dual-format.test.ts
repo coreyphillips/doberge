@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { lightning, mssmt, type TapError } from 'ts-tap';
+import { lightning, mssmt, type TapError } from 'doberge';
 import { BeignetLightningErrorCode as E } from '../src/lightning';
 import {
 	FORMAT_TEXTS,

@@ -1,4 +1,4 @@
-import { lightning, mssmt, proof, TapError } from 'ts-tap';
+import { lightning, mssmt, proof, TapError } from 'doberge';
 import {
 	isConversionRequest,
 	NO_CONVERSION_QUOTE

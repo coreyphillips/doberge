@@ -35,7 +35,7 @@ import {
 	isTapError,
 	WalletErrorCode,
 	type TapErrorCode
-} from 'ts-tap';
+} from 'doberge';
 import {
 	createBeignetAdapter,
 	type BeignetAdapter,

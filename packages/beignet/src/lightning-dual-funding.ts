@@ -1,5 +1,5 @@
 import { Psbt, Transaction } from 'bitcoinjs-lib';
-import { asset, lightning, proof, tapgarden, tapchannelmsg } from 'ts-tap';
+import { asset, lightning, proof, tapgarden, tapchannelmsg } from 'doberge';
 import {
 	scripts,
 	type AssetOpenPair,

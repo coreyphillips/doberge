@@ -1,4 +1,4 @@
-import type { lightning, tapgarden } from 'ts-tap';
+import type { lightning, tapgarden } from 'doberge';
 import { bytes, unbytes } from './lightning-dual-funding-data';
 
 /**

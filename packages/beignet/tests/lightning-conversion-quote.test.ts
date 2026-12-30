@@ -1,7 +1,7 @@
 import * as native from 'beignet/lightning';
 import { createHash } from 'crypto';
 import { expect } from 'chai';
-import { lightning, mssmt, rfq, TapError } from 'ts-tap';
+import { lightning, mssmt, rfq, TapError } from 'doberge';
 import { formatHeight, peerFormat } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,

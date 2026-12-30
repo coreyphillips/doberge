@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { rfq } from 'ts-tap';
+import { rfq } from 'doberge';
 import type {
 	AssetExtensionOptions,
 	AssetExtensionState,
@@ -88,7 +88,7 @@ interface World {
 	block(height: number, conversion?: Partial<IConversionStatus>): Promise<void>;
 }
 
-describe('a switch over the real host, in @ts-tap/beignet/extension', function () {
+describe('a switch over the real host, in @doberge/beignet/extension', function () {
 	this.timeout(60000);
 	before(function () {
 		if (!engineFits()) this.skip();

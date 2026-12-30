@@ -48,12 +48,12 @@ describe('release tarballs', () => {
 	const shipped = { name: 'x', publishConfig: { access: 'public' } };
 
 	it('names each tarball as npm pack does', () => {
-		expect(pack.tarballName({ name: 'ts-tap', version: '0.0.1' })).to.equal(
-			'ts-tap-0.0.1.tgz'
+		expect(pack.tarballName({ name: 'doberge', version: '0.0.1' })).to.equal(
+			'doberge-0.0.1.tgz'
 		);
 		expect(
-			pack.tarballName({ name: '@ts-tap/beignet', version: '1.2.3' })
-		).to.equal('ts-tap-beignet-1.2.3.tgz');
+			pack.tarballName({ name: '@doberge/beignet', version: '1.2.3' })
+		).to.equal('doberge-beignet-1.2.3.tgz');
 	});
 
 	it('both manifests ship and install from a tarball as they are', () => {
@@ -115,7 +115,7 @@ describe('release tarballs', () => {
 	});
 
 	it('refuses a tarball that holds more than the build, or the text of the sources', () => {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-tap-sources-'));
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doberge-sources-'));
 		const write = (file: string, text: string): void => {
 			fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
 			fs.writeFileSync(path.join(dir, file), text);
@@ -189,7 +189,7 @@ describe('release tarballs', () => {
 
 describe('the commit a release is packed from', () => {
 	it('has to be on a remote branch, or nobody else could pack it again', () => {
-		const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-tap-commit-'));
+		const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'doberge-commit-'));
 		const git = (...args: string[]): string =>
 			execFileSync(
 				'git',
@@ -262,7 +262,7 @@ describe('one copy of each package whose objects cross', () => {
 				...one,
 				'node_modules/@noble/hashes',
 				'node_modules/beignet/node_modules/@noble/hashes',
-				'node_modules/ts-tap/node_modules/@noble/hashes'
+				'node_modules/doberge/node_modules/@noble/hashes'
 			])
 		).to.deep.equal([]);
 	});

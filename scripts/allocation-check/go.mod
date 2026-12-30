@@ -1,4 +1,4 @@
-module github.com/coreyphillips/ts-tap/scripts/allocation-check
+module github.com/coreyphillips/doberge/scripts/allocation-check
 
 go 1.27.3
 

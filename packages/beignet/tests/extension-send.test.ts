@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { TapError } from 'ts-tap';
+import { TapError } from 'doberge';
 import type {
 	AssetExtensionHistory,
 	AssetExtensionSend,
@@ -30,7 +30,7 @@ import { PAYEE, PEER_PAYEE, TEN_SAT } from './lightning-profile-fixture';
 
 const HEX = /^[0-9a-f]{64}$/;
 
-describe('sending units, in @ts-tap/beignet/extension', function () {
+describe('sending units, in @doberge/beignet/extension', function () {
 	this.timeout(60000);
 	before(function () {
 		if (!engineFits()) this.skip();

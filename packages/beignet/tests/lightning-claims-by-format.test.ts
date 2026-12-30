@@ -11,7 +11,7 @@ import {
 	tapchannelmsg,
 	tapfreighter,
 	type lightning
-} from 'ts-tap';
+} from 'doberge';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
 import { inFormat, type JointFormat } from '../../../tests/unit/joint_format';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
@@ -96,7 +96,7 @@ const askedOf = async <V>(
 	run: () => Promise<V>
 ): Promise<{ value: V; asked: Tree[] }> => {
 	const load = createRequire(__filename);
-	const core = path.join(path.dirname(load.resolve('ts-tap')), 'tapchannel');
+	const core = path.join(path.dirname(load.resolve('doberge')), 'tapchannel');
 	const asked: Tree[] = [];
 	const undo = (
 		[

@@ -1,6 +1,6 @@
 import { Transaction } from 'bitcoinjs-lib';
 import type { WalletFundingHop } from './lightning-engine';
-import { asset, keys, proof, tapchannelmsg, tapgarden } from 'ts-tap';
+import { asset, keys, proof, tapchannelmsg, tapgarden } from 'doberge';
 import type { AssetLightningWallet } from './lightning-service';
 import { point } from './lightning-dual-funding-data';
 

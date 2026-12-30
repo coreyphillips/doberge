@@ -9,7 +9,7 @@ import {
 	tapchannelmsg,
 	tappsbt,
 	tapsend
-} from 'ts-tap';
+} from 'doberge';
 import { decodeAssetFunding } from './lightning-channel';
 import { BeignetLightningErrorCode } from './lightning-errors';
 import {

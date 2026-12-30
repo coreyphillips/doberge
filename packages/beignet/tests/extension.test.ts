@@ -7,7 +7,7 @@ import { createRequire } from 'module';
 import net from 'net';
 import os from 'os';
 import path from 'path';
-import { proof, rfq, store } from 'ts-tap';
+import { proof, rfq, store } from 'doberge';
 import * as entry from '../src/extension';
 import type {
 	AssetExtensionInfo,
@@ -70,7 +70,7 @@ const wallet = (more: object = {}): AssetExtensionOptions =>
 const primary = (more: object = {}): AssetExtensionOptions =>
 	({ role: 'primary', ...more }) as AssetExtensionOptions;
 
-describe('@ts-tap/beignet/extension', function () {
+describe('@doberge/beignet/extension', function () {
 	this.timeout(60000);
 	let running: Booted[] = [];
 	const up = async (
@@ -345,7 +345,7 @@ describe('@ts-tap/beignet/extension', function () {
 		for (const dir of folders) fs.rmSync(dir, { recursive: true });
 	});
 	const folder = (): string => {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-tap-extension-'));
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doberge-extension-'));
 		folders.push(dir);
 		return dir;
 	};
@@ -354,11 +354,11 @@ describe('@ts-tap/beignet/extension', function () {
 		const file = path.join(folder(), 'assets.cjs');
 		const text = code.includes('require(')
 			? code
-			: `const { createAssetExtension } = require('@ts-tap/beignet/extension');\nexports.beignetExtension = ${code};\n`;
+			: `const { createAssetExtension } = require('@doberge/beignet/extension');\nexports.beignetExtension = ${code};\n`;
 		fs.writeFileSync(
 			file,
 			text.replace(
-				"'@ts-tap/beignet/extension'",
+				"'@doberge/beignet/extension'",
 				JSON.stringify(path.join(PACKAGE, 'src', 'extension.ts'))
 			),
 			{ mode: 0o600 }

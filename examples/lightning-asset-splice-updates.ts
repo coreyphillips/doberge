@@ -2,7 +2,7 @@ import assert from 'assert/strict';
 import { createHash, randomBytes } from 'crypto';
 import { Transaction } from 'bitcoinjs-lib';
 import { message } from 'beignet/lightning';
-import { tapchannelmsg } from 'ts-tap';
+import { tapchannelmsg } from 'doberge';
 import type { NativeOwner, Role } from './lightning-dual-funding-regtest';
 import type { UpdateChange } from '../packages/beignet/src/lightning-dual-update-types';
 

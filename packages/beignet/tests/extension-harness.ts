@@ -12,7 +12,7 @@ import { createRequire } from 'module';
 import net from 'net';
 import path from 'path';
 import tls from 'tls';
-import { proof, tapfreighter, type lightning } from 'ts-tap';
+import { proof, tapfreighter, type lightning } from 'doberge';
 import { unwrap } from '../src';
 import {
 	createAssetExtension,

@@ -1,5 +1,5 @@
-import { encoding } from 'ts-tap';
-import type { lightning } from 'ts-tap';
+import { encoding } from 'doberge';
+import type { lightning } from 'doberge';
 import { native, type IAssetNode, type IPaymentInfo } from './lightning-engine';
 
 /**

@@ -1,4 +1,4 @@
-import { lightning, rfq, TapError } from 'ts-tap';
+import { lightning, rfq, TapError } from 'doberge';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 
 /*

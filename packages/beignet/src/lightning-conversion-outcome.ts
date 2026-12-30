@@ -1,4 +1,4 @@
-import type { lightning } from 'ts-tap';
+import type { lightning } from 'doberge';
 import { recordedHold } from './lightning-asset-era';
 import {
 	conversionClosedBlock,

@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, mssmt, proof, rfq } from 'ts-tap';
+import { lightning, mssmt, proof, rfq } from 'doberge';
 import { formatHeight } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,

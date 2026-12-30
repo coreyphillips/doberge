@@ -1,5 +1,11 @@
 import { Transaction } from 'bitcoinjs-lib';
-import { asset, encoding, proof, type lightning, type tapgarden } from 'ts-tap';
+import {
+	asset,
+	encoding,
+	proof,
+	type lightning,
+	type tapgarden
+} from 'doberge';
 import type {
 	ConversionBinding,
 	ExitEvidencePart,

@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import type { rfq } from 'ts-tap';
+import type { rfq } from 'doberge';
 import {
 	allRows,
 	asset,
@@ -38,7 +38,7 @@ const rate = (coefficient: bigint, scale = 0): rfq.FixedPoint => ({
 });
 type Rows = Record<string, unknown>[];
 
-describe('what an asset is called, in @ts-tap/beignet/extension', function () {
+describe('what an asset is called, in @doberge/beignet/extension', function () {
 	this.timeout(60000);
 	before(function () {
 		if (!engineFits()) this.skip();

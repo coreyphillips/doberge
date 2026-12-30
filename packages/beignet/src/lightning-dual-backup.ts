@@ -1,4 +1,4 @@
-import { asset, keys, lightning, proof, tapgarden } from 'ts-tap';
+import { asset, keys, lightning, proof, tapgarden } from 'doberge';
 import {
 	backupEra,
 	claimEra,
