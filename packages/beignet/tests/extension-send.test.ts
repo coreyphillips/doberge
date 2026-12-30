@@ -4,7 +4,8 @@ import { TapError } from 'doberge';
 import type {
 	AssetExtensionHistory,
 	AssetExtensionSend,
-	AssetExtensionSendQuote
+	AssetExtensionSendQuote,
+	AssetExtensionState
 } from '../src/extension';
 import { BeignetLightningErrorCode as E } from '../src/lightning';
 import { engineFits, plain } from './extension-harness';
@@ -299,6 +300,44 @@ describe('sending units, in @doberge/beignet/extension', function () {
 				).to.include({ code: now.reason });
 				expect(askedFor(wallet)).to.deep.equal([]);
 			}
+		});
+
+		it("goes through at the last payment that the wallet's bitcoin carries, and is refused after it before the primary is asked", async () => {
+			const wallet = await up({
+				channel: {
+					msat: [1_355_000n, 98_645_000n],
+					theirs: true,
+					row: { feeratePerKw: 253 }
+				}
+			});
+			const { bolt11, preimage } = invoiceFor(wallet, FACE, 0x41);
+			endsAtOnce(wallet, preimage);
+			const last = await quote(wallet, bolt11);
+			expect(await send(wallet, last)).to.include({ phase: 'paid' });
+			// As the engine: the bitcoin of a payment stays with the other side.
+			const { info } = wallet.channel;
+			info.localBalanceMsat -= BigInt(last.carrierSats) * 1000n;
+			info.remoteBalanceMsat += BigInt(last.carrierSats) * 1000n;
+			const { send: now, assetBalance } =
+				await wallet.get<AssetExtensionState>('/state');
+			expect(now).to.deep.equal({
+				maxUnits: '0',
+				reason: 'CHANNEL_BITCOIN_SHORT'
+			});
+			expect(assetBalance).to.include({ sendablePayments: 0 });
+			expect(Number(assetBalance!.availableUnits)).to.be.greaterThan(0);
+			const before = askedFor(wallet).length;
+			for (const [amount, more] of [
+				[FACE, {}],
+				[undefined, { amountUnits: '1' }]
+			] as const)
+				expect(
+					await wallet.refused('/send/quote', {
+						request: invoiceFor(wallet, amount, 0x42).bolt11,
+						...more
+					})
+				).to.include({ code: 'CHANNEL_BITCOIN_SHORT', status: 409 });
+			expect(askedFor(wallet)).to.have.length(before);
 		});
 
 		it('leaves a small payment room for what its way costs, which the quote says, and refuses a way that costs more', async () => {

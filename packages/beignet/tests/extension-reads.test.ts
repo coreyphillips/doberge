@@ -263,6 +263,117 @@ describe('the reads of @doberge/beignet/extension', function () {
 				expect(answer.receive.maxUnits === '0').to.equal(receive !== null);
 			});
 
+		/** Moves the bitcoin of one payment, out or in. */
+		const carried = ({ node }: Booted, out: boolean): void => {
+			const { info } = node.channels[0];
+			info.localBalanceMsat += out ? -355_000n : 355_000n;
+			info.remoteBalanceMsat += out ? 355_000n : -355_000n;
+		};
+		for (const [who, theirs, count] of [
+			['the other side opened', { theirs: true }, 22],
+			// It pays for the commitment, and for the place of a payment in it.
+			['this side opened', {}, 20]
+		] as const)
+			it(`counts the payments that its bitcoin carries in a channel that ${who}: one less with each that goes out, one more with each that comes in`, async () => {
+				const booted = await up();
+				asset(booted, 2, {
+					msat: [9_055_000n, 90_945_000n],
+					row: { feeratePerKw: 253 },
+					...theirs
+				});
+				const all = { maxUnits: '600', reason: null };
+				for (let left = count; left >= 0; left--) {
+					const { assetBalance, send, receive } = await state(booted);
+					expect(assetBalance).to.include({
+						sendablePayments: left,
+						availableUnits: '600'
+					});
+					expect(send).to.deep.equal(
+						left ? all : none('CHANNEL_BITCOIN_SHORT')
+					);
+					expect(receive).to.deep.equal({ maxUnits: '400', reason: null });
+					if (left) carried(booted, true);
+				}
+				carried(booted, false);
+				const { assetBalance, send } = await state(booted);
+				expect(assetBalance).to.include({ sendablePayments: 1 });
+				expect(send).to.deep.equal(all);
+			});
+
+		it('says in time too when the bitcoin of the other side carries no payment', async () => {
+			for (const [theirs, least] of [
+				[{}, 1_355_000n],
+				[{ theirs: true }, 1_355_000n + 948_000n]
+			] as const)
+				for (const short of [0n, 1n]) {
+					const booted = await up();
+					const has = least - short;
+					asset(booted, 2, {
+						msat: [100_000_000n - has, has],
+						row: { feeratePerKw: 253 },
+						...theirs
+					});
+					expect((await state(booted)).receive, String(has)).to.deep.equal(
+						short
+							? none('PEER_CHANNEL_BITCOIN_SHORT')
+							: { maxUnits: '400', reason: null }
+					);
+				}
+		});
+
+		it('has the side that opened the channel pay for the place of a payment under way', async () => {
+			for (const [theirs, left] of [
+				[{}, 0],
+				[{ theirs: true }, 3]
+			] as const) {
+				const booted = await up();
+				asset(booted, 2, {
+					msat: [2_303_000n, 97_697_000n],
+					row: { feeratePerKw: 253 },
+					...theirs
+				});
+				const one = theirs.theirs ? 3 : 1;
+				const count = async (): Promise<unknown> =>
+					(await state(booted)).assetBalance?.sendablePayments;
+				expect(await count()).to.equal(one);
+				const { htlcs } = booted.node.channels[0].state as {
+					htlcs: Map<string, object>;
+				};
+				htlcs.set('received-0', {
+					id: 0n,
+					direction: 'received',
+					paymentHash: Buffer.alloc(32, 0x41),
+					amountMsat: 355_000n
+				});
+				expect(await count()).to.equal(left);
+			}
+		});
+
+		it('takes the word of the engine where it says how many there are', async () => {
+			const booted = await up();
+			asset(booted, 2, { row: { feeratePerKw: 253 } });
+			const real = AssetLightningService.prototype.channels;
+			const says = { sendablePayments: 3, receivablePayments: 1 };
+			AssetLightningService.prototype.channels = function (
+				this: never
+			): ReturnType<typeof real> {
+				return real.call(this).map((view) => ({ ...view, ...says }));
+			};
+			try {
+				const open = await state(booted);
+				expect(open.assetBalance).to.include({ sendablePayments: 3 });
+				expect(open.send.reason).to.equal(null);
+				expect(open.receive.reason).to.equal(null);
+				Object.assign(says, { sendablePayments: 0, receivablePayments: 0 });
+				expect(await state(booted)).to.deep.include({
+					send: none('CHANNEL_BITCOIN_SHORT'),
+					receive: none('PEER_CHANNEL_BITCOIN_SHORT')
+				});
+			} finally {
+				AssetLightningService.prototype.channels = real;
+			}
+		});
+
 		it('says when the channel is full of payments', async () => {
 			const booted = await up();
 			asset(booted, 2, { units: [600n, 400n] });

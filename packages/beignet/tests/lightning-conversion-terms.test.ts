@@ -1,5 +1,7 @@
 import { expect } from 'chai';
 import { mssmt, rfq, TapError } from 'doberge';
+import { createRequire } from 'module';
+import path from 'path';
 import {
 	CONVERSION_QUOTE_TLV,
 	conversionMarkerOf,
@@ -14,6 +16,8 @@ import {
 	conversionKeepMsat,
 	conversionTermsDigest,
 	conversionTermsOf,
+	openerCostSats,
+	paymentsLeft,
 	type ConversionLedger
 } from '../src/lightning-conversion-terms';
 import {
@@ -23,7 +27,10 @@ import {
 	conversionTermsKey,
 	conversionToldKey
 } from '../src/lightning-dual-conversion-store';
-import { payoutFloorSats } from '../src/lightning-dual-funding-data';
+import {
+	payoutFloorSats,
+	payoutValue
+} from '../src/lightning-dual-funding-data';
 import type {
 	IAssetConversionParentFacts,
 	IAssetConversionTerms,
@@ -254,6 +261,112 @@ describe('the conversion terms of the wallet host (#2151 T1b)', () => {
 			expect(conversionKeepMsat(false, 1_000_000n, unequal)).to.equal(
 				10_000_000n
 			);
+		});
+
+		it("counts the payments that a side's bitcoin carries, by the engine's own check of each and by what the host asks of the output that holds the units", () => {
+			interface Balances {
+				localBalanceMsat: bigint;
+				remoteBalanceMsat: bigint;
+			}
+			const load = createRequire(__filename);
+			const { validateBothFinalReserves } = load(
+				path.join(
+					path.dirname(load.resolve('beignet/lightning')),
+					'channel/final-commitment-reserve.js'
+				)
+			) as {
+				validateBothFinalReserves(
+					capacity: bigint,
+					terms: object,
+					balances: Balances,
+					htlcs: readonly { amountMsat: bigint }[],
+					localIsOpener: boolean
+				): void;
+			};
+			let floored = 0;
+			let most = 0;
+			for (const F of [253, 1_000, 2_500, 5_000, 12_345])
+				for (const capacity of [20_000n, 100_000n, 150_000n, 1_000_000n])
+					for (const [dust, carrier] of [
+						[354, 355_000n],
+						[600, 601_000n]
+					] as const)
+						for (const opener of [true, false])
+							for (const pending of [0, 1, 3]) {
+								const terms = {
+									localDustLimitSatoshis: 354,
+									remoteDustLimitSatoshis: dust,
+									commitmentFeeratePerKw: F
+								};
+								const f = facts({
+									commitmentFeeratePerKw: F,
+									dustLimitSats: { opener: '354', acceptor: String(dust) }
+								});
+								/** The next of these payments leaves `msat`, and stands beside the `pending` ones. */
+								const passes = (msat: bigint): boolean => {
+									const htlcs = Array.from({ length: pending + 1 }, () => ({
+										amountMsat: carrier
+									}));
+									try {
+										validateBothFinalReserves(
+											capacity,
+											terms,
+											{
+												localBalanceMsat: msat,
+												// The other side has all that it needs.
+												remoteBalanceMsat: 10_000_000_000n
+											},
+											htlcs,
+											opener
+										);
+									} catch {
+										return false;
+									}
+									const cost = opener ? openerCostSats(F, pending + 1) : 0n;
+									return (
+										payoutValue(
+											Number(msat / 1000n - cost),
+											Math.ceil(F / 250),
+											true
+										) !== null
+									);
+								};
+								const least =
+									1000n * openerCostSats(F, 1) + (capacity * 1000n) / 100n;
+								for (const holds of [
+									0n,
+									carrier - 1n,
+									least,
+									least + carrier - 1n,
+									least + carrier,
+									least + 7n * carrier + 354_999n,
+									least + 40n * carrier,
+									capacity * 1000n
+								]) {
+									let left = 0;
+									while (
+										left < 60 &&
+										passes(holds - BigInt(left + 1) * carrier)
+									)
+										left++;
+									const count = paymentsLeft(
+										holds,
+										opener,
+										capacity,
+										f,
+										pending
+									);
+									const row = `${F} sat/kw, ${capacity} sats, dust ${dust}, the ${opener ? 'opener' : 'acceptor'} with ${holds} msat beside ${pending}`;
+									expect(Math.min(count, 60), row).to.equal(left);
+									most = Math.max(most, left);
+								}
+								if (payoutFloorSats(Math.ceil(F / 250), true) > capacity / 100n)
+									floored++;
+							}
+			// Both rules set the reserve in some of these, and neither in all.
+			expect(floored).to.be.greaterThan(20);
+			expect(floored).to.be.lessThan(200);
+			expect(most).to.equal(60);
 		});
 
 		it('keeps the room on top of the payout floor where the floor sets the reserve, so ten carriers leave the output its recovery (TF2)', () => {

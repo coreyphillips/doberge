@@ -3717,9 +3717,16 @@ closes without units beside an open bitcoin channel, or one that closed before
 its switch was done, or while it was held for one, beside any open channel.
 `othersClosing` says how many there are, and `GET /close?channelId=` and the
 history still tell of a close. A node with several open ones, as a
-primary has, gets `SEVERAL_CHANNELS` and no sum. `sendablePayments` is null
-unless this side's bitcoin is too little for one more payment, which the
-engine does not say more exactly.
+primary has, gets `SEVERAL_CHANNELS` and no sum.
+
+`sendablePayments` says how many more payments this side's bitcoin in the
+channel carries. Each takes a few hundred satoshis of it along, and one that
+comes in brings as much back. At 0, `send` says `CHANNEL_BITCOIN_SHORT`. A
+person who still has units then can be paid once, or switch back to bitcoin:
+that sells the units, and its fee comes out of them where they are worth it.
+Where the other side has too little, `receive` says
+`PEER_CHANNEL_BITCOIN_SHORT`. Before Beignet 0.47.12 the number is null for a
+channel that was opened with units.
 
 A channel that closes before its switch is done, or while it is held for one,
 is `closing` with `unit` null until it is certain which side of the switch came

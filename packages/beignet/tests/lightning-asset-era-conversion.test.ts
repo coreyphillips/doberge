@@ -14,6 +14,7 @@ import {
 } from 'doberge';
 import { formatHeight, madeTree } from '../../../tests/unit/joint_format';
 import { isLeft } from '../src/extension-closing';
+import { carriedBy } from '../src/extension-reads';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -2666,6 +2667,65 @@ describe('a channel conversion era, read by the profile view through one reader 
 				expect(staysThere(feerate, 1_463 + 4_840 + 660, 5_000)).to.equal(true);
 				expect(staysThere(feerate, 1_464 + 4_840 + 660, 5_000)).to.equal(false);
 			}
+		});
+
+		it("the payments that each side's bitcoin carries are counted at that feerate too, and not at all where none is known", async () => {
+			const [, taker] = b().w1.devices;
+			const [, takerRows] = b().w1.confirmed;
+			const channelId = Buffer.from(taker.channelId, 'hex');
+			type Given = Parameters<typeof carriedBy>;
+			const count = (
+				feerate: number | undefined,
+				sats: number,
+				feeratePerKw?: number,
+				initiator = true
+			): ReturnType<typeof carriedBy> => {
+				const storage = fakeBackend();
+				if (feerate !== undefined)
+					lightningStore(storage).transaction((tx) => {
+						for (const [key, value] of Object.entries(
+							committingAt(takerRows, taker.attempt, feerate)
+						))
+							tx.put(key, value);
+					});
+				return carriedBy(
+					{ storage } as unknown as Given[0],
+					{ channelId, feeratePerKw } as Given[1],
+					{ initiator, fundingSatoshis: 100_000n } as Given[2],
+					{
+						getAuxiliaryChannelInfo: () => ({
+							kind: 'profile',
+							localBalanceMsat: BigInt(sats) * 1000n,
+							remoteBalanceMsat: BigInt(100_000 - sats) * 1000n,
+							dustLimitSatoshis: 354n,
+							htlcs: []
+						})
+					} as unknown as Given[3]
+				);
+			};
+			for (const [feerate, keeps] of [
+				// A hundredth of the channel, and the fee of a commitment with one
+				// payment and its anchors.
+				[253, 1_000 + 288 + 660],
+				// From here on what a claim of the units takes is more.
+				[1_250, 1_095 + 1_425 + 660],
+				[2_500, 1_860 + 2_850 + 660]
+			]) {
+				const last = keeps + 7 * 355;
+				expect(count(feerate, last).here, String(feerate)).to.equal(7);
+				expect(count(feerate, last - 1).here, String(feerate)).to.equal(6);
+				expect(
+					count(feerate, 100_000 - last, undefined, false).there,
+					String(feerate)
+				).to.equal(7);
+				// What the listing names goes first.
+				expect(count(feerate, 1_948 + 355, 253).here).to.equal(1);
+			}
+			expect(count(undefined, 50_000)).to.deep.equal({
+				here: null,
+				there: null
+			});
+			expect(count(undefined, 354)).to.deep.equal({ here: 0, there: null });
 		});
 	});
 

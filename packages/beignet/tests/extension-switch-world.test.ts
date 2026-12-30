@@ -107,7 +107,9 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 					? 2_000_000n
 					: 2_000_000_000n,
 			...(holds === 'bitcoin' && { odd: [roomRecord(300_000n)] })
-		})
+		}),
+		/** The bitcoin of each side beside the units. */
+		msat?: [bigint, bigint]
 	): Promise<World> => {
 		const clock = { ms: Date.now() };
 		const booted = await boot({
@@ -123,7 +125,14 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			asset(booted, 2, {
 				assetId: ASSET,
 				units: [500_000n, 100_000n],
-				row: LISTED
+				msat,
+				row: {
+					...LISTED,
+					...(msat && {
+						localBalanceMsat: msat[0],
+						remoteBalanceMsat: msat[1]
+					})
+				}
 			});
 		const asked = quotingPeer(
 			booted as unknown as Started,
@@ -456,6 +465,38 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 		});
 		expect(phases(wallet)).to.deep.equal(WHOLE);
 		expect(wallet.starts).to.deep.equal([quoteId]);
+	});
+
+	it('is the way on for a wallet with units whose bitcoin carries no payment any more', async () => {
+		// A hundredth of the channel, a commitment with one payment, and less
+		// than what a payment carries.
+		const [has, other] = [11_302_999n, 988_697_001n];
+		const wallet = await world('asset', undefined, [has, other]);
+		wallet.engine.reads = {
+			balanceMsat: { opener: String(has), acceptor: String(other) }
+		};
+		const { send, assetBalance } = await wallet.state();
+		expect(send).to.deep.equal({
+			maxUnits: '0',
+			reason: 'CHANNEL_BITCOIN_SHORT'
+		});
+		expect(assetBalance).to.include({
+			availableUnits: '500000',
+			sendablePayments: 0
+		});
+		const quote = await wallet.quote('bitcoin');
+		expect(quote).to.deep.include({
+			gives: { assetId: ASSET_HEX, units: '500000' },
+			getsAbout: { sats: 495_500 },
+			// Of the units, and not of the bitcoin.
+			feeSats: FEE,
+			feeFromBalanceSats: 0
+		});
+		expect(await wallet.start(quote.quoteId)).to.include({
+			phase: 'agreeing',
+			to: 'bitcoin'
+		});
+		expect(wallet.starts).to.deep.equal([quote.quoteId]);
 	});
 
 	it('did not begin when the engine reads another amount than the quote said, and begins with a quote for that one', async () => {
