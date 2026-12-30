@@ -1,9 +1,13 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
+import { mssmt } from 'doberge';
 import { readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { inFormat } from '../../../tests/unit/joint_format';
-import type { JointNetworkName } from '../../../tests/unit/joint_network';
+import {
+	inSetting,
+	type JointNetworkName
+} from '../../../tests/unit/joint_network';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import { allRows } from './lightning-close-world';
 import { NOW } from './lightning-conversion-fixture';
@@ -114,41 +118,46 @@ describe('the whole life of jointly funded channels', function () {
 	it('is left alone by a host without the option, which starts and says nothing', async function () {
 		const { clear } = await lifeOn('regtest', this);
 		const channels = new Set<string>();
-		for (const [name, value] of Object.entries(clear)) {
-			if (!name.endsWith(' store')) continue;
-			const rows = Object.entries(value as Record<string, string>);
-			const store = lightningStore(fakeBackend());
-			store.transaction((tx) => rows.forEach(([key, row]) => tx.put(key, row)));
-			const said: string[] = [];
-			const host = createAssetLightningHost({
-				store,
-				hrp: 'taprt',
-				now: () => NOW,
-				onError: (error) => said.push(spoken(error))
-			});
-			// The engine lists the channels of its own store all the same.
-			const node = fakeNode([], () => NOW);
-			const listed = rows.flatMap(
-				([key]) => /\/(?:channel|era)\/([0-9a-f]{64})$/.exec(key)?.[1] ?? []
-			);
-			for (const id of new Set(listed)) {
-				const channel = fakeProfileChannel(1, KEY.toString('hex'));
-				channel.info.channelId = Buffer.from(id, 'hex');
-				node.channels.push(channel);
-				channels.add(id);
-			}
-			host.attachment.bind(node);
-			const service = host.start(fakeWallet(), {
-				fetchProvenance: async (): Promise<never> => {
-					throw Error('not reached in this test');
+		// Host and wallet make the older format, whatever the suite runs in.
+		await inSetting({ network: 'regtest' }, async () => {
+			for (const [name, value] of Object.entries(clear)) {
+				if (!name.endsWith(' store')) continue;
+				const rows = Object.entries(value as Record<string, string>);
+				const store = lightningStore(fakeBackend());
+				store.transaction((tx) =>
+					rows.forEach(([key, row]) => tx.put(key, row))
+				);
+				const said: string[] = [];
+				const host = createAssetLightningHost({
+					store,
+					hrp: 'taprt',
+					now: () => NOW,
+					onError: (error) => said.push(spoken(error))
+				});
+				// The engine lists the channels of its own store all the same.
+				const node = fakeNode([], () => NOW);
+				const listed = rows.flatMap(
+					([key]) => /\/(?:channel|era)\/([0-9a-f]{64})$/.exec(key)?.[1] ?? []
+				);
+				for (const id of new Set(listed)) {
+					const channel = fakeProfileChannel(1, KEY.toString('hex'));
+					channel.info.channelId = Buffer.from(id, 'hex');
+					node.channels.push(channel);
+					channels.add(id);
 				}
-			});
-			for (let block = 0; block < 2; block++) await service.resume();
-			await tick();
-			host.close();
-			expect(said, name).to.deep.equal([]);
-			expect(allRows(store), name).to.deep.equal(Object.fromEntries(rows));
-		}
+				host.attachment.bind(node);
+				const service = host.start(fakeWallet(mssmt.BranchVersion.V0), {
+					fetchProvenance: async (): Promise<never> => {
+						throw Error('not reached in this test');
+					}
+				});
+				for (let block = 0; block < 2; block++) await service.resume();
+				await tick();
+				host.close();
+				expect(said, name).to.deep.equal([]);
+				expect(allRows(store), name).to.deep.equal(Object.fromEntries(rows));
+			}
+		});
 		expect(channels.size).to.be.above(1);
 	});
 });

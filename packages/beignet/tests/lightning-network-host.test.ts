@@ -218,26 +218,28 @@ describe('the network of an asset Lightning host', () => {
 			return was(hrp);
 		};
 		try {
-			const { store } = watchedStore();
-			const plain = entry.createAssetLightningHost({
-				store: store!,
-				hrp: 'taprt'
+			await inSetting({ network: 'regtest' }, async () => {
+				const { store } = watchedStore();
+				const plain = entry.createAssetLightningHost({
+					store: store!,
+					hrp: 'taprt'
+				});
+				expect(plain.service()).to.equal(undefined);
+				expect(seen).to.deep.equal([]);
+				const made = entry.createAssetLightningHost({
+					store: store!,
+					hrp: 'taprt',
+					dualFunding
+				});
+				for (let i = 0; i < 2; i++) {
+					made.attachment.bind(fakeNode());
+					const service = made.start(fakeWallet(V0), start);
+					await service.resume();
+					await tick();
+					made.close();
+				}
+				expect(seen).to.deep.equal(['taprt']);
 			});
-			expect(plain.service()).to.equal(undefined);
-			expect(seen).to.deep.equal([]);
-			const made = entry.createAssetLightningHost({
-				store: store!,
-				hrp: 'taprt',
-				dualFunding
-			});
-			for (let i = 0; i < 2; i++) {
-				made.attachment.bind(fakeNode());
-				const service = made.start(fakeWallet(V0), start);
-				await service.resume();
-				await tick();
-				made.close();
-			}
-			expect(seen).to.deep.equal(['taprt']);
 		} finally {
 			module.jointNetwork = was;
 		}
@@ -247,26 +249,28 @@ describe('the network of an asset Lightning host', () => {
 		const { store } = watchedStore();
 		const did = (what: string): string =>
 			`${E.ConversionRefused}: The ${what} did nothing: the wallet is on signet, and this host's channels are on regtest`;
-		// The next process's host says it again, once.
-		for (let process = 0; process < 2; process++) {
-			const errors: unknown[] = [];
-			const made = dualConversionHost(
-				store!,
-				{ feerateMarginPerKw: 250 },
-				(error) => errors.push(error)
-			);
-			await made.attach(watchedWallet('signet', V0).wallet);
-			for (let block = 0; block < 3; block++) {
-				await made.importPass();
-				await made.reanchorPass();
-				await made.closedPass(['aa'.repeat(32)]);
+		await inSetting({ network: 'regtest' }, async () => {
+			// The next process's host says it again, once.
+			for (let process = 0; process < 2; process++) {
+				const errors: unknown[] = [];
+				const made = dualConversionHost(
+					store!,
+					{ feerateMarginPerKw: 250 },
+					(error) => errors.push(error)
+				);
+				await made.attach(watchedWallet('signet', V0).wallet);
+				for (let block = 0; block < 3; block++) {
+					await made.importPass();
+					await made.reanchorPass();
+					await made.closedPass(['aa'.repeat(32)]);
+				}
+				expect(errors.map((e) => (e as Error).message)).to.deep.equal([
+					did('restored import of conversion outputs'),
+					did('re-anchor of retracted conversions'),
+					did('settle of closed conversions')
+				]);
 			}
-			expect(errors.map((e) => (e as Error).message)).to.deep.equal([
-				did('restored import of conversion outputs'),
-				did('re-anchor of retracted conversions'),
-				did('settle of closed conversions')
-			]);
-		}
+		});
 	});
 
 	it("gives a wallet's keys the coin type of its network, and none to a name that it does not know", () => {
