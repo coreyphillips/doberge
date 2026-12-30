@@ -636,10 +636,12 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			await p.price();
 			await p.mine();
 			expect(p.splits()).to.have.length(1);
-			// One wallet after the other asks, and the next split waits as long again.
+			// One wallet after the other asks, and the next split waits as long again,
+			// though it is due as soon as this one is over.
 			for (const splits of [1, 2]) {
-				await p.mine(6);
+				await p.mine();
 				await claimed(p, 6);
+				await p.mine(5);
 				const next = async (): Promise<void> => {
 					await p.price();
 					await quote();

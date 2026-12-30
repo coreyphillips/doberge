@@ -290,8 +290,12 @@ export class CoinKeeper {
 	/** Looks after the split that is under way, else makes the next. True while it has to look again soon. */
 	async run(): Promise<boolean> {
 		const { split: row, day } = this.records();
-		// One that is not out was left by a process that ended, and is let go.
-		if (row) return isOut(row) ? this.follow(row) : this.letGo(row);
+		if (row) {
+			// The next one can be due as soon as this is over, and waits as long again.
+			this.quotedSince = undefined;
+			// One that is not out was left by a process that ended, and is let go.
+			return isOut(row) ? this.follow(row) : this.letGo(row);
+		}
 		const wish = this.wish();
 		if (!wish) return false;
 		const { started, coins, sponsor, switching, quoting } = await this.find();

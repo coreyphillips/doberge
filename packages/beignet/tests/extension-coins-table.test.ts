@@ -249,6 +249,18 @@ describe('the coins that a primary wants, of @doberge/beignet/extension', functi
 		}
 	});
 
+	it('are made one out of one where that one pays for no claim, and nowhere else', () => {
+		let seen = 0;
+		for (let i = 0; i < 20_000; i++) {
+			const { wish, rate, held } = caseAt(int(10, 50));
+			const split = at(wish, rate).now(held);
+			if (split?.sats.length !== 1) continue;
+			expect(split.coin.claims).to.be.false;
+			seen++;
+		}
+		expect(seen).to.be.above(10);
+	});
+
 	it('are not split without end by a rate that goes up and down', () => {
 		for (let i = 0; i < 2_000; i++) {
 			const { wish, held } = caseAt(int(1, 2) === 1 ? 10 : 30);
