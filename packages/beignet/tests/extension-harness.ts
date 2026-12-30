@@ -148,8 +148,16 @@ export interface FakeChain {
 
 const MNEMONIC =
 	'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-/** Any transaction: only who asks for it by its ID reads what it is. */
-const SOME_TX = proof.encodeTx(FUNDED.anchorTx).toString('hex');
+/** The transactions that such a server can hand out, by their IDs as they are shown. */
+const transactions = new Map<string, string>();
+/** Has every one of them know `tx`, whose ID it returns. */
+export const knownTx = (tx: proof.MsgTx): string => {
+	const id = Buffer.from(proof.txid(tx)).reverse().toString('hex');
+	transactions.set(id, proof.encodeTx(tx).toString('hex'));
+	return id;
+};
+/** The ID of a transaction that nobody looks into. */
+export const SOME_TXID = knownTx(FUNDED.anchorTx);
 /** A wallet of Beignet's that has no server; what is on chain is the test's. */
 const offlineWallet = async (
 	chain: FakeChain,
@@ -191,7 +199,7 @@ const offlineWallet = async (
 		fetchTransactionDetails: answers((txid: string) =>
 			chain.blocks?.[txid] === undefined
 				? err('the chain server has no such transaction')
-				: ok({ hex: SOME_TX })
+				: ok({ hex: transactions.get(txid)! })
 		)
 	});
 	return wallet;
