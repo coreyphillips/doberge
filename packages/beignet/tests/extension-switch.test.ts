@@ -1316,6 +1316,8 @@ describe('the switch of @ts-tap/beignet/extension', function () {
 		): Promise<{ row: AssetExtensionSwitch; shown: unknown }> => {
 			const wallet = await up({ holds });
 			const given = await begun(wallet, holds === 'asset' ? 'bitcoin' : ASSET);
+			// Nothing counts its blocks between the two answers.
+			wallet.chain.down = true;
 			wallet.standIn.moves(change, false);
 			const row = await status(wallet, given);
 			const { conversion } = await state(wallet);
