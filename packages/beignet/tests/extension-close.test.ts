@@ -127,15 +127,44 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 		booted: Booted
 	): Promise<AssetExtensionHistory['rows']> =>
 		(await booted.get<AssetExtensionHistory>('/history')).rows;
-	/** What the last row says that a pass wrote. No route is asked: that alone would write it. */
-	const kept = (booted: Booted): string | undefined => {
+	/** The last row that a pass wrote. No route is asked: that alone would write it. */
+	const kept = (booted: Booted): Partial<AssetExtensionClose> => {
 		const rows = Object.entries(allRows(booted.rows))
 			.filter(([key]) => key.includes('history/'))
 			.sort(([a], [b]) => (a < b ? 1 : -1));
 		return rows.length
-			? (JSON.parse(rows[0][1]) as { row: { phase: string } }).row.phase
-			: undefined;
+			? (JSON.parse(rows[0][1]) as { row: Partial<AssetExtensionClose> }).row
+			: {};
 	};
+	/** The host of each module that is started from here on, which nothing hands out. */
+	const hosts = (): AssetLightningService[] => {
+		const all: AssetLightningService[] = [];
+		const { resume } = AssetLightningService.prototype;
+		undo.push(() => {
+			AssetLightningService.prototype.resume = resume;
+		});
+		AssetLightningService.prototype.resume = function (): Promise<void> {
+			all.push(this);
+			return resume.call(this);
+		};
+		return all;
+	};
+	/** What the host says of its invoices, by how each stands. */
+	const withInvoices = (...statuses: string[]): void => {
+		const { invoices } = AssetLightningService.prototype;
+		undo.push(() => {
+			AssetLightningService.prototype.invoices = invoices;
+		});
+		AssetLightningService.prototype.invoices = (): never[] =>
+			statuses.map((status, index) => ({
+				paymentHash: Buffer.alloc(32, index),
+				status
+			})) as never[];
+	};
+	const warned = (booted: Booted): string[] =>
+		booted.log
+			.filter(({ level }) => level === 'warn')
+			.map(({ message }) => message);
 	/** A new block, and whatever the module does by it. */
 	const block = async (booted: Booted, height: number): Promise<void> => {
 		booted.chain.height = height;
@@ -226,6 +255,12 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 					},
 					591 + 230
 				],
+				// And of its own to 330 sats, by the other one that opened it.
+				[
+					{ msat: [100_000n, 10_000_000n], theirs: true },
+					{ sats: 0, units: '600', withUnitsSats: 330 },
+					0
+				],
 				[
 					{ units: [0n, 1000n], msat: [99_000n, 10_000_000n], theirs: true },
 					{ sats: 0, units: '0', withUnitsSats: 0 },
@@ -263,6 +298,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			expect(await paid()).to.equal(231);
 			expect(await paid(0.1)).to.equal(231);
 			expect(await paid(20)).to.equal(4_560);
+			expect(await paid(20.001)).to.equal(4_561);
 			expect(await paid(4_000)).to.equal(91_200);
 			delete booted.node.getFeeSnapshot;
 			expect((await check(booted, channelId)).feeSats).to.equal(231);
@@ -289,15 +325,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 					paymentHash: Buffer.alloc(32, 0xab),
 					amountMsat: 355_000n
 				});
-			const { invoices } = AssetLightningService.prototype;
-			undo.push(() => {
-				AssetLightningService.prototype.invoices = invoices;
-			});
-			AssetLightningService.prototype.invoices = (): never[] =>
-				['open', 'paid', 'open', 'expired'].map((status, index) => ({
-					paymentHash: Buffer.alloc(32, index),
-					status
-				})) as never[];
+			withInvoices('open', 'paid', 'open', 'expired');
 			expect(await check(booted, channelId)).to.deep.include({
 				can: true,
 				reason: null,
@@ -320,6 +348,30 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				gets: { sats: 0, assetId: ASSET, units: '0', withUnitsSats: 0 },
 				feeSats: 400,
 				warnings: [{ code: 'CLOSE_FEE_SHORT' }]
+			});
+		});
+
+		it('leaves it to the payments under way, where the opener has not even the least without them', async () => {
+			const booted = await up();
+			const channelId = asset(booted, 2, {
+				units: [0n, 1000n],
+				msat: [50_000n, 10_000_000n]
+			});
+			expect(await check(booted, channelId)).to.include({
+				can: false,
+				reason: 'CLOSE_FEE_SHORT'
+			});
+			Object.assign(booted.node.channels[0].info, { undelivered: true });
+			expect(await check(booted, channelId)).to.deep.include({
+				can: true,
+				reason: null,
+				gets: null,
+				feeSats: null,
+				warnings: [{ code: 'CLOSE_FEE_SHORT' }]
+			});
+			expect(await start(booted, channelId)).to.include({
+				phase: 'waiting',
+				reason: 'PAYMENTS_UNDER_WAY'
 			});
 		});
 
@@ -467,6 +519,10 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				expect(booted.node.closed).to.deep.equal([]);
 				expect(allRows(booted.rows)).to.deep.equal(before);
 				expect((await state(booted)).close).to.equal(null);
+				// Which record it is only the log says.
+				expect(warned(booted).length > 0).to.equal(
+					code === 'RECORDS_UNREADABLE'
+				);
 			});
 
 		it('the engine, after the check: the channel goes on, and nothing is on record', async () => {
@@ -506,6 +562,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				details: { started: false }
 			});
 			expect(booted.node.closed).to.deep.equal([]);
+			expect(warned(booted).join()).to.include('no address');
 		});
 	});
 
@@ -611,6 +668,14 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				phase: 'waiting',
 				reason: 'CLOSE_NOT_OFFERED'
 			});
+			// Once both have signed, the other side is not needed any more.
+			bothSign(booted, channelId);
+			booted.node.peers.splice(0);
+			asked.splice(0);
+			await block(booted, 123);
+			await block(booted, 124);
+			expect(kept(booted).phase).to.equal('confirming');
+			expect(asked).to.deep.equal([]);
 		});
 	});
 
@@ -696,10 +761,80 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			const booted = await up();
 			const channelId = asset(booted, 2);
 			await start(booted, channelId);
-			bothSign(booted, channelId);
-			const begun = Date.now();
-			await booted.until(() => kept(booted) === 'confirming', 'the row');
+			const { txid, attempt } = bothSign(booted, channelId);
+			let begun = Date.now();
+			await booted.until(() => kept(booted).phase === 'confirming', 'the row');
 			expect(Date.now() - begun).to.be.lessThan(3_000);
+			// The host has it a moment after its last block.
+			booted.chain.blocks = { [txid]: 121 };
+			await block(booted, 126);
+			expect(kept(booted)).to.include({
+				phase: 'confirming',
+				confirmations: 6
+			});
+			takenIn(hostStore(booted.rows), channelId, attempt, txid);
+			begun = Date.now();
+			await booted.until(() => kept(booted).phase === 'done', 'its end');
+			expect(Date.now() - begun).to.be.lessThan(3_000);
+		});
+
+		it('sees it at once where the host says that something of the channel has changed', async () => {
+			const services = hosts();
+			const booted = await up();
+			const channelId = asset(booted, 2);
+			await start(booted, channelId);
+			// Nothing has changed for a while, so nobody looks before the next block.
+			clock.ms += 120_000;
+			await block(booted, 121);
+			const { onEvent } = (
+				services[0] as unknown as {
+					options: { onEvent(event: object): void };
+				}
+			).options;
+			const { txid, attempt } = bothSign(booted, channelId);
+			expect(kept(booted).phase).to.equal('waiting');
+			onEvent({ type: 'channel', pendingChannelId: Buffer.alloc(32, 9) });
+			await booted.until(() => kept(booted).phase === 'confirming', 'the row');
+			takenIn(hostStore(booted.rows), channelId, attempt, txid);
+			clock.ms += 120_000;
+			onEvent({
+				type: 'recovery',
+				channelId: Buffer.from(channelId, 'hex'),
+				status: 'complete'
+			});
+			await booted.until(() => kept(booted).phase === 'done', 'its end');
+		});
+
+		it('leaves alone what has moved on while the chain was asked for its blocks', async () => {
+			const booted = await up();
+			const channelId = asset(booted, 2);
+			await start(booted, channelId);
+			const { txid } = bothSign(booted, channelId);
+			booted.chain.blocks = { [txid]: 121 };
+			await block(booted, 121);
+			expect(kept(booted)).to.include({ confirmations: 1 });
+			const { electrum } = booted.wallet;
+			const { subscribeToHeader } = electrum;
+			let answer = (): void => undefined;
+			const late = new Promise<void>((resolve) => {
+				answer = resolve;
+			});
+			electrum.subscribeToHeader = async (
+				...given
+			): ReturnType<typeof subscribeToHeader> => {
+				await late;
+				return subscribeToHeader(...given);
+			};
+			await block(booted, 122);
+			says(booted, channelId, 'FORCE_CLOSED');
+			expect((await state(booted)).close).to.include({ phase: 'forced' });
+			answer();
+			await new Promise((resolve) => setTimeout(resolve, 60));
+			expect(kept(booted)).to.include({
+				phase: 'forced',
+				sats: 10_000,
+				confirmations: null
+			});
 		});
 
 		it('tells of one that the other side began, or the daemon, from its first sight', async () => {
@@ -742,6 +877,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			});
 			booted.chain.blocks[second.txid] = 122;
 			await block(booted, 122);
+			expect(kept(booted)).to.include({ txid: second.txid, sats: 8_302 });
 			expect((await state(booted)).close).to.include({
 				txid: second.txid,
 				sats: 8_302,
@@ -765,7 +901,8 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			expect((await check(booted, channelId)).close).to.include({
 				phase: 'done',
 				txid: second.txid,
-				sats: 8_302
+				sats: 8_302,
+				confirmations: 6
 			});
 		});
 
@@ -820,6 +957,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				phase: 'confirming',
 				sats: null
 			});
+			expect(warned(booted)).to.not.deep.equal([]);
 		});
 	});
 
@@ -941,6 +1079,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			primaryPeer: undefined,
 			price: () => ({ unitsPerBitcoin: 1, time: NOW })
 		});
+		withInvoices('open');
 		const one = asset(booted, 2, { theirs: true });
 		const other = asset(booted, 3, { theirs: true });
 		expect(await check(booted, one)).to.deep.include({
