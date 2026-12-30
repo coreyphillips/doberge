@@ -314,6 +314,35 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'Few spare coins are left for claims, and without them payments stop.'
 	},
+	// Why no coin is split now, though coins of the right size are missing.
+	COINS_SHORT: {
+		status: 409,
+		message:
+			'There is no coin large enough to make what is missing: add that in one payment, or wait until fees fall.'
+	},
+	COINS_UNCONFIRMED: {
+		status: 409,
+		message:
+			'The bitcoin that came in has no block yet, and is split once it has one.'
+	},
+	SPLIT_AFTER_SWITCH: {
+		status: 409,
+		message:
+			'A wallet is switching its channel or may start to, and coins are split after that.'
+	},
+	SPLIT_FEES_HIGH: {
+		status: 409,
+		message: 'Fees are high now, so coins are split once they fall.'
+	},
+	SPLIT_DAY_LIMIT: {
+		status: 409,
+		message:
+			'Coins were split as often or as dearly as they may be in 24 hours, so the next split waits.'
+	},
+	PRIMARY_STOPPED: {
+		status: 409,
+		message: 'The primary is stopped, and splits no coin until it is resumed.'
+	},
 	ROUTING_TERMS_LOW: {
 		status: 409,
 		message:
