@@ -501,9 +501,9 @@ export class Freighter {
 	 * Verifies a file the wallet stored or built. One this Freighter verified
 	 * in full before is checked again only where the chain can still change:
 	 * the headers of its blocks not yet seen on the best chain at the
-	 * reorg-safe depth. One that the chain has no answer for says nothing of
-	 * the file, which stays checked. With `cachedOnly`, a file not verified
-	 * before resolves to undefined.
+	 * reorg-safe depth, and all of them where the chain proves blocks. One that
+	 * the chain has no answer for says nothing of the file, which stays checked.
+	 * With `cachedOnly`, a file not verified before resolves to undefined.
 	 */
 	private async verifyOwned(
 		bytes: Buffer,
@@ -515,8 +515,11 @@ export class Freighter {
 		if (known) {
 			try {
 				const tip = await this.agingTip();
-				const pending = known.anchors.filter((a) => !a.buried);
-				await this.cfg.chain.provenBlocks?.ahead(pending);
+				const { provenBlocks } = this.cfg.chain;
+				const pending = provenBlocks
+					? known.anchors
+					: known.anchors.filter((a) => !a.buried);
+				await provenBlocks?.ahead(pending);
 				for (const a of pending)
 					await this.cfg.chain.verifyHeader(a.header, a.height);
 				markBuried(pending, tip, this.safeDepth);

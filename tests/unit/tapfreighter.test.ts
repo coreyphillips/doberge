@@ -6968,6 +6968,16 @@ describe('tapfreighter where blocks are proved', function () {
 			await pay(e, 100n);
 		});
 
+	it('asks for every block of a file that was checked while a server was taken at its word', async () => {
+		const e = await env();
+		await pay(e, 100n);
+		(e.cfg.chain as Chain).mine(100);
+		await pay(e, 100n);
+		const state = proving(e);
+		await pay(e, 100n);
+		expect(state.asked[0]).length(3);
+	});
+
 	it('has units imported by hand on hold while the server does not list their coin, and never takes them for spent', async () => {
 		const e = await env();
 		const [a] = await live(e);
