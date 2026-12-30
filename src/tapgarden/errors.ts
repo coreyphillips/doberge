@@ -67,6 +67,14 @@ export const TapgardenErrorCode = {
 	 */
 	NotBuried: 'ERR_TAPGARDEN_NOT_BURIED',
 	/**
+	 * The chain bridge could not find out whether a block is on the best
+	 * chain, or what is in it. That says nothing of the block: whatever rests
+	 * on it stays as it is, and the same call can be made again later. The
+	 * code may be on the error or on one of its causes, which
+	 * {@link isNoAnswer} looks through.
+	 */
+	ChainNoAnswer: 'ERR_TAPGARDEN_CHAIN_NO_ANSWER',
+	/**
 	 * A proof names a block that left the best chain, and its anchor
 	 * transaction is in no block of the best chain now, so the proof cannot be
 	 * moved to one. Nothing that holds the proof is changed. Once the
