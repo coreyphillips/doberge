@@ -279,6 +279,60 @@ describe('What a node proved is kept', () => {
 		]);
 	});
 
+	/** Two calls for the block at 199, with other blocks from the server in between. */
+	const twoCalls = async (
+		chain: BeignetChain,
+		answer: () => void
+	): Promise<string[]> => {
+		const one = standing(chain, 199);
+		await idle();
+		for (let i = 0; i < 2; i++) server.mine();
+		const two = standing(chain, 199);
+		await idle();
+		answer();
+		return Promise.all([one, two]);
+	};
+
+	it('another tip is as little in the way of a second call for the same block, which gets the answer of the first', async () => {
+		let answer = (): void => undefined;
+		let onItsWay: Promise<boolean> | undefined = new Promise((done) => {
+			answer = (): void => {
+				onItsWay = undefined;
+				done(false);
+			};
+		});
+		const engine = node(() => onItsWay ?? true);
+		assert.deepEqual(await twoCalls(over(engine), answer), ['there', 'there']);
+		assert.deepEqual(engine.calls, [[199], [199], [199], [199]]);
+		// A server that says nothing under one tip is not asked again at once,
+		// under the next one neither.
+		const silent = node(() => false);
+		const chain = over(silent, new lightning.MemoryLightningStore());
+		for (const calls of [2, 4]) {
+			await Promise.all(
+				[199, 199].map((at) => assert.rejects(standing(chain, at), silence))
+			);
+			assert.equal(silent.calls.length, calls);
+			server.mine();
+			later += MINUTE;
+		}
+	});
+
+	it("nor has the engine's own prover a second call go without", async function () {
+		let answer = (): void => undefined;
+		const answered = new Promise<void>((done) => (answer = done));
+		const prover = engineOver(server, async (headers) => {
+			await answered;
+			return headers;
+		});
+		if (!prover) return this.skip();
+		assert.deepEqual(await twoCalls(over(prover), answer), ['there', 'there']);
+		assert.deepEqual(prover.lists, [
+			[199, 2],
+			[199, 4]
+		]);
+	});
+
 	it('no more headers go out than a server gives, and neighbours share theirs', async () => {
 		const engine = node(() => true, 1_100_000);
 		const { provenBlocks } = over(engine, undefined);

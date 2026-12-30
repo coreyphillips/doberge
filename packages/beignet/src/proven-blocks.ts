@@ -119,6 +119,8 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 		string,
 		{ answer: Unproved; until: number }
 	>();
+	/** The wallet's tip when each block went out that is on its way. */
+	private readonly asking = new Map<string, string | undefined>();
 	private tip?: number;
 	private next = 0;
 	private headers = 0;
@@ -213,7 +215,9 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 
 	/**
 	 * As `proveOnce`, but a tip that came before the answer is no reason to have
-	 * none: the node drops what it was reading by the one before.
+	 * none: the node drops what it was reading by the one before. A call for a
+	 * block that is on its way gets the answer of the call before it, so it is
+	 * the tip of that one that counts.
 	 */
 	private async prove(
 		blocks: readonly Asked[],
@@ -221,11 +225,15 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 	): Promise<ReadonlyMap<string, BlockAnswer>> {
 		const answers = new Map<string, BlockAnswer>();
 		for (let left = AGAIN; ; left--) {
-			const tip = this.walletTip();
+			const first = blocks.filter(({ key }) => !this.asking.has(key));
+			for (const { key } of first) this.asking.set(key, this.walletTip());
+			const tips = new Set(blocks.map(({ key }) => this.asking.get(key)));
 			for (const [key, answer] of await this.proveOnce(blocks, fresh))
 				answers.set(key, answer);
+			for (const { key } of first) this.asking.delete(key);
 			blocks = blocks.filter(({ key }) => isSilence(answers.get(key)!));
-			if (!blocks.length || !left || tip === this.walletTip()) return answers;
+			tips.delete(this.walletTip());
+			if (!blocks.length || !left || !tips.size) return answers;
 		}
 	}
 
