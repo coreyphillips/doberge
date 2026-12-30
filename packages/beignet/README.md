@@ -1,8 +1,10 @@
 # @doberge/beignet
 
-Connects a [Beignet](https://github.com/coreyphillips/beignet) wallet to
-[doberge](https://github.com/coreyphillips/doberge), so that it can hold, send
-and receive Taproot Assets. It has three entries:
+Connects the asset library [doberge](https://github.com/coreyphillips/doberge)
+to the [Beignet](https://github.com/coreyphillips/beignet) engine, and neither
+contains nor replaces that engine: `beignet` is installed beside it, from its
+own package. Together the three let a Beignet wallet hold, send and receive
+Taproot Assets. The adapter has three entries:
 
 - `@doberge/beignet`: assets on chain. Keys, signing, fee funding, chain
   access and protection of the coins that carry assets.

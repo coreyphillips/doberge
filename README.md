@@ -26,14 +26,25 @@ Lightning channels.
 
 ## Install
 
-Each [release](https://github.com/coreyphillips/doberge/releases) is on npm:
+Three packages on npm work together:
+
+| Package | What it is |
+| --- | --- |
+| `doberge` | This library: Taproot Assets. It works without the other two. |
+| [`beignet`](https://github.com/coreyphillips/beignet) | The engine: a Bitcoin wallet and Lightning node. |
+| [`@doberge/beignet`](packages/beignet/README.md) | The adapter that connects them. It neither contains nor replaces the engine. |
 
 ```sh
-npm install doberge
+npm install doberge @doberge/beignet beignet@0.47
 ```
 
-It needs Node `^22.23.4 || ^24.22.1 || >=26.12.1`. This prints what a proof
-file, as `tapcli proofs export` writes one, says of its asset:
+`doberge` and `@doberge/beignet` are
+[released](https://github.com/coreyphillips/doberge/releases) together, under
+one version. For assets without a Beignet wallet, `npm install doberge` is
+enough. They need Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
+
+This prints what a proof file, as `tapcli proofs export` writes one, says of
+its asset:
 
 ```js
 const fs = require('fs');
@@ -52,14 +63,8 @@ console.log(
 the number of proofs. Only `proof.verifyFile` tells whether what a file says
 is true, and there the host checks the block headers.
 
-A [Beignet](https://github.com/coreyphillips/beignet) wallet holds, sends and
-receives assets through the adapter,
-[`@doberge/beignet`](packages/beignet/README.md), which is released with
-`doberge` under the same version:
-
-```sh
-npm install doberge @doberge/beignet beignet@0.47
-```
+For a Beignet wallet, go on with
+[the adapter's README](packages/beignet/README.md) or the quickstart below.
 
 ## Beignet quickstart
 

@@ -1,7 +1,7 @@
 {
   "name": "@doberge/beignet",
   "version": "0.1.0",
-  "description": "Beignet wallet adapter for doberge",
+  "description": "Connects the doberge asset library to the Beignet engine, which is installed beside it from its own package",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
