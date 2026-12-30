@@ -56,6 +56,8 @@ export interface BitcoinCoin extends Coin {
 	txid: string;
 	vout: number;
 	script: Buffer;
+	/** Of its block, 0 while it has none. */
+	height: number;
 }
 export type BitcoinCoins = Record<
 	'free' | 'kept' | 'unconfirmed',
@@ -82,6 +84,7 @@ export const readCoins = async (
 			txid,
 			vout,
 			script,
+			height,
 			sats: Number(value),
 			claims: isP2wpkh(script)
 		});
@@ -131,17 +134,25 @@ const DAY_MS = 86_400_000;
 const MOST_A_DAY = 3;
 /** How long a split waits for wallets that may start a switch, one after the other. */
 const QUOTES_MS = 3_600_000;
+/** Reasons whose end no look at a block is sure to see, so the module looks again a minute later. */
+const SOON: readonly (AssetExtensionCode | null)[] = [
+	'SPLIT_AFTER_SWITCH',
+	'SPLIT_AFTER_PAYMENT',
+	'COINS_UNCONFIRMED'
+];
 /** From then on no block is expected to be replaced. */
 const DEEP = 6;
 
 interface SplitRow {
 	version: 1;
 	id: string;
-	/** What it spends. */
-	coin: { txid: string; vout: number; script: string };
+	/** What it spends, with the height of its block. */
+	coin: { txid: string; vout: number; script: string; height: number };
 	feeSats: number;
 	at: number;
 	confirmations: number;
+	/** The block since which its coin is on no chain. Left out while it is on one. */
+	goneAt?: number;
 	/** Once it is signed, all of it. Nothing else is ever sent. */
 	signed?: { txid: string; tx: string };
 	/** Nothing is left to do but to let its coin go. */
@@ -157,7 +168,10 @@ interface Line {
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
 const idOf = (tx: proof.MsgTx): string =>
 	Buffer.from(proof.txid(tx)).reverse().toString('hex');
-const pointOf = ({ txid, vout }: SplitRow['coin']): asset.OutPoint => ({
+const pointOf = ({
+	txid,
+	vout
+}: Pick<BitcoinCoin, 'txid' | 'vout'>): asset.OutPoint => ({
 	hash: Buffer.from(txid, 'hex').reverse(),
 	index: vout
 });
@@ -174,6 +188,13 @@ const isReady = (
 	{ claims, sats }: Coin,
 	{ coinSatoshis }: SponsorStatus
 ): boolean => claims && sats >= coinSatoshis;
+/** Whether the claims of payments would be short without a coin that is free now. An engine that takes no payments counts none as ready. */
+const isNeeded = (coin: Coin, sponsor: SponsorStatus): boolean =>
+	isReady(coin, sponsor) && Math.max(0, sponsor.ready - 1) < sponsor.needed;
+
+/** Whether a coin is to be split, now or once fees are lower. */
+const isDue = (table: CoinsTable, held: Holding): boolean =>
+	!!(table.now(held) ?? table.later(held));
 
 /** What is there now, and what there is once all that is on its way has a block. */
 const holdingOf = (
@@ -191,6 +212,7 @@ const holdingOf = (
 					txid: out.signed.txid,
 					vout,
 					script: pkScript,
+					height: 0,
 					sats: Number(value),
 					claims: true
 				}))
@@ -282,8 +304,13 @@ export class CoinKeeper {
 			enoughFor: table.enoughFor(held),
 			reason: split
 				? null
-				: this.next(wish, table, { held, coming, switching, quoting, day })
-						.reason
+				: this.next(wish, sponsor, table, {
+						held,
+						coming,
+						switching,
+						quoting,
+						day
+					}).reason
 		};
 	}
 
@@ -300,24 +327,27 @@ export class CoinKeeper {
 		if (!wish) return false;
 		const { started, coins, sponsor, switching, quoting } = await this.find();
 		if (!started || !sponsor) return true;
-		const { split, reason } = this.next(wish, tableOf(wish, sponsor), {
-			...holdingOf(coins, sponsor),
+		const table = tableOf(wish, sponsor);
+		const { held, coming } = holdingOf(coins, sponsor);
+		// A gap between two quotes counts at this look alone, which then splits.
+		this.quotedSince =
+			quoting && isDue(table, held)
+				? (this.quotedSince ?? this.core.settings.now())
+				: undefined;
+		const { split, reason } = this.next(wish, sponsor, table, {
+			held,
+			coming,
 			switching,
 			quoting,
 			day
 		});
-		if (!split)
-			return reason === 'SPLIT_AFTER_SWITCH' || reason === 'COINS_UNCONFIRMED';
-		// No claim of a payment waits for a split: it is the split that waits.
-		const { ready, needed } = sponsor;
-		const left = ready - Number(isReady(split.coin, sponsor));
-		if (Math.max(0, left) < needed) return true;
-		return this.make(split, wish);
+		return split ? this.make(split, wish) : SOON.includes(reason);
 	}
 
 	/** The split to make now, or why there is none although something is missing. */
 	private next(
 		{ wallets }: CoinsWish,
+		sponsor: SponsorStatus,
 		table: CoinsTable,
 		{
 			held,
@@ -330,11 +360,8 @@ export class CoinKeeper {
 			Pick<CoinRecords, 'day'>
 	): { split?: Split<BitcoinCoin>; reason: AssetExtensionCode | null } {
 		const enough = table.enoughFor(held);
-		const split = table.now(held);
-		const isDue = !!(split ?? table.later(held));
-		const waits = this.waitsFor(isDue && quoting);
 		if (enough === wallets) return { reason: null };
-		if (!isDue)
+		if (!isDue(table, held))
 			return {
 				reason: switching
 					? 'SPLIT_AFTER_SWITCH'
@@ -343,20 +370,23 @@ export class CoinKeeper {
 						: 'COINS_SHORT'
 			};
 		if (this.trades.stoppedAt() !== null) return { reason: 'PRIMARY_STOPPED' };
-		if (switching || waits) return { reason: 'SPLIT_AFTER_SWITCH' };
+		if (switching || this.waitsFor(quoting))
+			return { reason: 'SPLIT_AFTER_SWITCH' };
+		const split = table.now(held);
 		if (!split) return { reason: 'SPLIT_FEES_HIGH' };
 		if (
 			day.length >= MOST_A_DAY ||
 			100 * (feesOf(day) + split.feeSats) > MOST_PERCENT * totalOf(held.coins)
 		)
 			return { reason: 'SPLIT_DAY_LIMIT' };
+		// No claim of a payment waits for a split: it is the split that waits.
+		if (isNeeded(split.coin, sponsor)) return { reason: 'SPLIT_AFTER_PAYMENT' };
 		return { split, reason: null };
 	}
 	/** Whether a split that is due waits for the quotes that wallets have, so long at the most. */
 	private waitsFor(quoting: boolean): boolean {
 		const now = this.core.settings.now();
-		this.quotedSince = quoting ? (this.quotedSince ?? now) : undefined;
-		return quoting && Math.abs(now - this.quotedSince!) < QUOTES_MS;
+		return quoting && Math.abs(now - (this.quotedSince ?? now)) < QUOTES_MS;
 	}
 
 	private async find(): Promise<
@@ -388,7 +418,7 @@ export class CoinKeeper {
 	): Promise<boolean> {
 		const { adapter, settings, wallet } = this.core;
 		const { anchor, chain } = adapter;
-		const { txid, vout, script } = coin;
+		const { txid, vout, script, height } = coin;
 		const to = address.toOutputScript(
 			unwrap(await wallet.getChangeAddress(EAddressType.p2wpkh)).address,
 			toBitcoinJsNetwork(wallet.network)
@@ -396,7 +426,7 @@ export class CoinKeeper {
 		const row: SplitRow = {
 			version: 1,
 			id: globalThis.crypto.randomUUID(),
-			coin: { txid, vout, script: hex(script) },
+			coin: { txid, vout, script: hex(script), height },
 			feeSats,
 			at: settings.now(),
 			confirmations: 0
@@ -405,16 +435,11 @@ export class CoinKeeper {
 		if (!this.swap(undefined, row)) return true;
 		let sent: SentRow | undefined;
 		try {
-			const input = { ...pointOf(row.coin), script };
-			const psbt = Psbt.fromBase64(
-				await anchor.reserveSpliceBitcoin(claimOf(row), [
-					{ ...input, value: BigInt(coin.sats) }
-				])
-			);
+			const psbt = Psbt.fromBase64(await this.claim(row, coin));
 			for (const value of sats) psbt.addOutput({ script: to, value });
-			if (await chain.isAnchorUnspent(input, script)) {
+			if (await chain.isAnchorUnspent(pointOf(coin), script)) {
 				const tx = await anchor.signTransfer(psbt.toBase64());
-				if (await this.isStillRight(row, wish)) sent = this.keep(row, tx);
+				if (await this.isStillRight(coin, wish)) sent = this.keep(row, tx);
 			}
 		} finally {
 			if (!sent) {
@@ -425,9 +450,16 @@ export class CoinKeeper {
 		}
 		return sent ? this.send(sent) : true;
 	}
+	/** Claims the coin for a split. Answers a PSBT that has it as its input. */
+	private claim(row: SplitRow, coin: BitcoinCoin): Promise<string> {
+		const { script, sats } = coin;
+		return this.core.adapter.anchor.reserveSpliceBitcoin(claimOf(row), [
+			{ ...pointOf(coin), script, value: BigInt(sats) }
+		]);
+	}
 	/** Looks once more, now that the coin is claimed and nobody else can take it. */
 	private async isStillRight(
-		{ coin }: SplitRow,
+		coin: BitcoinCoin,
 		wish: CoinsWish
 	): Promise<boolean> {
 		const found = await this.find();
@@ -440,7 +472,7 @@ export class CoinKeeper {
 			!this.waitsFor(quoting) &&
 			!withUnits.has(`${coin.txid}:${coin.vout}`) &&
 			!!sponsor &&
-			sponsor.ready >= sponsor.needed
+			(!isReady(coin, sponsor) || sponsor.ready >= sponsor.needed)
 		);
 	}
 	/** Keeps the signed transaction where the row is still this one's own, and counts it. */
@@ -473,33 +505,54 @@ export class CoinKeeper {
 		const txid = proof.txid(tx);
 		const tip = await chain.currentHeight();
 		const state = await chain.transactionStatus(txid, tx.txOut[0].pkScript);
-		if (state === 'absent' && (await this.isLost(row, tip)))
-			return this.letGo(row, true);
+		const lost = state === 'absent' ? await this.lost(row, tip) : undefined;
+		if (lost && tip - lost.since + 1 >= DEEP) return this.letGo(row, true);
 		const confirmations =
 			state === 'confirmed'
 				? Math.max(1, tip - (await chain.txBlockHeight(txid)) + 1)
 				: 0;
 		if (confirmations >= DEEP) return this.letGo(row);
-		if (confirmations !== row.confirmations)
-			this.swap(row, { ...row, confirmations });
-		return !confirmations && this.send(row);
+		const goneAt = lost?.goneAt;
+		if (confirmations !== row.confirmations || goneAt !== row.goneAt)
+			this.swap(row, { ...row, confirmations, goneAt });
+		if (confirmations) return false;
+		return !!lost || !(await this.holds(row)) || this.send(row);
 	}
-	/** Whether it never confirms: another transaction has its coin for good, or that was never paid. */
-	private async isLost(
-		{ coin, signed }: SentRow,
+	/**
+	 * Since which block it cannot confirm: another transaction has its coin, or
+	 * that is on no chain. A server that catches up lacks the coin as well, so
+	 * that counts from the coin's own block at the earliest, and anew once it
+	 * was there.
+	 */
+	private async lost(
+		{ coin, signed, goneAt }: SentRow,
 		tip: number
-	): Promise<boolean> {
+	): Promise<{ since: number; goneAt?: number } | undefined> {
 		const { chain } = this.core.adapter;
 		const point = pointOf(coin);
 		const script = Buffer.from(coin.script, 'hex');
-		if ((await chain.transactionStatus(point.hash, script)) === 'absent')
-			return true;
+		if ((await chain.transactionStatus(point.hash, script)) === 'absent') {
+			const since = goneAt ?? Math.max(tip, coin.height);
+			return { since, goneAt: since };
+		}
 		const spend = await chain.spender(point);
-		return (
-			!!spend?.height &&
-			tip - spend.height + 1 >= DEEP &&
-			idOf(spend.transaction) !== signed.txid
-		);
+		return spend && idOf(spend.transaction) !== signed.txid
+			? { since: spend.height || Infinity }
+			: undefined;
+	}
+	/**
+	 * Whether its coin is claimed for it. One that was let go by hand is claimed
+	 * again, unless somebody else has it or payments need it.
+	 */
+	private async holds(row: SentRow): Promise<boolean> {
+		const { adapter, host } = this.core;
+		const { txid, vout } = row.coin;
+		const { free } = await readCoins(this.core, new Set());
+		const coin = free.find((each) => each.txid === txid && each.vout === vout);
+		const sponsor = host.sponsorStatus();
+		if (coin && sponsor && !isNeeded(coin, sponsor))
+			await this.claim(row, coin);
+		return adapter.anchor.reserves(claimOf(row), row.coin);
 	}
 	/** Ends it. The row goes last: until then the next look finds what is left to let go. */
 	private async letGo(row: SplitRow, isLost = false): Promise<true> {

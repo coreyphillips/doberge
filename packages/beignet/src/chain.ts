@@ -206,14 +206,24 @@ export class BeignetChain implements tapfreighter.TransferChain {
 		const scriptHash = Buffer.from(encoding.sha256(pkScript))
 			.reverse()
 			.toString('hex');
+		// Beignet's list is empty too where the server did not answer in time, and
+		// `answered` alone tells the two apart.
+		const answered = new Map<string, { tx_hash: string; height: number }[]>();
 		// Placeholder address fields, as in isAnchorUnspent (Beignet 0.36.1).
-		return unwrap(
+		const history = unwrap(
 			await this.wallet.electrum.getAddressHistory({
 				scriptHashes: [
 					{ scriptHash, address: '', publicKey: '', path: '', index: 0 }
-				]
+				],
+				answered
 			})
 		);
+		if (!history.length && !answered.has(scriptHash))
+			throw new TapError(
+				BeignetErrorCode.Chain,
+				'the server did not answer for the history of a script'
+			);
+		return history;
 	}
 	async txBlockHeight(txid: Buffer): Promise<number> {
 		const id = Buffer.from(txid).reverse().toString('hex');

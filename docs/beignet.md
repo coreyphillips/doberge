@@ -4237,10 +4237,12 @@ engine pays for claims: one and a half times its estimate for six blocks, and
   this number.
 - `needsSats`: what all of it takes in one payment at the rate of now, which is
   `satPerVbyte`. `missingSats`: what one more payment has to bring, 0 when
-  nothing is missing. An app shows these two and computes neither. They move
-  with the fees, so something can be missing a day later though nothing was
-  spent. A payment counts as soon as the wallet sees it. While a wallet
-  switches `missingSats` is null, since change comes back.
+  nothing is missing. It is for a payment to an address of the kind that the
+  daemon gives by itself, P2WPKH: one to a taproot address can need more. An app
+  shows these two and computes neither. They move with the fees, so something
+  can be missing a day later though nothing was spent. A payment counts as soon
+  as the wallet sees it. While a wallet switches `missingSats` is null, since
+  change comes back.
 - `split`: the one under way, as `{ txid, feeSats, at, confirmations, needed }`.
   It is over with 6 confirmations, which is `needed`.
 - `reason`: why nothing is split though something is missing.
@@ -4264,6 +4266,7 @@ claims waits instead.
 |`COINS_SHORT`|no coin is large enough: add `missingSats` in one payment|
 |`COINS_UNCONFIRMED`|what came in has no block yet, and is split once it has one|
 |`SPLIT_AFTER_SWITCH`|a wallet is switching, or has a quote for a switch. Each split waits for quotes an hour at the most|
+|`SPLIT_AFTER_PAYMENT`|the claims of payments that are under way need the coin that would be split|
 |`SPLIT_FEES_HIGH`|above 50 sat/vB only the small coins for the first payments are made, and above 200 nothing|
 |`SPLIT_DAY_LIMIT`|the splits or the fees of the last 24 hours are at their limit|
 |`PRIMARY_STOPPED`|nothing is split until the primary is resumed|
@@ -4281,7 +4284,8 @@ though a switch can use them already.
 An older version of this module leaves what a newer one has written. A split
 that was sent confirms by itself. One that was not leaves its coin frozen,
 which `coins.kept` counts, until the newer version runs again or the operator
-lets it go with the daemon's `POST /utxo/unfreeze`.
+lets it go with the daemon's `POST /utxo/unfreeze`. The newer version claims
+such a coin again and sends the split, unless something else has taken it.
 
 `GET /primary` says:
 

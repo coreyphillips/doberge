@@ -330,6 +330,11 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'A wallet is switching its channel or may start to, and coins are split after that.'
 	},
+	SPLIT_AFTER_PAYMENT: {
+		status: 409,
+		message:
+			'Payments under way need the coins that are there, and coins are split after that.'
+	},
 	SPLIT_FEES_HIGH: {
 		status: 409,
 		message: 'Fees are high now, so coins are split once they fall.'
