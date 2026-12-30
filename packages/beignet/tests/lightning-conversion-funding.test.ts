@@ -20,7 +20,7 @@ import {
 } from 'bitcoinjs-lib';
 import net from 'net';
 import tls from 'tls';
-import { proof, TapError } from 'ts-tap';
+import { proof, TapError } from 'doberge';
 import {
 	BeignetKeys,
 	BeignetWallet,

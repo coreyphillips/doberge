@@ -50,7 +50,7 @@ import {
 const NO_QUOTE = { quoteId: 'f'.repeat(64) };
 const STRANGER = '02' + 'ab'.repeat(32);
 
-describe('the switch of @ts-tap/beignet/extension', function () {
+describe('the switch of @doberge/beignet/extension', function () {
 	this.timeout(60000);
 	before(function () {
 		if (!engineFits()) this.skip();

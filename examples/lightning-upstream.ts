@@ -40,8 +40,8 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
 import { generateMnemonic } from 'beignet';
-import { asset, lightning, proof, tapchannelmsg, tapgarden } from 'ts-tap';
-import { unwrap } from '@ts-tap/beignet';
+import { asset, lightning, proof, tapchannelmsg, tapgarden } from 'doberge';
+import { unwrap } from '@doberge/beignet';
 import { bitcoin, bootstrapChain, makeWallet, mine } from './helpers';
 import {
 	assetBalance,
@@ -242,7 +242,7 @@ const main = async (): Promise<void> => {
 		await mine(6);
 	}
 
-	const directory = mkdtempSync(join(tmpdir(), 'ts-tap-lightning-upstream-'));
+	const directory = mkdtempSync(join(tmpdir(), 'doberge-lightning-upstream-'));
 	const mnemonic = generateMnemonic();
 	const wallet = await makeWallet('upstream-interop', mnemonic);
 	let host: Host | undefined;

@@ -1,5 +1,11 @@
 import * as ecc from '@bitcoinerlab/secp256k1';
-import { encoding, proof, tapgarden, type asset, type lightning } from 'ts-tap';
+import {
+	encoding,
+	proof,
+	tapgarden,
+	type asset,
+	type lightning
+} from 'doberge';
 import type { CloseKeys } from './lightning-close-store';
 import {
 	hex,

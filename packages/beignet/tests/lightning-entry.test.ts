@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
 import { createHash } from 'crypto';
-import { lightning, mssmt, TapError } from 'ts-tap';
+import { lightning, mssmt, TapError } from 'doberge';
 import * as native from 'beignet/lightning';
 import * as entry from '../src/lightning';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
@@ -40,7 +40,7 @@ const connected = (): FakePeer[] => [
 	}
 ];
 
-describe('@ts-tap/beignet/lightning on an engine without asset channels', () => {
+describe('@doberge/beignet/lightning on an engine without asset channels', () => {
 	it('exports the host, the store, the detection and the error codes', () => {
 		expect(Object.keys(entry).sort()).to.deep.equal([
 			'ASSET_CONVERSION_REASONS',

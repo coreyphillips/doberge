@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import * as ecc from '@bitcoinerlab/secp256k1';
 import * as native from 'beignet/lightning';
 import { initEccLib } from 'bitcoinjs-lib';
-import { lightning } from 'ts-tap';
+import { lightning } from 'doberge';
 import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost } from '../src/lightning';
 import type { IAuxiliaryChannelConfig } from '../src/lightning-engine';

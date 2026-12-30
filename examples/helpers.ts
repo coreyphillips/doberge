@@ -10,7 +10,7 @@ import {
 	generateMnemonic,
 	EProtocol
 } from 'beignet';
-import { courier, tapfreighter } from 'ts-tap';
+import { courier, tapfreighter } from 'doberge';
 import {
 	createBeignetAdapter,
 	createBeignetMailbox,
@@ -19,7 +19,7 @@ import {
 	type KeyIndexStore,
 	type MailboxSocket,
 	type BeignetAdapter
-} from '@ts-tap/beignet';
+} from '@doberge/beignet';
 
 /** These credentials and loopback endpoints are for the isolated local regtest only. */
 export const COURIER_URI = 'universerpc://tapd:10029';
@@ -66,7 +66,7 @@ export const bitcoin = async <T = unknown>(
 			},
 			body: JSON.stringify({
 				jsonrpc: '2.0',
-				id: 'ts-tap-example',
+				id: 'doberge-example',
 				method,
 				params
 			})

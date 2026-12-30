@@ -1,4 +1,4 @@
-import { lightning, tapgarden } from 'ts-tap';
+import { lightning, tapgarden } from 'doberge';
 import { BeignetErrorCode } from './keys';
 import type { AssetConversionReason } from './lightning-conversion-reasons';
 import { BeignetLightningErrorCode } from './lightning-errors';
@@ -20,7 +20,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	ENGINE_UNSUPPORTED: {
 		status: 503,
-		message: 'This version of Beignet lacks what the assets need.'
+		message: 'The assets do not run on this Beignet.'
 	},
 	NETWORK_UNSUPPORTED: {
 		status: 503,
@@ -29,7 +29,7 @@ export const ASSET_EXTENSION_CODES = {
 	OLDER_RECORDS: {
 		status: 503,
 		message:
-			'The database holds the records of the older Umbrel host, which this module does not open.'
+			'The database holds the records of an older asset host, which this module does not open.'
 	},
 	INVALID_PARAMS: {
 		status: 400,

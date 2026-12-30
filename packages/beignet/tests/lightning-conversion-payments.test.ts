@@ -21,7 +21,7 @@ import {
 	tapgarden,
 	tapscript,
 	type TapError
-} from 'ts-tap';
+} from 'doberge';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
 import { lightningStore, NOMINAL_ASSET_RATE } from '../src/lightning';
 import * as eras from '../src/lightning-asset-era';

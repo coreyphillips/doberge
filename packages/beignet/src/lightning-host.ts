@@ -1,4 +1,4 @@
-import { lightning, mssmt, proof, TapError } from 'ts-tap';
+import { lightning, mssmt, proof, TapError } from 'doberge';
 import {
 	isConversionRequest,
 	NO_CONVERSION_QUOTE
@@ -387,9 +387,9 @@ export const createAssetLightningHost = <F = unknown>(
 							round: Parameters<DualFundingWallet['checkAssetUpdate']>[0]
 						): void => running().checkAssetUpdate(round)
 					}),
-					// All fifteen of the engine's conversion members (#2151 T4b4,
-					// contract v1.2): with them it converts, and sets bit 463
-					// itself at generation 6, whose wallets are regtest only.
+					// All fifteen of the engine's conversion members: with them
+					// it converts, and sets bit 463 itself at generation 6, whose
+					// wallets are regtest only.
 					...(conversions && {
 						assetConversionVersion: 1 as const,
 						conversionFeerateMarginPerKw: conversions.policy.feerateMarginPerKw,
@@ -435,7 +435,7 @@ export const createAssetLightningHost = <F = unknown>(
 							...args: Parameters<DualConversionHost['signConversionFunding']>
 						): ReturnType<DualConversionHost['signConversionFunding']> =>
 							conversions.signConversionFunding(...args),
-						// The lock members (#2151 T4a2): 13 of the engine's 15.
+						// The lock members: 13 of the engine's 15.
 						verifyConversionFunding: (
 							...args: Parameters<DualConversionHost['verifyConversionFunding']>
 						): Promise<void> => conversions.verifyConversionFunding(...args),
@@ -449,27 +449,27 @@ export const createAssetLightningHost = <F = unknown>(
 								DualConversionHost['retractConversionFunding']
 							>
 						): Promise<void> => conversions.retractConversionFunding(...args),
-						// The cancel (#2151 T4b1): 14 of the engine's 15. Before a
-						// start it answers only a stored cancel, from the store.
+						// The cancel: 14 of the engine's 15. Before a start it
+						// answers only a stored cancel, from the store.
 						signConversionCancel: (
 							...args: Parameters<DualConversionHost['signConversionCancel']>
 						): ReturnType<DualConversionHost['signConversionCancel']> =>
 							conversions.signConversionCancel(...args),
-						// The revert (#2151 T4b4): the fifteenth. Not through
-						// running(), as abandon is not: the engine tells a revert
-						// from its told pass, which runs before start() in a
-						// daemon, and asks again only at the next process's pass,
-						// which does too. A NotReady would leave the revert untold
-						// for good, and the giver's coins and units reserved. It
-						// answers from the store alone until a wallet is attached.
+						// The revert: the fifteenth. Not through running(), as
+						// abandon is not: the engine tells a revert from its told
+						// pass, which runs before start() in a daemon, and asks
+						// again only at the next process's pass, which does too. A
+						// NotReady would leave the revert untold for good, and the
+						// giver's coins and units reserved. It answers from the
+						// store alone until a wallet is attached.
 						revertConversionFunding: (
 							...args: Parameters<DualConversionHost['revertConversionFunding']>
 						): Promise<void> => conversions.revertConversionFunding(...args)
 					}),
-					// All six of the engine's close members, or none (#202 TC3).
-					// Not through running(): the engine asks for a retain, a
-					// confirm and an abandon before the service starts, and
-					// each answers from the store as far as it can.
+					// All six of the engine's close members, or none (#202). Not
+					// through running(): the engine asks for a retain, a confirm
+					// and an abandon before the service starts, and each answers
+					// from the store as far as it can.
 					...(closes && {
 						assetCloseVersion: 1 as const,
 						proposeClose: (

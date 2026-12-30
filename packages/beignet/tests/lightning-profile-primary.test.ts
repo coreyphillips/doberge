@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { lightning, rfq } from 'ts-tap';
+import { lightning, rfq } from 'doberge';
 import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import {

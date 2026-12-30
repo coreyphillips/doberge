@@ -1,4 +1,4 @@
-import { mssmt, proof, TapError, type tapchannelmsg } from 'ts-tap';
+import { mssmt, proof, TapError, type tapchannelmsg } from 'doberge';
 import { BeignetLightningErrorCode } from './lightning-errors';
 import type { AssetLightningWallet } from './lightning-service';
 

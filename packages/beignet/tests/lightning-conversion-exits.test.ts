@@ -10,7 +10,7 @@ import {
 	tapchannel,
 	tapchannelmsg,
 	type TapError
-} from 'ts-tap';
+} from 'doberge';
 import { pub } from '../../../tests/unit/dual_funding_fixtures';
 import {
 	enrolledParent,
@@ -138,7 +138,7 @@ const tick = (): Promise<void> =>
 	new Promise((resolve) => setImmediate(resolve));
 /** Revocable payouts and a generation 5 parent need the engine's payout revocation keys. */
 const revocable = (): boolean => 'assetPayoutRevocationKey' in native.channel;
-/** The views' holders are built with the engine's taproot commitment scripts, which the 0.45.1 pin lacks. */
+/** The views' holders are built with the engine's taproot commitment scripts, which Beignet 0.45.1 lacks. */
 const scripted = (): boolean => 'buildTaprootToLocalOutput' in native.script;
 
 const world = (o: Omit<WorldOptions, 'plan'>): Promise<World> =>

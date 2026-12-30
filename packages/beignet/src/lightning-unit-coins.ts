@@ -1,4 +1,4 @@
-import type { tapgarden } from 'ts-tap';
+import type { tapgarden } from 'doberge';
 
 type AssetRecord = tapgarden.OwnedAssetRecord;
 

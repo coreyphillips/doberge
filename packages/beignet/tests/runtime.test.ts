@@ -3,8 +3,10 @@ import { spawnSync } from 'child_process';
 import { builtinModules } from 'module';
 import fs from 'fs';
 import path from 'path';
+import { createAssetExtension } from '../src/extension';
 
 const PACKAGE = path.join(__dirname, '..');
+const ROOT = path.join(PACKAGE, '..', '..');
 
 // Loads `entry` in a fresh process and reports every module it loaded and
 // every Node built-in it asked for.
@@ -29,12 +31,7 @@ const load = (
 	`;
 	const run = spawnSync(
 		process.execPath,
-		[
-			'--require',
-			path.join(PACKAGE, '..', '..', 'scripts', 'register-ts.cjs'),
-			'-e',
-			script
-		],
+		['--require', path.join(ROOT, 'scripts', 'register-ts.cjs'), '-e', script],
 		{
 			cwd: PACKAGE,
 			encoding: 'utf8',
@@ -50,6 +47,32 @@ const load = (
 
 describe('adapter runtime constraints', function () {
 	this.timeout(60000);
+
+	it("the extension gives the daemon the package's own version", () => {
+		const { version } = JSON.parse(
+			fs.readFileSync(path.join(PACKAGE, 'package.json'), 'utf8')
+		);
+		expect(createAssetExtension({ role: 'primary' }).version).to.equal(version);
+	});
+
+	// `load` above parses what such a child prints.
+	it('the script that names another engine leaves the output to the program it runs in', () => {
+		const run = spawnSync(
+			process.execPath,
+			[
+				'--require',
+				path.join(ROOT, 'scripts', 'engine-from-tarball.cjs'),
+				'-e',
+				'process.stdout.write("{}")'
+			],
+			{
+				encoding: 'utf8',
+				env: { ...process.env, NODE_OPTIONS: '', BEIGNET_ENGINE_DIR: ROOT }
+			}
+		);
+		expect(run.stdout).to.equal('{}');
+		expect(run.stderr).to.match(/^Engine: beignet \d+\.\d+\.\d+ from /);
+	});
 
 	it('src/ imports no Node built-in module, and a Beignet subpath only in the one module the Lightning entry reaches the engine through', () => {
 		const builtins = new Set(

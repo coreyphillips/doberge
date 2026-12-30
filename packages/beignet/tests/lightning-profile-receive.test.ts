@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, mssmt, rfq } from 'ts-tap';
+import { lightning, mssmt, rfq } from 'doberge';
 import { NOMINAL_ASSET_RATE } from '../src/lightning';
 import type { IAuxiliaryIncomingHtlc } from '../src/lightning-engine';
 import { AssetPayments } from '../src/lightning-payments';

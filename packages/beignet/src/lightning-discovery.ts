@@ -8,7 +8,7 @@ import {
 	rfq,
 	TapError,
 	tapfreighter
-} from 'ts-tap';
+} from 'doberge';
 import type { IAssetNode } from './lightning-engine';
 import { BeignetLightningErrorCode as E, refuse } from './lightning-errors';
 import {

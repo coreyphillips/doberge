@@ -1,4 +1,4 @@
-import { tapgarden } from 'ts-tap';
+import { tapgarden } from 'doberge';
 import type { Channel } from './extension-reads';
 import { ROWS } from './extension-rows';
 import type { ExtensionCore } from './extension-types';

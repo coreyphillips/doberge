@@ -1,5 +1,5 @@
 /**
- * Taproot Asset channels on a Beignet node: `@ts-tap/beignet/lightning`.
+ * Taproot Asset channels on a Beignet node: `@doberge/beignet/lightning`.
  *
  * `assetLightningSupport()` says whether the engine beside the adapter can
  * carry them. `createAssetLightningHost()` makes what the engine's

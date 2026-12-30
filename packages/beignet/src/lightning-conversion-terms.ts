@@ -1,4 +1,4 @@
-import { encoding, lightning, rfq, TapError } from 'ts-tap';
+import { encoding, lightning, rfq, TapError } from 'doberge';
 import { HELD } from './lightning-asset-era';
 import { carrierMsat } from './lightning-carrier';
 import {
@@ -17,7 +17,7 @@ import { BeignetLightningErrorCode } from './lightning-errors';
 import type { AssetProfileChannelView } from './lightning-profile-view';
 
 /*
- * The terms of a conversion (#2151 T1b), built alike on both hosts from
+ * The terms of a conversion (beignet#2151), built alike on both hosts from
  * the quote both books hold and the engine's facts, so the taker's start
  * and the giver's rebuild give the same canonical bytes.
  */
@@ -30,8 +30,8 @@ import type { AssetProfileChannelView } from './lightning-profile-view';
  */
 export const CONVERSION_FEE_WEIGHT = 3_000;
 /**
- * The asset payments in a row a conversion to an asset keeps Bitcoin for
- * (TF2): the owner's number. Ten asset HTLCs, each sent once the last has
+ * The asset payments in a row a conversion to an asset keeps Bitcoin for:
+ * a chosen number. Ten asset HTLCs, each sent once the last has
  * settled, and each settled one moving its carrier to the payee for good,
  * so the side that holds units keeps ten carriers above its reserve. Both
  * hosts build the terms alike, so after a release a change of this trade
@@ -45,7 +45,7 @@ export const CONVERSION_PAYMENT_ROOM = 10;
  * as the one above.
  */
 const WAY_BACK_PART = 10n;
-/** The lock depth every conversion of this version names (the owner's call). */
+/** The lock depth every conversion of this version names. */
 export const CONVERSION_LOCK_DEPTH = 3;
 
 /** What `conversionTermsOf` and the two members refuse with. */
@@ -106,7 +106,7 @@ const openerCostSats = (feeratePerKw: number, htlcs: number): bigint =>
 		)
 	) + ANCHORS_SATS;
 
-/** The revoked payout floor at a commitment feerate, in sats (#2151 T3a). */
+/** The revoked payout floor at a commitment feerate, in sats. */
 const carrierFloorSats = (feeratePerKw: number): bigint =>
 	BigInt(payoutFloorSats(Math.ceil(feeratePerKw / 250), true));
 
@@ -115,21 +115,21 @@ const carrierFloorSats = (feeratePerKw: number): bigint =>
  * engine keeps (`v2ReserveWeKeep`: a hundredth, at least 546 sats and the
  * larger dust limit) and, for the opener, the candidate's commitment fee
  * with one untrimmed HTLC and its two anchors, as the engine's final
- * reserve check prices a taproot commitment (TF2). One HTLC's weight lets
- * it send, or take, one payment at a time: a settled HTLC's weight comes
- * back to it.
+ * reserve check prices a taproot commitment. One HTLC's weight lets it
+ * send, or take, one payment at a time: a settled HTLC's weight comes back
+ * to it.
  *
- * With `assetCarrier`, the side holds units on an asset candidate (#2151
- * T3a): its reserve is at least what the host's carrier rule asks of the
- * output that carries them, `payoutFloorSats` at the commitment feerate in
- * the revoked form, which is never below the delayed one. A smaller carrier
- * could not pay its own recovery, and the host would refuse to sign the
- * candidate's exits and every later round over it; the engine's own carrier
- * check asks only the dust limit. On top of that reserve, never inside its
- * max, it keeps the room for `CONVERSION_PAYMENT_ROOM` asset payments in a
- * row (TF2): that many carriers at the larger dust limit, each of which a
- * settled payment moves to the payee. So after the last of them the output
- * still pays its recovery, and the engine still admits each add.
+ * With `assetCarrier`, the side holds units on an asset candidate: its
+ * reserve is at least what the host's carrier rule asks of the output that
+ * carries them, `payoutFloorSats` at the commitment feerate in the revoked
+ * form, which is never below the delayed one. A smaller carrier could not
+ * pay its own recovery, and the host would refuse to sign the candidate's
+ * exits and every later round over it; the engine's own carrier check asks
+ * only the dust limit. On top of that reserve, never inside its max, it
+ * keeps the room for `CONVERSION_PAYMENT_ROOM` asset payments in a row:
+ * that many carriers at the larger dust limit, each of which a settled
+ * payment moves to the payee. So after the last of them the output still
+ * pays its recovery, and the engine still admits each add.
  */
 export const conversionKeepMsat = (
 	opener: boolean,
@@ -223,7 +223,7 @@ export const conversionTermsDigest = (bytes: string): Buffer =>
 
 /**
  * What a to-bitcoin build reads of this side's channel ledger: the current
- * era's (#2151 T5b4c), an opening's or a conversion's.
+ * era's, an opening's or a conversion's.
  */
 export interface ConversionLedger {
 	/** This side's view of the channel's ledger; undefined when the store holds no asset era. */
@@ -241,7 +241,7 @@ export interface ConversionLedger {
  * To bitcoin, this side's ledger as the build reads it, refused in the
  * build's order: at the parent's state with one funding (the round head's
  * state, else the era's seed), not held, and holding exactly `assetId`.
- * The proposal reads it again (#2151 T2a).
+ * The proposal reads it again.
  */
 export const conversionLedgerAt = (
 	ledger: ConversionLedger | undefined,
@@ -257,9 +257,9 @@ export const conversionLedgerAt = (
 		(view.head?.stateNumber ?? ledger!.seed) !== BigInt(stateNumber)
 	)
 		return refuse(x.ledger);
-	// Held after the ledger check and before the issuances (#2151 T5b4c):
-	// the engine holds the channel on this era's funding, and a conversion
-	// over it would sell units a reorganisation may yet take back.
+	// Held after the ledger check and before the issuances: the engine holds
+	// the channel on this era's funding, and a conversion over it would sell
+	// units a reorganisation may yet take back.
 	if (view.held) refuse(HELD);
 	if (view.issuances.length > 1) refuse(x.several);
 	if (view.issuances.length !== 1 || !view.issuances[0].equals(assetId))
@@ -412,10 +412,10 @@ export function conversionTermsOf(
 		if (worth > fill) refuse(x.exceeds);
 		// The least the giver brings so that it keeps its reserve at the
 		// capacity its bringing makes, and when it opened the channel the
-		// commitment fee with one HTLC, so the taker can pay it at once
-		// (TF2). What a bringing of `sats` still needs grows with `sats`, by
-		// a hundredth at most, so stepping up to it from 0 reaches the least
-		// that needs no more in a few steps.
+		// commitment fee with one HTLC, so the taker can pay it at once. What
+		// a bringing of `sats` still needs grows with `sats`, by a hundredth
+		// at most, so stepping up to it from 0 reaches the least that needs
+		// no more in a few steps.
 		const needs = (sats: bigint): bigint => {
 			const missing = keep(g, parent + sats) - (balance[g] - paid);
 			return missing > 0n ? (missing + 999n) / 1000n : 0n;

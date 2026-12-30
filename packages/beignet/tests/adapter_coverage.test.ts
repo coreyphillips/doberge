@@ -29,7 +29,7 @@ import {
 	tapsend,
 	courier,
 	isTapError
-} from 'ts-tap';
+} from 'doberge';
 import {
 	createBeignetAdapter,
 	webSocketMailboxTransport,

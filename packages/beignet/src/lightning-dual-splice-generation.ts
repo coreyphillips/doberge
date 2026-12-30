@@ -7,7 +7,7 @@ import {
 	tapgarden,
 	tappsbt,
 	tapsend
-} from 'ts-tap';
+} from 'doberge';
 import {
 	fundingTree,
 	hex,
@@ -58,7 +58,7 @@ async function loadConfirmedSpliceFunding(
 	const era = opened(spliceEra(store, ctx.channelId));
 	const original: AssetOpenPair<EraParticipant> = opened(era.participants());
 	// The era's own splice head: era 0's `active/` row for the opening, the
-	// era's own key for a conversion era (#2151 T5b4b), never another era's.
+	// era's own key for a conversion era, never another era's.
 	const adopted =
 		era.kind === 'opening'
 			? spliceEvidence(store, 'active/' + ctx.channelId)
@@ -68,8 +68,8 @@ async function loadConfirmedSpliceFunding(
 	if (!adopted) {
 		// No splice of the era adopted: its own funding. The opening's loader
 		// reads its state 0, whatever the context's; a conversion era's reads
-		// its seed's exits at the seed, at every state (#2151 T5b4b), and the
-		// secured state above the seed is overlaid on either below.
+		// its seed's exits at the seed, at every state, and the secured state
+		// above the seed is overlaid on either below.
 		if (era.kind === 'conversion') {
 			const origin = await loadConversionSpliceParent(wallet, store, ctx);
 			return {
@@ -272,7 +272,10 @@ async function loadConfirmedSpliceFunding(
 		localJointKey: local.joint,
 		groupKey: inv.groupKey ? unhex(inv.groupKey, 33) : undefined,
 		minimumDepth: final.minimumDepth,
-		/** The adopted splice this parent is, by its final digest: its receipt's key (#2151 T3a). */
+		/**
+		 * The adopted splice this parent is, by its final digest: its
+		 * receipt's key.
+		 */
 		adoptedDigest: head.finalDigest,
 		parent: {
 			oldOutpoint: ctx.oldOutpoint,

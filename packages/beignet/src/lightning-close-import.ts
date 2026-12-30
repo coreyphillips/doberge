@@ -1,4 +1,4 @@
-import { asset, proof, tapgarden, type lightning } from 'ts-tap';
+import { asset, proof, tapgarden, type lightning } from 'doberge';
 import {
 	closeFinal,
 	closePartKey,
@@ -19,7 +19,7 @@ import {
 import type { AssetLightningWallet } from './lightning-service';
 
 /*
- * The import of a confirmed cooperative close (#202 TC3): this side's units
+ * The import of a confirmed cooperative close (#202): this side's units
  * come into the wallet as its own, and the joint records of the channel's
  * funding are marked spent, in one asset transition. Every chain read is
  * outside the wallet lock, since some can wait; the writes are inside it.

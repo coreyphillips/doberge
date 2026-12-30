@@ -21,12 +21,12 @@ import {
 	type IExtensionAttachment
 } from 'beignet/node';
 import * as native from 'beignet/lightning';
-import { asset, proof, tapfreighter, tapgarden } from 'ts-tap';
-import { unwrap } from '@ts-tap/beignet';
+import { asset, proof, tapfreighter, tapgarden } from 'doberge';
+import { unwrap } from '@doberge/beignet';
 import {
 	createAssetLightningHost,
 	lightningStore
-} from '@ts-tap/beignet/lightning';
+} from '@doberge/beignet/lightning';
 import {
 	activationHeights,
 	bitcoin,
@@ -109,7 +109,7 @@ function owner(dir: string, role: Role, port: number): Owner {
 		};
 	const durable = openDurable(join(dir, role + '-assets.sqlite'));
 	const extension: IBeignetExtension = {
-		id: 'ts-tap',
+		id: 'doberge',
 		api: 1,
 		version: '1.0.0',
 		attach(context) {

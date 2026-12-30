@@ -29,19 +29,19 @@ if [ "$peer" = litd ]; then
 		echo "The repairs are to tapd-integrated, and litd is run as published" >&2
 		exit 2
 	fi
-	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ts-tap-native-interop-litd}"
+	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-doberge-native-interop-litd}"
 	compose+=(-f docker/native-interop/compose.litd.yml)
 	lnd_auth=--macaroonpath=/data/lnd/data/chain/bitcoin/regtest/admin.macaroon
 	tapd_auth=--macaroonpath=/data/tapd/data/regtest/admin.macaroon
 elif [ "${NATIVE_INTEROP_REPAIR_UPSTREAM:-0}" = 1 ]; then
-	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ts-tap-native-interop-repaired}"
+	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-doberge-native-interop-repaired}"
 	compose+=(-f docker/native-interop/compose.repaired.yml)
 	export NATIVE_INTEROP_CSV_DELAY="${NATIVE_INTEROP_CSV_DELAY:-4}"
 else
-	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ts-tap-native-interop-upstream}"
+	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-doberge-native-interop-upstream}"
 fi
 case "$COMPOSE_PROJECT_NAME" in
-	docker | ts-tap-regtest | ts-tap-regtest-ln)
+	docker | doberge-regtest | doberge-regtest-ln)
 		echo "COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME is not this run's to use" >&2
 		exit 2
 		;;

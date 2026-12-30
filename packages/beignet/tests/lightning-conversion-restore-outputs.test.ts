@@ -8,7 +8,7 @@ import {
 	tapfreighter,
 	tapgarden,
 	type TapError
-} from 'ts-tap';
+} from 'doberge';
 import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
 import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';

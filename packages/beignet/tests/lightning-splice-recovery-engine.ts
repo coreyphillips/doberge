@@ -30,7 +30,7 @@ export interface EngineCommitmentView {
  * receipt, branch by branch and holder by holder (`spliceRecoveryView`,
  * `storage/asset-splice-recovery.ts:118-225` on beignet 553f4987): its
  * balance output check is #211's. By deep requires: undefined on an engine
- * without asset splice recovery (the 0.45.1 pin).
+ * without asset splice recovery.
  */
 export interface SpliceRecoveryEngine {
 	/** An asset opening's channel type (`ASSET_OPENING_TYPE_HEX`). */

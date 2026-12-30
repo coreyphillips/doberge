@@ -9,7 +9,7 @@ import {
 	tapchannelmsg,
 	tapgarden,
 	type tapfreighter
-} from 'ts-tap';
+} from 'doberge';
 import { fixture, pub } from '../../../tests/unit/dual_funding_fixtures';
 import { inFormat, madeTree, remade } from '../../../tests/unit/joint_format';
 import { hostLock } from '../../../tests/unit/tapgarden_fixtures';

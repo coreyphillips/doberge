@@ -1,8 +1,7 @@
 {
-  "name": "@ts-tap/beignet",
-  "version": "0.0.1",
-  "private": true,
-  "description": "Beignet wallet adapter for ts-tap",
+  "name": "@doberge/beignet",
+  "version": "0.1.0",
+  "description": "Connects the doberge asset library to the Beignet engine, which is installed beside it from its own package",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
@@ -25,13 +24,17 @@
     "README.md",
     "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "node ../../scripts/clean.cjs dist && tsc -p tsconfig.json",
+    "prepublishOnly": "echo Publish the tarballs of npm run pack:release, see docs/releasing.md && exit 1",
     "test": "mocha --exit --timeout 30000 --require ../../scripts/register-ts.cjs 'tests/**/*.test.ts'"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/coreyphillips/ts-tap.git",
+    "url": "git+https://github.com/coreyphillips/doberge.git",
     "directory": "packages/beignet"
   },
   "engines": {
@@ -40,12 +43,12 @@
   "author": "coreyphillips",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/coreyphillips/ts-tap/issues"
+    "url": "https://github.com/coreyphillips/doberge/issues"
   },
-  "homepage": "https://github.com/coreyphillips/ts-tap/blob/main/docs/beignet.md",
+  "homepage": "https://github.com/coreyphillips/doberge/blob/main/docs/beignet.md",
   "peerDependencies": {
-    "beignet": ">=0.45.1 <0.48.0",
-    "ts-tap": "0.0.1"
+    "beignet": ">=0.47.11 <0.48.0",
+    "doberge": "0.1.0"
   },
   "dependencies": {
     "@bitcoinerlab/secp256k1": "1.0.5",
@@ -54,7 +57,7 @@
     "bitcoinjs-lib": "6.1.10"
   },
   "devDependencies": {
-    "beignet": "0.45.1",
-    "ts-tap": "file:../.."
+    "beignet": "0.47.11",
+    "doberge": "file:../.."
   }
 }

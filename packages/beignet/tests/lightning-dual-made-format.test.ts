@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import * as ecc from '@bitcoinerlab/secp256k1';
 import * as native from 'beignet/lightning';
 import { initEccLib } from 'bitcoinjs-lib';
-import { mssmt, proof, type lightning } from 'ts-tap';
+import { mssmt, proof, type lightning } from 'doberge';
 import { inFormat } from '../../../tests/unit/joint_format';
 import { fundingFiles } from '../src/lightning-dual-funding-data';
 import { readProfileChannel } from '../src/lightning-profile-view';

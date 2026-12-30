@@ -1,4 +1,4 @@
-import { keys, tapchannel } from 'ts-tap';
+import { keys, tapchannel } from 'doberge';
 import {
 	assetPayoutRevocationKey,
 	type AssetPayoutScope

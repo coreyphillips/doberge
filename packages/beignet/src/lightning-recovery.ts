@@ -18,7 +18,7 @@ import {
 	tapscript,
 	tapsend,
 	TapError
-} from 'ts-tap';
+} from 'doberge';
 
 type Context = IAuxiliarySweepContext;
 type Input = IAuxiliarySweepInput;

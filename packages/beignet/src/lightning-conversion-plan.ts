@@ -7,7 +7,7 @@ import {
 	tapchannel,
 	tapchannelmsg,
 	tapgarden
-} from 'ts-tap';
+} from 'doberge';
 import {
 	eraSpliceHead,
 	spliceEra,
@@ -77,14 +77,18 @@ import { profileUpdateHead } from './lightning-profile-view';
 import type { AssetLightningWallet } from './lightning-service';
 
 /*
- * A conversion's layout and plan (#2151 T2b): what both hosts describe
+ * A conversion's layout and plan (beignet#2151): what both hosts describe
  * from the two proposals, the verified terms and the engine's facts, and
- * the plan T0 builds over it, whose three calls each answer once under the
- * wallet lock. Describing is pure, so both hosts give the same bytes; the
- * parent to bitcoin is read from this host's own store, never the peer's.
+ * the plan `lightning.prepareConversionFunding` builds over it, whose
+ * three calls each answer once under the wallet lock. Describing is pure,
+ * so both hosts give the same bytes; the parent to bitcoin is read from
+ * this host's own store, never the peer's.
  */
 
-/** What describe, prepare and the plan refuse with, beside T2a's and T1b's texts. */
+/**
+ * What describe, prepare and the plan refuse with, beside the proposal's
+ * and the terms' texts.
+ */
 export const CONVERSION_PLAN_TEXTS = {
 	unexpected: 'Unexpected asset conversion proposal',
 	local: 'Asset conversion proposals disagree with the local proposal',
@@ -139,16 +143,16 @@ const fundingKeyOf = (keys: AssetOpenPair<Buffer>): Buffer =>
 		).internalKey
 	);
 
-/** A holder's enrolled exit in its public form: leaves and proofs in hex (#2151 T3a). */
+/** A holder's enrolled exit in its public form: leaves and proofs in hex. */
 export interface ConversionPublicExit {
 	toLocal?: { script: string; leafVersion?: number };
 	toRemote?: { script: string; leafVersion?: number };
 	proofs: string;
 }
 /**
- * The parent's funding as this host recorded it (#2151 T3a): its keys and
- * key index only where a round's or a splice's receipt holds them, which
- * an opening at state 0 does not.
+ * The parent's funding as this host recorded it: its keys and key index
+ * only where a round's or a splice's receipt holds them, which an opening
+ * at state 0 does not.
  */
 export interface ConversionParentFunding {
 	fundingTxHex: string;
@@ -176,10 +180,10 @@ export interface ConversionParent {
 	/** The era's own joint key, which signs this side's share of the parent. */
 	localJointKey: tapgarden.KeyRecord;
 	/**
-	 * What the loader read beside (#2151 T3a), which the exit members read
-	 * from the `parent` part and never load again: the parent funding's
-	 * depth, its funding and proofs, and the exits enrolled at N, with the
-	 * commitments, points and balances a round's or a splice's receipt holds.
+	 * What the loader read beside, which the exit members read from the
+	 * `parent` part and never load again: the parent funding's depth, its
+	 * funding and proofs, and the exits enrolled at N, with the commitments,
+	 * points and balances a round's or a splice's receipt holds.
 	 */
 	minimumDepth: number;
 	funding: ConversionParentFunding;
@@ -189,7 +193,10 @@ export interface ConversionParent {
 	holders?: { local: ConversionParentHolder; remote: ConversionParentHolder };
 }
 
-/** The `parent` part prepare writes to bitcoin (#2151 T3a): plain JSON, hex and decimals. */
+/**
+ * The `parent` part prepare writes to bitcoin: plain JSON, hex and
+ * decimals.
+ */
 export interface ConversionParentPart {
 	version: 1;
 	minimumDepth: number;
@@ -254,7 +261,7 @@ const securedExit = (
 	});
 };
 
-/** What the loader read beside the parent's keys and units (#2151 T3a). */
+/** What the loader read beside the parent's keys and units. */
 type EnrolledParent = Pick<
 	ConversionParent,
 	| 'minimumDepth'
@@ -318,9 +325,9 @@ export function conversionParentOf(
  * The parent's funding and its exits at N, from the source the loader
  * took, in this order: the secured round's receipt at N, else the adopted
  * splice's (`adopted`, its receipt), else a conversion era's record member
- * at its seed (`seed`, #2151 T5b4c), else the opening's at 0. `seed` and
- * `adopted` are never both given: an era with an adopted splice is no
- * longer at its record funding.
+ * at its seed (`seed`), else the opening's at 0. `seed` and `adopted` are
+ * never both given: an era with an adopted splice is no longer at its
+ * record funding.
  */
 export const enrolledParent = (origin: {
 	minimumDepth: number;
@@ -382,12 +389,12 @@ export const enrolledParent = (origin: {
 				remote: holder(s.remoteRecovery)
 			}
 		};
-	// A conversion era's seed (#2151 T5b4c): the record writer's member `b`,
-	// shaped as an adopted splice's receipt, its funding reference,
-	// commitments and holders `b`'s, its exits the record's stored seed
-	// exits, which the loader checked equal to `b`'s proofs and leaves. No
-	// prior digest is named: neither the layout, the `parent` part nor the
-	// receipt's branch carries one, and the engine binds its own seed digest.
+	// A conversion era's seed: the record writer's member `b`, shaped as an
+	// adopted splice's receipt, its funding reference, commitments and
+	// holders `b`'s, its exits the record's stored seed exits, which the
+	// loader checked equal to `b`'s proofs and leaves. No prior digest is
+	// named: neither the layout, the `parent` part nor the receipt's branch
+	// carries one, and the engine binds its own seed digest.
 	const b = origin.seed;
 	if (b)
 		return {
@@ -412,20 +419,19 @@ export const enrolledParent = (origin: {
 };
 
 /**
- * To bitcoin, the parent at N (#2151 T5b4c, contract v1.2 section 3, row
- * 16): the current era's, an opening's or a converted era's, through the
- * splice's loaders, which verify every history and the era's exits. A
- * conversion signs a splice of the era's funding, so the era comes through
- * `spliceEra`, the splice sites' one entry: a held era refuses with the
- * held text, a seed-mismatched one with `SEED_MISMATCH`, an `era/` head
- * that does not read with its own text, and no asset era (a conversion to
- * bitcoin current, or a stuck one over a plain parent) with the ledger
- * text. Its plan must be generation 5, and this host's round head, searched
- * as the view searches it, from the era's seed plus 1 under its ceiling, at
- * N: a conversion era's state with no round past its seed is the seed's, and
- * an earlier era's rounds (era 0's on asset, plain, asset) are never read.
- * The source then follows where N sits, each the engine's own parent member
- * there:
+ * To bitcoin, the parent at N: the current era's, an opening's or a
+ * converted era's, through the splice's loaders, which verify every
+ * history and the era's exits. A conversion signs a splice of the era's
+ * funding, so the era comes through `spliceEra`, the splice sites' one
+ * entry: a held era refuses with the held text, a seed-mismatched one with
+ * `SEED_MISMATCH`, an `era/` head that does not read with its own text,
+ * and no asset era (a conversion to bitcoin current, or a stuck one over a
+ * plain parent) with the ledger text. Its plan must be generation 5, and
+ * this host's round head, searched as the view searches it, from the era's
+ * seed plus 1 under its ceiling, at N: a conversion era's state with no
+ * round past its seed is the seed's, and an earlier era's rounds (era 0's
+ * on asset, plain, asset) are never read. The source then follows where N
+ * sits, each the engine's own parent member there:
  * - above the seed, the round's secured receipt at N, under the round
  *   head's digest, as an opening's;
  * - at a conversion era's seed with an era's splice head (an in-era child
@@ -536,7 +542,7 @@ export async function loadConversionParent(
 	});
 	// An adopted splice's own receipt, where the loader took that source
 	// and no round secured a later state: its commitments, points and
-	// balances at N (#2151 T3a).
+	// balances at N.
 	const adoptedDigest =
 		'adoptedDigest' in origin ? origin.adoptedDigest : undefined;
 	return {
@@ -561,13 +567,19 @@ export interface ConversionLayoutInput {
 	local: ConversionLocalPlan;
 	/** The giver's splice role, by the terms. */
 	giver: Side;
-	/** T0's terms digest: zeros at describe, the engine's layout digest at prepare. */
+	/**
+	 * The library's terms digest: zeros at describe, the engine's layout
+	 * digest at prepare.
+	 */
 	termsDigest: Buffer;
 	/** To bitcoin: the parent at N, read when the pair and the facts hold. */
 	parent(): Promise<ConversionParent>;
 }
 
-/** The layout of an attempt: T0's request, the pair, and the description. */
+/**
+ * The layout of an attempt: the library's request, the pair, and the
+ * description.
+ */
 export interface ConversionLayout {
 	request: lightning.ConversionRequest;
 	pair: [ConversionProposal, ConversionProposal];
@@ -720,7 +732,8 @@ function checkedRoles(
 		)
 			no(P.large);
 	}
-	// Section 2's serials: anchors first, then coins; each output at its own.
+	// The proposal's serials: anchors first, then coins; each output at its
+	// own.
 	const at: Record<string, number> = {
 		'asset-change': 4,
 		withdrawal: 6,
@@ -749,8 +762,9 @@ function checkedRoles(
 }
 
 /**
- * The engine's facts against the terms, in initiator order, and N2: the
- * parent's value the engine's check 2 binds is the terms' P.
+ * The engine's facts against the terms, in initiator order, and the
+ * parent's value: the one the engine binds to the parent's own output must
+ * be the one the terms add up to.
  */
 function checkedBitcoin(input: ConversionLayoutInput): bigint {
 	const { ctx, terms, bitcoin } = input;
@@ -832,8 +846,9 @@ const descriptorHash = (o: lightning.DualFundingOutput): Buffer => {
 
 /**
  * The layout of a conversion: the pair's and the roles' checks, the
- * engine's facts and N2, to bitcoin the parent at N, the giver's fee from
- * R to B and N1 again; then T0's request (every input at the engine's
+ * engine's facts and the parent's value, to bitcoin the parent at N, the
+ * giver's fee from what the weight asks to the budget, and the proofs'
+ * size again; then the library's request (every input at the engine's
  * sequence) and the description both hosts give alike.
  */
 export async function conversionLayout(
@@ -852,14 +867,16 @@ export async function conversionLayout(
 	let parent: ConversionParent | undefined;
 	if (!toAsset) {
 		parent = await input.parent();
-		// The fresh keys are not the parent's (T0's rule, named here).
+		// The fresh keys are not the parent's (the library's rule, named
+		// here).
 		const old = [hex(parent.initiatorKey), hex(parent.acceptorKey)];
 		if (pair.some((p) => old.includes(p.jointKey))) no(X.unexpected);
-		// N2 to bitcoin: the histories' anchor pays the parent's value.
+		// The parent's value to bitcoin: the histories' anchor pays it.
 		const anchor = proof.fileLastProof(parent.histories[0]).anchorTx;
 		if (anchor.txOut[ctx.parent.outputIndex]?.value !== value) no(X.value);
 	}
-	// The giver's fee, from R of the described transaction to B.
+	// The giver's fee, from what the described transaction's weight asks to
+	// the budget.
 	const kinds: ('p2tr' | 'p2wpkh')[] = [];
 	let inSats = 0n;
 	for (const i of inputs) {
@@ -890,8 +907,8 @@ export async function conversionLayout(
 		fee > BigInt(terms.fees.budgets[terms.giver])
 	)
 		no(X.fee);
-	// N1 again: to an asset over the pair's histories, so the taker checks
-	// too; to bitcoin over the parent's own files.
+	// The proofs' size again: to an asset over the pair's histories, so the
+	// taker checks too; to bitcoin over the parent's own files.
 	if (
 		!conversionProofsFit(
 			toAsset ? 'to-asset' : 'to-bitcoin',
@@ -1060,9 +1077,9 @@ export async function conversionLayout(
 	return { request, pair, ...(parent && { parent }), description };
 }
 
-// The plan's last part and its two-form reader live in the store module
-// (#2151 T5b1), so the era module reads `final` through this one reader
-// without importing this module, which imports the era module.
+// The plan's last part and its two-form reader live in the store module,
+// so the era module reads `final` through this one reader without
+// importing this module, which imports the era module.
 export { readConversionFinal, type ConversionFinalPart };
 
 /** What each of the plan's parts holds. */
@@ -1071,7 +1088,7 @@ interface PlanParts {
 	auth: Buffer;
 	final: ConversionFinalPart;
 }
-/** How each part is kept: the signatures in base64, `final` in plain JSON (#2151 T3a). */
+/** How each part is kept: the signatures in base64, `final` in plain JSON. */
 const PLAN_PART_CODECS: {
 	[P in keyof PlanParts]: [
 		(value: PlanParts[P]) => string,
@@ -1085,8 +1102,7 @@ const PLAN_PART_CODECS: {
 
 /**
  * The giver's units are still its own and reserved by the attempt's tag,
- * else `text`: authorize's check (#2151 T2b), which sign repeats with its
- * own text (T4a1).
+ * else `text`: authorize's check, which sign repeats with its own text.
  */
 export const conversionUnitsHeld = async (
 	wallet: AssetLightningWallet,
@@ -1139,7 +1155,7 @@ export interface ConversionPlanInput {
  * again. Finalize's answer is always rebuilt from its part, so a replay
  * gives the same object: to bitcoin never a root or proofs. Consent and
  * authorize keep their bytes in base64; finalize keeps its part in plain
- * JSON (#2151 T3a), read in either form.
+ * JSON, read in either form.
  */
 export function conversionPlan(
 	input: ConversionPlanInput

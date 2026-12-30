@@ -46,7 +46,7 @@ const phaseOf = (attempt?: Partial<Attempt>): string | undefined =>
 			? PHASES[attempt.state]
 			: 'returned';
 
-describe('a switch that is cut off, in @ts-tap/beignet/extension', function () {
+describe('a switch that is cut off, in @doberge/beignet/extension', function () {
 	this.timeout(120000);
 	before(function () {
 		if (!engineFits()) this.skip();

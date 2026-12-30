@@ -1,4 +1,4 @@
-import type { rfq } from 'ts-tap';
+import type { rfq } from 'doberge';
 import { AssetRefusal } from './extension-codes';
 import { within } from './extension-pass';
 

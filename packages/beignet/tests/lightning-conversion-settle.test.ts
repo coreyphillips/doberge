@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import * as native from 'beignet/lightning';
-import { proof, tapchannel, tapgarden, type TapError } from 'ts-tap';
+import { proof, tapchannel, tapgarden, type TapError } from 'doberge';
 import { formatHeight, peerFormat } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import {

@@ -1,7 +1,7 @@
 import type { Wallet, Result } from 'beignet';
 import type { BIP32Interface } from 'bip32';
 import * as ecc from '@bitcoinerlab/secp256k1';
-import { TapError, encoding, keychain, store } from 'ts-tap';
+import { TapError, encoding, keychain, store } from 'doberge';
 
 export const BeignetErrorCode = {
 	Wallet: 'ERR_BEIGNET_WALLET',
@@ -24,7 +24,7 @@ export const BeignetErrorCode = {
 export type BeignetErrorCode =
 	(typeof BeignetErrorCode)[keyof typeof BeignetErrorCode];
 
-declare module 'ts-tap' {
+declare module 'doberge' {
 	interface TapErrorCodes {
 		beignet: BeignetErrorCode;
 	}
@@ -37,7 +37,7 @@ export const unwrap = <T>(result: Result<T>): T => {
 	return result.value;
 };
 
-/** The contract now lives in ts-tap's store module, beside the flow stores. */
+/** The contract now lives in doberge's store module, beside the flow stores. */
 export type KeyIndexStore = store.KeyIndexStore;
 export const MemoryKeyIndexStore = store.MemoryKeyIndexStore;
 export type MemoryKeyIndexStore = store.MemoryKeyIndexStore;

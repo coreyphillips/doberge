@@ -2,7 +2,7 @@ import * as ecc from '@bitcoinerlab/secp256k1';
 import { expect } from 'chai';
 import * as native from 'beignet/lightning';
 import { initEccLib } from 'bitcoinjs-lib';
-import { lightning, rfq, type TapError } from 'ts-tap';
+import { lightning, rfq, type TapError } from 'doberge';
 import { peerFormat } from '../../../tests/unit/joint_format';
 import {
 	assetLightningBackup,

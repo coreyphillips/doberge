@@ -2,7 +2,7 @@ import * as ecc from '@bitcoinerlab/secp256k1';
 import * as native from 'beignet/lightning';
 import { initEccLib } from 'bitcoinjs-lib';
 import { expect } from 'chai';
-import { lightning } from 'ts-tap';
+import { lightning } from 'doberge';
 import { lightningStore } from '../src/lightning';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
 import {

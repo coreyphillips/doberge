@@ -9,7 +9,7 @@ import {
 	proof,
 	tapchannelmsg,
 	type TapError
-} from 'ts-tap';
+} from 'doberge';
 import { otherTree } from '../../../tests/unit/joint_format';
 import { readConversionFinal } from '../src/lightning-conversion-plan';
 import type { ConversionProposal } from '../src/lightning-conversion-propose';

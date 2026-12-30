@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Psbt } from 'bitcoinjs-lib';
-import { asset, lightning, mssmt, proof } from 'ts-tap';
+import { asset, lightning, mssmt, proof } from 'doberge';
 import * as entry from '../src/lightning';
 import type { AssetLightningEvent } from '../src/lightning';
 import {

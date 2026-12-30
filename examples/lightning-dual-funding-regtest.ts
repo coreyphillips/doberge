@@ -17,14 +17,14 @@ import {
 	proof,
 	tapfreighter,
 	tapgarden
-} from 'ts-tap';
-import { BeignetErrorCode, unwrap } from '@ts-tap/beignet';
+} from 'doberge';
+import { BeignetErrorCode, unwrap } from '@doberge/beignet';
 import {
 	BeignetLightningErrorCode,
 	createAssetLightningHost,
 	isSpliceParentObservationPending,
 	lightningStore
-} from '@ts-tap/beignet/lightning';
+} from '@doberge/beignet/lightning';
 import {
 	activationHeights,
 	bitcoin,
@@ -232,7 +232,7 @@ export function wallet(
 	};
 	const durable = openDurable(join(dir, role + '-assets.sqlite'));
 	const extension: IBeignetExtension = {
-		id: 'ts-tap',
+		id: 'doberge',
 		api: 1,
 		version: '1.0.0',
 		attach(context) {

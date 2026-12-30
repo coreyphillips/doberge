@@ -4,8 +4,8 @@ import { EventEmitter } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chain } from 'beignet/lightning';
 import { Transaction } from 'bitcoinjs-lib';
-import { createBeignetAdapter, unwrap } from '@ts-tap/beignet';
-import { restoreAssetLightningBackup } from '@ts-tap/beignet/lightning';
+import { createBeignetAdapter, unwrap } from '@doberge/beignet';
+import { restoreAssetLightningBackup } from '@doberge/beignet/lightning';
 import {
 	asset,
 	courier,
@@ -16,7 +16,7 @@ import {
 	tapchannelmsg,
 	tapfreighter,
 	tapgarden
-} from 'ts-tap';
+} from 'doberge';
 import { DualFundingWallet } from '../packages/beignet/src/lightning-dual-funding';
 import { encodeFundingEvidence } from '../packages/beignet/src/lightning-dual-funding-data';
 import type { AssetPayoutScope } from '../packages/beignet/src/lightning-engine';

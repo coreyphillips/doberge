@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { BeignetErrorCode } from '@ts-tap/beignet';
-import { isTapError } from 'ts-tap';
+import { BeignetErrorCode } from '@doberge/beignet';
+import { isTapError } from 'doberge';
 
 type Outpoint = { txid: string; index: number };
 interface Receipt {

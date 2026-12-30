@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import * as ecc from '@bitcoinerlab/secp256k1';
 import * as native from 'beignet/lightning';
 import { initEccLib, Transaction } from 'bitcoinjs-lib';
-import { encoding, type lightning } from 'ts-tap';
+import { encoding, type lightning } from 'doberge';
 // As the HC recovery tests: the world's proofs are the source tree's.
 import { asset, proof, tapgarden } from '../../../src';
 import { DualFundingWallet } from '../src/lightning-dual-funding';

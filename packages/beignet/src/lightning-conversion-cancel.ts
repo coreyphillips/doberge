@@ -1,5 +1,5 @@
 import { Psbt, Transaction, type PsbtTxInput } from 'bitcoinjs-lib';
-import { isTapError, proof, WalletErrorCode, type lightning } from 'ts-tap';
+import { isTapError, proof, WalletErrorCode, type lightning } from 'doberge';
 import {
 	readConversionParts,
 	type ConversionParts
@@ -35,13 +35,13 @@ import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 import type { AssetLightningWallet } from './lightning-service';
 
 /*
- * The conversion's cancel (#2151 T4b1, contract v1.2): the quote giver
- * signs a bitcoin-only transaction that spends its reserved coins, and
- * confirmed wallet coins only when those fall short, back to its own
- * wallet, which conflicts an unconfirmed candidate out of the mempool. The
- * engine records an answer before it broadcasts it, so the answer is kept
- * as the attempt's `cancel` part before it is returned, and replayed until
- * a re-ask shows the engine did not take it.
+ * The conversion's cancel (beignet#2151): the quote giver signs a
+ * bitcoin-only transaction that spends its reserved coins, and confirmed
+ * wallet coins only when those fall short, back to its own wallet, which
+ * conflicts an unconfirmed candidate out of the mempool. The engine
+ * records an answer before it broadcasts it, so the answer is kept as the
+ * attempt's `cancel` part before it is returned, and replayed until a
+ * re-ask shows the engine did not take it.
  */
 
 /** What the cancel refuses with, beside the context, abandoned and digest texts. */
@@ -71,7 +71,7 @@ const within = <T>(text: string, check: () => T): T => {
 	}
 };
 
-/** The engine's highest target, `min(ceil(rate), 250,000)` (ACT:315, :2359). */
+/** The engine's highest target, `min(ceil(rate), 250,000)`. */
 const MAX_TARGET = 250_000;
 /** Core's and Beignet's P2TR dust: the cancel's one output must hold this much. */
 const DUST = 330n;
@@ -105,15 +105,15 @@ const kindOf = (script: Buffer): 'p2wpkh' | 'p2tr' | undefined =>
 			: undefined;
 /**
  * A transaction the engine hands, read by its bytes and parsed with this
- * host's own bitcoinjs-lib (N3): an engine resolved elsewhere brings its
- * own copy, whose objects no `instanceof` here takes.
+ * host's own bitcoinjs-lib: an engine resolved elsewhere brings its own
+ * copy, whose objects no `instanceof` here takes.
  */
 const copied = (tx: unknown): Transaction =>
 	Transaction.fromBuffer(
 		Buffer.from((tx as { toBuffer(): Buffer }).toBuffer())
 	);
 
-/** The cancel's context as checked and copied (section 2 step 1). */
+/** The cancel's context as checked and copied. */
 export interface ConversionCancelContext {
 	channelId: string;
 	peer: string;
@@ -137,10 +137,10 @@ export interface ConversionCancelContext {
 }
 
 /**
- * Section 2 step 1: every field the engine hands, copied, else the context
- * text. The target is the engine's `min(ceil(rate), 250,000)` of a
- * positive rate, so any safe integer from 1 (M2): a 1 sat/vB estimate
- * comes as 250, below the 253 a funding's floor is.
+ * Every field the engine hands, copied, else the context text. The target
+ * is the engine's `min(ceil(rate), 250,000)` of a positive rate, so any
+ * safe integer from 1: a 1 sat/vB estimate comes as 250, below the 253 a
+ * funding's floor is.
  */
 export function conversionCancelContext(
 	src: IAssetConversionCancel
@@ -204,15 +204,18 @@ export function conversionCancelContext(
 }
 
 /**
- * The `cancel` part (section 5), in plain JSON with the canonical check:
- * the answer exactly as returned, binary fields in hex and sats in decimal,
- * what it was priced against, the output script a re-sign pays again and
- * the outpoints of the coins it added, frozen under the cancel tag.
+ * The `cancel` part, in plain JSON with the canonical check: the answer
+ * exactly as returned, binary fields in hex and sats in decimal, what it
+ * was priced against, the output script a re-sign pays again and the
+ * outpoints of the coins it added, frozen under the cancel tag.
  */
 export interface ConversionCancelPart {
 	version: 1;
 	finalDigest: string;
-	/** The cancel's own txid, display order: what T4b2 matches a conflict against. */
+	/**
+	 * The cancel's own txid, display order: what the revert matches a
+	 * conflict against.
+	 */
 	txid: string;
 	transaction: string;
 	scripts: string[];
@@ -268,7 +271,7 @@ interface Spend {
 	value: bigint;
 }
 
-/** What the cancel's scope read and checked (section 2 steps 2 to 5). */
+/** What the cancel's scope read and checked. */
 export interface CancelScope extends ConversionParts {
 	/** The candidate, as `final` keeps it. */
 	tx: Transaction;
@@ -281,9 +284,9 @@ export interface CancelScope extends ConversionParts {
 }
 
 /**
- * Section 2 steps 2 to 5, store reads only: the record by its id through
- * the shared part reader with the cancel's own check (S1), `signed` and
- * this context's, its final digest and candidate; the taker refused; no
+ * The cancel's scope, store reads only: the record by its id through the
+ * shared part reader with the cancel's own check, `signed` and this
+ * context's, its final digest and candidate; the taker refused; no
  * `digest/` row; then the frozen funding. Any difference is the differs
  * text, an abandoned record the abandoned text and an unreadable row the
  * digest's own.
@@ -292,8 +295,8 @@ export function cancelScope(
 	store: lightning.LightningStore,
 	c: ConversionCancelContext
 ): CancelScope {
-	// Step 2. The cancel context has no roles and no parent, so the record
-	// is compared in the fields the context has.
+	// The cancel context has no roles and no parent, so the record is
+	// compared in the fields the context has.
 	const parts = readConversionParts(
 		store,
 		c.attempt,
@@ -318,24 +321,24 @@ export function cancelScope(
 		)
 			throw Error('attempt');
 	});
-	// Step 3: a defence, before any wallet read. The engine asks only a
-	// side with inputs (ACT:2307), and the taker has none.
+	// A defence, before any wallet read: the engine asks only a side with
+	// inputs, and the taker has none.
 	if (parts.record.role !== 'giver') no(X.taker);
-	// Step 4: a lock precedes every `digest/` row, and the engine asks no
-	// cancel once a lock is on disk; a row of any status means the
-	// candidate confirmed here. T4a2's strict reader throws its own text.
+	// A lock precedes every `digest/` row, and the engine asks no cancel
+	// once a lock is on disk; a row of any status means the candidate
+	// confirmed here. A row that does not read throws its reader's own text.
 	if (store.transaction((tx) => readConversionDigest(tx, c.finalDigest)))
 		no(X.confirmed);
-	// After step 4, so a row of each says the digest's text first (#2151
-	// T4b2, section 5): the engine asks no cancel after a revert, and the
-	// revert's pass owns the stored cancel from its row on. Before start()
-	// this refusal makes the store's answer NotReady too.
+	// After the `digest/` row, so that its text is the one said where both
+	// rows stand: the engine asks no cancel after a revert, and the revert's
+	// pass owns the stored cancel from its row on. Before start() this
+	// refusal makes the store's answer NotReady too.
 	if (store.transaction((tx) => conversionReverted(tx, c.finalDigest)))
 		no(CONVERSION_REVERT_TEXTS.reverted);
 	// And after a close of the candidate settled its part (#240).
 	if (store.transaction((tx) => conversionClosed(tx, c.finalDigest)))
 		no(CONVERSION_CLOSED_TEXTS.closed);
-	// Step 5: the frozen funding.
+	// The frozen funding.
 	return within(X.differs, (): CancelScope => {
 		const bytes = unbytes(parts.final.transaction);
 		if (!c.unsigned.toBuffer().equals(bytes)) throw Error('unsigned');
@@ -370,7 +373,7 @@ export function cancelScope(
 			} else if (prev.own) own.push(n);
 		}
 		// Every one of this side's inputs, anchors and coins alike, at its
-		// candidate index and its proposal's prevout (F6).
+		// candidate index and its proposal's prevout.
 		if (shared < 0 || c.inputs.length !== own.length) throw Error('inputs');
 		for (const [k, n] of own.entries()) {
 			const at = tx.ins[n];
@@ -385,9 +388,9 @@ export function cancelScope(
 			)
 				throw Error('input');
 		}
-		// The candidate's own fee (N4, R6): the context has no parent, so the
-		// shared prevout is the exits' parent funding at the shared input's
-		// own index, which T4a1 bound to the record's parent.
+		// The candidate's own fee: the context has no parent, so the shared
+		// prevout is the exits' parent funding at the shared input's own
+		// index, which sign bound to the record's parent.
 		const receipt = readConversionJson<IAssetConversionExitReceipt>(
 			parts.exits!
 		);
@@ -409,13 +412,14 @@ export function cancelScope(
 				)
 			) -
 			sum(tx.outs.map((o) => BigInt(o.value)));
-		// An engine that drifts from its own request (ACT:467-488) would have
-		// the host price below rule 3: with a recorded child the context
+		// An engine that drifts from its own request would have the host
+		// price below BIP 125 rule 3: with a recorded child the context
 		// counts its fee too, and without one exactly the candidate's.
 		if (c.child ? c.candidateFeeSats < fee : c.candidateFeeSats !== fee)
 			throw Error('fee');
 		// This side's plain coins: every coin of its reservation, each a
-		// native witness coin (T2's rule) with its input data in the local PSBT.
+		// native witness coin, as the proposal takes them, with its input
+		// data in the local PSBT.
 		const local = own.some((n) => spent.get(point(tx.ins[n]))!.coin)
 			? new Set(
 					Psbt.fromBase64(parts.local.psbt!).txInputs.map((i) => point(i))
@@ -465,12 +469,12 @@ export function cancelScope(
 }
 
 /**
- * T2's `W` over the cancel (section 4): its unsigned size times 4, 2 for
- * the marker and flag, 66 per P2TR input (its only key-path stack, a
- * 64-byte signature) and 108 per P2WPKH input (the longest low-S
- * signature, 72 bytes, with its key). Every signed form weighs at most
- * this, and every floor only grows with weight, so a fee priced here
- * still meets the floors once signed.
+ * The cancel's weight, estimated as `conversionWeight` estimates the
+ * candidate's: its unsigned size times 4, 2 for the marker and flag, 66
+ * per P2TR input (its only key-path stack, a 64-byte signature) and 108
+ * per P2WPKH input (the longest low-S signature, 72 bytes, with its key).
+ * Every signed form weighs at most this, and every floor only grows with
+ * weight, so a fee priced here still meets the floors once signed.
  */
 export const cancelWeight = (
 	spends: readonly { script: Buffer }[],
@@ -492,15 +496,15 @@ export const cancelWeight = (
 };
 
 /**
- * The smallest fee that meets the engine's three floors at `weight`
- * (fact 4, ACT:2583-2612), each the mempool's or the engine's own:
+ * The smallest fee that meets the engine's three floors at `weight`, each
+ * the mempool's or the engine's own:
  * - BIP 125 rules 3 and 4: the candidate's whole fee (its recorded
  *   child's included) and 1 sat per vbyte of the cancel;
  * - the engine's target, `ceil(feeratePerKw * weight / 1000)`;
- * - rule 6, a feerate strictly above the candidate's, on its unsigned
- *   vsize as the engine reads it at the giver: that term is the smaller,
- *   so the stricter, and with a child it implies the engine's package
- *   check too.
+ * - Core's own further rule, a feerate strictly above the candidate's, on
+ *   its unsigned vsize as the engine reads it at the giver: that term is
+ *   the smaller, so the stricter, and with a child it implies the engine's
+ *   package check too.
  */
 export const cancelFee = (
 	c: Pick<
@@ -547,10 +551,10 @@ const storedAnswer = (
 });
 
 /**
- * Section 5 rule 4: before `start()`, a stored answer that meets this
- * context, from the store alone, or a throw. It reads no wallet, so it
- * makes no change-spend check; the caller checks that no call of the
- * attempt is in flight, and awaits nothing between that and its return.
+ * Before `start()`: a stored answer that meets this context, from the
+ * store alone, or a throw. It reads no wallet, so it makes no change-spend
+ * check; the caller checks that no call of the attempt is in flight, and
+ * awaits nothing between that and its return.
  */
 export function cancelFromStore(
 	store: lightning.LightningStore,
@@ -564,7 +568,10 @@ export function cancelFromStore(
 	return storedAnswer(s.answered);
 }
 
-/** The tombstone and the state again, in the transaction that writes or removes the part (T1a's rule). */
+/**
+ * The tombstone and the state again, in the transaction that writes or
+ * removes the part.
+ */
 const writable = (
 	tx: lightning.LightningStoreTransaction,
 	attempt: string
@@ -580,20 +587,20 @@ const lost = (error: unknown): never => {
 };
 
 /**
- * Section 3's change-spend check (S3, R1): the candidate's bitcoin change
- * pays the wallet's own taproot key, and Beignet's selection takes an
- * unconfirmed coin, so a wallet send may spend it. That send is a
- * descendant `candidateFeeSats` does not count: the cancel would either
- * not relay, or win and evict a payment the user made. `transactionStatus`
- * comes first: nothing spends an output of a transaction no mempool or
- * block holds, and `spender` fetches the candidate itself, which throws for
- * one its Electrum does not know, as every timeout cancel's is. The
- * recorded child is no wallet send: the fee counts it and the cancel
- * evicts it. A throw from either read refuses with its own text. A wallet
- * send that spends an output of the recorded child is not looked for,
- * and the fee does not count it either. No child is recorded while the
- * host has no `signConversionBump`; the change that adds that member
- * looks for such a send as this looks for a spend of the change.
+ * The change-spend check: the candidate's bitcoin change pays the wallet's
+ * own taproot key, and Beignet's selection takes an unconfirmed coin, so a
+ * wallet send may spend it. That send is a descendant `candidateFeeSats`
+ * does not count: the cancel would either not relay, or win and evict a
+ * payment the user made. `transactionStatus` comes first: nothing spends
+ * an output of a transaction no mempool or block holds, and `spender`
+ * fetches the candidate itself, which throws for one its Electrum does not
+ * know, as every timeout cancel's is. The recorded child is no wallet
+ * send: the fee counts it and the cancel evicts it. A throw from either
+ * read refuses with its own text. A wallet send that spends an output of
+ * the recorded child is not looked for, and the fee does not count it
+ * either. No child is recorded while the host has no `signConversionBump`;
+ * the change that adds that member looks for such a send as this looks for
+ * a spend of the change.
  */
 const changeUnspent = async (
 	wallet: AssetLightningWallet,
@@ -618,12 +625,11 @@ const changeUnspent = async (
 };
 
 /**
- * Section 5 rule 1, the replay: the stored answer when it meets this
- * context's three floors at its own weight, and every coin it added is
- * still listed frozen under the cancel tag and reads unspent. Else
- * undefined, and the caller signs again: a coin that lost its freeze or
- * its outpoint would make the stored cancel one the network refuses for
- * good once the engine records it.
+ * The replay: the stored answer when it meets this context's three floors
+ * at its own weight, and every coin it added is still listed frozen under
+ * the cancel tag and reads unspent. Else undefined, and the caller signs
+ * again: a coin that lost its freeze or its outpoint would make the stored
+ * cancel one the network refuses for good once the engine records it.
  */
 const replayed = async (
 	wallet: AssetLightningWallet,
@@ -649,12 +655,12 @@ const replayed = async (
 };
 
 /**
- * The wallet coins the cancel may add (section 3), in the order it tries
- * them: the removed part's own first, then the largest first. Each is
- * confirmed (Core refuses a replacement that adds an unconfirmed input,
- * BIP 125 rule 2, and the engine checks no confirmation), a native
- * witness coin `reserveSpliceBitcoin` takes, frozen by nothing (rule 3
- * released the cancel tag, so a coin still under it is a fault, never a
+ * The wallet coins the cancel may add, in the order it tries them: the
+ * removed part's own first, then the largest first. Each is confirmed
+ * (Core refuses a replacement that adds an unconfirmed input, BIP 125 rule
+ * 2, and the engine checks no confirmation), a native witness coin
+ * `reserveSpliceBitcoin` takes, frozen by nothing (`signCancel` released
+ * the cancel tag first, so a coin still under it is a fault, never a
  * pick), no unspent asset record's anchor (spent without a transfer, its
  * units burn) and none of the candidate's inputs or outputs.
  */
@@ -714,9 +720,9 @@ const price = (
 };
 
 /**
- * Section 3's PSBT, built fresh as T4a1's `fundingPsbt` builds one: the
- * local PSBT's global keys, so the conversion's reservation record is the
- * one the wallet's `checkFunding` reads and every reserved coin must be an
+ * The cancel's PSBT, built fresh as `fundingPsbt` builds one: the local
+ * PSBT's global keys, so the conversion's reservation record is the one
+ * the wallet's `checkFunding` reads and every reserved coin must be an
  * input frozen under its tag; each reserved coin with the local PSBT's
  * input data and each added coin with the cancel reservation's; every
  * input's `witnessUtxo` at its checked prevout; then the one output.
@@ -763,8 +769,8 @@ const cancelPsbt = (
 /**
  * One stack per input, each verified against its prevout by the splice's
  * check with low S for P2WPKH, before anything is written: the engine
- * checks only a reserved input's witness (ACT:2568-2572), so a bad added
- * one would be a recorded cancel the network refuses for good.
+ * checks only a reserved input's witness, so a bad added one would be a
+ * recorded cancel the network refuses for good.
  */
 const checkedStacks = (
 	cancel: Transaction,
@@ -783,13 +789,13 @@ const checkedStacks = (
 	});
 
 /**
- * Section 5 rule 3, a sign with no part. It first releases the cancel tag:
- * no stored answer names those coins, so they are this attempt's own
- * leftovers (a crash between the freeze and the part, or a re-sign's
- * removed part). It pays `carried.output` again when a re-sign removed a
- * part, else a fresh script of the wallet's own taproot key, as the
- * candidate's change is made. It tries the removed part's coins first,
- * and on any refusal from here it releases the cancel tag again.
+ * A sign with no part. It first releases the cancel tag: no stored answer
+ * names those coins, so they are this attempt's own leftovers (a crash
+ * between the freeze and the part, or a re-sign's removed part). It pays
+ * `carried.output` again when a re-sign removed a part, else a fresh
+ * script of the wallet's own taproot key, as the candidate's change is
+ * made. It tries the removed part's coins first, and on any refusal from
+ * here it releases the cancel tag again.
  */
 const signCancel = async (
 	wallet: AssetLightningWallet,
@@ -812,9 +818,9 @@ const signCancel = async (
 		// never the shared input, which only both sides together can spend.
 		const added: Spend[] = [];
 		let priced = price(c, s.coins, output);
-		// With the reserved coins short, in either direction (fact 7), the
-		// fewest confirmed coins of the wallet, each read unspent before it
-		// is reserved: the listing is the last scan's, the engine checks no
+		// With the reserved coins short, in either direction, the fewest
+		// confirmed coins of the wallet, each read unspent before it is
+		// reserved: the listing is the last scan's, the engine checks no
 		// spend, and a cancel that spends a spent coin is refused for good.
 		if (priced.value < DUST)
 			for (const coin of await addable(wallet, c, s, carried.added)) {
@@ -831,7 +837,7 @@ const signCancel = async (
 			? Psbt.fromBase64(await anchor.reserveSpliceBitcoin!(tag, added))
 			: undefined;
 		const spends = [...s.coins, ...added];
-		// Finality the engine takes and the host relies on (P3): version 2,
+		// Finality the engine takes and the host relies on: version 2,
 		// locktime 0, and every sequence final, so no BIP 68 lock.
 		const cancel = new Transaction();
 		cancel.version = 2;
@@ -871,8 +877,8 @@ const signCancel = async (
 			output: hex(output),
 			added: added.map((coin) => point(coin))
 		};
-		// T1a's rule for every part: written in the transaction that reads
-		// the tombstone, the record still `signed`, before the answer leaves.
+		// As every part, written in the transaction that reads the tombstone,
+		// the record still `signed`, before the answer leaves.
 		store.transaction((tx) => {
 			writable(tx, c.attempt);
 			tx.put(conversionPartKey(c.attempt, 'cancel'), conversionJson(part));
@@ -887,7 +893,7 @@ const signCancel = async (
 	} catch (error) {
 		// What this call froze is no answer's: give it back, and throw this
 		// call's own refusal. A release that fails waits for the next ask,
-		// whose rule 3 releases first, or the attempt's end.
+		// which releases first, or the attempt's end.
 		try {
 			await anchor.releaseFunding!(tag);
 		} catch (failure) {
@@ -898,10 +904,10 @@ const signCancel = async (
 };
 
 /**
- * `signConversionCancel` inside the wallet lock (contract v1.2): the scope,
- * the wallet's capabilities before any wallet write, the reserved coins'
- * freeze, the change-spend check, then section 5's rules: the replay, the
- * re-sign and the sign with no part.
+ * `signConversionCancel` inside the wallet lock: the scope, the wallet's
+ * capabilities before any wallet write, the reserved coins' freeze, the
+ * change-spend check, then the answer: the replay, the re-sign or the sign
+ * with no part.
  */
 export async function conversionCancel(
 	wallet: AssetLightningWallet,
@@ -910,7 +916,7 @@ export async function conversionCancel(
 	report: (error: unknown) => void
 ): Promise<IAssetConversionCancelSigned> {
 	const s = cancelScope(store, c);
-	// Step 6 (M1): every member the cancel calls, before any wallet write.
+	// Every member the cancel calls, before any wallet write.
 	const anchor = wallet.anchor;
 	if (
 		typeof anchor.walletCoins !== 'function' ||
@@ -920,10 +926,10 @@ export async function conversionCancel(
 		typeof anchor.releaseFunding !== 'function'
 	)
 		no(X.wallet);
-	// Step 7. T2 gives the giver a coin always, so none is a fault. The
-	// freeze is the conversion's reservation record's, which the signer
-	// reads again. They are not checked unspent (N5): a candidate in a
-	// mempool spends them, and that is when a cancel matters.
+	// A giver's proposal always adds a coin, so none is a fault. The freeze
+	// is the conversion's reservation record's, which the signer reads
+	// again. They are not checked unspent: a candidate in a mempool spends
+	// them, and that is when a cancel matters.
 	if (!s.coins.length) no(X.noCoin);
 	try {
 		await anchor.checkReservedSpliceBitcoin!(s.local.psbt!);
@@ -935,11 +941,11 @@ export async function conversionCancel(
 	if (s.answered) {
 		const replay = await replayed(wallet, c, s.answered);
 		if (replay) return replay;
-		// Rule 2, the re-sign: the stored part goes first, in its own
-		// transaction, before any wallet call. A re-ask proves the engine did
-		// not record it (it records before it broadcasts, one per digest), so
-		// it was never broadcast, and its inputs are the host's again
-		// (AOP:562-567). Its coins and its script are kept in memory only.
+		// The re-sign: the stored part goes first, in its own transaction,
+		// before any wallet call. A re-ask proves the engine did not record
+		// it (it records before it broadcasts, one per digest), so it was
+		// never broadcast, and its inputs are the host's again. Its coins and
+		// its script are kept in memory only.
 		carried.added = [...s.answered.added];
 		carried.output = Buffer.from(s.answered.output, 'hex');
 		store.transaction((tx) => {

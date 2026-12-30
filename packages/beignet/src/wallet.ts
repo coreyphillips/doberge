@@ -22,7 +22,7 @@ import {
 	tapfreighter,
 	tapsend,
 	tappsbt
-} from 'ts-tap';
+} from 'doberge';
 import {
 	BeignetKeys,
 	BeignetErrorCode,
@@ -51,6 +51,7 @@ const STAGED_SEND_DEFAULTS: Omit<
 	minFee: 1,
 	max: false
 };
+// Wallets have stored these three, so they keep the library's first name.
 const TAG = 'ts-tap-anchor';
 const FEE_TAG = 'ts-tap-fee:';
 const FUNDING_KEY = Buffer.concat([
@@ -72,8 +73,8 @@ const fundingTag = (id?: string): string => {
 };
 /**
  * The refusals of a channel funding's selection over its confirmed coins
- * after which it selects again over every coin (TF1): too few coins, or a
- * fee past the caller's limit or the adapter's own. Any other throw stands.
+ * after which it selects again over every coin: too few coins, or a fee
+ * past the caller's limit or the adapter's own. Any other throw stands.
  */
 const SELECT_AGAIN: readonly string[] = [
 	BeignetLightningErrorCode.FundingInputs,
@@ -365,8 +366,8 @@ export class BeignetWallet implements AnchorWallet {
 				0,
 				Math.ceil(feeRate * 2000) - total,
 				// A channel's funding also pads by the anchors' extra fee beyond
-				// their value (TF1), so a largest-first pick never leaves a
-				// negative refund while other coins would pay it.
+				// their value, so a largest-first pick never leaves a negative
+				// refund while other coins would pay it.
 				channel === 'funding' ? extraFee - anchorValue : 0
 			);
 			const txs = outputs.map((o, i) => ({
@@ -570,8 +571,8 @@ export class BeignetWallet implements AnchorWallet {
 					);
 				return { psbt, fee };
 			};
-			// Which coins (TF1, G-A). A channel's fresh funding takes the fewest
-			// that pay, largest first, whatever the wallet prefers: from the
+			// Which coins. A channel's fresh funding takes the fewest that
+			// pay, largest first, whatever the wallet prefers: from the
 			// confirmed coins (a listed height above 0), and from every coin
 			// only when those are too few or pay only past a fee limit. Both
 			// passes select from the one read above. A retry or a reclaim
@@ -912,10 +913,10 @@ export class BeignetWallet implements AnchorWallet {
 		return psbt;
 	}
 	/**
-	 * Every coin of the Bitcoin wallet's last scan, frozen or not (#2151
-	 * T4b1): its outpoint (display order), output script, value and height,
-	 * 0 while unconfirmed. `frozen` is the reservation id when every frozen
-	 * entry of the coin carries one funding tag, as `ownsFeeCoin` reads a
+	 * Every coin of the Bitcoin wallet's last scan, frozen or not: its
+	 * outpoint (display order), output script, value and height, 0 while
+	 * unconfirmed. `frozen` is the reservation id when every frozen entry of
+	 * the coin carries one funding tag, as `ownsFeeCoin` reads a
 	 * reservation's coin, and `'other'` for any other frozen entry: an
 	 * anchor's protection, another freezer's tag, or two reservations. A
 	 * conversion cancel chooses the coins it adds from this, so it reads

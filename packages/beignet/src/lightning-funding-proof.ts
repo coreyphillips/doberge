@@ -6,7 +6,7 @@ import {
 	tapfreighter,
 	tapgarden,
 	TapError
-} from 'ts-tap';
+} from 'doberge';
 import { BeignetLightningErrorCode } from './lightning-errors';
 import type { AssetRecoveryService } from './lightning-recovery-service';
 

@@ -3,15 +3,14 @@
  * `lightning-*` file takes the engine's values and types from here, so a
  * change in the engine's asset channel API is a change to this file alone.
  *
- * Beignet 0.41.0 and 0.42.0 have no asset channels. What they lack is
- * declared here by shape, copied from the engine's
- * `src/lightning/channel/auxiliary.ts` and `auxiliary-funding.ts`, so the
- * adapter builds against either of them and `assetLightningSupport()` says
- * at run time whether the installed engine can run a channel.
+ * What Beignet 0.41.0 and 0.42.0 lacked is declared here by shape, copied
+ * from the engine's `src/lightning/channel/auxiliary.ts` and
+ * `auxiliary-funding.ts`. `assetLightningSupport()` says at run time
+ * whether the installed engine can run a channel.
  */
 import * as native from 'beignet/lightning';
 import type * as bitcoin from 'bitcoinjs-lib';
-import { lightning, TapError } from 'ts-tap';
+import { lightning, TapError } from 'doberge';
 import type { WalletSpliceObservation } from './lightning-dual-splice-adoption';
 import { BeignetLightningErrorCode } from './lightning-errors';
 
@@ -833,7 +832,7 @@ export interface IAssetOpeningHtlcPayout {
 		sequence: number;
 	}): Buffer;
 }
-/** The attempt a conversion host call concerns (#2151). */
+/** The attempt a conversion host call concerns (beignet#2151). */
 export interface IAssetConversionContext {
 	channelId: string;
 	peer: string;
@@ -864,8 +863,8 @@ export interface ByOpeningRole<T> {
 
 /**
  * The parent's facts the engine checks a conversion's terms against, from
- * the read its own checks make, by opening role in the terms' own forms
- * (#2151). Given only to the two terms calls.
+ * the read its own checks make, by opening role in the terms' own forms.
+ * Given only to the two terms calls.
  */
 export interface IAssetConversionParentFacts {
 	/** Lowercase hex; the terms' `targetType` must equal it. */
@@ -891,10 +890,10 @@ export interface IAssetConversionTermsContext extends IAssetConversionContext {
 }
 /**
  * The released candidate at a block, as the engine's lock hands it to the
- * three funding members (#2151 T4a2): the splice's observation (the
- * channel, the final digest in hex, the candidate's txid in display order
- * and output, the block and its height, and `currentLock()`) with the
- * attempt's peer, id and direction. It has no roles and no parent.
+ * three funding members: the splice's observation (the channel, the final
+ * digest in hex, the candidate's txid in display order and output, the
+ * block and its height, and `currentLock()`) with the attempt's peer, id
+ * and direction. It has no roles and no parent.
  */
 export interface IAssetConversionFundingConfirmation extends WalletSpliceObservation {
 	peer: string;
@@ -902,11 +901,11 @@ export interface IAssetConversionFundingConfirmation extends WalletSpliceObserva
 	direction: 'to-asset' | 'to-bitcoin';
 }
 /**
- * The context of `signConversionCancel` (#2151 T4b1), as the engine's
- * Step 6c1 declares it: the released candidate unsigned, this side's
- * inputs of it (its anchors and coins alike) and the fee and target the
- * cancel must beat. Asked only of a side with inputs, so never of the
- * taker. The transactions are the engine's own bitcoinjs-lib objects.
+ * The context of `signConversionCancel`, as the engine declares it: the
+ * released candidate unsigned, this side's inputs of it (its anchors and
+ * coins alike) and the fee and target the cancel must beat. Asked only of
+ * a side with inputs, so never of the taker. The transactions are the
+ * engine's own bitcoinjs-lib objects.
  */
 export interface IAssetConversionCancel {
 	channelId: string;
@@ -937,17 +936,20 @@ export interface IAssetConversionCancel {
 	/** This side's recorded bump child, fully signed, which the cancel evicts. */
 	child?: bitcoin.Transaction;
 }
-/** What `signConversionCancel` answers (#2151 T4b1): the cancel, fully signed, and one prevout per input. */
+/**
+ * What `signConversionCancel` answers: the cancel, fully signed, and one
+ * prevout per input.
+ */
 export interface IAssetConversionCancelSigned {
 	transaction: bitcoin.Transaction;
 	prevouts: { scripts: Buffer[]; values: bigint[] };
 }
 /**
- * The context of `revertConversionFunding` (#2151 T4b2), as the engine's
- * Step 6a declares it: a released conversion ended without adopting, by a
- * conflict of one of its inputs, a close of its parent, or a stuck verdict
- * after its reconcile. The engine rebuilds it from its own rows at each
- * tell, and tells again at every start until an answer resolves.
+ * The context of `revertConversionFunding`, as the engine declares it: a
+ * released conversion ended without adopting, by a conflict of one of its
+ * inputs, a close of its parent, or a stuck verdict after its reconcile.
+ * The engine rebuilds it from its own rows at each tell, and tells again
+ * at every start until an answer resolves.
  */
 export interface IAssetConversionRevert {
 	channelId: string;
@@ -969,10 +971,10 @@ export interface IAssetConversionRevert {
 	localInput: boolean;
 }
 /**
- * The terms of a conversion both hosts confirm by digest (#2151). Every
- * side is named by its opening role, so both build the same bytes; the
- * canonical form is JSON in this key order, the two optional keys left out
- * when absent.
+ * The terms of a conversion both hosts confirm by digest. Every side is
+ * named by its opening role, so both build the same bytes; the canonical
+ * form is JSON in this key order, the two optional keys left out when
+ * absent.
  */
 export interface IAssetConversionTerms {
 	version: 1;
@@ -1015,7 +1017,7 @@ export interface IAssetConversionTerms {
 }
 /**
  * What the engine's start of a conversion resolves with once the terms are
- * sent (#2151): the attempt and the terms digest in lowercase hex.
+ * sent: the attempt and the terms digest in lowercase hex.
  */
 export interface IConversionStartResult {
 	started: true;
@@ -1026,7 +1028,7 @@ export interface IConversionStartResult {
 }
 /**
  * A channel's conversion as the engine's listing gives it: the newest
- * attempt only, and without the agreement's reference (#2151).
+ * attempt only, and without the agreement's reference.
  */
 export interface IConversionStatus {
 	state:
@@ -1060,7 +1062,7 @@ export interface IConversionStatus {
 }
 /**
  * What the engine knows of a conversion's bitcoin side, rebuilt for each
- * describe and prepare call, initiator first where paired (#2151 T2b).
+ * describe and prepare call, initiator first where paired.
  */
 export interface IAssetConversionBitcoin {
 	/** The candidate funding keys, from `splice_init` and `splice_ack`. */
@@ -1088,7 +1090,7 @@ export interface IAssetConversionBitcoin {
 		dustLimitSats: AssetOpenPair<bigint>;
 	};
 }
-/** Units of one issuance that move in a conversion (#2151 T2b). */
+/** Units of one issuance that move in a conversion. */
 export interface IAssetConversionMovement {
 	/** 64 lowercase hex characters. */
 	assetId: string;
@@ -1100,7 +1102,7 @@ export interface IAssetConversionMovement {
 }
 /**
  * A host's description of a conversion's layout, initiator first where
- * paired (#2151 T2b): both hosts give the same one for an attempt.
+ * paired: both hosts give the same one for an attempt.
  */
 export interface IAssetConversionDescription {
 	inputs: readonly {
@@ -1135,7 +1137,7 @@ export interface IAssetConversionDescription {
 		maxBytes: number;
 	}[])[];
 }
-/** The plan's frozen funding (#2151 T2b). */
+/** The plan's frozen funding. */
 export interface IAssetConversionFunding {
 	layoutDigest: Buffer;
 	transaction: Buffer;
@@ -1147,8 +1149,8 @@ export interface IAssetConversionFunding {
 	fundingProofs?: Buffer;
 }
 /**
- * The plan over the layout the engine checked and hashed (#2151 T2b): its
- * digest is equal at both hosts, and each call answers once.
+ * The plan over the layout the engine checked and hashed: its digest is
+ * equal at both hosts, and each call answers once.
  */
 export interface IAssetConversionPlan {
 	/** 32 bytes. */
@@ -1164,7 +1166,7 @@ export interface IAssetConversionPlan {
 	): Promise<IAssetConversionFunding>;
 }
 /**
- * The channel state a cooperative close pays out (#202 TC2): the engine's
+ * The channel state a cooperative close pays out (#202): the engine's
  * close types, as `channel/asset-close-provider` of its 0.47.4 declares
  * them. Pairs are in the channel opener's order.
  */
@@ -1243,8 +1245,8 @@ export interface IAssetCloseReceipt {
 	txid: string;
 }
 /**
- * A funding output as a conversion's exit views name it (#2151 T3a): its
- * transaction, its index and this side's view of its two keys.
+ * A funding output as a conversion's exit views name it: its transaction,
+ * its index and this side's view of its two keys.
  */
 export interface IFinalFundingReference {
 	fundingTxHex: string;
@@ -1275,11 +1277,11 @@ export interface IFinalOpeningTerms {
 	commitmentFeeratePerKw: number;
 }
 /**
- * One branch of a conversion's exits as a host sees it (#2151 T3a): its
- * type, funding and both holders' views, built without leaves. The holders
- * are the update round's own holder view, which takes what the engine
- * hands. No released engine names a branch's depth; one that does names
- * the parent's recorded depth and the candidate's lock depth.
+ * One branch of a conversion's exits as a host sees it: its type, funding
+ * and both holders' views, built without leaves. The holders are the
+ * update round's own holder view, which takes what the engine hands. No
+ * released engine names a branch's depth; one that does names the parent's
+ * recorded depth and the candidate's lock depth.
  */
 export type IAssetConversionHostBranch =
 	| {
@@ -1311,7 +1313,7 @@ export interface IAssetConversionWithdrawal {
 	/** The output's owner by serial parity: the buyer. */
 	owner: 'local' | 'remote';
 }
-/** What both hosts sign and verify a conversion's exits against (#2151 T3a). */
+/** What both hosts sign and verify a conversion's exits against. */
 export interface IAssetConversionHostExitViews {
 	/** The candidate's commitment terms: the channel's, at the terms' commitment feerate. */
 	terms: IFinalOpeningTerms;
@@ -1329,14 +1331,14 @@ export interface IAssetConversionHostExitViews {
 	withdrawals?: readonly IAssetConversionWithdrawal[];
 }
 /**
- * A host's verified exit evidence (#2151 T3a): an asset branch's holder
- * leaves and proofs, and `null`, written out, for a plain branch.
+ * A host's verified exit evidence: an asset branch's holder leaves and
+ * proofs, and `null`, written out, for a plain branch.
  */
 export interface IAssetConversionExitEvidence {
 	parent: Record<'local' | 'remote', IAssetOpenExit> | null;
 	candidate: Record<'local' | 'remote', IAssetOpenExit> | null;
 }
-/** A retained exit's leaf, in hex (#2151 T3b). */
+/** A retained exit's leaf, in hex. */
 export interface IStoredSpliceLeaf {
 	script: string;
 	leafVersion?: number;
@@ -1352,7 +1354,7 @@ export interface IStoredSpliceHtlc {
 	outputLeaf: IStoredSpliceLeaf | null;
 	secondLevelLeaf: IStoredSpliceLeaf | null;
 }
-/** One holder of a retained asset branch, as the engine stores it (#2151 T3b). */
+/** One holder of a retained asset branch, as the engine stores it. */
 export interface IAssetSpliceHolderRecovery {
 	point: string;
 	localBalanceMsat: string;
@@ -1363,7 +1365,7 @@ export interface IAssetSpliceHolderRecovery {
 	toRemote: IStoredSpliceLeaf | null;
 	htlcs: IStoredSpliceHtlc[];
 }
-/** One holder of a retained plain branch (#2151 T3b). */
+/** One holder of a retained plain branch. */
 export interface IPlainHolderRecovery {
 	point: string;
 	localBalanceMsat: string;
@@ -1371,7 +1373,7 @@ export interface IPlainHolderRecovery {
 	feeratePerKw: number;
 	htlcs: [];
 }
-/** A conversion's plain branch as the engine retains it (#2151 T3b). */
+/** A conversion's plain branch as the engine retains it. */
 export interface IPlainExitBranch {
 	type: 'plain';
 	channelType: string;
@@ -1384,7 +1386,7 @@ export interface IPlainExitBranch {
 	localRecovery: IPlainHolderRecovery;
 	remoteRecovery: IPlainHolderRecovery;
 }
-/** A conversion's asset branch as the engine retains it (#2151 T3b). */
+/** A conversion's asset branch as the engine retains it. */
 export interface IAssetExitBranch {
 	type: 'asset';
 	feeratePerKw: number;
@@ -1402,7 +1404,10 @@ export interface IAssetExitBranch {
 	remoteProofs: string;
 }
 export type IFinalExitBranch = IAssetExitBranch | IPlainExitBranch;
-/** To bitcoin, at the buyer: one owned withdrawal movement and the proof file of its output and issuance (#2151 T3b). */
+/**
+ * To bitcoin, at the buyer: one owned withdrawal movement and the proof
+ * file of its output and issuance.
+ */
 export interface IAssetConversionWithdrawalReceipt {
 	outputIndex: number;
 	assetId: string;
@@ -1412,9 +1417,9 @@ export interface IAssetConversionWithdrawalReceipt {
 	proof: string;
 }
 /**
- * What a host retains of a conversion's exits (#2151 T3b): both branches
- * as the engine retains them and, to bitcoin at the buyer, one withdrawal
- * receipt per owned movement.
+ * What a host retains of a conversion's exits: both branches as the engine
+ * retains them and, to bitcoin at the buyer, one withdrawal receipt per
+ * owned movement.
  */
 export interface IAssetConversionExitReceipt {
 	channelId: string;
@@ -1447,8 +1452,8 @@ export interface IAuxiliaryDualFunding {
 	/** Synchronous: a throw refuses the round with its text, before either side records it. */
 	checkAssetUpdate?: import('./lightning-dual-funding').DualFundingWallet['checkAssetUpdate'];
 	/**
-	 * The conversion splice (#2151). The engine converts a channel only for
-	 * a host with every conversion member, and then sets bit 463 itself.
+	 * The conversion splice. The engine converts a channel only for a host
+	 * with every conversion member, and then sets bit 463 itself.
 	 */
 	assetConversionVersion?: 1;
 	/** How far below its own fee estimate the engine's floor goes, in sat/kw. */
@@ -1459,39 +1464,68 @@ export interface IAuxiliaryDualFunding {
 	verifyConversionTerms?: import('./lightning-dual-conversion').DualConversionHost['verifyConversionTerms'];
 	/** Called before a start too: after a restart the engine tells an end from its constructor. */
 	abandonConversion?: import('./lightning-dual-conversion').DualConversionHost['abandonConversion'];
-	/** This side's half of a verified conversion: the giver's coins and units, the taker's nothing (#2151 T2a). */
+	/**
+	 * This side's half of a verified conversion: the giver's coins and
+	 * units, the taker's nothing.
+	 */
 	proposeConversion?: import('./lightning-dual-conversion').DualConversionHost['proposeConversion'];
-	/** The layout both proposals describe, the same at both hosts (#2151 T2b). */
+	/** The layout both proposals describe, the same at both hosts. */
 	describeConversion?: import('./lightning-dual-conversion').DualConversionHost['describeConversion'];
-	/** The plan over the layout the engine hashed: its calls answer once each (#2151 T2b). */
+	/**
+	 * The plan over the layout the engine hashed: its calls answer once
+	 * each.
+	 */
 	prepareConversion?: import('./lightning-dual-conversion').DualConversionHost['prepareConversion'];
-	/** This side's share of the candidate's exits at the channel's state, once per attempt (#2151 T3a). */
+	/**
+	 * This side's share of the candidate's exits at the channel's state,
+	 * once per attempt.
+	 */
 	signConversionExits?: import('./lightning-dual-conversion').DualConversionHost['signConversionExits'];
-	/** Both shares checked, and the evidence the engine builds the candidate's commitments from (#2151 T3a). */
+	/**
+	 * Both shares checked, and the evidence the engine builds the
+	 * candidate's commitments from.
+	 */
 	verifyConversionExits?: import('./lightning-dual-conversion').DualConversionHost['verifyConversionExits'];
-	/** Both branches of the exits as the engine retains them, and to bitcoin the buyer's withdrawal receipts (#2151 T3b). */
+	/**
+	 * Both branches of the exits as the engine retains them, and to bitcoin
+	 * the buyer's withdrawal receipts.
+	 */
 	retainConversionExits?: import('./lightning-dual-conversion').DualConversionHost['retainConversionExits'];
-	/** This side's witnesses of the candidate funding, `[]` at the taker, kept before they are answered (#2151 T4a1). */
+	/**
+	 * This side's witnesses of the candidate funding, `[]` at the taker,
+	 * kept before they are answered.
+	 */
 	signConversionFunding?: import('./lightning-dual-conversion').DualConversionHost['signConversionFunding'];
-	/** The released candidate and its proofs at the lock depth, before this side's lock; writes nothing (#2151 T4a2). */
+	/**
+	 * The released candidate and its proofs at the lock depth, before this
+	 * side's lock; writes nothing.
+	 */
 	verifyConversionFunding?: import('./lightning-dual-conversion').DualConversionHost['verifyConversionFunding'];
-	/** The conversion's outcome imported at the adoption block, with the `digest/` and `era/` rows (#2151 T4a2). */
+	/**
+	 * The conversion's outcome imported at the adoption block, with the
+	 * `digest/` and `era/` rows.
+	 */
 	confirmConversionFunding?: import('./lightning-dual-conversion').DualConversionHost['confirmConversionFunding'];
-	/** The adopted candidate left the chain: what confirm imported is quarantined, and nothing is deleted (#2151 T4a2). */
+	/**
+	 * The adopted candidate left the chain: what confirm imported is
+	 * quarantined, and nothing is deleted.
+	 */
 	retractConversionFunding?: import('./lightning-dual-conversion').DualConversionHost['retractConversionFunding'];
-	/** The giver's bitcoin-only cancel of a released candidate, kept before it is answered, and never broadcast (#2151 T4b1). */
+	/**
+	 * The giver's bitcoin-only cancel of a released candidate, kept before
+	 * it is answered, and never broadcast.
+	 */
 	signConversionCancel?: import('./lightning-dual-conversion').DualConversionHost['signConversionCancel'];
 	/**
 	 * A released conversion ended without adopting, answered from the store
-	 * alone, its wallet half run after it under the wallet lock (#2151 T4b2).
-	 * Called before a start too, as abandon is: the engine tells a revert
-	 * from its told pass. The fifteenth member, handed with the opt-in since
-	 * #2151 T4b4: with it the host is complete, and a generation 6 node
-	 * sets bit 463.
+	 * alone, its wallet half run after it under the wallet lock. Called
+	 * before a start too, as abandon is: the engine tells a revert from its
+	 * told pass. The fifteenth member, handed with the opt-in: with it the
+	 * host is complete, and a generation 6 node sets bit 463.
 	 */
 	revertConversionFunding?: import('./lightning-dual-conversion').DualConversionHost['revertConversionFunding'];
 	/**
-	 * The cooperative close (#202 TC3). The engine closes a channel this way
+	 * The cooperative close (#202). The engine closes a channel this way
 	 * only with a host that has every close member, and then sets bit 467
 	 * itself.
 	 */
@@ -1791,9 +1825,9 @@ export interface IAssetNode {
 	getAuxiliaryPaymentHtlcs?(paymentHash: Buffer): IAuxiliaryPaymentHtlc[];
 	getPayment(paymentHash: Buffer): IPaymentInfo | undefined;
 	/**
-	 * Starts converting a channel under the host's agreement `reference`
-	 * (#2151): resolves once the terms are sent, and a refusal throws its
-	 * text. Absent on an engine before 0.47.0.
+	 * Starts converting a channel under the host's agreement `reference`:
+	 * resolves once the terms are sent, and a refusal throws its text.
+	 * Absent on an engine before 0.47.0.
 	 */
 	startConversion?(
 		channelId: Buffer,
@@ -1870,7 +1904,7 @@ export interface IAssetScripts {
 	): { success: ITaprootLeafSpend; timeout: ITaprootLeafSpend };
 	/**
 	 * The funding output whose key commits to the asset root; without a
-	 * root, a plain channel's (#2151 T3a), whose key commits to none.
+	 * root, a plain channel's, whose key commits to none.
 	 */
 	createTaprootFundingScript(
 		localFundingPubkey: Buffer,
@@ -1933,9 +1967,9 @@ export interface AssetLightningSupport {
 	/** The version in the engine's package.json, when it can be read. */
 	engineVersion?: string;
 	/**
-	 * What the engine lacks: the contract constant or the version of it this
-	 * adapter was written for, a surface of the contract, a node method, a
-	 * script builder or a feature bit.
+	 * What the engine lacks: the constant that names its asset channel
+	 * contract, or the version of it this adapter was written for, one of
+	 * its surfaces, a node method, a script builder or a feature bit.
 	 */
 	missing: string[];
 	/** The version of the asset channel contract the engine states, when it states one. */

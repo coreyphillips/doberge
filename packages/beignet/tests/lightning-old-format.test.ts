@@ -12,7 +12,7 @@ import {
 	vm,
 	type tapgarden,
 	type TapError
-} from 'ts-tap';
+} from 'doberge';
 import {
 	now,
 	pid,

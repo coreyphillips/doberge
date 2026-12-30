@@ -6,7 +6,7 @@ import {
 	TapError,
 	tapgarden,
 	type mssmt
-} from 'ts-tap';
+} from 'doberge';
 import { SEED_MISMATCH, spliceEra } from './lightning-asset-era';
 import type { AssetCloseRefusal } from './lightning-channel';
 import {
@@ -268,11 +268,11 @@ function readAuthorization(raw: Buffer): {
 
 /**
  * The cooperative close of an asset channel of the private splice profile,
- * this host's half (#202 TC2): it agrees a close with the peer's host, signs
+ * this host's half (#202): it agrees a close with the peer's host, signs
  * this side's shares of the joint asset funding, and keeps the proofs of
  * this side's outputs before the engine signs. `retainClose` and
  * `abandonClose` answer from the store alone, before a start too. Once the
- * close is deep enough `confirmClose` brings this side's units home (TC3).
+ * close is deep enough `confirmClose` brings this side's units home.
  */
 export class DualCloseHost {
 	private attached: Attached | undefined;

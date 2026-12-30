@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import * as native from 'beignet/lightning';
-import { proof, tapchannel, tapgarden, type TapError } from 'ts-tap';
+import { proof, tapchannel, tapgarden, type TapError } from 'doberge';
 import type { ConversionLocalPlan } from '../src/lightning-conversion-propose';
 import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
 import {

@@ -13,7 +13,7 @@ import {
 	type tapfreighter,
 	type tapsend,
 	vm
-} from 'ts-tap';
+} from 'doberge';
 import { BeignetErrorCode } from './keys';
 import {
 	abandonAssetOpen,
@@ -129,7 +129,7 @@ export interface AssetLightningWallet {
 		/**
 		 * Every coin of the Bitcoin wallet's last scan, with its height (0
 		 * while unconfirmed) and `frozen`, the reservation id that holds it
-		 * or `'other'` (#2151 T4b1). Without it a conversion cancel refuses.
+		 * or `'other'`. Without it a conversion cancel refuses.
 		 */
 		walletCoins?(): Promise<
 			{
@@ -559,8 +559,8 @@ export interface AssetChannelView {
 	/**
 	 * A channel of the profile converted to an asset (`AssetProfileChannelView`'s
 	 * `converted`): its funding, group, decimals and assets are its current
-	 * era's, and payments take its units as any channel's (#2151 T5b3), so
-	 * its payment balances are its view's, and 0 only while it is `held`.
+	 * era's, and payments take its units as any channel's, so its payment
+	 * balances are its view's, and 0 only while it is `held`.
 	 */
 	converted?: true;
 	/**
@@ -3066,21 +3066,21 @@ export class AssetLightningService {
 	 */
 	async resume(): Promise<void> {
 		this.active();
-		// The conversion reverts' wallet half (#2151 T4b2), with the opt-in
-		// only: a kept cancel is broadcast again and its freeze ended at its
-		// depth here, at each block. Not awaited, and it never rejects: it
-		// takes the wallet lock per marker, which this pass must not wait on.
-		// The late settle (T4b3) is chained after it, over the channels the
-		// listing holds, and is not awaited either: its chain reads can wait.
-		// The restored import (T7b) is chained after the settle, as the
-		// settle is after the reverts: a restored primary's engine never asks
-		// confirm again for a conversion it recorded, so this pass, at node-up
-		// and at each block, is what brings its owned outputs home. The
-		// re-anchor (#240) is chained after it: the engine never confirms a
-		// retracted adoption again, so it brings that conversion's own outputs
-		// back at the candidate's new block. The closed pass (#240) is last:
-		// the engine neither confirms nor reverts a release whose candidate's
-		// branch closed.
+		// The conversion reverts' wallet half, with the opt-in only: a kept
+		// cancel is broadcast again and its freeze ended at its depth here,
+		// at each block. Not awaited, and it never rejects: it takes the
+		// wallet lock per marker, which this pass must not wait on. The late
+		// settle is chained after it, over the channels the listing holds,
+		// and is not awaited either: its chain reads can wait. The restored
+		// import is chained after the settle, as the settle is after the
+		// reverts: a restored primary's engine never asks confirm again for a
+		// conversion it recorded, so this pass, at node-up and at each block,
+		// is what brings its owned outputs home. The re-anchor (#240) is
+		// chained after it: the engine never confirms a retracted adoption
+		// again, so it brings that conversion's own outputs back at the
+		// candidate's new block. The closed pass (#240) is last: the engine
+		// neither confirms nor reverts a release whose candidate's branch
+		// closed.
 		const conversions = this.options.conversions;
 		if (conversions) {
 			const reverting = conversions.revertPass();
@@ -3097,12 +3097,12 @@ export class AssetLightningService {
 		try {
 			this.payments.reconcileReservations();
 		} finally {
-			// The conversion's prune (#2151 T7c), right after the book's own
-			// prune of this resume, which its use rows follow: not chained
-			// after the passes, so a hung settle never holds it. A stored
-			// book quote that does not parse throws above, and the prune then
-			// keeps only the use rows. It is synchronous and never throws, so
-			// resume()'s own rejection is unchanged.
+			// The conversion's prune, right after the book's own prune of this
+			// resume, which its use rows follow: not chained after the passes,
+			// so a hung settle never holds it. A stored book quote that does
+			// not parse throws above, and the prune then keeps only the use
+			// rows. It is synchronous and never throws, so resume()'s own
+			// rejection is unchanged.
 			void conversions?.prunePass();
 		}
 		try {
@@ -4200,10 +4200,10 @@ export class AssetLightningService {
 			...(this.payments.oldFormat(info) ? { oldFormat: true as const } : {}),
 			// A converted or held channel's payment balance is 0, but the units
 			// its row lists are this side's: a close of it is over only once
-			// they are back (#2151 T5b1). Any other view's free units are its
-			// payment balance. After a force close the units of an HTLC can
-			// still come to this side, by its timeout or by a preimage: a side
-			// with no free units is not over while one is out (#256).
+			// they are back. Any other view's free units are its payment
+			// balance. After a force close the units of an HTLC can still come
+			// to this side, by its timeout or by a preimage: a side with no
+			// free units is not over while one is out (#256).
 			recovery: this.recoveryOf(
 				status,
 				String(info.state),
@@ -4225,8 +4225,8 @@ export class AssetLightningService {
 
 	/** The decimal display of a channel's issuance, from its meta, kept once found. */
 	private profileDecimals(channelId: Buffer, issuance: Buffer): number {
-		// Keyed by the issuance too (#2151 T5b1): a channel converted to bitcoin
-		// and back to an asset holds another issuance, whose meta is another's.
+		// Keyed by the issuance too: a channel converted to bitcoin and back
+		// to an asset holds another issuance, whose meta is another's.
 		const key = hex(channelId) + ':' + hex(issuance);
 		let found = this.decimals.get(key);
 		if (found === undefined) {
@@ -5635,25 +5635,25 @@ export class AssetLightningService {
 
 	/**
 	 * Asks the peer of `channelId`, a primary, for a conversion quote this
-	 * wallet takes (#2151, with `dualFunding.assetConversion`, on regtest):
-	 * to an asset over a plain channel, `asset` naming the asset ID to buy,
-	 * or to bitcoin over a channel of the private splice profile, the asset
-	 * its ledger holds. `feeRate` in sat/vB, as an open takes it, prices the
-	 * flat fee at `ceil(250 * feeRate)` sat/kw, from 253 to 100,000; the
-	 * quote lives `lifetimeSeconds`, 120 by default, 30 to 600. The rate and
-	 * the fee are firm until `expiresAt`, the amount only an estimate, a few
-	 * units high for a taker that opened the channel: a start converts the
-	 * whole balance at the engine's facts then. To an asset it asks for as
-	 * many units beside the sale as the peer offers: `receiveUnits`, which
-	 * this wallet can be paid right after the conversion. Refused before the
-	 * peer is asked, in this order: a closed service, a host without the
-	 * option, a channel the node does not list, a peer not connected, a
-	 * conversion in progress, an HTLC, a pending asset payment change, an
-	 * undelivered update, a round in progress, to bitcoin a ledger the host
-	 * cannot convert or proofs over their limit, and balances that leave
-	 * nothing to trade or put a side below the channel's reserve. Each refusal
-	 * names its reason, one of `ASSET_CONVERSION_REASONS`, as
-	 * `details.reason`.
+	 * wallet takes (beignet#2151, with `dualFunding.assetConversion`, on
+	 * regtest): to an asset over a plain channel, `asset` naming the asset
+	 * ID to buy, or to bitcoin over a channel of the private splice profile,
+	 * the asset its ledger holds. `feeRate` in sat/vB, as an open takes it,
+	 * prices the flat fee at `ceil(250 * feeRate)` sat/kw, from 253 to
+	 * 100,000; the quote lives `lifetimeSeconds`, 120 by default, 30 to 600.
+	 * The rate and the fee are firm until `expiresAt`, the amount only an
+	 * estimate, a few units high for a taker that opened the channel: a
+	 * start converts the whole balance at the engine's facts then. To an
+	 * asset it asks for as many units beside the sale as the peer offers:
+	 * `receiveUnits`, which this wallet can be paid right after the
+	 * conversion. Refused before the peer is asked, in this order: a closed
+	 * service, a host without the option, a channel the node does not list,
+	 * a peer not connected, a conversion in progress, an HTLC, a pending
+	 * asset payment change, an undelivered update, a round in progress, to
+	 * bitcoin a ledger the host cannot convert or proofs over their limit,
+	 * and balances that leave nothing to trade or put a side below the
+	 * channel's reserve. Each refusal names its reason, one of
+	 * `ASSET_CONVERSION_REASONS`, as `details.reason`.
 	 */
 	async quoteConversion(params: {
 		channelId: Buffer;
@@ -5736,18 +5736,18 @@ export class AssetLightningService {
 
 	/**
 	 * The cues of `resume()`'s passes, from one listing read. The late
-	 * settle's (#2151 T4b3, S1): each channel the engine lists with its
-	 * conversion `held`, or as `ERRORED`. The `ERRORED` arm is not a
-	 * duplicate: the row's `conversion` is the newest attempt's, and a live
-	 * attempt or this side's start that withdrew before its record (a memory
-	 * end, kept for the rest of the process) is listed before the store's
-	 * fold, with no `held`, while the row's `state` comes from the manager's
-	 * own hold, set at the candidate's first sighting. A channel listed
-	 * `ERRORED` for another reason costs one read of its revert rows, none of
-	 * which passes the depth read unless its candidate confirmed. The closed
-	 * pass's (#240): `closedConversionCue`. The listing is a cue only: each
-	 * pass proves its rows on the chain. A listing that throws is said once
-	 * and cues neither.
+	 * settle's: each channel the engine lists with its conversion `held`, or
+	 * as `ERRORED`. The `ERRORED` arm is not a duplicate: the row's
+	 * `conversion` is the newest attempt's, and a live attempt or this
+	 * side's start that withdrew before its record (a memory end, kept for
+	 * the rest of the process) is listed before the store's fold, with no
+	 * `held`, while the row's `state` comes from the manager's own hold, set
+	 * at the candidate's first sighting. A channel listed `ERRORED` for
+	 * another reason costs one read of its revert rows, none of which passes
+	 * the depth read unless its candidate confirmed. The closed pass's
+	 * (#240): `closedConversionCue`. The listing is a cue only: each pass
+	 * proves its rows on the chain. A listing that throws is said once and
+	 * cues neither.
 	 */
 	private conversionCues(): { held: string[]; closed: string[] } {
 		try {

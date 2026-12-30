@@ -1,7 +1,7 @@
 import * as ecc from '@bitcoinerlab/secp256k1';
 import * as bitcoin from 'bitcoinjs-lib';
 import { expect } from 'chai';
-import { asset, proof, tapchannelmsg } from 'ts-tap';
+import { asset, proof, tapchannelmsg } from 'doberge';
 import * as entry from '../src/lightning';
 import { AssetChannelProvider } from '../src/lightning-channel';
 import { native } from '../src/lightning-engine';

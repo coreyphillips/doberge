@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import * as bitcoin from 'bitcoinjs-lib';
-import { tapchannel, tapchannelmsg, tapsend } from 'ts-tap';
+import { tapchannel, tapchannelmsg, tapsend } from 'doberge';
 import { AssetChannelProvider } from '../src/lightning-channel';
 
 /**

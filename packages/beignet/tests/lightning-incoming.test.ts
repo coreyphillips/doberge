@@ -2,7 +2,7 @@ import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { asset, lightning, mssmt, proof, rfq } from 'ts-tap';
+import { asset, lightning, mssmt, proof, rfq } from 'doberge';
 import {
 	createAssetLightningHost,
 	lightningStore,

@@ -1,5 +1,5 @@
 import { Transaction } from 'bitcoinjs-lib';
-import { asset, type lightning, mssmt, proof, tapgarden } from 'ts-tap';
+import { asset, type lightning, mssmt, proof, tapgarden } from 'doberge';
 import { hex, storedFundingTree, unbytes } from './lightning-dual-funding-data';
 import {
 	headlessHold,
@@ -78,15 +78,14 @@ export interface AssetProfileChannelView {
 	unreadable?: true;
 	/**
 	 * The channel's current era is a conversion's: its funding, group and
-	 * units are that conversion's, and payments take them as any channel's
-	 * (#2151 T5b3).
+	 * units are that conversion's, and payments take them as any channel's.
 	 */
 	converted?: true;
 	/**
 	 * The engine holds the channel on this era's funding: a retraction of
 	 * its conversion waits for reconciliation, a later conversion over it is
 	 * stuck, or a conversion it started from holds it with no head that
-	 * names it (#2151 T5b3). No payment takes its units.
+	 * names it. No payment takes its units.
 	 */
 	held?: true;
 }
@@ -102,13 +101,13 @@ const agreementKey = (channelId: string, height: bigint): string =>
  * then bisecting, with heights compared as numbers. The namespace holds
  * every round's records, which a scan would read and decrypt whole. The
  * head is that height when its receipt is retained, else the one below it,
- * and never a height below `from` (#2151 T5b1): heights continue across
- * eras, so the rows below an era's seed are an earlier era's rounds, whose
- * receipts name another funding. A conversion era's search starts at its
- * seed plus 1, and the opening's at 1. With `ceiling` (#2151 T5b3), the
- * seed of a stuck conversion over the era, no height above it is read as
- * agreed: those rounds would be the stuck era's. A defence only, since no
- * real flow writes a round above it (`readAssetEra`'s stuck era).
+ * and never a height below `from`: heights continue across eras, so the
+ * rows below an era's seed are an earlier era's rounds, whose receipts
+ * name another funding. A conversion era's search starts at its seed plus
+ * 1, and the opening's at 1. With `ceiling`, the seed of a stuck
+ * conversion over the era, no height above it is read as agreed: those
+ * rounds would be the stuck era's. A defence only, since no real flow
+ * writes a round above it (`readAssetEra`'s stuck era).
  */
 export const profileUpdateHead = (
 	store: lightning.LightningStore,
@@ -227,7 +226,7 @@ interface ViewFunding {
 /**
  * An opening's fundings as a round covers them: the root (the active
  * splice's head or the opening) and each pending splice candidate, read
- * as before #2151 T5b1, with this side's role and the group set on `view`
+ * as before conversions, with this side's role and the group set on `view`
  * as they read, so a fault after them keeps them.
  */
 const openingFundings = (
@@ -260,8 +259,7 @@ const openingFundings = (
 };
 
 /**
- * A conversion era's fundings (#2151 T5b1, contract v1.2 S3; #2151 T5b4a,
- * contract v1.2 section 2): the era's own funding as the base, from
+ * A conversion era's fundings: the era's own funding as the base, from
  * `funding()`, with its seed's units from `participants()`, this side's
  * first, then the era's own splice children by `conversionChildren`, the
  * one reader `liveFundings` shares: the root from the era's own splice
@@ -324,20 +322,19 @@ const conversionFundings = (
 
 /**
  * The view of `channelId` read from the store, with `htlcs` the engine's
- * info lists for it, beside the era that read gave (#2151 T5b4c, contract
- * v1.2 section 1): synchronous, store reads only, and never a throw. The
- * read is undefined when the store holds no asset era of the channel. A
- * read that fails (a reorganisation being reconciled, a funding with no
- * receipt at the head, a store fault) gives `unreadable`, with the fundings
- * read so far, and the fault goes to `onError`. A conversion era whose
- * seed mismatch row stands (#2151 T5b3) reads `unreadable` with no report,
- * which the round that found the mismatch made once. The era is always the
- * channel's current one, a conversion's included (#2151 T5b1), held by its
- * head's hold or by one no head names. `era` is the era that one read gave,
- * undefined with none or when reading it threw: the conversion's ledger
- * takes its seed from it, so the seed and the view come from the same
- * `era/` read and never from two that a write between them could split.
- * Internal: the public read is `readProfileChannel`.
+ * info lists for it, beside the era that read gave: synchronous, store
+ * reads only, and never a throw. The read is undefined when the store
+ * holds no asset era of the channel. A read that fails (a reorganisation
+ * being reconciled, a funding with no receipt at the head, a store fault)
+ * gives `unreadable`, with the fundings read so far, and the fault goes to
+ * `onError`. A conversion era whose seed mismatch row stands reads
+ * `unreadable` with no report, which the round that found the mismatch
+ * made once. The era is always the channel's current one, a conversion's
+ * included, held by its head's hold or by one no head names. `era` is the
+ * era that one read gave, undefined with none or when reading it threw:
+ * the conversion's ledger takes its seed from it, so the seed and the view
+ * come from the same `era/` read and never from two that a write between
+ * them could split. Internal: the public read is `readProfileChannel`.
  */
 export const profileRead = (
 	store: lightning.LightningStore,
@@ -364,8 +361,8 @@ export const profileRead = (
 		era = current;
 		// The flags first, so a view that fails after them still says them.
 		// The current era's hold is its head's, or one no head names, which
-		// the scan finds (#2151 T5b3): until the settle pass writes a late
-		// settle, and at a mempool sighting, only the engine's hold refuses.
+		// the scan finds: until the settle pass writes a late settle, and at
+		// a mempool sighting, only the engine's hold refuses.
 		if (current.kind === 'conversion') view.converted = true;
 		if (
 			current.hold !== undefined ||
@@ -473,9 +470,9 @@ export const profileRead = (
 /**
  * The view of `channelId` (`profileRead`'s read): the channel's current
  * era, read with its own hold and any no head names. No reader names
- * another era (#2151 T5b4c): the conversion's ledger, the one reader that
- * read the opening's, reads the current era's since a converted channel
- * converts to bitcoin.
+ * another era: the conversion's ledger, the one reader that read the
+ * opening's, reads the current era's since a converted channel converts to
+ * bitcoin.
  */
 export const readProfileChannel = (
 	store: lightning.LightningStore,
@@ -518,9 +515,9 @@ export const convertedFeerate = (
 /**
  * The decimal display of an issuance of the channel, from the meta its
  * first proof reveals, where a proposal of the current era carries that
- * proof file: the opening's either side, a conversion's giver (#2151
- * T5b1). Undefined when none does or it cannot be read: neither keeps a
- * decimal display of its own.
+ * proof file: the opening's either side, a conversion's giver. Undefined
+ * when none does or it cannot be read: neither keeps a decimal display of
+ * its own.
  */
 export const profileDecimalDisplay = (
 	store: lightning.LightningStore,

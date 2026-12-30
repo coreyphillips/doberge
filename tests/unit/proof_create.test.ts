@@ -130,7 +130,7 @@ const blockWith = (tx: MsgTx, height: number): AnchorBlock => {
 const genesisPoint = { hash: Buffer.alloc(32, 0x11), index: 1 };
 const meta: MetaReveal = {
 	type: 0,
-	data: Buffer.from('ts-tap test asset'),
+	data: Buffer.from('doberge test asset'),
 	universeCommitments: false,
 	unknownOddTypes: []
 };
@@ -153,14 +153,14 @@ const genesisAsset = (
 
 const normalGenesis: Genesis = {
 	firstPrevOut: genesisPoint,
-	tag: 'ts-tap-normal',
+	tag: 'doberge-normal',
 	metaHash: metaHash(meta),
 	outputIndex: 0,
 	type: AssetType.Normal
 };
 const collectibleGenesis: Genesis = {
 	firstPrevOut: genesisPoint,
-	tag: 'ts-tap-collectible',
+	tag: 'doberge-collectible',
 	metaHash: Buffer.alloc(32),
 	outputIndex: 0,
 	type: AssetType.Collectible

@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { asset, proof, type tapgarden } from 'ts-tap';
+import { asset, proof, type tapgarden } from 'doberge';
 import { assetLightningBackup } from '../src/lightning';
 import {
 	codeOf,

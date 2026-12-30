@@ -7,7 +7,7 @@ import {
 	tapgarden,
 	tappsbt,
 	type tapsend
-} from 'ts-tap';
+} from 'doberge';
 import {
 	bytes,
 	derivation,
@@ -40,13 +40,16 @@ import {
 } from './lightning-unit-coins';
 
 /*
- * A conversion's proposal (#2151 T2a): what each side's host gives the
+ * A conversion's proposal (beignet#2151): what each side's host gives the
  * engine at `proposeConversion`. Only the quote's giver brings coins: its
  * anchors to an asset, always one native witness coin, and the fee within
  * the terms' flat budget. The taker adds nothing (its budget is 0).
  */
 
-/** What `proposeConversion` refuses with, beside T1b's ledger texts. */
+/**
+ * What `proposeConversion` refuses with, beside the ledger texts of the
+ * terms.
+ */
 export const CONVERSION_PROPOSE_TEXTS = {
 	context: 'Asset conversion context differs from its record',
 	abandoned: 'Asset conversion attempt was abandoned',
@@ -71,9 +74,9 @@ const no = (text: string): never =>
 	refuse(BeignetLightningErrorCode.ConversionRefused, text);
 
 /**
- * N1's room for each proof file's new transition proof and its exclusion
- * proofs. The fee budget keeps the funding under 3,000 weight units, so
- * these are a few KiB: 64 KiB is ample.
+ * The size estimate's room for each proof file's new transition proof and
+ * its exclusion proofs. The fee budget keeps the funding under 3,000
+ * weight units, so these are a few KiB: 64 KiB is ample.
  */
 export const PROOF_MARGIN = 65_536;
 /** The engine's bound on a funding's proofs (and on any host answer). */
@@ -84,12 +87,12 @@ const MAX_PREV_TX = 65_535;
 const MAX_PREV_TXS = 1024 * 1024;
 
 /**
- * N1: the bytes a conversion's funding proofs come to, from the raw
- * lengths of the histories they carry, never decoded. To bitcoin the
- * core's codec (a 35-byte head, then per receipt 41 bytes, the history and
- * its new proof); to an asset the opening's JSON bundle of base64 files,
- * each output's file repeating every history: two files with an asset
- * change, one without.
+ * The bytes a conversion's funding proofs come to, from the raw lengths of
+ * the histories they carry, never decoded. To bitcoin the core's codec (a
+ * 35-byte head, then per receipt 41 bytes, the history and its new proof);
+ * to an asset the opening's JSON bundle of base64 files, each output's
+ * file repeating every history: two files with an asset change, one
+ * without.
  */
 export const conversionProofsEstimate = (
 	direction: lightning.ConversionDirection,
@@ -102,7 +105,7 @@ export const conversionProofsEstimate = (
 	return 1024 + Math.ceil((4 * (change ? 2 : 1) * (sum + PROOF_MARGIN)) / 3);
 };
 
-/** Whether N1's estimate is within the engine's 4 MiB. */
+/** Whether the size estimate is within the engine's 4 MiB. */
 export const conversionProofsFit = (
 	direction: lightning.ConversionDirection,
 	historyBytes: readonly number[],
@@ -190,12 +193,12 @@ export const conversionAmount = (
 const varint = (n: number): number => (n < 0xfd ? 1 : n <= 0xffff ? 3 : 5);
 
 /**
- * W: the candidate's weight with the giver's inputs and outputs, the
- * shared input and the funding output added here: the unsigned weight,
- * 2 for the marker and flag, 66 for the shared input and each P2TR
- * input, and 108 for each P2WPKH input. The engine prices P2WPKH at 107
- * (FSC); 108 is its witness with the longest low-S signature (72 bytes),
- * so `W` is never below the engine's estimate or any signed form.
+ * The candidate's weight with the giver's inputs and outputs, the shared
+ * input and the funding output added here: the unsigned weight, 2 for the
+ * marker and flag, 66 for the shared input and each P2TR input, and 108
+ * for each P2WPKH input. The engine prices P2WPKH at 107; 108 is its
+ * witness with the longest low-S signature (72 bytes), so this is never
+ * below the engine's estimate or any signed form.
  */
 export const conversionWeight = (
 	inputs: readonly ('p2tr' | 'p2wpkh')[],
@@ -320,7 +323,10 @@ export const storedConversionProposal = (
 	attempt: string
 ): Buffer => pack(storedConversionLocal(tx, attempt).proposal);
 
-/** A BIP 86 output script of `key`: the giver's change, and its cancel's output (#2151 T4b1). */
+/**
+ * A BIP 86 output script of `key`: the giver's change, and its cancel's
+ * output.
+ */
 export const bip86Script = (key: Buffer): Buffer =>
 	Buffer.concat([
 		Buffer.of(0x51, 32),
@@ -360,7 +366,7 @@ export interface GiverCoin {
 /**
  * To an asset, the units the giver sells and brings, and their raw histories:
  * chosen by `selectAssets`, but never from the coins `except`, and estimated
- * (N1) before any history is decoded or any unit reserved.
+ * before any history is decoded or any unit reserved.
  */
 const giverUnits = async (
 	wallet: AssetLightningWallet,
@@ -556,7 +562,7 @@ export async function giverCovers(
 /**
  * The giver's units, coins and fee, run inside the wallet lock after the
  * record was read there. To an asset its units are selected and their
- * histories estimated (N1) before any is reserved; then the wallet's own
+ * histories estimated before any is reserved; then the wallet's own
  * `fundTransfer` picks native witness coins for the fixed outputs and a
  * stand-in paying its taproot key that covers the contribution and the
  * shared input, which the wallet does not see. The change is priced again

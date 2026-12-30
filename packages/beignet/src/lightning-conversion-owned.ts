@@ -1,4 +1,4 @@
-import { asset, proof, tapgarden } from 'ts-tap';
+import { asset, proof, tapgarden } from 'doberge';
 import type { ConversionProposal } from './lightning-conversion-propose';
 import {
 	fundingFiles,
@@ -13,18 +13,18 @@ import type {
 } from './lightning-engine';
 
 /*
- * The owned outputs of a conversion's giver (#2151 T7b, contract v1.2
- * section 2 and N4): the entries confirm's file checks expect at this
- * side's own keys, built once for confirm and once for the backup's row.
- * Confirm imports these outputs as the giver's own, to bitcoin its
- * withdrawal and to an asset its change, and their proof files live only
- * in the host store's conversion parts, so a backup must carry them. This
- * is a leaf: it imports the data module and ts-tap at run time, and only
- * types besides, because the era module, which projects the backup's rows,
- * and the lock module, whose confirm checks the files, both import it, and
- * the lock module already imports the backup module, which imports the era
- * module. The `ours` check stays in the lock module: it needs the wallet,
- * which no backup has, so the restored import runs it itself.
+ * The owned outputs of a conversion's giver (beignet#2151): the entries
+ * confirm's file checks expect at this side's own keys, built once for
+ * confirm and once for the backup's row. Confirm imports these outputs as
+ * the giver's own, to bitcoin its withdrawal and to an asset its change,
+ * and their proof files live only in the host store's conversion parts, so
+ * a backup must carry them. This is a leaf: it imports the data module and
+ * doberge at run time, and only types besides, because the era module,
+ * which projects the backup's rows, and the lock module, whose confirm
+ * checks the files, both import it, and the lock module already imports
+ * the backup module, which imports the era module. The `ours` check stays
+ * in the lock module: it needs the wallet, which no backup has, so the
+ * restored import runs it itself.
  */
 
 /** One owned output's file as the checks expect it: an output and issuance, its units, keys and group. */
@@ -41,10 +41,9 @@ export interface OwnedEntry {
 }
 
 /**
- * A giver's owned conversion output as the backup carries it (#2151 T7b,
- * contract v1.2 section 1), fields in this order. The candidate is
- * witness-less, the key records are descriptors, and the files are public
- * proofs: nothing here can sign.
+ * A giver's owned conversion output as the backup carries it, fields in
+ * this order. The candidate is witness-less, the key records are
+ * descriptors, and the files are public proofs: nothing here can sign.
  */
 export interface ConversionOutputRow {
 	version: 1;

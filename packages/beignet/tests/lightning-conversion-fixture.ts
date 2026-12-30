@@ -1,4 +1,4 @@
-import { lightning, rfq, type mssmt, type tapgarden } from 'ts-tap';
+import { lightning, rfq, type mssmt, type tapgarden } from 'doberge';
 import { peerFormat } from '../../../tests/unit/joint_format';
 import { conversionMarkerRecord } from '../src/lightning-conversion-quote';
 import { DualConversionHost } from '../src/lightning-dual-conversion';

@@ -6,7 +6,7 @@ import {
 	tapchannel,
 	tapchannelmsg,
 	tapgarden
-} from 'ts-tap';
+} from 'doberge';
 import type { AssetLightningWallet } from './lightning-service';
 import {
 	bytes,
@@ -79,13 +79,13 @@ export interface UpdateReceipt {
 	ledger: UpdateLedger;
 }
 /**
- * A parent's secured receipt as a splice reads it (#2151 T5b4b, contract
- * v1.2 section 2): a round's `UpdateReceipt`, or at a conversion era's
- * seed the seed view, which only the splice's row 20 returns. The seed
- * view has no HTLC signatures, which the engine refuses for a parent the
- * conversion created, and no template txids, which no part keeps: the
- * live exits set both txids from their rebuild before reading them, and
- * no other reader of row 20 reads them.
+ * A parent's secured receipt as a splice reads it: a round's
+ * `UpdateReceipt`, or at a conversion era's seed the seed view, which only
+ * `loadSecuredSpliceInventory` returns. The seed view has no HTLC
+ * signatures, which the engine refuses for a parent the conversion
+ * created, and no template txids, which no part keeps: the live exits set
+ * both txids from their rebuild before reading them, and no other caller
+ * of it reads them.
  */
 export type SeedUpdateReceipt = Omit<
 	UpdateReceipt,
@@ -248,16 +248,15 @@ const isDigest = (d: unknown): d is Buffer =>
 	Buffer.isBuffer(d) && d.length === 32;
 /**
  * A conversion era's seed digest checked against what its first round
- * bound, once both sides' ids are known (#2151 T5b3, contract v1.2
- * section 3): one hash, every round, so a mismatch found by any call is
- * found again by every later one until its row stands. A receipt that does
- * not read refuses the round and never skips the check. A mismatch keeps
- * its row before it throws, in whichever call finds it, the check included:
- * a refused round is never secured, so no ledger could keep it, and a
- * later round of one side alone, or a replay with no check before it,
- * would otherwise pass over a seed the host computed as another. It is
- * reported once, by the call that wrote the row, with the era's final
- * digest and both digests.
+ * bound, once both sides' ids are known: one hash, every round, so a
+ * mismatch found by any call is found again by every later one until its
+ * row stands. A receipt that does not read refuses the round and never
+ * skips the check. A mismatch keeps its row before it throws, in whichever
+ * call finds it, the check included: a refused round is never secured, so
+ * no ledger could keep it, and a later round of one side alone, or a
+ * replay with no check before it, would otherwise pass over a seed the
+ * host computed as another. It is reported once, by the call that wrote
+ * the row, with the era's final digest and both digests.
  */
 function checkSeed(
 	store: lightning.LightningStore,
@@ -291,15 +290,15 @@ function checkSeed(
 }
 /**
  * The seed digest the era's splices at its seed bound, checked at its
- * first round (#2151 T5b4b, contract v1.2 section 3): a splice at a seed
- * N >= 1 binds the seed's digest unseen (beignet#2279), and the first
- * round's prior is the digest the engine holds, so each splice receipt of
- * the era at N with a prior must have bound that one. A difference is a
- * seed mismatch, kept and reported once as `checkSeed` keeps one, in
- * whichever call finds it. The receipts are the era's own by the claim
- * era's walk from their parents (`seedSpliceDigests`), never by their
- * state alone. Once both ids are known `checkSeed` checks the digest the
- * round bound, and so the splices' too.
+ * first round: a splice at a seed N >= 1 binds the seed's digest unseen
+ * (beignet#2279), and the first round's prior is the digest the engine
+ * holds, so each splice receipt of the era at N with a prior must have
+ * bound that one. A difference is a seed mismatch, kept and reported once
+ * as `checkSeed` keeps one, in whichever call finds it. The receipts are
+ * the era's own by the claim era's walk from their parents
+ * (`seedSpliceDigests`), never by their state alone. Once both ids are
+ * known `checkSeed` checks the digest the round bound, and so the splices'
+ * too.
  */
 function checkSeedSplices(
 	store: lightning.LightningStore,
@@ -368,9 +367,9 @@ function contexts(
 	if (era.kind === 'conversion' && seedMismatched(storeRows(store), era))
 		throw Error(SEED_MISMATCH);
 	// The engine binds the seed's digest as the prior of the first round
-	// above it at every seed N, 0 included (ASB:200, :664), so a
-	// conversion era's first round needs one, where an opening's state 1
-	// has none. No round of an era is at or below its seed.
+	// above it at every seed N, 0 included, so a conversion era's first
+	// round needs one, where an opening's state 1 has none. No round of an
+	// era is at or below its seed.
 	const first =
 		era.kind === 'conversion' && r.stateNumber === era.seed.stateNumber + 1n;
 	if (
@@ -445,7 +444,7 @@ export const CHECK_TEXTS: ReadonlySet<string> = new Set([
 	'Missing durable splice record',
 	'Wrong replacement update funding',
 	'Missing updated holder recovery evidence',
-	// A conversion era's seed (#2151 T5b3).
+	// A conversion era's seed.
 	"Asset conversion seed differs from the engine's first round",
 	// The ledger.
 	'Invalid update fee',
@@ -481,10 +480,10 @@ export const CHECK_TEXTS: ReadonlySet<string> = new Set([
  * fails at the members only by a key, the lock or the store, never by its
  * content. Synchronous, with no wallet lock: it writes nothing but a
  * conversion era's seed mismatch row, once, when it is the call that finds
- * the mismatch (#2151 T5b3), which `onError` then hears once. A throw
- * refuses the round, and the engine sends its text to the peer, so a fault
- * of the store goes to `onError` and is refused as one text of the host's
- * own. `sponsored` is the host's payments opt-in, as every member reads it.
+ * the mismatch, which `onError` then hears once. A throw refuses the
+ * round, and the engine sends its text to the peer, so a fault of the
+ * store goes to `onError` and is refused as one text of the host's own.
+ * `sponsored` is the host's payments opt-in, as every member reads it.
  */
 export function checkWalletUpdate(
 	store: lightning.LightningStore,

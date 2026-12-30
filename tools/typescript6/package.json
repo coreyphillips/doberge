@@ -1,5 +1,5 @@
 {
-  "name": "@ts-tap/typescript6",
+  "name": "@doberge/typescript6",
   "version": "0.0.0",
   "private": true,
   "description": "The TypeScript 6 compiler API, for tools that need one alongside TypeScript 7",

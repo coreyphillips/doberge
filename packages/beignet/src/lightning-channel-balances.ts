@@ -1,4 +1,4 @@
-import { tapchannelmsg, type lightning } from 'ts-tap';
+import { tapchannelmsg, type lightning } from 'doberge';
 import {
 	native,
 	type IAuxiliaryChannelInfo,

@@ -2,7 +2,7 @@ import * as native from 'beignet/lightning';
 import { readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
-import { lightning, mssmt, type proof } from 'ts-tap';
+import { lightning, mssmt, type proof } from 'doberge';
 import { madeTree } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,
@@ -65,8 +65,9 @@ export const statesApi = (
 	).AUXILIARY_CHANNELS_API;
 	if (now !== held.AUXILIARY_CHANNELS_API)
 		throw Error('The engine under test does not read its statement live');
-	// The dev pin has no builders for an asset opening's scripts, which a host
-	// with dual funding is refused without. Only the names: none is called.
+	// An engine before dual funding has no builders for an asset opening's
+	// scripts, which a host with it is refused without. Only the names: none
+	// is called.
 	const script = native.script as unknown as Record<string, unknown>;
 	const added = [
 		'buildTaprootToLocalOutput',

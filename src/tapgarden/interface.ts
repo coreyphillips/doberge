@@ -64,7 +64,7 @@ export interface GenesisP2trOutput {
 }
 
 export interface FundedGenesis {
-	/** The funded, unsigned transaction. Opaque to ts-tap. */
+	/** The funded, unsigned transaction. Opaque to doberge. */
 	psbt: string;
 	/** The outpoint the first input spends. */
 	genesisPoint: OutPoint;

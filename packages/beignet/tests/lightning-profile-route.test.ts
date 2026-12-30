@@ -1,6 +1,6 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, rfq, type TapError } from 'ts-tap';
+import { lightning, rfq, type TapError } from 'doberge';
 import type { IAuxiliaryForwardRequest } from '../src/lightning-engine';
 import type { AssetPayments } from '../src/lightning-payments';
 import type { AssetPaymentQuoteView } from '../src/lightning-service';

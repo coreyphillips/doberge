@@ -1,4 +1,4 @@
-import { lightning, rfq, TapError } from 'ts-tap';
+import { lightning, rfq, TapError } from 'doberge';
 import { HELD } from './lightning-asset-era';
 import { carrierMsat } from './lightning-carrier';
 import { importedChannels } from './lightning-close-store';
@@ -65,8 +65,8 @@ import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 import type { AssetPayments } from './lightning-payments';
 
 /*
- * The conversion API of the quote's taker (#2151 T1b-app): a quote, a
- * start and a status over T1b's agreement. The up-front refusals are a
+ * The conversion API of the quote's taker (beignet#2151): a quote, a start
+ * and a status over the agreed terms. The up-front refusals are a
  * convenience in the engine's own words: the engine and the terms members
  * refuse the same starts later whatever an app does first.
  */
@@ -410,8 +410,8 @@ const preconditions = (
 	if (profile?.roundInProgress) refuse(R, E.round);
 	if (toAsset) return undefined;
 	// The builder's checks in its order, but the parent's state, which
-	// only the engine's facts give: the current era's ledger (#2151 T5b4c),
-	// then a held one refused, as the builder refuses it.
+	// only the engine's facts give: the current era's ledger, then a held
+	// one refused, as the builder refuses it.
 	const ledger = c.conversions.conversionLedger(hex(row.channelId));
 	const view = ledger.view;
 	// A splice lists the funding it spends and the new one until that locks.
@@ -431,9 +431,10 @@ const preconditions = (
 };
 
 /**
- * To bitcoin, N1 after the ledger checks: the withdrawal's proofs carry
- * the histories of the records at the listing row's funding outpoint, and
- * past 4 MiB the engine refuses them only once the funding is built.
+ * To bitcoin, the proofs' size after the ledger checks: the withdrawal's
+ * proofs carry the histories of the records at the listing row's funding
+ * outpoint, and past 4 MiB the engine refuses them only once the funding
+ * is built.
  */
 const proofsFit = async (
 	c: ConversionStartContext,
@@ -509,9 +510,9 @@ const ownUnits = ({
  * Refuses a trade the channel's balances leave no room for, whatever the
  * rate. Both sides must be at their reserve, as both engines ask of a start.
  * To an asset this side must also hold more than its keep, its units' carrier
- * (#2151 T3a) and the room for its asset payments (TF2) included as the
- * builder keeps them, and the fee; to bitcoin the fee, where it holds no unit
- * that could pay any of it.
+ * and the room for its asset payments included as the builder keeps them,
+ * and the fee; to bitcoin the fee, where it holds no unit that could pay any
+ * of it.
  *
  * The sentence is the one the step that would refuse next says: the engine's
  * at a start, whose reserve check goes first, and the builder's at a quote.
@@ -614,7 +615,7 @@ const tradeOf = (
 	} else {
 		const view = ledger?.view;
 		// A held view prices nothing, as one the build would refuse; with no
-		// round past the era's seed the ledger is at the seed (#2151 T5b4c).
+		// round past the era's seed the ledger is at the seed.
 		if (
 			!view ||
 			view.unreadable ||
@@ -741,7 +742,7 @@ export const listingTerms = (
 				txid: row.fundingTxid ?? '00'.repeat(32),
 				outputIndex: row.fundingOutputIndex ?? 0,
 				// To bitcoin the state the build compares with: the round
-				// head's, else the era's seed (#2151 T5b4c); to an asset 0.
+				// head's, else the era's seed; to an asset 0.
 				stateNumber: ledger
 					? String(ledger.view?.head?.stateNumber ?? ledger.seed)
 					: '0',

@@ -3,7 +3,7 @@
  * switch an asset. An app writes a loader that hands its options to
  * `createAssetExtension`, and reads the routes: docs/beignet.md.
  */
-import { address, asset, isTapError, proof, store } from 'ts-tap';
+import { address, asset, isTapError, proof, store } from 'doberge';
 import {
 	AssetRefusal,
 	codeFor,
@@ -88,7 +88,7 @@ export type {
 export type { AssetExtension } from './extension-types';
 
 /** The package's own. */
-const VERSION = '0.0.1';
+const VERSION = '0.1.0';
 
 /** The reads come last: their step tells the app what the steps before it changed. */
 const PARTS: readonly ExtensionPart[] = [
@@ -117,8 +117,18 @@ const networkOf = (name: string): ExtensionCore['network'] => {
 	return { ...NETWORKS[name], name };
 };
 
-/** Tells an engine by what it names, never by its version, and everything it lacks at once. */
+/**
+ * Tells an engine by what it names, and everything it lacks at once. Only
+ * the copy of Beignet beside this module can be asked, so `version`, the
+ * daemon's, has to be that copy's.
+ */
 const requireEngine = (role: string, version: string): void => {
+	const { engineVersion } = assetLightningSupport();
+	if (engineVersion !== version)
+		throw new AssetRefusal(
+			'ENGINE_UNSUPPORTED',
+			`the daemon runs Beignet ${version}, and this module has ${engineVersion ?? 'another'} beside it`
+		);
 	const named = engineApi()?.surfaces ?? [];
 	const needed = role === 'primary' ? [...SURFACES, PRIMARY_SURFACE] : SURFACES;
 	const missing = [

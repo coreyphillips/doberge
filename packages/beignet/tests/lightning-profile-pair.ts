@@ -3,7 +3,7 @@ import * as native from 'beignet/lightning';
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
 import path from 'path';
-import { rfq } from 'ts-tap';
+import { rfq } from 'doberge';
 import { madeTree, peerFormat } from '../../../tests/unit/joint_format';
 import type {
 	UpdateChange,

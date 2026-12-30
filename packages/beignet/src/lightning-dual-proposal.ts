@@ -6,7 +6,7 @@ import {
 	tapgarden,
 	tappsbt,
 	tapsend
-} from 'ts-tap';
+} from 'doberge';
 import type { IAssetOpenContext } from './lightning-engine';
 import type { AssetLightningWallet } from './lightning-service';
 import {

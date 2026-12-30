@@ -1,4 +1,4 @@
-import { proof, TapError, tapgarden } from 'ts-tap';
+import { proof, TapError, tapgarden } from 'doberge';
 import {
 	CONVERSION_LOCK_TEXTS,
 	matchedFiles,
@@ -21,16 +21,16 @@ import { hex, point, unhex } from './lightning-dual-funding-data';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 
 /*
- * The restored import of a giver's owned conversion outputs (#2151 T7b,
- * contract v1.2 section 4). A conversion's giver imports its withdrawal
- * (to bitcoin) or its change (to an asset) at confirm, and the engine asks
- * confirm only until it has recorded the confirmation, so a primary
- * restored from a backup is never asked again for a conversion its engine
- * confirmed before the loss. This pass brings those outputs home from the
- * backup's owned rows, once the candidate is buried, by this host's own
- * chain reads. It runs from `resume()` after the late settle, on regtest
- * only, over the rows a restored store holds: the original device projects
- * them at each backup and never writes one.
+ * The restored import of a giver's owned conversion outputs
+ * (beignet#2151). A conversion's giver imports its withdrawal (to bitcoin)
+ * or its change (to an asset) at confirm, and the engine asks confirm only
+ * until it has recorded the confirmation, so a primary restored from a
+ * backup is never asked again for a conversion its engine confirmed before
+ * the loss. This pass brings those outputs home from the backup's owned
+ * rows, once the candidate is buried, by this host's own chain reads. It
+ * runs from `resume()` after the late settle, on regtest only, over the
+ * rows a restored store holds: the original device projects them at each
+ * backup and never writes one.
  *
  * It never signs, publishes, releases a reservation or writes a conversion
  * row. Its writes are the asset store's, as confirm's and the late
@@ -56,10 +56,10 @@ const textOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 
 /**
- * The import row of an owned row (#2151 T7b, N3): keyed by channel and
- * final digest, as the owned row is, so one digest under two channels
- * imports both. Under the host's channel scope, which no backup carries
- * and no listing reads broadly.
+ * The import row of an owned row: keyed by channel and final digest, as
+ * the owned row is, so one digest under two channels imports both. Under
+ * the host's channel scope, which no backup carries and no listing reads
+ * broadly.
  */
 export const conversionImportPrefix = 'tap/channel/v1/conversion-import/';
 export const conversionImportKey = (
@@ -68,11 +68,10 @@ export const conversionImportKey = (
 ): string => conversionImportPrefix + channelId + '/' + finalDigest;
 
 /**
- * What the pass wrote for an owned row (S3, M1): the import at a block,
- * with its 80-byte header, which each later pass checks, and the records
- * it built, which a moved block quarantines; or the row ended by a
- * spender of one of the candidate's inputs, buried, which each later pass
- * reads again.
+ * What the pass wrote for an owned row: the import at a block, with its
+ * 80-byte header, which each later pass checks, and the records it built,
+ * which a moved block quarantines; or the row ended by a spender of one of
+ * the candidate's inputs, buried, which each later pass reads again.
  */
 export type ConversionImportRow =
 	| {
@@ -130,9 +129,9 @@ const outPointOf = (at: string): { hash: Buffer; index: number } => ({
 });
 
 /**
- * The pass over every owned row the store holds (section 4), one row at a
- * time: a detach stops it between rows. A row's failure is said once per
- * process by its kind, and the row waits for the next pass. Never rejects.
+ * The pass over every owned row the store holds, one row at a time: a
+ * detach stops it between rows. A row's failure is said once per process
+ * by its kind, and the row waits for the next pass. Never rejects.
  */
 export async function importConversionOutputs(
 	io: RevertPass,
@@ -156,7 +155,10 @@ export async function importConversionOutputs(
 	}
 }
 
-/** One owned row (section 4, steps 0 to 6), every chain read outside the wallet lock. */
+/**
+ * One owned row, in the steps 0 to 6 numbered below, every chain read
+ * outside the wallet lock.
+ */
 const importRow = async (
 	io: RevertPass,
 	at: string,
@@ -166,10 +168,10 @@ const importRow = async (
 	const raw = store.transaction((tx) => tx.get(at));
 	if (raw === undefined) return;
 	// 0. The row by the strict reader, so nothing a damaged backup holds is
-	// trusted (N8): one that does not read is said once and skipped. Then
-	// the gate that refuses confirm on a restored channel (S4), before any
-	// chain read: where it does not hold, the host's own confirm may write
-	// this conversion, so the pass never does.
+	// trusted: one that does not read is said once and skipped. Then the
+	// gate that refuses confirm on a restored channel, before any chain
+	// read: where it does not hold, the host's own confirm may write this
+	// conversion, so the pass never does.
 	const row = readConversionOutputRow(at, raw);
 	const skip = (part: string, cause?: unknown): void =>
 		io.once(
@@ -199,8 +201,8 @@ const importRow = async (
 	// reads the row from the start once that check clears it.
 	if (done?.outcome === 'imported') return importedAgain(io, doneKey, done);
 	if (done?.outcome === 'ended') {
-		// M1, N3: an ending is not for good. A spender reorganised out, or
-		// replaced, reopens the row. A read that throws keeps it ended.
+		// An ending is not for good. A spender reorganised out, or replaced,
+		// reopens the row. A read that throws keeps it ended.
 		if (typeof chain.spender !== 'function') return skip('spender');
 		let now: Awaited<ReturnType<NonNullable<typeof chain.spender>>>;
 		try {
@@ -219,16 +221,16 @@ const importRow = async (
 		});
 		return;
 	}
-	// The reads below need answers that come now (S1, S2): a port without
-	// them imports nothing rather than wait, and ends nothing.
+	// The reads below need answers that come now: a port without them
+	// imports nothing rather than wait, and ends nothing.
 	if (typeof chain.spender !== 'function') return skip('spender');
 	if (typeof chain.transactionStatus !== 'function')
 		return skip('transactionStatus');
 	// 1. Ended? Any input of the candidate, the parent included, spent by
-	// another transaction buried at the depth (M1, S1): the candidate can no
-	// longer confirm while that spender stands, so the row is ended, with
-	// the spender kept for step 6's re-read. A spender not yet buried, or
-	// the candidate itself, ends nothing.
+	// another transaction buried at the depth: the candidate can no longer
+	// confirm while that spender stands, so the row is ended, with the
+	// spender kept for step 6's re-read. A spender not yet buried, or the
+	// candidate itself, ends nothing.
 	const tip = await chain.currentHeight();
 	for (const input of tx.txIn) {
 		const spent = await chain.spender(input.prevOut);
@@ -248,8 +250,8 @@ const importRow = async (
 			return;
 		}
 	}
-	// 2. Buried (S2): a status and a height from the history as it stands,
-	// and the tip, past the depth; only then `buriedBlock`, which polls,
+	// 2. Buried: a status and a height from the history as it stands, and
+	// the tip, past the depth; only then `buriedBlock`, which polls,
 	// answering at once there, its height the depth read's; then the merkle
 	// check of `included`. Short of any, the row waits and nothing is
 	// written: a pending row costs these reads at each pass and never holds
@@ -282,9 +284,9 @@ const importRow = async (
 		blockHeight: b.height
 	};
 	// 3. The keys, then the files, as confirm checks them. First the row's
-	// key records are this wallet's (M4): a backup of another seed names
-	// outputs this wallet cannot spend, which would show units it does not
-	// hold. Then each file re-anchored at the depth, verified and matched to
+	// key records are this wallet's: a backup of another seed names outputs
+	// this wallet cannot spend, which would show units it does not hold.
+	// Then each file re-anchored at the depth, verified and matched to
 	// exactly one entry by confirm's own checks, none left over, and the
 	// records built as confirm builds its owned ones, with the row's keys.
 	// Any difference is said, and the row is tried again at the next pass.
@@ -344,7 +346,7 @@ const writeImport = async (
 	const { wallet, store } = io;
 	if (store.transaction((tx) => tx.get(doneKey)) !== undefined) return;
 	const toBitcoin = row.kind === 'withdrawal';
-	// S4: what the write takes, as confirm and the settle refuse without it;
+	// What the write takes, as confirm and the settle refuse without it;
 	// then each output's anchor protected, as both protect theirs.
 	if (
 		!wallet.stores.suspendAssetOutputs ||
@@ -368,13 +370,13 @@ const writeImport = async (
 	const out = toBitcoin
 		? held.filter((r) => r.anchorOutPoint === parent)
 		: held.filter((r) => anchors.has(r.anchorOutPoint) && !r.watchOnly);
-	// Already present (M3): an intact store, or one a pass wrote before a
-	// crash. Every built record held with its key, bytes, amount and
-	// watch-only flag, each either spent or live as the chain reads it with
-	// its file as built here; and nothing the write takes out still live. A
-	// quarantine, the original retract's or step 6's, leaves a record that
-	// differs in `spentExternally` and its file, so the write runs and puts
-	// both back at this block.
+	// Already present: an intact store, or one a pass wrote before a crash.
+	// Every built record held with its key, bytes, amount and watch-only
+	// flag, each either spent or live as the chain reads it with its file as
+	// built here; and nothing the write takes out still live. A quarantine,
+	// the original retract's or step 6's, leaves a record that differs in
+	// `spentExternally` and its file, so the write runs and puts both back
+	// at this block.
 	let present = out.every((r) => r.spent || r.spentExternally);
 	for (const { record: m, file } of imports) {
 		if (!present) break;
@@ -393,7 +395,7 @@ const writeImport = async (
 				)?.equals(file);
 	}
 	if (!present) {
-		// M2: the late settle's writes, which need no reservation. The inputs
+		// The late settle's writes, which need no reservation. The inputs
 		// always leave before the outputs come, so a store holding every
 		// output never holds a live input of this import.
 		if (toBitcoin) {
@@ -416,7 +418,7 @@ const writeImport = async (
 			await takerImport(wallet, imports);
 		}
 	}
-	// 5. Done (S3): the block's header, for step 6, and the records, for its
+	// 5. Done: the block's header, for step 6, and the records, for its
 	// quarantine.
 	const done: ConversionImportRow = {
 		version: 1,
@@ -432,9 +434,9 @@ const writeImport = async (
 };
 
 /**
- * Step 6 for an imported row (S3, M3): its block's header checked outside
- * the wallet lock, a throw counting as moved, as the payout wallet checks
- * a confirmed sweep's. Moved, then under the lock with the row read again,
+ * Step 6 for an imported row: its block's header checked outside the
+ * wallet lock, a throw counting as moved, as the payout wallet checks a
+ * confirmed sweep's. Moved, then under the lock with the row read again,
  * its records quarantined and the row removed, in that order, so a crash
  * between them quarantines again; the next pass imports at the
  * candidate's new block, its writes putting the records back live. A

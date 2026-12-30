@@ -11,7 +11,7 @@ import {
 	rfq,
 	tapgarden,
 	type TapError
-} from 'ts-tap';
+} from 'doberge';
 import { formatHeight, madeTree } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,

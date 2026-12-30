@@ -10,7 +10,7 @@ import {
 	tapgarden,
 	tappsbt,
 	tapsend
-} from 'ts-tap';
+} from 'doberge';
 import type { AssetLightningWallet } from './lightning-service';
 import { spliceEra, type ConversionEra } from './lightning-asset-era';
 import type { FinalOpeningFunding } from './lightning-dual-funding';
@@ -39,15 +39,14 @@ function admitted<T>(value: T | undefined): T {
 }
 
 /**
- * The delayed payout script key of a revocable `to_local` asset output
- * (#2151 T5b4b, contract v1.2 section 2, factored out of
- * `verifyExitShares`): the holder's payout key under the remedy the
- * engine derives from the channel, the state, the commitment's funding
- * outpoint and the holder's revocation key at that state. The opening's
- * exits keep their revocation key and are checked at state 0 as before;
- * a conversion's seed keeps none (`exit-evidence`'s exits and the `exits`
- * receipt's recoveries keep only the point), so its exits are checked
- * here at the seed's N by the exit members, under the holder view's key.
+ * The delayed payout script key of a revocable `to_local` asset output:
+ * the holder's payout key under the remedy the engine derives from the
+ * channel, the state, the commitment's funding outpoint and the holder's
+ * revocation key at that state. The opening's exits keep their revocation
+ * key and are checked at state 0 as before; a conversion's seed keeps none
+ * (`exit-evidence`'s exits and the `exits` receipt's recoveries keep only
+ * the point), so its exits are checked here at the seed's N by the exit
+ * members, under the holder view's key.
  */
 export const delayedExitKey = (
 	channelId: string,
@@ -70,14 +69,14 @@ export const delayedExitKey = (
 	).scriptKey;
 
 /**
- * The delayed-key check of a conversion seed's stored exit (#2151 T5b4b,
- * contract v1.2 section 2), run by the exit members that hold the
- * holder's view: each unit on the holder's own `to_local` must be locked
- * to the holder's payout key under the remedy of `revocationPubkey` at
- * the seed's state, over the seed's funding `outpoint`. A seed member whose
- * stored `to_local` is locked to any other key, though its commitments
- * agree with its proofs, would have this side sign a splice whose parent
- * the engine binds over a payout it cannot claim or punish.
+ * The delayed-key check of a conversion seed's stored exit, run by the
+ * exit members that hold the holder's view: each unit on the holder's own
+ * `to_local` must be locked to the holder's payout key under the remedy of
+ * `revocationPubkey` at the seed's state, over the seed's funding
+ * `outpoint`. A seed member whose stored `to_local` is locked to any other
+ * key, though its commitments agree with its proofs, would have this side
+ * sign a splice whose parent the engine binds over a payout it cannot
+ * claim or punish.
  */
 export function checkDelayedExit(
 	exit: Pick<IAssetOpenExit, 'proofs'>,
@@ -108,8 +107,8 @@ export function checkDelayedExit(
 
 /**
  * Checks a stored exit against the agreed owners and issuances, and
- * answers its commitment transaction. `ownKeys: 'deferred'` (#2151 T5b4b)
- * leaves the holder's own outputs' delayed script keys to the exit members
+ * answers its commitment transaction. `ownKeys: 'deferred'` leaves the
+ * holder's own outputs' delayed script keys to the exit members
  * (`checkDelayedExit`), for a conversion's seed, which keeps no revocation
  * key; every other check runs as for the opening.
  *
@@ -226,7 +225,8 @@ export async function loadOpeningSpliceParent(
 	if (wallet.network !== 'regtest' || query.stateNumber !== 0n)
 		throw Error('Expected the original regtest opening state');
 	// The opening's loader alone: a conversion era is refused with the
-	// no-opening text, and SG dispatches it to `loadConversionSpliceParent`.
+	// no-opening text, and the splice's generation sends it to
+	// `loadConversionSpliceParent`.
 	const read = spliceEra(store, query.channelId);
 	const era = admitted(read?.kind === 'opening' ? read : undefined);
 	const id = era.attempt,
@@ -409,15 +409,15 @@ export async function loadOpeningSpliceParent(
 }
 
 /**
- * A converted era's parent at the record funding (#2151 T5b4b, contract
- * v1.2 section 2, row 3): what `loadOpeningSpliceParent` reads of the
- * opening, from the conversion's own parts and the watch-only joint rows
- * its confirm imported, for every member that loads a parent with no era
- * head (propose, describe and prepare, the contribution, the funding
- * signature and the state 0 exits), at every state: above the seed SG
- * overlays the round's secured state on it, as it does for the opening.
- * Prepare signs the old joint input over this parent with `localJointKey`,
- * so each check is the opening loader's, with its text:
+ * A converted era's parent at the record funding: what
+ * `loadOpeningSpliceParent` reads of the opening, from the conversion's
+ * own parts and the watch-only joint rows its confirm imported, for every
+ * member that loads a parent with no era head (propose, describe and
+ * prepare, the contribution, the funding signature and the state 0 exits),
+ * at every state: above the seed the splice's generation overlays the
+ * round's secured state on it, as it does for the opening. Prepare signs
+ * the old joint input over this parent with `localJointKey`, so each check
+ * is the opening loader's, with its text:
  * 1. regtest; the era a `ConversionEra`; the state at or above the seed;
  * 2. this side's plan: the opener role at generation 5 on this channel and
  *    peer, its fresh joint key held by this wallet, and its proposal's
@@ -440,10 +440,11 @@ export async function loadOpeningSpliceParent(
  *    (it keeps no holder's revocation key): the exit members check those
  *    under the holder's view. `exit-evidence`'s exits must be the `exits`
  *    receipt's candidate's, and the local commitment the anchor check runs
- *    over is that receipt's, as SG's head path takes an adopted child's;
+ *    over is that receipt's, as the splice's generation takes an adopted
+ *    child's;
  * 8. the funding's header verified, its depth reached, and unspent;
- * 9. the parent in the channel opener's frame, which DS swaps to the
- *    splice's roles.
+ * 9. the parent in the channel opener's frame, which the splice's plan
+ *    swaps to the splice's roles.
  * The seed's exits are checked at the seed, never at the context's state:
  * above the seed they are the record funding's first commitments still.
  */

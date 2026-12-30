@@ -1,4 +1,4 @@
-import { lightning, TapError, WalletErrorCode } from 'ts-tap';
+import { lightning, TapError, WalletErrorCode } from 'doberge';
 import type { ConversionChannelInfo } from './lightning-engine';
 import { BeignetLightningErrorCode } from './lightning-errors';
 

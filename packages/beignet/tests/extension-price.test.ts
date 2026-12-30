@@ -13,7 +13,7 @@ const A = 'a1'.repeat(32);
 const B = 'b2'.repeat(32);
 const START = 1_700_000_000_000;
 
-describe('the prices of @ts-tap/beignet/extension', () => {
+describe('the prices of @doberge/beignet/extension', () => {
 	it('are handed on by the digits they are written with', () => {
 		for (const [rate, coefficient, scale] of [
 			[100_000_000, 1_000_000_000_000_000n, 7],

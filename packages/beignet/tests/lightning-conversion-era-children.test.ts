@@ -20,7 +20,7 @@ import {
 	tapchannelmsg,
 	tapscript,
 	type TapError
-} from 'ts-tap';
+} from 'doberge';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
 import { madeTree } from '../../../tests/unit/joint_format';
 import { lightningStore } from '../src/lightning';

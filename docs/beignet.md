@@ -1,10 +1,8 @@
 # Using Taproot Assets with Beignet
 
-The private workspace package `@ts-tap/beignet` accepts Beignet
-`>=0.45.1 <0.48.0` and uses the public APIs of `ts-tap`. CI builds and
-tests the adapter on 0.45.1, the minimum supported version. On Node 24 it
-also runs the adapter tests on 0.47.9 to exercise the newer Lightning
-features. The tests have also passed on 0.46.0 and 0.47.0.
+The package `@doberge/beignet` accepts Beignet `>=0.47.11 <0.48.0` and uses
+the public APIs of `doberge`. Its tests run on 0.47.11, the minimum supported
+version.
 
 Private keys remain in Beignet's process, behind the adapter's signer.
 The core library's `src/` imports no Node built-ins, and the adapter loads
@@ -20,7 +18,7 @@ npm ci
 npm run regtest
 ```
 
-The command builds both packages, starts the isolated `ts-tap-regtest`
+The command builds both packages, starts the isolated `doberge-regtest`
 Compose project, funds regtest wallets, runs the Go URI comparison, and
 executes the examples and interoperability assertions. The stack builds
 tapd from `0ab6c01c0885b7ffb850efd142b17a1eabe39439`, the exact vector pin.
@@ -33,7 +31,7 @@ BEIGNET_ENGINE_TARBALL=/path/to/beignet-x.y.z.tgz npm run regtest:lightning
 ```
 
 It mints, opens a channel through the host object of
-`@ts-tap/beignet/lightning`, pays in both directions, restarts both nodes
+`@doberge/beignet/lightning`, pays in both directions, restarts both nodes
 in the middle, closes cooperatively, force closes a second channel with an
 HTLC in flight, has tapd verify the proof of every unit after each close,
 punishes a revoked commitment on a third channel, force closes a fourth
@@ -55,7 +53,7 @@ pool and the fees paid, with nothing else holding a coin back
 into the repository; without the variable the installed engine is used,
 and the run stops at the capability check, before any container starts,
 when that engine has no asset channels. The stack runs under the Compose
-project `ts-tap-regtest-ln` with ports of its own (`TAP_BITCOIND_PORT`
+project `doberge-regtest-ln` with ports of its own (`TAP_BITCOIND_PORT`
 18743, `TAP_ELECTRUM_PORT` 60701, `TAPD_REST_PORT` 18389, `TAPD_RPC_PORT`
 10329), reuses a tapd image built for the default project, and removes its
 volumes when the run passes.
@@ -65,8 +63,8 @@ Regtest has no [activation heights](#networks) of its own. With
 wallets make the newer proof format, and tapd is the released v0.8.9 image,
 which takes no other from block 1 on
 ([`compose.activation.yml`](../docker/compose.activation.yml)). The stack has a
-Compose project of its own, `ts-tap-regtest-activation` or
-`ts-tap-regtest-ln-activation`. That image has no fix for the defect below, so
+Compose project of its own, `doberge-regtest-activation` or
+`doberge-regtest-ln-activation`. That image has no fix for the defect below, so
 the receipt to a V2 address is left out. So is a V2 delivery made twice, which
 its mailbox refuses once the recipient has read the first.
 
@@ -82,9 +80,10 @@ uses the pinned protocol with this explicit transport fix.
 Receiving to a V2 address does not work through a courier running stock
 tapd. There, receipt fails with `ERR_MAILBOX_NOT_BIDIRECTIONAL`: the stream
 closed before authentication without a server error. A dropped connection
-can cause it once, but against stock tapd every retry fails the same way. The fix has not been proposed upstream yet, and
-there is no transport that avoids the proxy. Both are tracked in
-[#46](https://github.com/coreyphillips/ts-tap/issues/46).
+can cause it once, but against stock tapd every retry fails the same way.
+The fix has not been proposed upstream, and there is no transport that avoids
+the proxy. [#46](https://github.com/coreyphillips/doberge/issues/46) has the
+background.
 
 Only loopback ports are published: Bitcoin RPC 18443, Electrum 60401,
 tapd REST 18089 and tapd gRPC 10029. `TAP_BITCOIND_PORT`,
@@ -107,9 +106,11 @@ The examples in [`run.ts`](../examples/run.ts) assert:
    completing both from its SQLite stores reopened in the main process.
 
 [`interop.cjs`](../examples/interop.cjs) checks interoperability with the
-stack's tapd. CI runs this stack nightly and on pull requests that change
-`src/`, the adapter, the examples or the regtest stack. All examples import
-the public packages and are independent of the unit-test fixtures. A failed assertion produces a nonzero exit code.
+stack's tapd: each side verifies mints and ownership proofs of the other, and
+V1, V2 and grouped sends go both ways. It is the last part of
+`npm run regtest`. All examples import the public packages and are
+independent of the unit-test fixtures. A failed assertion produces a nonzero
+exit code.
 The seven scenarios use a P2PKH wallet and a wrapped SegWit wallet, so signed
 fee inputs also exercise changes to the transaction ID. The interoperability
 wallet uses native SegWit. Adapter tests additionally cover P2TR fee inputs
@@ -122,8 +123,8 @@ do not put a real wallet seed into the regtest scripts.
 ## Construct an adapter
 
 ```ts
-import { asset } from 'ts-tap';
-import { createBeignetAdapter } from '@ts-tap/beignet';
+import { asset } from 'doberge';
+import { createBeignetAdapter } from '@doberge/beignet';
 
 // The host's durable FreighterStores and KeyIndexStore for this wallet and
 // network. See "Persistence and restart".
@@ -331,7 +332,7 @@ can be used.
 
 ## Fees
 
-Every `feeRate` in ts-tap and the adapter is in sat/vB. tapd's RPC
+Every `feeRate` in doberge and the adapter is in sat/vB. tapd's RPC
 `fee_rate` fields are in sat/kw, where 1 sat/vB is 250 sat/kw, so divide a
 rate taken from tapd code by 250. `finalize` throws
 `ERR_TAPGARDEN_INVALID_FEE_RATE` for a rate that is not finite and above
@@ -450,7 +451,7 @@ Bitcoin, as the sweep of a channel closed by force does. Both count an anchor
 whose units are [`refused`](#units-in-the-older-proof-format) too.
 
 Three chain calls work around Beignet behaviour first met in 0.36.1, pass
-the adapter's tests unchanged on 0.45.1 and 0.46.0, and are marked in
+the adapter's tests unchanged on 0.47.11, and are marked in
 `packages/beignet/src/chain.ts`: the tip height comes from
 `subscribeToHeader()`, which registers a header subscription; script hash
 queries pass placeholder address rows; and the merkle response is accepted in
@@ -472,7 +473,7 @@ A dishonest server can delay or hide confirmations, report an anchor as
 spent so that it leaves the balance until `reconcile()` sees it unspent, and,
 together with a sender, make the wallet accept a proof anchored in a
 fabricated header. Connect to a server you run or trust. Header checks are
-tracked in [#61](https://github.com/coreyphillips/ts-tap/issues/61).
+tracked in [#61](https://github.com/coreyphillips/doberge/issues/61).
 
 A flow waits for `minConfirmations` (1 on regtest, 6 elsewhere) before
 proofs are built, stored, published and delivered, and a receive waits for
@@ -508,7 +509,7 @@ keys under `m/1017'`, so a seed restored into either does not find these
 keys, and a tapd seed restored here does not find tapd's.
 
 There is no backup or restore API yet
-([#49](https://github.com/coreyphillips/ts-tap/issues/49)). Until there is,
+([#49](https://github.com/coreyphillips/doberge/issues/49)). Until there is,
 the host must copy the key index counters, every store record and every
 proof file, and restore them together with the seed. Do not restore an old
 key-index counter over a newer wallet. `reserveNext` must be atomic and
@@ -564,11 +565,10 @@ database advisory lock. It is called as `lock(scope, fn)`. Calls with the
 same scope must run one at a time. Calls with different scopes must not wait
 on each other, because a call holding one scope may take another. The
 stores do not compare and set batch or parcel state, so a writer that
-bypasses the lock is not detected
-([#42](https://github.com/coreyphillips/ts-tap/issues/42)). The lock does
-not cover `keyIndexes.reserveNext`, so the counter must be atomic in the
-database itself. `store.keyValueStores` makes it atomic only within one
-backend object.
+bypasses the lock is not detected. The lock does not cover
+`keyIndexes.reserveNext`, so the counter must be atomic in the database
+itself. `store.keyValueStores` makes it atomic only within one backend
+object.
 
 A signed anchor is stored before broadcast. Retrying after a network failure
 rebroadcasts the same transaction rather than funding another one. A wait
@@ -739,7 +739,7 @@ compatible with React Native.
 
 ## Asset channels
 
-`@ts-tap/beignet/lightning` is a second entry of the adapter, for a host
+`@doberge/beignet/lightning` is a second entry of the adapter, for a host
 that runs Beignet's own Lightning node and extends it. The on-chain entry
 does not load it, and it is the only part of the adapter that imports a
 Beignet subpath (`beignet/lightning`, from one module).
@@ -1373,11 +1373,10 @@ peer fewer carriers: `receivablePayments` of the channel's entry in
 could take an invoice's units is short of a carrier, `createInvoice`
 refuses with `ERR_BEIGNET_LN_PEER_CARRIER_UNFUNDED`. `maxReceive` of
 `paymentLimits()` counts the peer's units only and does not fall with it.
-This needs Beignet 0.45.1, the first engine of the adapter's range, which
-settles, claims and sweeps an HTLC so taken as on an ordinary channel.
-Only the adapter's peer range holds a host to that engine for this:
-`assetLightningSupport()` checks the engine's surfaces, and no surface
-names it.
+This needs Beignet 0.45.1 or later, which settles, claims and sweeps an
+HTLC so taken as on an ordinary channel. Only the adapter's peer range holds
+a host to that engine for this: `assetLightningSupport()` checks the engine's
+surfaces, and no surface names it.
 
 `createInvoice` asks the engine for an asset invoice (`assetInvoice`)
 whose one routing hint is its quote's: the peer, the quote's alias as the
@@ -1530,7 +1529,7 @@ before a release does not bring that conversion home. The limits that
 remain:
 
 - **Reservations:** a restored primary's conversion tags stay reserved
-  ([#229](https://github.com/coreyphillips/ts-tap/issues/229)), so the
+  ([#229](https://github.com/coreyphillips/doberge/issues/229)), so the
   coins and units a conversion held reserved at the loss stay reserved.
 - **Key counters:** a key store restored from before a conversion can
   hand out again any of the four keys a conversion derives at family 212:
@@ -1543,12 +1542,12 @@ remain:
 - **Inputs after a deep reorganisation:** inputs the import took out stay
   out of the balance if the candidate then never confirms after all, as on
   the original device
-  ([#218](https://github.com/coreyphillips/ts-tap/issues/218)).
+  ([#218](https://github.com/coreyphillips/doberge/issues/218)).
 - **Outputs after a deep reorganisation:** an asset wallet exported after
   a conversion's confirm already holds that conversion's outputs. If a
   reorganisation deeper than the conversion's lock depth then ends it,
   those outputs stay in the balance
-  ([#232](https://github.com/coreyphillips/ts-tap/issues/232)).
+  ([#232](https://github.com/coreyphillips/doberge/issues/232)).
 
 A backup carries no funding flows, so assets a funding had reserved come
 back reserved with nothing to settle them. Call
@@ -2384,7 +2383,7 @@ row for each channel it ever quoted, and a released conversion keeps its
 record and its parts for good, since its claims, its backup rows and its
 holds read them, so a primary's work at each payment round, splice and
 listing still grows with every conversion it ever ran, across its channels
-([#234](https://github.com/coreyphillips/ts-tap/issues/234)). A backup is
+([#234](https://github.com/coreyphillips/doberge/issues/234)). A backup is
 the same with the prune as without it, and so is `conversionStatus`: one
 small copy of a channel's last ended attempt stays until its next one is
 agreed. Two things change where they show. A peer that reuses an attempt
@@ -3577,7 +3576,7 @@ is not the commitment those records rebuild.
 
 ## The extension an app loads
 
-`@ts-tap/beignet/extension` is the part every app has in common: the
+`@doberge/beignet/extension` is the part every app has in common: the
 extension a Beignet daemon loads to hold and use an asset over a Lightning
 channel. An app writes a small loader, names it to the daemon
 (`--extension`, see `docs/EXTENSIONS.md` in Beignet), and calls the routes.
@@ -3585,14 +3584,13 @@ The module makes the adapter and the Lightning host above, carries on
 after a restart with what was under way, and looks after both at each
 block. It is new and incomplete: a wallet receives and sends units with it and
 switches its channel, and a primary sells units, buys them back and forwards.
-Like the rest of the package it is not published.
 
-It needs Beignet 0.47.9 or later, and the host runs on regtest only. An
-engine without asset conversion is refused. 0.47.0 to 0.47.8 are not, but
-there the units of a force closed channel stay in its balance after they are
-back on chain. A daemon can switch a channel only with a wallet made for it
-(see "Converting a channel on regtest"). With any other wallet the module
-runs, and `/info` says `converts: false`.
+The host runs on regtest only. The daemon has to run the Beignet installed
+beside the module, so start it from the loader's own folder. Another version
+is refused, and so is an engine without asset conversion. A daemon can
+switch a channel only with a wallet made for it (see "Converting a channel
+on regtest"). With any other wallet the module runs, and `/info` says
+`converts: false`.
 
 A wallet holds its units in one channel with its primary, the node that
 converts for it. A channel gets units by a switch alone: an asset opening or
@@ -3601,7 +3599,7 @@ asset is not closed cooperatively from here: it is switched back to bitcoin
 first, or force closed. This is the smallest loader of a wallet:
 
 ```js
-const { createAssetExtension } = require('@ts-tap/beignet/extension');
+const { createAssetExtension } = require('@doberge/beignet/extension');
 
 exports.beignetExtension = createAssetExtension({
 	role: 'wallet',
@@ -3612,7 +3610,7 @@ exports.beignetExtension = createAssetExtension({
 and of a primary, whose app keeps the prices up to date:
 
 ```js
-const { createAssetExtension } = require('@ts-tap/beignet/extension');
+const { createAssetExtension } = require('@doberge/beignet/extension');
 
 // By asset ID: { rate, time }.
 const prices = {};
@@ -3632,11 +3630,15 @@ meanwhile. `primaryPeer()` has 1.5 seconds to answer, after which the peer it
 named last stands, and the courier has 30.
 
 Three things no retry mends: a network the module or the host does not run
-on, an engine that lacks something, and a database that holds the rows of
-the older Umbrel asset host, which is left as it is. The daemon then runs
-without its assets, and `GET /extensions` and the routes say why. Nothing
-looks after an asset channel the wallet has meanwhile, so put the cause
-right before long.
+on, an engine that lacks something or is not the one beside the module, and
+a database that holds the rows of an older asset host, which is left
+as it is. Without an asset channel the daemon then runs without its assets,
+and `GET /extensions` and the routes say why. With one in its database it
+does not start, and `START_FAILED` gives the same reason: nothing looks after
+any channel of the wallet until the cause is put right. Only a wallet made
+for switching starts all the same on Beignet 0.47.11, and nothing looks after
+its asset channel. Look at `GET /extensions` after each start of such a
+wallet, and put the cause right at once.
 
 |Option|Role|When left out|
 |---|---|---|
@@ -4143,9 +4145,9 @@ every 30 seconds.
 
 The implementation covers the on-chain lifecycle, and the asset channels
 above on an engine that carries them. Routing other people's payments,
-channel-only allocations, operating a universe server, federation synchronization and npm
-publication are separate projects
-([#57](https://github.com/coreyphillips/ts-tap/issues/57)). The README lists
+channel-only allocations, operating a universe server and federation
+synchronization are separate projects
+([#57](https://github.com/coreyphillips/doberge/issues/57)). The README lists
 the [known limitations](../README.md#known-limitations) within the on-chain
 scope. This code has not had the independent security review required for
 real-value deployment.

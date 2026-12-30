@@ -7,7 +7,7 @@ import { createRequire } from 'module';
 import net from 'net';
 import os from 'os';
 import path from 'path';
-import { proof, rfq, store } from 'ts-tap';
+import { proof, rfq, store } from 'doberge';
 import * as entry from '../src/extension';
 import type {
 	AssetExtensionInfo,
@@ -16,6 +16,7 @@ import type {
 import { assetBackend } from '../src/extension-rows';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
+import { assetLightningSupport } from '../src/lightning-engine';
 import { AssetLightningService } from '../src/lightning-service';
 import {
 	allRows,
@@ -30,6 +31,7 @@ import {
 	type Booted,
 	type Refusal
 } from './extension-harness';
+import { statesApi } from './lightning-close-service-fixture';
 import { FUNDED, FUNDED_ASSET } from './lightning-fakes';
 
 const PACKAGE = path.join(__dirname, '..');
@@ -68,7 +70,7 @@ const wallet = (more: object = {}): AssetExtensionOptions =>
 const primary = (more: object = {}): AssetExtensionOptions =>
 	({ role: 'primary', ...more }) as AssetExtensionOptions;
 
-describe('@ts-tap/beignet/extension', function () {
+describe('@doberge/beignet/extension', function () {
 	this.timeout(60000);
 	let running: Booted[] = [];
 	const up = async (
@@ -343,7 +345,7 @@ describe('@ts-tap/beignet/extension', function () {
 		for (const dir of folders) fs.rmSync(dir, { recursive: true });
 	});
 	const folder = (): string => {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-tap-extension-'));
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doberge-extension-'));
 		folders.push(dir);
 		return dir;
 	};
@@ -352,11 +354,11 @@ describe('@ts-tap/beignet/extension', function () {
 		const file = path.join(folder(), 'assets.cjs');
 		const text = code.includes('require(')
 			? code
-			: `const { createAssetExtension } = require('@ts-tap/beignet/extension');\nexports.beignetExtension = ${code};\n`;
+			: `const { createAssetExtension } = require('@doberge/beignet/extension');\nexports.beignetExtension = ${code};\n`;
 		fs.writeFileSync(
 			file,
 			text.replace(
-				"'@ts-tap/beignet/extension'",
+				"'@doberge/beignet/extension'",
 				JSON.stringify(path.join(PACKAGE, 'src', 'extension.ts'))
 			),
 			{ mode: 0o600 }
@@ -515,13 +517,26 @@ describe('@ts-tap/beignet/extension', function () {
 			);
 		});
 
+		it('a daemon that runs another Beignet than the one beside the module', async () => {
+			const { engineVersion: beside } = assetLightningSupport();
+			for (const options of [wallet(), primary()]) {
+				const rows = newRows();
+				expect(
+					await refusal(options, { rows, engineVersion: '1.2.3' })
+				).to.include(
+					`the daemon runs Beignet 1.2.3, and this module has ${beside} beside it`
+				);
+				expect(allRows(rows)).to.deep.equal({});
+			}
+		});
+
 		for (const key of ['h/chain', 'l/quote/1', 'T/asset/1'])
-			it(`the rows of the older Umbrel host, which stay as they are: ${key}`, async () => {
+			it(`the rows of an older asset host, which stay as they are: ${key}`, async () => {
 				const rows = newRows();
 				viewOf(rows).set(key, 'kept');
 				viewOf(rows).set('t/batch/1', 'kept');
 				const before = allRows(rows);
-				expect(await refusal(wallet(), { rows })).to.match(/older Umbrel host/);
+				expect(await refusal(wallet(), { rows })).to.match(/older asset host/);
 				expect(allRows(rows)).to.deep.equal(before);
 			});
 
@@ -536,14 +551,25 @@ describe('@ts-tap/beignet/extension', function () {
 	});
 
 	it('an engine without the surfaces is refused by what it lacks, and the daemon runs', async function () {
-		if (engineFits()) this.skip();
-		for (const options of [wallet(), primary()]) {
-			const booted = await up(options);
-			const [slot] = booted.host.describe();
-			expect(slot.state).to.equal('failed');
-			expect(slot.error).to.match(/Beignet 1\.2\.3 lacks .*dualFunding:v1/);
-			expect(slot.error).to.include('assetConversion:v1');
-			expect(allRows(booted.rows)).to.deep.equal({});
+		const undo = statesApi(({ version, surfaces }) => ({
+			version,
+			surfaces: surfaces.filter(
+				(name) => !/^(dualFunding|asset\w+):v1$/.test(name)
+			)
+		}));
+		try {
+			for (const options of [wallet(), primary()]) {
+				const booted = await up(options);
+				const [slot] = booted.host.describe();
+				expect(slot.state).to.equal('failed');
+				expect(slot.error).to.match(
+					/Beignet \d+\.\d+\.\d+ lacks .*dualFunding:v1/
+				);
+				expect(slot.error).to.include('assetConversion:v1');
+				expect(allRows(booted.rows)).to.deep.equal({});
+			}
+		} finally {
+			undo();
 		}
 	});
 

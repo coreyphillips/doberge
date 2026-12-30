@@ -1,6 +1,6 @@
 /**
  * Gate 1: two Beignet nodes carry Taproot Asset channels on Bitcoin regtest,
- * through the host object of `@ts-tap/beignet/lightning`.
+ * through the host object of `@doberge/beignet/lightning`.
  *
  * Mint, open, pay both ways, restart both nodes in the middle, close
  * cooperatively, force close a second channel with an HTLC in flight, sweep,
@@ -43,9 +43,9 @@ import {
 	tappsbt,
 	tapfreighter,
 	tapgarden
-} from 'ts-tap';
+} from 'doberge';
 import { prepareUpstreamCommitmentImport } from '../packages/beignet/src/lightning-upstream-recovery';
-import { unwrap, type BeignetAdapter } from '@ts-tap/beignet';
+import { unwrap, type BeignetAdapter } from '@doberge/beignet';
 import {
 	assetLightningBackup,
 	restoreAssetLightningBackup,
@@ -57,7 +57,7 @@ import {
 	type AssetLightningHostOptions,
 	type LightningStoreBackend,
 	type PrimaryPricePolicy
-} from '@ts-tap/beignet/lightning';
+} from '@doberge/beignet/lightning';
 import {
 	activationHeights,
 	bitcoin,
@@ -301,7 +301,7 @@ export const mempoolHas = async (txid: string): Promise<boolean> =>
  * one transaction of the database, and none is opened inside another.
  */
 const backendOf = (storage: EngineStorage): LightningStoreBackend => {
-	const space = 'x/ts-tap/';
+	const space = 'x/doberge/';
 	let open = false;
 	return {
 		get: (key) => storage.loadMetadata(space + key),
@@ -3190,7 +3190,7 @@ const main = async (): Promise<void> => {
 	);
 	// tapd takes the issuance of a mint only once its universe allows it.
 	await configureTapd();
-	const directory = mkdtempSync(join(tmpdir(), 'ts-tap-lightning-'));
+	const directory = mkdtempSync(join(tmpdir(), 'doberge-lightning-'));
 	/** The primary and carol of step 11, and dave of step 12, once they ran. */
 	let primary: Host | undefined;
 	let carol: Host | undefined;

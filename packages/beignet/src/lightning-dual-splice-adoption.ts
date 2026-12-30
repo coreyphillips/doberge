@@ -1,4 +1,4 @@
-import { asset, lightning, proof, tapchannel, tapgarden } from 'ts-tap';
+import { asset, lightning, proof, tapchannel, tapgarden } from 'doberge';
 import {
 	bytes,
 	fundingFiles,
@@ -59,8 +59,8 @@ interface Adoption extends ActiveSplice {
 }
 /**
  * A fresh copy of an observation with its lock reader bound, its ids and
- * outpoint checked. Exported for the conversion's lock members (#2151
- * T4a2), which extend these checks.
+ * outpoint checked. Exported for the conversion's lock members, which
+ * extend these checks.
  */
 export function context(src: WalletSpliceObservation): WalletSpliceObservation {
 	const c = { ...src, currentLock: src.currentLock.bind(src) };
@@ -77,9 +77,9 @@ export function context(src: WalletSpliceObservation): WalletSpliceObservation {
 	return c;
 }
 /**
- * The splice's lock rule. Exported unchanged (#2151 T4a2): the splice's
- * confirm runs `verified()` while adopted, so its `'verify'` refuses only
- * a reconciliation; the conversion checks its own exact modes beside it.
+ * The splice's lock rule. Exported unchanged: the splice's confirm runs
+ * `verified()` while adopted, so its `'verify'` refuses only a
+ * reconciliation; the conversion checks its own exact modes beside it.
  */
 export function lock(
 	c: WalletSpliceObservation,
@@ -114,11 +114,10 @@ function attemptFor(
 	return hex(unbytes(pointer));
 }
 /**
- * The splice head of the era a splice belongs to (#2151 T5b4b, contract
- * v1.2 section 2, row 5), relative to the splice namespace as `put` and
- * `active` read it: era 0's `active/<channelId>` for the opening, a
- * conversion era's own `eraSpliceHeadKey`, never era 0's, which on asset,
- * plain, asset still names era 0's child.
+ * The splice head of the era a splice belongs to, relative to the splice
+ * namespace as `put` and `active` read it: era 0's `active/<channelId>`
+ * for the opening, a conversion era's own `eraSpliceHeadKey`, never era
+ * 0's, which on asset, plain, asset still names era 0's child.
  */
 const headKey = (era: AssetEra): string =>
 	era.kind === 'opening'
@@ -128,8 +127,8 @@ const headKey = (era: AssetEra): string =>
 			);
 /**
  * The era a splice's candidate belongs to, by the claim era's walk from
- * the candidate's receipt back to its era's root (#2151 T5b4b), with no
- * hold read: the retract must run under one.
+ * the candidate's receipt back to its era's root, with no hold read: the
+ * retract must run under one.
  */
 const walkedEra = (
 	store: lightning.LightningStore,
@@ -143,16 +142,16 @@ const walkedEra = (
 	);
 /**
  * The check shared by the adoption's verify and adopt. The current era
- * comes through `spliceEra` for its holds only (#2151 T5b4b, contract v1.2
- * section 1): a held era refuses with the held text, as era 0's always
- * did, a hold no head names included, while a seed mismatch does not
- * refuse here, since this finishes a splice already signed and on chain,
- * which refusing would strand. The receipt is loaded first, and the era
- * the candidate's receipts walk back to must be that current era (its
- * kind, and a conversion era's final digest), so a splice of another era
- * never adopts into this one's head. The candidate's files are verified
- * through `cache`, the host's verified-file cache (#245): a file verified
- * before in this process is checked again only where the chain can change.
+ * comes through `spliceEra` for its holds only: a held era refuses with
+ * the held text, as era 0's always did, a hold no head names included,
+ * while a seed mismatch does not refuse here, since this finishes a splice
+ * already signed and on chain, which refusing would strand. The receipt is
+ * loaded first, and the era the candidate's receipts walk back to must be
+ * that current era (its kind, and a conversion era's final digest), so a
+ * splice of another era never adopts into this one's head. The candidate's
+ * files are verified through `cache`, the host's verified-file cache
+ * (#245): a file verified before in this process is checked again only
+ * where the chain can change.
  */
 async function verified(
 	wallet: AssetLightningWallet,
@@ -448,7 +447,7 @@ export async function verifyWalletSpliceFunding(
 		admittedGeneration(c, checked, readSpliceRecord<Adoption>(store, key));
 	}
 }
-/** The era's splice head: era 0's `active/` row, or a conversion era's own (#2151 T5b4b). */
+/** The era's splice head: era 0's `active/` row, or a conversion era's own. */
 function active(
 	store: lightning.LightningStore,
 	era: AssetEra
@@ -607,9 +606,9 @@ export async function retractWalletSpliceFunding(
 	await wallet.lock('wallet', async () => {
 		lock(c, 'retract');
 		// The era by the walk alone, never through `spliceEra`: a retract
-		// runs under a hold (#2151 T5b4b, contract v1.2 section 1), and its
-		// mark at that era's own head is the hold every later round and
-		// splice of the era refuses on until the engine reconciles.
+		// runs under a hold, and its mark at that era's own head is the hold
+		// every later round and splice of the era refuses on until the engine
+		// reconciles.
 		const era = walkedEra(store, c);
 		if (!era) {
 			// A retract with no receipt pointer keeps the text it gave

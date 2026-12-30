@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { EAddressType } from 'beignet';
-import { proof, rfq, store, type tapgarden } from 'ts-tap';
+import { proof, rfq, store, type tapgarden } from 'doberge';
 import { unwrap } from '../src';
 import type {
 	AssetExtensionOffer,

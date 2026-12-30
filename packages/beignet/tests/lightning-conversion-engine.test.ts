@@ -5,7 +5,7 @@ import { initEccLib } from 'bitcoinjs-lib';
 import { readdirSync, readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
-import { lightning } from 'ts-tap';
+import { lightning } from 'doberge';
 import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost } from '../src/lightning';
 import {
@@ -337,7 +337,7 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 			const { conversionFeeSats, conversionKeepMsat, conversionTermsOf } =
 				await import('../src/lightning-conversion-terms');
 			const { carrierMsat } = await import('../src/lightning-payments');
-			const { rfq } = await import('ts-tap');
+			const { rfq } = await import('doberge');
 			const name = `to an asset, the taker the ${role}`;
 			const { ctx, quote } = (await builderCases()).find(
 				(c) => c.name === name
@@ -669,7 +669,7 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 		const { conversionWeight } =
 			await import('../src/lightning-conversion-propose');
 		const { Transaction } = await import('bitcoinjs-lib');
-		const { proof } = await import('ts-tap');
+		const { proof } = await import('doberge');
 		const point = (n: number): Buffer =>
 			Buffer.from(ecc.pointFromScalar(Buffer.alloc(32, n), true) as Uint8Array);
 		const [o1, o2, n1, n2] = [61, 62, 63, 64].map(point);

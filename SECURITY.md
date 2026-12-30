@@ -1,16 +1,17 @@
 # Security policy
 
-ts-tap is experimental and unreleased. Do not use it to hold or move real
-assets. Reports are still welcome: a flaw found now is one that never ships.
+doberge is experimental and young. Use it for small amounts only: the
+[README](README.md) says why.
+Reports are welcome, for `main` and for the latest release.
 
 ## Reporting a vulnerability
 
 Report privately through
-[GitHub security advisories](https://github.com/coreyphillips/ts-tap/security/advisories/new).
+[GitHub security advisories](https://github.com/coreyphillips/doberge/security/advisories/new).
 Do not open a public issue, pull request or discussion for a vulnerability.
 
-Include the affected commit, what an attacker can do, and the steps or a
-test that shows it.
+Include the affected version or commit, what an attacker can do, and the
+steps or a test that shows it.
 
 ## Scope
 

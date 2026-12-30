@@ -1,6 +1,6 @@
 import * as ecc from '@bitcoinerlab/secp256k1';
 import { Transaction } from 'bitcoinjs-lib';
-import { lightning, proof, tapchannelmsg, tapgarden } from 'ts-tap';
+import { lightning, proof, tapchannelmsg, tapgarden } from 'doberge';
 import {
 	scripts,
 	type AssetOpenPair,
@@ -355,12 +355,12 @@ async function exitContext(
 			throw Error('Indistinguishable holder commitment templates');
 	}
 	// A conversion era's record member at its seed of 0, no splice of the
-	// era adopted (#2151 T5b4b, contract v1.2 section 2): its stored exits'
-	// delayed keys, which the loader cannot check (no conversion part keeps
-	// a holder's revocation key), checked here at the seed under each holder
-	// view's revocation key, the local exit's under the local view's and the
-	// remote's under the remote's. An adopted child's exits are its own
-	// splice's, which SG's head path checks with their stored keys.
+	// era adopted: its stored exits' delayed keys, which the loader cannot
+	// check (no conversion part keeps a holder's revocation key), checked
+	// here at the seed under each holder view's revocation key, the local
+	// exit's under the local view's and the remote's under the remote's. An
+	// adopted child's exits are its own splice's, which the splice's
+	// generation checks with their stored keys.
 	const era = spliceEra(store, ctx.channelId);
 	if (era?.kind === 'conversion' && !('adoptedDigest' in origin)) {
 		const mine = origin.localOwner === 'initiator' ? 0 : 1;
@@ -651,8 +651,8 @@ export async function retainWalletSpliceExits(
 }
 /**
  * A retained splice receipt by its final digest, over the store, a row a
- * transaction: `spliceExitsAt`'s parse (#2151 T5b2), so this loader and
- * the claim era's scan of a channel's receipts read a receipt alike.
+ * transaction: `spliceExitsAt`'s parse, so this loader and the claim era's
+ * scan of a channel's receipts read a receipt alike.
  */
 export function loadWalletSpliceExits(
 	store: lightning.LightningStore,

@@ -1,5 +1,5 @@
 import { Transaction } from 'bitcoinjs-lib';
-import { asset, proof, type tapgarden } from 'ts-tap';
+import { asset, proof, type tapgarden } from 'doberge';
 import type { ConversionProposal } from '../src/lightning-conversion-propose';
 import {
 	hex,

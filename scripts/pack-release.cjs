@@ -1,22 +1,24 @@
 #!/usr/bin/env node
 /*
- * Builds the release tarballs a host vendors: ts-tap and @ts-tap/beignet.
+ * Builds the tarballs a release publishes: doberge and @doberge/beignet. It
+ * publishes nothing itself: docs/releasing.md has the steps.
  *
  *   npm run pack:release -- <out-dir> [--beignet <version>] [--allow-dirty]
  *
  * Installs from the lockfile, builds both packages, stamps each build with
  * the source commit, and packs them into <out-dir> beside a SHA256SUMS file.
- * The build leaves the text of src/ out of the source maps, and a tarball
- * that carries any of it is refused: a host may publish what it vendors.
- * It then installs the tarballs with Beignet into an empty CommonJS project
- * and fails unless every entry point loads, `npm ls` is clean, and npm
- * resolved one copy of Beignet and of each library the packages share with it.
+ * A tarball with anything but the compiled files, their declarations and
+ * their maps is refused, and so is one with the text of src/ in a map.
+ * It then installs the tarballs with Beignet into an empty CommonJS project,
+ * as a host does, and fails unless every entry point loads, `npm ls` is
+ * clean, and npm resolved one copy of each package in ONE_COPY.
  *
  * `--beignet` is the Beignet version to install them with, by default the
  * one the adapter is tested on. A working tree with uncommitted changes is
- * refused unless `--allow-dirty` is given, which marks the commit `-dirty`.
- * Set SOURCE_DATE_EPOCH to fix the build time, so one commit always packs to
- * the same bytes.
+ * refused, and so is a commit on no remote branch, which nobody else could
+ * pack again. `--allow-dirty` takes both, and marks the commit `-dirty` when
+ * there are changes. Set SOURCE_DATE_EPOCH to fix the build time, so one
+ * commit always packs to the same bytes.
  */
 const childProcess = require('child_process');
 const crypto = require('crypto');
@@ -41,6 +43,33 @@ const INSTALLED_FIELDS = [
  * the maps, which name each source file and line, and none of the text.
  */
 const RELEASE_TSC_ARGS = ['--inlineSources', 'false'];
+/** Every file a tarball may hold. */
+const SHIPPED =
+	/^package\/(package\.json|README\.md|LICENSE|dist\/([\w-]+\/)*(build-info\.json|[\w-]+\.(js|js\.map|d\.ts)))$/;
+/**
+ * The packages whose objects, classes or module state cross between Beignet,
+ * these two packages and their host, each with what a second copy would break.
+ */
+const ONE_COPY = {
+	beignet:
+		"the host's Wallet and node come from it, and the adapter asks the copy it loads itself what the engine can do and takes its scripts and enums",
+	doberge:
+		'its errors and tree nodes are told by instanceof, and the locks over one set of stores live in the module',
+	'@doberge/beignet':
+		"its entries share modules, and the extension's refusals are told by instanceof",
+	'bitcoinjs-lib':
+		'its Transaction and Psbt objects go both ways, some told by instanceof, and initEccLib sets the curve library for the whole module',
+	bip32:
+		"the wallet's keys are its nodes: the engine makes them, and the adapter derives from them and signs with them",
+	'@bitcoinerlab/secp256k1':
+		'both sides hand this module to initEccLib of the one bitcoinjs-lib, which knows it by identity, so the last one loaded serves both'
+};
+/**
+ * What these packages install that only turns bytes into bytes. npm nests a
+ * copy of it wherever something else in the tree takes a newer version, and
+ * as many copies as it likes do no harm (#190).
+ */
+const BYTES_ONLY = ['@noble/hashes', '@noble/ciphers', 'bech32'];
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
@@ -49,12 +78,18 @@ const tarballName = ({ name, version }) =>
 	`${name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`;
 
 /**
- * Why a manifest cannot ship in a tarball, one line per problem. A `file:`,
- * git, URL or alias spec does not resolve on the machine that installs the
- * tarball, and an install script would run there.
+ * Why a manifest cannot ship in a tarball, one line per problem. npm refuses
+ * a private package, and keeps a scoped one from everyone else unless told
+ * otherwise. A `file:`, git, URL or alias spec does not resolve on the
+ * machine that installs the tarball, and an install script would run there.
  */
 const manifestProblems = (manifest) => {
 	const problems = [];
+	if (manifest.private) problems.push(`${manifest.name} is private`);
+	if (manifest.publishConfig?.access !== 'public')
+		problems.push(
+			`${manifest.name} does not set publishConfig.access to "public"`
+		);
 	for (const field of INSTALLED_FIELDS)
 		for (const [name, spec] of Object.entries(manifest[field] ?? {}))
 			if (typeof spec !== 'string' || !/^[0-9A-Za-z.^~<>=|*+ -]+$/.test(spec))
@@ -74,44 +109,60 @@ const embedsSources = (map) =>
 	map.sourcesContent.some((text) => text !== null && text !== undefined);
 
 /**
- * Why the unpacked files of a tarball give away the sources, one line per
- * problem: a source map with the text of a file in it, or a TypeScript file
- * that is not a declaration.
+ * Why the unpacked files of a tarball are not what a reader should get, one
+ * line per problem: a file that is no part of a build, one that names a
+ * folder of this machine, or a source map with the text of a file in it.
  */
-const sourceProblems = (name, dir) => {
-	const embedded = [];
-	const sources = [];
-	const walk = (at) => {
-		for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
-			const file = path.join(at, entry.name);
-			if (entry.isDirectory()) walk(file);
-			else if (entry.name.endsWith('.map')) {
-				let map;
-				try {
-					map = JSON.parse(fs.readFileSync(file, 'utf8'));
-				} catch {
-					map = undefined;
-				}
-				// A map that does not parse cannot be shown to be free of them.
-				if (map === undefined || embedsSources(map)) embedded.push(file);
-			} else if (
-				/\.[cm]?ts$/.test(entry.name) &&
-				!/\.d\.[cm]?ts$/.test(entry.name)
-			)
-				sources.push(file);
-		}
-	};
-	walk(dir);
-	const rel = (file) => path.relative(dir, file).split(path.sep).join('/');
+const fileProblems = (name, dir) => {
 	const problems = [];
+	const embedded = [];
+	const files = fs
+		.readdirSync(dir, { recursive: true, withFileTypes: true })
+		.filter((entry) => !entry.isDirectory())
+		.map((entry) => path.join(entry.parentPath, entry.name))
+		.sort();
+	for (const file of files) {
+		const rel = path.relative(dir, file).split(path.sep).join('/');
+		if (!SHIPPED.test(rel)) {
+			problems.push(`${name} ships ${rel}`);
+			continue;
+		}
+		const text = fs.readFileSync(file, 'utf8');
+		if ([root, os.homedir()].some((folder) => text.includes(folder + path.sep)))
+			problems.push(`${name} names a folder of this machine in ${rel}`);
+		if (!rel.endsWith('.map')) continue;
+		let map;
+		try {
+			map = JSON.parse(text);
+		} catch {
+			map = undefined;
+		}
+		// A map that does not parse cannot be shown to be free of them.
+		if (map === undefined || embedsSources(map)) embedded.push(rel);
+	}
 	if (embedded.length)
 		problems.push(
-			`${name} embeds source text in ${embedded.length} source map${embedded.length === 1 ? '' : 's'}, the first ${rel(embedded.sort()[0])}`
+			`${name} embeds source text in ${embedded.length} source map${embedded.length === 1 ? '' : 's'}, the first ${embedded[0]}`
 		);
-	for (const file of sources.sort())
-		problems.push(`${name} ships the source file ${rel(file)}`);
 	return problems;
 };
+
+/**
+ * Why npm's tree does not hold exactly one copy of each package in ONE_COPY,
+ * one line per problem. `locked` is the folders its package-lock.json names.
+ */
+const copyProblems = (locked) =>
+	Object.keys(ONE_COPY).flatMap((name) => {
+		const copies = locked.filter(
+			(key) =>
+				key === `node_modules/${name}` || key.endsWith(`/node_modules/${name}`)
+		);
+		return copies.length === 1
+			? []
+			: [
+					`npm resolved ${copies.length} copies of ${name}: ${copies.join(', ')}`
+				];
+	});
 
 const fail = (message) => {
 	throw new Error(message);
@@ -150,7 +201,7 @@ const parseArgs = (argv) => {
 	return args;
 };
 
-/** The commit being packed, refusing a tree that differs from it. */
+/** The commit being packed, refusing a tree that differs from it and a commit nobody else has. */
 const sourceCommit = (out, allowDirty) => {
 	// The output directory may sit inside the repository.
 	const inside = path.relative(root, out);
@@ -162,6 +213,13 @@ const sourceCommit = (out, allowDirty) => {
 	if (changes && !allowDirty)
 		fail(
 			`the working tree differs from HEAD, so no commit describes this build:\n${changes}\nCommit the changes, or pass --allow-dirty.`
+		);
+	if (
+		!allowDirty &&
+		!capture('git', ['branch', '-r', '--contains', 'HEAD']).trim()
+	)
+		fail(
+			'HEAD is on no remote branch, so nobody else can pack it again. Push it, or pass --allow-dirty.'
 		);
 	return (
 		capture('git', ['rev-parse', 'HEAD']).trim() + (changes ? '-dirty' : '')
@@ -178,15 +236,14 @@ const buildTime = () => {
 
 /** Installs the tarballs beside Beignet in an empty project and checks the result. */
 const smokeTest = (tarballs, manifests, beignet, info) => {
-	const project = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-tap-pack-'));
+	const project = fs.mkdtempSync(path.join(os.tmpdir(), 'doberge-pack-'));
 	try {
 		fs.writeFileSync(
 			path.join(project, 'package.json'),
 			JSON.stringify({ name: 'pack-smoke', version: '0.0.0', private: true })
 		);
-		// Prefer the versions pinned by both packages and Beignet when a
-		// transitive range also accepts a newer patch of a shared dependency.
-		// Nothing here needs a dependency's install script to load.
+		// As a host installs them, with no flag that shapes the tree. Nothing
+		// here needs a dependency's install script to load.
 		step(
 			'npm',
 			[
@@ -194,7 +251,6 @@ const smokeTest = (tarballs, manifests, beignet, info) => {
 				'--no-audit',
 				'--no-fund',
 				'--ignore-scripts',
-				'--prefer-dedupe',
 				`beignet@${beignet}`,
 				...tarballs
 			],
@@ -207,38 +263,10 @@ const smokeTest = (tarballs, manifests, beignet, info) => {
 		);
 		if (tree.problems?.length) fail(`npm ls: ${tree.problems.join('\n')}`);
 
-		const locked = Object.keys(
-			readJson(path.join(project, 'package-lock.json')).packages
+		const copies = copyProblems(
+			Object.keys(readJson(path.join(project, 'package-lock.json')).packages)
 		);
-		const copies = (name) =>
-			locked.filter(
-				(key) =>
-					key === `node_modules/${name}` ||
-					key.endsWith(`/node_modules/${name}`)
-			);
-		// One copy of Beignet, of each package, and of every library a package
-		// and Beignet both depend on.
-		const beignetDeps =
-			readJson(path.join(project, 'node_modules', 'beignet', 'package.json'))
-				.dependencies ?? {};
-		const shared = new Set(['beignet', 'bitcoinjs-lib']);
-		for (const manifest of manifests) {
-			shared.add(manifest.name);
-			for (const name of Object.keys(manifest.dependencies ?? {}))
-				if (name in beignetDeps) shared.add(name);
-		}
-		for (const name of shared)
-			if (copies(name).length !== 1)
-				fail(
-					`npm resolved ${copies(name).length} copies of ${name}: ${copies(name).join(', ')}`
-				);
-		for (const manifest of manifests) {
-			const nested = locked.filter((key) =>
-				key.startsWith(`node_modules/${manifest.name}/node_modules/`)
-			);
-			if (nested.length)
-				fail(`${manifest.name} got its own copy of ${nested.join(', ')}`);
-		}
+		if (copies.length) fail(copies.join('\n'));
 
 		const entries = manifests.flatMap((manifest) =>
 			Object.keys(manifest.exports ?? { '.': 0 }).map((key) =>
@@ -252,9 +280,11 @@ const smokeTest = (tarballs, manifests, beignet, info) => {
 			const builds = ${JSON.stringify(manifests.map((m) => m.name))}.map(
 				(id) => require(id).buildInfo()
 			);
-			process.stdout.write(JSON.stringify({ loaded, builds }));
+			const { version } = require('@doberge/beignet/extension')
+				.createAssetExtension({ role: 'primary' });
+			process.stdout.write(JSON.stringify({ loaded, builds, version }));
 		`;
-		const { loaded, builds } = JSON.parse(
+		const { loaded, builds, version } = JSON.parse(
 			capture(process.execPath, ['-e', probe], { cwd: project })
 		);
 		for (const id of entries)
@@ -262,8 +292,10 @@ const smokeTest = (tarballs, manifests, beignet, info) => {
 		for (const build of builds)
 			if (build?.commit !== info.commit || build?.builtAt !== info.builtAt)
 				fail(`buildInfo() returned ${JSON.stringify(build)}`);
+		if (version !== manifests[1].version)
+			fail(`the extension says it is ${version}`);
 		console.log(
-			`\nInstalled with beignet@${beignet}: ${entries.length} entry points load, npm ls is clean, one copy each of ${[...shared].join(', ')}.`
+			`\nInstalled with beignet@${beignet}: ${entries.length} entry points load, npm ls is clean, one copy each of ${Object.keys(ONE_COPY).join(', ')}.`
 		);
 	} finally {
 		fs.rmSync(project, { recursive: true, force: true });
@@ -287,7 +319,7 @@ const main = () => {
 	step('npm', [
 		'run',
 		'build',
-		'--workspace=@ts-tap/beignet',
+		'--workspace=@doberge/beignet',
 		'--',
 		...RELEASE_TSC_ARGS
 	]);
@@ -330,9 +362,6 @@ const main = () => {
 			capture('tar', ['-xOzf', file, 'package/package.json'])
 		);
 		problems.push(...manifestProblems(packed));
-		const files = capture('tar', ['-tzf', file]).split('\n');
-		if (files.some((name) => path.posix.basename(name) === 'binding.gyp'))
-			problems.push(`${manifests[i].name} ships a binding.gyp`);
 		const stamped = capture('tar', [
 			'-xOzf',
 			file,
@@ -340,10 +369,10 @@ const main = () => {
 		]);
 		if (JSON.parse(stamped).commit !== info.commit)
 			problems.push(`${manifests[i].name} is not stamped with ${info.commit}`);
-		const unpacked = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-tap-unpack-'));
+		const unpacked = fs.mkdtempSync(path.join(os.tmpdir(), 'doberge-unpack-'));
 		try {
 			capture('tar', ['-xzf', file, '-C', unpacked]);
-			problems.push(...sourceProblems(manifests[i].name, unpacked));
+			problems.push(...fileProblems(manifests[i].name, unpacked));
 		} finally {
 			fs.rmSync(unpacked, { recursive: true, force: true });
 		}
@@ -375,4 +404,11 @@ if (require.main === module) {
 	}
 }
 
-module.exports = { manifestProblems, sourceProblems, tarballName };
+module.exports = {
+	BYTES_ONLY,
+	ONE_COPY,
+	copyProblems,
+	fileProblems,
+	manifestProblems,
+	tarballName
+};

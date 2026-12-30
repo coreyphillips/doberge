@@ -1,6 +1,6 @@
 // Prints tests/fixtures/tapchannelmsg/records-go.json: the channel records
 // and funding messages as tapd's Go code encodes them at the pin in go.mod.
-// Run by `npm run fixtures:channel`, which sets TS_TAP_TESTDATA to this
+// Run by `npm run fixtures:channel`, which sets DOBERGE_TESTDATA to this
 // repository's tests/testdata directory.
 package main
 
@@ -36,7 +36,7 @@ type row struct {
 
 func main() {
 	load := func(name string) []byte {
-		text, err := os.ReadFile(filepath.Join(os.Getenv("TS_TAP_TESTDATA"), name))
+		text, err := os.ReadFile(filepath.Join(os.Getenv("DOBERGE_TESTDATA"), name))
 		if err != nil {
 			panic(err)
 		}

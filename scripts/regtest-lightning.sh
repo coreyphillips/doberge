@@ -18,12 +18,12 @@ cd "$(dirname "$0")/.."
 compose=(docker compose -f docker/compose.yml)
 if [ "${REGTEST_ACTIVATION:-}" = 1 ]; then
 	compose+=(-f docker/compose.activation.yml)
-	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ts-tap-regtest-ln-activation}"
+	export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-doberge-regtest-ln-activation}"
 	export TAP_ACTIVATION_HEIGHT=1
 fi
-export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ts-tap-regtest-ln}"
+export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-doberge-regtest-ln}"
 case "$COMPOSE_PROJECT_NAME" in
-	docker | ts-tap-regtest | ts-tap-regtest-activation)
+	docker | doberge-regtest | doberge-regtest-activation)
 		echo "COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME is not this run's to use" >&2
 		exit 2
 		;;
@@ -70,8 +70,8 @@ up=1
 # project is reused under this project's name.
 if [ "${REGTEST_ACTIVATION:-}" = 1 ]; then
 	tapd_build=--no-build
-elif docker image inspect ts-tap-regtest-tapd:latest > /dev/null 2>&1; then
-	docker tag ts-tap-regtest-tapd:latest "$COMPOSE_PROJECT_NAME-tapd:latest"
+elif docker image inspect doberge-regtest-tapd:latest > /dev/null 2>&1; then
+	docker tag doberge-regtest-tapd:latest "$COMPOSE_PROJECT_NAME-tapd:latest"
 	tapd_build=--no-build
 else
 	tapd_build=--build

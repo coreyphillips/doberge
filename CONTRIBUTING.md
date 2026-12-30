@@ -2,12 +2,16 @@
 
 ## Checks
 
+GitHub Actions is switched off for this repository at the moment, so CI runs
+nothing of what follows: run these yourself.
+
 Run the commands under [Development](README.md#development) before opening a
 pull request. CI runs the same ones on every Node major that `engines`
 allows. `npm test` and `npm run test:beignet` need no network.
 
-`npm run regtest` needs Docker. CI runs it nightly and on pull requests that
-change `src/`, the adapter, the examples, the regtest stack or the
+`npm run regtest` needs Docker. It runs the examples, and the exchange of
+assets and proofs with a real tapd, against an isolated regtest stack. Run it
+for a change to `src/`, the adapter, the examples, the stack or the
 dependencies.
 
 `npm run coverage` fails below the floor in `.c8rc.json`. Raise the floor when
@@ -60,6 +64,11 @@ directory to keep Go's module cache in between Docker runs.
 
 `docker/compose.yml` pins every image by digest, and `docker/tapd.Dockerfile`
 pins tapd by commit. Update a tag and its digest together.
+
+## Releases
+
+[docs/releasing.md](docs/releasing.md) has the steps. Nothing in this
+repository publishes by itself.
 
 ## Security
 

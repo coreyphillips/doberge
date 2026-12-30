@@ -36,9 +36,8 @@ export const checkHash = (b: Uint8Array, what = 'hash'): Buffer => {
 };
 
 /**
- * How a branch commits to its children, tapd's BranchVersion. V0 hashes both
- * hashes and the sum of the two sums, V1 the hash and the sum of each child.
- * Only split commitment trees have V1 branches.
+ * How a branch hashes its children, tapd's BranchVersion: V0 by `branchHash`,
+ * V1 by `branchHashV1`. Only split commitment trees have V1 branches.
  */
 export const BranchVersion = {
 	V0: 0,
@@ -52,7 +51,7 @@ const branchView = new DataView(branchBuf.buffer);
 const branchBufV1 = new Uint8Array(HASH_SIZE * 2 + 16);
 const branchViewV1 = new DataView(branchBufV1.buffer);
 
-/** sha256(left || right || sum), the hash of a V0 branch. */
+/** The hash of a V0 branch. */
 export const branchHash = (
 	left: Uint8Array,
 	right: Uint8Array,
@@ -66,8 +65,8 @@ export const branchHash = (
 };
 
 /**
- * sha256(left || leftSum || right || rightSum), the hash of a V1 branch. Two
- * equal empty subtrees make the empty subtree of the height above, as in V0.
+ * The hash of a V1 branch. Two equal empty subtrees make the empty subtree of
+ * the height above, as in V0.
  */
 export const branchHashV1 = (
 	left: Uint8Array,

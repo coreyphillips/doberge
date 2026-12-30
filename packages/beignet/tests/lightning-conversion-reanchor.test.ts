@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import * as native from 'beignet/lightning';
-import { proof, tapgarden, type TapError } from 'ts-tap';
+import { proof, tapgarden, type TapError } from 'doberge';
 import { peerFormat } from '../../../tests/unit/joint_format';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import { conversionNamespace } from '../src/lightning-dual-conversion-store';

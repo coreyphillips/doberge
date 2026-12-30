@@ -15,7 +15,7 @@ import {
 	WalletErrorCode,
 	type tapfreighter,
 	type tapsend
-} from 'ts-tap';
+} from 'doberge';
 import { BeignetErrorCode, TAP_KEY_PURPOSE, tapKeyPath } from '../src/keys';
 import type { ConversionProposal } from '../src/lightning-conversion-propose';
 import { conversionAttemptKey } from '../src/lightning-dual-conversion-store';

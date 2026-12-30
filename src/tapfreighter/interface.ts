@@ -57,7 +57,7 @@ export interface FundingLimits {
 }
 
 export interface FundedTransfer {
-	/** The funded, unsigned transaction. Opaque to ts-tap. */
+	/** The funded, unsigned transaction. Opaque to doberge. */
 	psbt: string;
 	template: AnchorTemplate;
 	/**

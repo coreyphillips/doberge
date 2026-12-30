@@ -45,7 +45,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/tapd-image.tar
-          key: tapd-image-${{ hashFiles('docker/tapd.Dockerfile', 'docker/tapd-mailbox-websocket.patch') }}
+          key: doberge-tapd-image-${{ hashFiles('docker/tapd.Dockerfile', 'docker/tapd-mailbox-websocket.patch') }}
 
       - name: Load the tapd image
         if: steps.tapd-cache.outputs.cache-hit == 'true'
@@ -55,7 +55,7 @@ jobs:
         if: steps.tapd-cache.outputs.cache-hit != 'true'
         run: |
           docker compose -f docker/compose.yml build tapd
-          docker image save --output "$RUNNER_TEMP/tapd-image.tar" ts-tap-regtest-tapd
+          docker image save --output "$RUNNER_TEMP/tapd-image.tar" doberge-regtest-tapd
 
       - name: Save the tapd image
         if: steps.tapd-cache.outputs.cache-hit != 'true'

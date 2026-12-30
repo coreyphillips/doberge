@@ -1,4 +1,4 @@
-import type { lightning } from 'ts-tap';
+import type { lightning } from 'doberge';
 import { listedClosed } from './lightning-conversion-closed';
 import type { AssetConversionStatusView } from './lightning-conversion-start';
 import { conversionInProgress } from './lightning-dual-conversion';

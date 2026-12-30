@@ -1,5 +1,5 @@
 import { Transaction } from 'bitcoinjs-lib';
-import { lightning, tapchannelmsg } from 'ts-tap';
+import { lightning, tapchannelmsg } from 'doberge';
 import type { FinalOpeningFunding } from './lightning-dual-funding';
 import { spliceEra } from './lightning-asset-era';
 import { seedRequests } from './lightning-conversion-exits';
@@ -70,9 +70,9 @@ function serialLeaf(l: HolderEvidence['toLocal']) {
 }
 /**
  * A secured parent's exit as the live exits answer it. A conversion era's
- * seed view has no HTLC signatures (#2151 T5b4b), so its answer leaves
- * them absent, which the engine requires of a parent the conversion
- * created: any value, the empty string included, is refused there.
+ * seed view has no HTLC signatures, so its answer leaves them absent,
+ * which the engine requires of a parent the conversion created: any value,
+ * the empty string included, is refused there.
  */
 function priorExit(r: SeedUpdateReceipt, side: Side): SerializedExit {
 	const src = side === 'local' ? r.localProofs : r.remoteProofs,
@@ -292,16 +292,16 @@ function context(
 		]
 	};
 	// At a conversion era's seed with no era head the parent is the seed
-	// view (#2151 T5b4b, contract v1.2 section 2), which no part keeps a
-	// template of: both are rebuilt here from the splice's own parent views
-	// by `seedRequests`, which checks each view's keys and delay against the
-	// terms at its point and its outputs against their leafless trees, so a
-	// view of another to_local tree refuses before any share, never passing
-	// on a txid copied from the view itself. Then each stored exit's
-	// delayed keys, which no conversion part can check (none keeps a
-	// holder's revocation key), are checked at the seed's N under the
-	// holder view's revocation key: the only host check of the seed
-	// member's own payouts here, since the live exits never load SG.
+	// view, which no part keeps a template of: both are rebuilt here from
+	// the splice's own parent views by `seedRequests`, which checks each
+	// view's keys and delay against the terms at its point and its outputs
+	// against their leafless trees, so a view of another to_local tree
+	// refuses before any share, never passing on a txid copied from the view
+	// itself. Then each stored exit's delayed keys, which no conversion part
+	// can check (none keeps a holder's revocation key), are checked at the
+	// seed's N under the holder view's revocation key: the only host check
+	// of the seed member's own payouts here, since the live exits never load
+	// the splice's generation.
 	if (
 		era.kind === 'conversion' &&
 		ctx.stateNumber === era.seed.stateNumber &&

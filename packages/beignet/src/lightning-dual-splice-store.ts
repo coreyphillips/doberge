@@ -1,4 +1,4 @@
-import { proof, type lightning } from 'ts-tap';
+import { proof, type lightning } from 'doberge';
 import type { EraRows } from './lightning-asset-era';
 import {
 	stored,
@@ -99,16 +99,16 @@ export function retainedSpliceReceipt(
 
 /**
  * The splice receipt `finalDigest` names on `channelId`, read through
- * `rows` (#2151 T5b2): its pointer `exits/<channelId>/<digest>`, the
- * attempt the pointer names, and that attempt's retained `exits`, with the
- * receipt's identity checked. It is the one parse of a splice receipt
- * by its final digest, through the receipt codec (#245):
- * `loadWalletSpliceExits` runs it over a store, a row a transaction, and
- * the claim era over the rows of the transaction it already runs in, the
- * recovery locator's or the backup's, where a store reader would open a
- * second transaction, which the store does not nest. Each refusal is the
- * text the splice loader always gave, but the codec's canonical check,
- * which refuses with `unpack`'s "Noncanonical asset opening object".
+ * `rows`: its pointer `exits/<channelId>/<digest>`, the attempt the
+ * pointer names, and that attempt's retained `exits`, with the receipt's
+ * identity checked. It is the one parse of a splice receipt by its final
+ * digest, through the receipt codec (#245): `loadWalletSpliceExits` runs
+ * it over a store, a row a transaction, and the claim era over the rows of
+ * the transaction it already runs in, the recovery locator's or the
+ * backup's, where a store reader would open a second transaction, which
+ * the store does not nest. Each refusal is the text the splice loader
+ * always gave, but the codec's canonical check, which refuses with
+ * `unpack`'s "Noncanonical asset opening object".
  */
 export function spliceExitsAt(
 	rows: EraRows,

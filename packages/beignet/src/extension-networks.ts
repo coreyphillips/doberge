@@ -1,4 +1,4 @@
-import type { address } from 'ts-tap';
+import type { address } from 'doberge';
 import type { ExtensionFeePolicy } from './extension-types';
 
 export type AssetExtensionRole = 'wallet' | 'primary';

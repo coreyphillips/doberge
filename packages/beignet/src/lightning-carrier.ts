@@ -3,7 +3,7 @@
  * or just above the channel's dust limit when that is more. A payment that
  * settles moves it from the payer's side of the channel to the payee's for
  * good. Here on its own, so the conversion terms reach it without an import
- * cycle through the payments, which re-export it (TF2).
+ * cycle through the payments, which re-export it.
  */
 export const carrierMsat = (dustLimitSatoshis: bigint): bigint => {
 	const aboveDust = (dustLimitSatoshis + 1n) * 1000n;

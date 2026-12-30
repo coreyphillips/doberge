@@ -1,4 +1,4 @@
-import { asset, lightning, proof, tapgarden, TapError } from 'ts-tap';
+import { asset, lightning, proof, tapgarden, TapError } from 'doberge';
 import { BeignetLightningErrorCode } from './lightning-errors';
 import {
 	spliceEvidence,
@@ -225,14 +225,14 @@ export function spliceContext(
 }
 /**
  * The current check of every splice member: the attempt not abandoned,
- * then the era through `spliceEra` (#2151 T5b4b), which reads it once and
- * runs this check's head rule before its holds and its seed mismatch, so
- * an opening's texts keep their order; then the era's plan and the
- * context's state. A conversion era answers as the opening does, with
- * its own splice head, its plan at generation 5, the engine's seed rule
- * (no prior digest at a seed of 0, one at N >= 1), and no context below
- * its seed: the engine refuses one, and a context at state 0 on an era
- * seeded at N >= 1 would sign the seed's exits at state 0.
+ * then the era through `spliceEra`, which reads it once and runs this
+ * check's head rule before its holds and its seed mismatch, so an
+ * opening's texts keep their order; then the era's plan and the context's
+ * state. A conversion era answers as the opening does, with its own splice
+ * head, its plan at generation 5, the engine's seed rule (no prior digest
+ * at a seed of 0, one at N >= 1), and no context below its seed: the
+ * engine refuses one, and a context at state 0 on an era seeded at N >= 1
+ * would sign the seed's exits at state 0.
  */
 export function checkCurrent(
 	store: lightning.LightningStore,
@@ -303,10 +303,10 @@ export function checkCurrent(
 	return local.owner;
 }
 /**
- * The secured state a splice at `ctx` binds as its parent (row 20). Above
- * an era's first state, the round's agreement at the context's state and
- * its receipt for the parent, as always. At a conversion era's seed N >= 1
- * (#2151 T5b4b, contract v1.2 section 2) no round agreed N:
+ * The secured state a splice at `ctx` binds as its parent. Above an era's
+ * first state, the round's agreement at the context's state and its
+ * receipt for the parent, as always. At a conversion era's seed N >= 1
+ * no round agreed N:
  * - with no era head, the parent must be the era's record funding, and
  *   its receipt is the seed view (`seedUpdateReceipt`);
  * - with one (an in-era child adopted at the seed), the child's
@@ -362,10 +362,10 @@ export function loadSecuredSpliceInventory(
 	);
 }
 /**
- * A conversion era's seed as a secured parent (#2151 T5b4b, contract v1.2
- * section 2, the seed view): the record writer's member, which the engine
- * binds as a splice's parent at the seed, read from the era's `exits`
- * receipt candidate `b`, each field from its one right source:
+ * A conversion era's seed as a secured parent, the seed view: the record
+ * writer's member, which the engine binds as a splice's parent at the
+ * seed, read from the era's `exits` receipt candidate `b`, each field from
+ * its one right source:
  * - the outpoint, the funding reference, the root, both commitments and
  *   both proofs, and each holder's point: `b`'s own;
  * - the funding proofs as every round's receipt keeps them, base64, which
@@ -381,7 +381,7 @@ export function loadSecuredSpliceInventory(
  *   any value for such a parent.
  * Anything that does not read as the era's own seed refuses: `b`'s own
  * checks are `seedMember`'s, which a conversion of the era to bitcoin at
- * its seed runs too (#2151 T5b4c).
+ * its seed runs too.
  */
 function seedUpdateReceipt(
 	era: ConversionEra,
@@ -421,12 +421,12 @@ function seedUpdateReceipt(
 }
 /**
  * A conversion era's record member at its seed, `b = era.receipt().candidate`,
- * checked before any reader takes a field of it (#2151 T5b4c, contract v1.2
- * section 3): the seed view of a splice at the seed, and the seed source of
- * a conversion of the era to bitcoin, through this one helper, so the two
- * never check it apart. `b` is the member the engine binds, but the host
- * reads it from its own `exits` receipt, so each field the readers take is
- * tied to the part it must agree with:
+ * checked before any reader takes a field of it: the seed view of a splice
+ * at the seed, and the seed source of a conversion of the era to bitcoin,
+ * through this one helper, so the two never check it apart. `b` is the
+ * member the engine binds, but the host reads it from its own `exits`
+ * receipt, so each field the readers take is tied to the part it must
+ * agree with:
  * - its outpoint and the era's funding are `outpoint`, the context's parent
  *   ("Unknown secured update": the context names no seed this era holds);
  * - its funding proofs, decoded from hex, are `final`'s bundle in base64, as

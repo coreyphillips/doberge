@@ -1,5 +1,5 @@
 import * as ecc from '@bitcoinerlab/secp256k1';
-import { TapError, courier, encoding, keychain, tapfreighter } from 'ts-tap';
+import { TapError, courier, encoding, keychain, tapfreighter } from 'doberge';
 import { BeignetKeys, BeignetErrorCode } from './keys';
 
 // Loaded on first use, so a wallet that never seals a V2 fragment never loads
@@ -14,7 +14,7 @@ const chacha20poly1305 = async (
 	decrypt(ciphertext: Uint8Array): Uint8Array;
 }> => (await import('@noble/ciphers/chacha')).chacha20poly1305(key, nonce, aad);
 
-/** Supplies V2 cryptography without passing private keys into ts-tap. */
+/** Supplies V2 cryptography without passing private keys into doberge. */
 export const createBeignetMailbox = (
 	keys: BeignetKeys,
 	stores: tapfreighter.FreighterStores,

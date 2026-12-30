@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
-import { lightning, proof } from 'ts-tap';
+import { lightning, proof } from 'doberge';
 import type { AssetEra } from '../src/lightning-asset-era';
 import { assetLightningBackup } from '../src/lightning-backup';
 import {

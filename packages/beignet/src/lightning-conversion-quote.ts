@@ -1,8 +1,8 @@
-import { lightning, rfq, TapError } from 'ts-tap';
+import { lightning, rfq, TapError } from 'doberge';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 
 /*
- * The conversion quote kind (#2151 T1b): an RFQ quote whose request
+ * The conversion quote kind (beignet#2151): an RFQ quote whose request
  * carries one odd TLV the core keeps end to end, so both books hold the
  * same request and accept bytes and the quote's ID is the conversion's
  * agreement reference. A buy quote (`ReceivePayment`) converts to an

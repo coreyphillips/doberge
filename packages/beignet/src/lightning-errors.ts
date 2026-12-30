@@ -1,4 +1,4 @@
-import { TapError } from 'ts-tap';
+import { TapError } from 'doberge';
 
 /**
  * What the asset Lightning entry refuses with. The codes of the library's
@@ -296,7 +296,7 @@ export const BeignetLightningErrorCode = {
 export type BeignetLightningErrorCode =
 	(typeof BeignetLightningErrorCode)[keyof typeof BeignetLightningErrorCode];
 
-declare module 'ts-tap' {
+declare module 'doberge' {
 	interface TapErrorCodes {
 		beignetLightning: BeignetLightningErrorCode;
 	}

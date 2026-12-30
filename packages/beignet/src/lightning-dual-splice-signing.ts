@@ -1,6 +1,6 @@
 import * as ecc from '@bitcoinerlab/secp256k1';
 import { payments, Psbt, script, Transaction } from 'bitcoinjs-lib';
-import { lightning, proof, tapgarden } from 'ts-tap';
+import { lightning, proof, tapgarden } from 'doberge';
 import {
 	bytes,
 	hex,
@@ -38,9 +38,9 @@ export interface SplicePrevouts {
 /**
  * Throws unless `stack` spends input `index` of `tx`: a 64-byte key-path
  * Schnorr signature for a P2TR prevout, or a P2WPKH signature with its key
- * at `SIGHASH_ALL`. `lowS` (#2151 T4a1, the conversion's funding) also
- * refuses a high-S P2WPKH signature, as the engine's own funding witness
- * check does; the splice passes none.
+ * at `SIGHASH_ALL`. `lowS` (the conversion's funding) also refuses a
+ * high-S P2WPKH signature, as the engine's own funding witness check does;
+ * the splice passes none.
  */
 export function verifyWitness(
 	tx: Transaction,

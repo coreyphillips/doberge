@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
-import { proof, tapchannelmsg } from 'ts-tap';
+import { proof, tapchannelmsg } from 'doberge';
 import type { IChannelState } from '../src/lightning-engine';
 import {
 	importCommitment,

@@ -6,7 +6,7 @@ import { createRequire } from 'module';
 import path from 'path';
 import { createHash } from 'crypto';
 import { initEccLib, Transaction } from 'bitcoinjs-lib';
-import { lightning, proof, tapchannelmsg, type TapError } from 'ts-tap';
+import { lightning, proof, tapchannelmsg, type TapError } from 'doberge';
 import { lightningStore } from '../src/lightning';
 import * as eras from '../src/lightning-asset-era';
 import { assetLightningBackup } from '../src/lightning-backup';

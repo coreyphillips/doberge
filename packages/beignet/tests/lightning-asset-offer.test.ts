@@ -10,7 +10,7 @@ import {
 	rfq,
 	TapError,
 	tapfreighter
-} from 'ts-tap';
+} from 'doberge';
 import {
 	createAssetLightningHost,
 	lightningStore,

@@ -446,7 +446,7 @@ describe('tapgarden minting', () => {
 		expect(b.genesis).to.equal(undefined);
 	});
 
-	it('no ts-tap source signs or handles a private key', () => {
+	it('no doberge source signs or handles a private key', () => {
 		const SRC = path.join(__dirname, '..', '..', 'src');
 		const files: string[] = [];
 		const walk = (dir: string): void => {

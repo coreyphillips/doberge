@@ -2,7 +2,7 @@ import type { NativeRecoveryHtlc } from './lightning-splice-htlc-recovery';
 import assert from 'assert/strict';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { asset, isTapError, lightning, proof } from 'ts-tap';
+import { asset, isTapError, lightning, proof } from 'doberge';
 import { bitcoin, mine, tapd, waitForElectrum } from './helpers';
 import { NativeMixedUpdate } from './lightning-asset-splice-updates';
 import type { NativeOwner, Role } from './lightning-dual-funding-regtest';
@@ -499,7 +499,7 @@ export async function exerciseAssetSplices(
 			);
 			const isolated = process.env.COMPOSE_PROJECT_NAME;
 			assert(
-				isolated && isolated !== 'docker' && isolated !== 'ts-tap-regtest',
+				isolated && isolated !== 'docker' && isolated !== 'doberge-regtest',
 				'The shallow reorg needs its own Compose project'
 			);
 			await bitcoin('generatetoaddress', [

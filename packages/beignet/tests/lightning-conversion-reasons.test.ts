@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { readdirSync, readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
-import { lightning, mssmt, TapError, WalletErrorCode } from 'ts-tap';
+import { lightning, mssmt, TapError, WalletErrorCode } from 'doberge';
 import {
 	ASSET_CONVERSION_REASONS,
 	BeignetLightningErrorCode,

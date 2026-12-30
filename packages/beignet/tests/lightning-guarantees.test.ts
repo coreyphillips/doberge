@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import * as native from 'beignet/lightning';
-import { asset, type lightning, mssmt, proof, TapError } from 'ts-tap';
+import { asset, type lightning, mssmt, proof, TapError } from 'doberge';
 import * as entry from '../src/lightning';
 import { encodeAssetFunding } from '../src/lightning-channel';
 import {

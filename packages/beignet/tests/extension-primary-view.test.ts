@@ -1,6 +1,6 @@
 import { networks, payments } from 'bitcoinjs-lib';
 import { expect } from 'chai';
-import { address, proof, type courier, tapfreighter, TapError } from 'ts-tap';
+import { address, proof, type courier, tapfreighter, TapError } from 'doberge';
 import { unwrap } from '../src';
 import type {
 	AssetExtensionOffer,
@@ -121,7 +121,7 @@ interface Healthy extends Primary {
 	home: ChannelRow;
 }
 
-describe('GET /primary of @ts-tap/beignet/extension', function () {
+describe('GET /primary of @doberge/beignet/extension', function () {
 	this.timeout(60000);
 	before(function () {
 		if (!engineFits()) this.skip();

@@ -1,4 +1,4 @@
-import { encoding, type store } from 'ts-tap';
+import { encoding, type store } from 'doberge';
 import { AssetRefusal } from './extension-codes';
 import type { LightningStoreBackend } from './lightning-store';
 
@@ -15,7 +15,7 @@ export const ROWS = {
 	app: 'app/1/'
 } as const;
 
-/** The prefixes of the Umbrel app's older host: its own rows, its Lightning records, its long keys. */
+/** The prefixes of an older asset host: its own rows, its Lightning records, its long keys. */
 const OLDER = ['h/', 'l/', 'T/'];
 
 /** Refuses a database the older host has written to, before anything is written. */

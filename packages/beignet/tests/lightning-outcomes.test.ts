@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { lightning } from 'ts-tap';
+import { lightning } from 'doberge';
 import * as entry from '../src/lightning';
 import { native } from '../src/lightning-engine';
 import type { IAuxiliaryChannelConfig } from '../src/lightning-engine';

@@ -100,7 +100,7 @@ const WAYS: [
 	]
 ];
 
-describe('a wallet and its primary, both by @ts-tap/beignet/extension', function () {
+describe('a wallet and its primary, both by @doberge/beignet/extension', function () {
 	this.timeout(60000);
 	before(function () {
 		if (!engineFits()) this.skip();
