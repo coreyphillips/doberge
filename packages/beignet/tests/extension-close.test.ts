@@ -136,6 +136,19 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			? (JSON.parse(rows[0][1]) as { row: Partial<AssetExtensionClose> }).row
 			: {};
 	};
+	/** Each write to a row of the history from here on. */
+	const written = ({ rows }: Booted): Partial<AssetExtensionClose>[] => {
+		const all: Partial<AssetExtensionClose>[] = [];
+		const { saveMetadata } = rows;
+		rows.saveMetadata = (key: string, value: string): void => {
+			if (key.includes('history/'))
+				all.push(
+					(JSON.parse(value) as { row: Partial<AssetExtensionClose> }).row
+				);
+			saveMetadata.call(rows, key, value);
+		};
+		return all;
+	};
 	/** The host of each module that is started from here on, which nothing hands out. */
 	const hosts = (): AssetLightningService[] => {
 		const all: AssetLightningService[] = [];
@@ -335,6 +348,9 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 					{ code: 'PAYMENTS_UNDER_WAY', count: 2 }
 				]
 			});
+			expect(await start(booted, channelId)).to.deep.equal(
+				waiting(channelId, { reason: 'PAYMENTS_UNDER_WAY' })
+			);
 		});
 
 		it('warns where the fee of now is more than the opener has, and counts by the least there is', async () => {
@@ -379,6 +395,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			const booted = await up();
 			for (const channelId of [
 				plain(booted, 1),
+				plain(booted, 4, { peerPubkey: '02' + 'cc'.repeat(32) }),
 				'0f'.repeat(32),
 				asset(booted, 3, {
 					units: [0n, 1000n],
@@ -694,10 +711,11 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				expect(await reason(), under).to.equal('PAYMENTS_UNDER_WAY');
 				Object.assign(info, { [under]: undefined });
 			}
-			info.localBalanceMsat = 500_000n;
-			expect(await reason()).to.equal('CLOSE_FEE_SHORT');
-			info.localBalanceMsat = 100_000n;
-			expect(await reason()).to.equal('CLOSE_FEE_SHORT');
+			// Not enough by the feerate of now, by the least there is, and at all.
+			for (const msat of [800_000n, 500_000n, 100_000n]) {
+				info.localBalanceMsat = msat;
+				expect(await reason(), String(msat)).to.equal('CLOSE_FEE_SHORT');
+			}
 			info.localBalanceMsat = 10_000_000n;
 			peer.remoteInit = { features: features(463) };
 			expect(await reason()).to.equal('CLOSE_NOT_OFFERED');
@@ -799,6 +817,8 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			const booted = await up();
 			const channelId = asset(booted, 2);
 			await start(booted, channelId);
+			await block(booted, 121);
+			expect(kept(booted).phase).to.equal('waiting');
 			const { txid, attempt } = bothSign(booted, channelId);
 			let begun = Date.now();
 			await booted.until(() => kept(booted).phase === 'confirming', 'the row');
@@ -866,13 +886,15 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			await block(booted, 122);
 			says(booted, channelId, 'FORCE_CLOSED');
 			expect((await state(booted)).close).to.include({ phase: 'forced' });
+			const all = written(booted);
 			answer();
-			await new Promise((resolve) => setTimeout(resolve, 60));
-			expect(kept(booted)).to.include({
-				phase: 'forced',
-				sats: 10_000,
-				confirmations: null
-			});
+			await block(booted, 123);
+			for (const row of [...all, kept(booted)])
+				expect(row).to.include({
+					phase: 'forced',
+					sats: 10_000,
+					confirmations: null
+				});
 		});
 
 		it('tells of one that the other side began, or the daemon, from its first sight', async () => {
@@ -923,9 +945,10 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				confirmations: 1
 			});
 			// The other one takes its place.
-			delete booted.chain.blocks[second.txid];
 			booted.chain.blocks[second.txid] = 0;
 			await block(booted, 123);
+			expect(kept(booted)).to.include({ txid: second.txid, confirmations: 0 });
+			expect(await booted.get('/info')).to.deep.include({ failing: [] });
 			booted.chain.blocks[first.txid] = 124;
 			await block(booted, 124);
 			expect((await state(booted)).close).to.include({
@@ -949,6 +972,13 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				// It opened the channel, and pays the fee.
 				[{}, [330n, 9_445n, 9_670n], 9_445, 555],
 				[{ theirs: true }, [330n, 9_115n, 10_000n], 10_000, 0],
+				// The other one, which opened it, has none left beside its units.
+				[
+					{ theirs: true, msat: [10_000_000n, 700_000n] },
+					[330n, 10_000n],
+					10_000,
+					0
+				],
 				// Too little for an output, so it goes to the fee.
 				[{ theirs: true, msat: [99_000n, 10_000_000n] }, [330n, 9_115n], 0, 99]
 			] as const) {
@@ -976,26 +1006,52 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			}
 		});
 
-		it('leaves out what does not read, and says the rest', async () => {
+		it('is told of afterwards too, where it was over before anybody looked', async () => {
 			const booted = await up();
 			const channelId = asset(booted, 2);
-			await start(booted, channelId);
-			says(booted, channelId, 'CLOSED');
-			expect((await state(booted)).close).to.include({
-				phase: 'confirming',
+			const { txid, attempt } = bothSign(booted, channelId);
+			takenIn(hostStore(booted.rows), channelId, attempt, txid);
+			await block(booted, 121);
+			expect(kept(booted)).to.include({
+				phase: 'done',
 				units: '600',
-				sats: null,
-				txid: null
+				sats: 8_986,
+				feeSats: FEE,
+				txid,
+				confirmations: 6
 			});
-			const { attempt } = bothSign(booted, channelId);
-			hostStore(booted.rows).transaction((tx) =>
-				tx.put(`dual-close/v1/part/${attempt}/final`, '{')
-			);
-			expect((await state(booted)).close).to.include({
-				phase: 'confirming',
-				sats: null
-			});
-			expect(warned(booted)).to.not.deep.equal([]);
+			expect(await state(booted)).to.include({ channel: null, close: null });
+			await block(booted, 122);
+			expect(await history(booted)).to.have.length(1);
+		});
+
+		it('leaves out what does not read, says the rest, and the log says why', async () => {
+			for (const over of [false, true]) {
+				const booted = await up();
+				const channelId = asset(booted, 2);
+				await start(booted, channelId);
+				says(booted, channelId, 'CLOSED');
+				expect((await state(booted)).close).to.include({
+					phase: 'confirming',
+					units: '600',
+					sats: null,
+					txid: null
+				});
+				expect(warned(booted)).to.deep.equal([]);
+				const { txid, attempt } = bothSign(booted, channelId);
+				const store = hostStore(booted.rows);
+				store.transaction((tx) =>
+					tx.put(`dual-close/v1/part/${attempt}/final`, '{')
+				);
+				if (over) takenIn(store, channelId, attempt, txid);
+				await block(booted, 121);
+				expect(kept(booted)).to.include({
+					phase: over ? 'done' : 'confirming',
+					units: '600',
+					sats: null
+				});
+				expect(warned(booted)).to.not.deep.equal([]);
+			}
 		});
 	});
 
@@ -1063,6 +1119,27 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 					'close'
 				]);
 			}
+		});
+
+		it('is over with the units of a side that has some, since its bitcoin lies with them, though the engine says nothing yet', async () => {
+			const booted = await up();
+			const channelId = asset(booted, 2);
+			says(booted, channelId, 'FORCE_CLOSED');
+			await block(booted, 121);
+			expect(kept(booted)).to.include({ phase: 'forced' });
+			hostStore(booted.rows).transaction((tx) =>
+				tx.put(
+					`tap/recovery/v1/job/${channelId}/${'5a'.repeat(32)}`,
+					JSON.stringify({ version: 1, status: 'complete', outputs: [] })
+				)
+			);
+			await block(booted, 122);
+			expect(kept(booted)).to.include({
+				phase: 'done',
+				units: '600',
+				sats: 10_000
+			});
+			expect(await state(booted)).to.include({ channel: null, close: null });
 		});
 
 		it('keeps no row of one that was over before this version looked, nor of one that closed during its switch', async () => {

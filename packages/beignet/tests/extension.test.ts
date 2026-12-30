@@ -638,6 +638,21 @@ describe('@doberge/beignet/extension', function () {
 			}
 		});
 
+		it('no close of both sides by an engine that does not name it, and all the rest', async () => {
+			const undo = statesApi(({ version, surfaces }) => ({
+				version,
+				surfaces: surfaces.filter((name) => name !== 'assetClose:v1')
+			}));
+			try {
+				const booted = await up(wallet(), { attachOnly: true });
+				const dual = booted.supply()?.auxiliaryChannels.dualFunding;
+				expect(dual).to.include({ assetConversionVersion: 1 });
+				expect(dual).to.not.have.property('assetCloseVersion');
+			} finally {
+				undo();
+			}
+		});
+
 		it('no opening and no splice with units, whoever asks for one', async () => {
 			const { proposeSplice } = DualFundingWallet.prototype;
 			// The real one first reads the channel's proofs, which this test has none of.

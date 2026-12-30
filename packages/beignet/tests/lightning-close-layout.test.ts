@@ -540,6 +540,10 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 			// A bitcoin output that is the only one was either side's.
 			expect(alone.initiator).to.be.greaterThan(100);
 			expect(alone.acceptor).to.be.greaterThan(100);
+			// Of two, each has its own, also where they are worth the same.
+			expect(
+				closeShares([330n, 330n, 9_670n, 9_670n], [true, true], 10_000n)
+			).to.deep.equal([share(330n, 9_670n), share(330n, 9_670n)]);
 		});
 
 		it('says beforehand what this wallet would get, and nothing where the opener cannot pay', () => {
@@ -560,6 +564,14 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 			expect(
 				closeEstimate([true, false], [20_000n, 200n], false, 750)?.[1]
 			).to.deep.equal(share(0n, 0n));
+			// The least that the peer's own form can hold is less than here.
+			for (const [isInitiator, sats] of [
+				[true, 300n],
+				[false, 0n]
+			] as const)
+				expect(
+					closeEstimate([true, false], [20_000n, 300n], isInitiator, 750)?.[1]
+				).to.deep.equal(share(0n, sats));
 			// It pays at the least there is, and no more.
 			const few = [500n, 9_000n] as const;
 			expect(closeEstimate([false, true], few, true, 5_000)).to.equal(

@@ -372,21 +372,17 @@ export function importCloseAttempt(
 
 /**
  * What this device kept of the closes of a channel that both sides may have
- * signed: of the imported one alone, once there is one.
+ * signed. Of one that was imported it keeps no other.
  */
 export const keptCloses = (
 	store: lightning.LightningStore,
 	channelId: string
 ): CloseFinal[] =>
-	store.transaction((tx) => {
-		const imported = readCloseImport(tx, channelId);
-		const attempts = imported
-			? [imported.attempt]
-			: closeAttempts(tx, channelId).retained;
-		return attempts.flatMap(
+	store.transaction((tx) =>
+		closeAttempts(tx, channelId).retained.flatMap(
 			(attempt) => closeFinal(tx.get(closePartKey(attempt, 'final'))) ?? []
-		);
-	});
+		)
+	);
 
 /** The outputs with units of its own that this wallet has in those closes. */
 export const closedOutputs = (

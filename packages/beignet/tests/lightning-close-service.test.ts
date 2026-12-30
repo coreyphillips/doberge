@@ -499,9 +499,11 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 					return KEY;
 				}
 			});
-			expect(await closeOf(made, channel)).to.deep.include({
-				code: 'ERR_BEIGNET_LN_NOT_READY'
-			});
+			const stopped = { code: 'ERR_BEIGNET_LN_NOT_READY' };
+			expect(await closeOf(made, channel)).to.deep.include(stopped);
+			expect(await checkOf(made, channel.info.channelId)).to.deep.include(
+				stopped
+			);
 			expect(made.node.closed).to.deep.equal([]);
 		});
 	});

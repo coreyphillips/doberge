@@ -1518,6 +1518,12 @@ describe('the switch of @doberge/beignet/extension', function () {
 					expect(await check(wallet, to)).to.include({
 						reason: 'CHANNEL_HELD'
 					});
+					// Nor does it close together, though it may hold bitcoin alone.
+					const id = wallet.channel.channelId.toString('hex');
+					expect(await wallet.get(`/close?channelId=${id}`)).to.include({
+						can: false,
+						reason: 'CHANNEL_HELD'
+					});
 					closes(wallet);
 					wallet.standIn.moves({ close }, false);
 					const over = { phase: 'closed', held: false };
