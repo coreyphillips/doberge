@@ -4773,14 +4773,25 @@ export class AssetLightningService {
 	}
 
 	/**
-	 * Where this wallet's bitcoin goes in a cooperative close, once every
-	 * refusal this side can foresee is made: past the engine's ask the
-	 * channel takes no payment again, and only a force close ends it.
+	 * Refuses a cooperative close of a channel of the private splice profile
+	 * where this side can foresee that it cannot be made, as `closeChannel`
+	 * does before it asks the engine: past that ask the channel takes no
+	 * payment again, and only a force close ends it. It asks nobody and
+	 * changes nothing.
 	 */
-	private async closeScript(
-		closes: DualCloseHost,
-		id: Buffer
-	): Promise<Buffer> {
+	checkClose(id: Buffer): void {
+		this.active();
+		const { closes } = this.options;
+		if (!closes)
+			return fail(
+				'The cooperative close of an asset channel is not turned on',
+				BeignetLightningErrorCode.Unsupported
+			);
+		this.requireCloseable(closes, id);
+	}
+
+	/** Every refusal of a cooperative close that this side can foresee without its wallet. */
+	private requireCloseable(closes: DualCloseHost, id: Buffer): void {
 		const channelId = hex(id);
 		closes.canClose(channelId);
 		const info = this.payments.paymentInfo(id);
@@ -4798,19 +4809,6 @@ export class AssetLightningService {
 				false,
 				'The asset ledger of this channel cannot be read'
 			);
-		const script = p2trKey(await this.wallet.anchor.taprootInternalKey());
-		this.active();
-		try {
-			ownTaprootKey(this.wallet, script, 330n);
-		} catch (error) {
-			throw closeRefusal(
-				channelId,
-				'own-shutdown',
-				true,
-				message(error),
-				error
-			);
-		}
 		// Any of these can still move the balances the opener pays from.
 		const moving =
 			info.htlcs.length > 0 ||
@@ -4835,7 +4833,8 @@ export class AssetLightningService {
 						fundingSats: read.rootSatoshis
 					},
 					view.initiator,
-					script
+					// Every taproot script costs the same.
+					FORCE_CLOSE_SCRIPT
 				)
 			)
 				throw closeRefusal(
@@ -4844,6 +4843,21 @@ export class AssetLightningService {
 					true,
 					"The channel's opener cannot pay for a cooperative close: force close it instead"
 				);
+		}
+	}
+
+	/** Where this wallet's bitcoin goes in a cooperative close, once nothing stands in its way. */
+	private async closeScript(
+		closes: DualCloseHost,
+		id: Buffer
+	): Promise<Buffer> {
+		this.requireCloseable(closes, id);
+		const script = p2trKey(await this.wallet.anchor.taprootInternalKey());
+		this.active();
+		try {
+			ownTaprootKey(this.wallet, script, 330n);
+		} catch (error) {
+			throw closeRefusal(hex(id), 'own-shutdown', true, message(error), error);
 		}
 		return script;
 	}

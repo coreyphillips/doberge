@@ -99,7 +99,7 @@ const largerDust = (facts: KeepFacts): bigint =>
  * sats: its fee and the two anchors, as the engine's final reserve check
  * prices a taproot commitment, the summed weight floored once.
  */
-const openerCostSats = (feeratePerKw: number, htlcs: number): bigint =>
+export const openerCostSats = (feeratePerKw: number, htlcs: number): bigint =>
 	BigInt(
 		Math.floor(
 			((COMMITMENT_WEIGHT + HTLC_OUTPUT_WEIGHT * htlcs) * feeratePerKw) / 1000

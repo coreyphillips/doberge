@@ -132,14 +132,27 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 				...(force !== undefined && { force })
 			})
 		);
-	/** A refusal before the engine is asked, with nothing written or said. */
+	/** What the check alone says. */
+	const checkOf = (
+		made: CloseService,
+		channelId: Buffer
+	): Promise<Refusal | undefined> =>
+		refusalOf(async () => made.service.checkClose(channelId));
+	/**
+	 * A refusal before the engine is asked, with nothing written or said. The
+	 * check alone says the same, but for what only the wallet can say.
+	 */
 	const refuses = async (
 		made: CloseService,
 		channel: FakeChannel,
 		expected: Refusal,
-		name = ''
+		name = '',
+		walletAlone = false
 	): Promise<void> => {
 		const rows = new Map(made.backend.rows);
+		expect(await checkOf(made, channel.info.channelId), name).to.deep.equal(
+			walletAlone ? undefined : expected
+		);
 		expect(await closeOf(made, channel), name).to.deep.equal(expected);
 		expect(made.node.closed, name).to.deep.equal([]);
 		expect(new Map(made.backend.rows), name).to.deep.equal(rows);
@@ -169,6 +182,8 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 			const channel = channelIn(made);
 			const id = channel.info.channelId;
 			channel.info.temporaryChannelId = Buffer.alloc(32, 0x12);
+			expect(await checkOf(made, id)).to.equal(undefined);
+			expect(made.node.closed).to.deep.equal([]);
 			expect(made.service.channels()[0].recovery).to.equal('none');
 			expect(await closeOf(made, channel)).to.equal(undefined);
 			expect(asked(made)).to.deep.equal([['close', id.toString('hex'), OWN]]);
@@ -204,7 +219,9 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 						'own-shutdown',
 						true,
 						'This close pays a taproot address this wallet has no key for'
-					)
+					),
+					'',
+					true
 				);
 				await forces(made, channel);
 			}
@@ -247,17 +264,22 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 				const channel = channelIn(made);
 				for (const force of [false, true])
 					expect(await closeOf(made, channel, force)).to.deep.equal(UNKNOWN);
+				expect(await checkOf(made, channel.info.channelId)).to.include({
+					code: 'ERR_BEIGNET_LN_UNSUPPORTED'
+				});
 				expect(made.node.closed).to.deep.equal([]);
 			}
 			const made = start();
 			withProfileChannel(made, false);
-			for (const channelId of [PROFILE, Buffer.alloc(32, 5)])
+			for (const channelId of [PROFILE, Buffer.alloc(32, 5)]) {
 				for (const force of [false, true])
 					expect(
 						await refusalOf(() =>
 							made.service.closeChannel({ channelId, force })
 						)
 					).to.deep.equal(UNKNOWN);
+				expect(await checkOf(made, channelId)).to.deep.equal(UNKNOWN);
+			}
 			expect(made.node.closed).to.deep.equal([]);
 		});
 
@@ -477,9 +499,11 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 					return KEY;
 				}
 			});
-			expect(await closeOf(made, channel)).to.deep.include({
-				code: 'ERR_BEIGNET_LN_NOT_READY'
-			});
+			const stopped = { code: 'ERR_BEIGNET_LN_NOT_READY' };
+			expect(await closeOf(made, channel)).to.deep.include(stopped);
+			expect(await checkOf(made, channel.info.channelId)).to.deep.include(
+				stopped
+			);
 			expect(made.node.closed).to.deep.equal([]);
 		});
 	});

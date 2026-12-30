@@ -1,3 +1,4 @@
+import type { ClosePhase } from './extension-closing';
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import type { AssetExtensionUnit } from './extension-names';
 import { numberOf } from './extension-params';
@@ -7,7 +8,7 @@ import type { ExtensionCore, ExtensionRequest } from './extension-types';
 import type { LightningStoreBackend } from './lightning-store';
 
 interface Act {
-	/** The ID of the quote it was begun under. */
+	/** The ID of the quote it was begun under, and of a close its channel's. */
 	id: string;
 	/** When it began, in milliseconds. */
 	at: number;
@@ -64,7 +65,28 @@ export interface SwitchAct extends Act {
 	/** Why nothing was traded, of one that was returned. */
 	reason: AssetExtensionCode | null;
 }
-export type AssetAct = SendAct | ReceiveAct | SwitchAct;
+/** The close of a channel that held an asset. What is not known is null. */
+export interface CloseAct extends Act {
+	kind: 'close';
+	phase: ClosePhase;
+	/** The asset, and this side's units of it that come back. */
+	assetId: string | null;
+	units: string | null;
+	/**
+	 * This side's bitcoin that comes back without units. Of a channel that
+	 * one side closed alone, all it had there, before any fee, or 0 where
+	 * that is too little to pay for its own claim: it stays where it is.
+	 */
+	sats: number | null;
+	/** What this side paid of the fee of a close that both sides made. */
+	feeSats: number | null;
+	/** The blocks its transaction has, up to `needed`. */
+	confirmations: number | null;
+	needed: number;
+	/** What it waits for. */
+	reason: AssetExtensionCode | null;
+}
+export type AssetAct = SendAct | ReceiveAct | SwitchAct | CloseAct;
 
 /** `GET /history`: the wallet's acts, the one that began last first. */
 export interface AssetExtensionHistory {
@@ -90,6 +112,7 @@ export interface KeptAct<Row extends AssetAct = AssetAct, Own = unknown> {
 }
 
 const KEPT = 2_000;
+const STAYS: readonly AssetAct['kind'][] = ['switch', 'close'];
 const PAGE = 100;
 const PREFIX = `${ROWS.app}history/`;
 /** Wide enough for any number, so that the keys sort as the numbers do. */
@@ -148,11 +171,12 @@ export class ActHistory {
 			own,
 			open
 		};
-		// A switch stays: that there is none of an ID says that none began.
+		// A switch stays: that there is none of an ID says that none began. So
+		// does a close, whose channel the engine lists for good.
 		const old = new Set(
 			acts
 				.slice(KEPT - 1)
-				.filter((each) => !each.open && each.row.kind !== 'switch')
+				.filter((each) => !each.open && !STAYS.includes(each.row.kind))
 		);
 		this.storage.transaction(() => {
 			this.write(act);
@@ -162,7 +186,7 @@ export class ActHistory {
 		return act;
 	}
 
-	/** Writes down what changed of an act, if anything did. */
+	/** Writes down what changed of an act. False where nothing did. */
 	change<Row extends AssetAct, Own>(
 		act: KeptAct<Row, Own>,
 		{
@@ -174,14 +198,15 @@ export class ActHistory {
 			own?: Partial<Own>;
 			open?: boolean;
 		}
-	): void {
+	): boolean {
 		const next = { ...act, open, own: { ...act.own, ...own } };
 		next.row = { ...act.row, ...row };
-		if (JSON.stringify(next) === JSON.stringify(act)) return;
+		if (JSON.stringify(next) === JSON.stringify(act)) return false;
 		if (JSON.stringify(next.row) !== JSON.stringify(act.row))
 			next.row.updatedAt = this.now();
 		this.write(next);
 		Object.assign(act, next);
+		return true;
 	}
 
 	page(

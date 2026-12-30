@@ -106,6 +106,8 @@ export interface ExtensionCore {
 	 * one it named where it does not answer soon.
 	 */
 	primaryPeer(): Promise<string | undefined>;
+	/** Has the app connect a peer that something waits for. True while it is away and the app is asked. */
+	dial(peer: string): boolean;
 	/** The steps of the pass that failed and have not worked since. */
 	failing(): FailingStep[];
 	/** Asks for a pass: now, or once more after the one that runs. */

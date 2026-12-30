@@ -20,6 +20,26 @@ together under one version.
   network of a prefix.
 - `BeignetKeys` refuses a wallet of a network that it does not know with
   `ERR_BEIGNET_NETWORK`, where it derived the keys of a test network before.
+- The extension can close a channel that holds an asset together with the other
+  side. `GET /close` says whether that is possible, what comes back and what it
+  costs, and `POST /close` asks for it. It is the way out for a wallet that has
+  spent its units and cannot pay the switch back to bitcoin, which had a force
+  close and nothing else before. How a close stands is in `close` of `/state`
+  and in the history, also of one that the other side began, or that a side
+  made alone. The module never closes a channel by force
+  ([closing the channel](docs/beignet.md#closing-the-channel)).
+- **What people will notice.** The daemon's own `POST /channel/close`, and any
+  button of an app that uses it, now closes a channel that holds an asset too,
+  where it refused before. It checks none of what `GET /close` does, so an app
+  should ask there. Units that a wallet still has lie on chain afterwards, where
+  the extension cannot send them yet: offer the switch back to bitcoin first.
+- A channel that held an asset and has no units left counts as closing in
+  `/state` until its bitcoin is out of it, or is too little to pay for its own
+  claim. Before, `/state` named no channel from the moment one side had closed it
+  alone, while the wallet's bitcoin still lay there for up to the channel's
+  delay.
+- `AssetLightningService.checkClose(channelId)` makes the checks of
+  `closeChannel()` that need no wallet, and changes nothing.
 
 ## 0.1.0, 30 December 2026
 

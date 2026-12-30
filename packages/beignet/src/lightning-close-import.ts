@@ -25,8 +25,10 @@ import type { AssetLightningWallet } from './lightning-service';
  * outside the wallet lock, since some can wait; the writes are inside it.
  */
 
-/** How deep a close must be before its proofs move into the wallet, the depth the engine asks at. */
+/** How deep a close must be before its proofs move into the wallet. */
 export const CLOSE_DEPTH = 6;
+/** The blocks it has when the engine names it to the host: its own, and six above. */
+export const CLOSE_BLOCKS = CLOSE_DEPTH + 1;
 
 /** The confirmed close the engine names, as this host copied it. */
 export interface ConfirmedClose {

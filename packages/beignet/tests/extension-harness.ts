@@ -204,6 +204,8 @@ export interface ChannelRow {
 	fundingSatoshis?: bigint;
 	localBalanceMsat?: bigint;
 	remoteBalanceMsat?: bigint;
+	/** Of its commitments. */
+	feeratePerKw?: number;
 }
 export interface LogLine {
 	level: string;
@@ -420,6 +422,11 @@ export const plain = (
 	});
 	return channelId.toString('hex');
 };
+/** The features a node states, by their bits. */
+export const features = (...bits: number[]): object => ({
+	hasFeature: (bit: number): boolean =>
+		bits.some((each) => each - (each % 2) === bit)
+});
 /** A channel that holds units: the engine's row and info, and the host's ledger. */
 export const asset = (
 	booted: Pick<Booted, 'channels' | 'node' | 'rows'>,
@@ -437,6 +444,8 @@ export const asset = (
 		row?: Partial<ChannelRow>;
 		/** The bitcoin of each side. */
 		msat?: [bigint, bigint];
+		/** The other side opened it. */
+		theirs?: true;
 		/** The round that left the units so: a payment is one of its own. */
 		round?: bigint;
 	} = {}
@@ -454,7 +463,10 @@ export const asset = (
 	if (units)
 		profileStore(hostStore(booted.rows), {
 			channelId: channel.info.channelId,
-			initiator: true,
+			initiator: !given.theirs,
+			fundingSatoshis: Number(
+				(channel.info.localBalanceMsat + channel.info.remoteBalanceMsat) / 1000n
+			),
 			assets: [
 				// The opening gave both sides units: a round has moved them since.
 				{ assetId, local: 1n, peer: units[0] + units[1] - 1n },

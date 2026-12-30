@@ -13,6 +13,7 @@ import {
 	type TapError
 } from 'doberge';
 import { formatHeight, madeTree } from '../../../tests/unit/joint_format';
+import { isLeft } from '../src/extension-closing';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -2618,6 +2619,53 @@ describe('a channel conversion era, read by the profile view through one reader 
 					Buffer.from(taker.channelId, 'hex')
 				)
 			).to.equal(undefined);
+		});
+
+		it('what the opener has left after a force close is counted at that feerate too', async () => {
+			const [, taker] = b().w1.devices;
+			const [, takerRows] = b().w1.confirmed;
+			const channelId = Buffer.from(taker.channelId, 'hex');
+			type Given = Parameters<typeof isLeft>;
+			const staysThere = (
+				feerate: number,
+				sats: number,
+				feeratePerKw?: number
+			): boolean => {
+				const storage = fakeBackend();
+				lightningStore(storage).transaction((tx) => {
+					for (const [key, value] of Object.entries(
+						committingAt(takerRows, taker.attempt, feerate)
+					))
+						tx.put(key, value);
+				});
+				return isLeft(
+					{ storage } as unknown as Given[0],
+					{
+						getAuxiliaryChannelInfo: () => ({
+							state: 'FORCE_CLOSED',
+							localBalanceMsat: BigInt(sats) * 1000n
+						}),
+						getSweepDestinationScript: () =>
+							Buffer.from('0014' + '05'.repeat(20), 'hex')
+					} as unknown as Given[1],
+					{ channelId, feeratePerKw } as Given[2],
+					{ initiator: true, recovery: 'complete' } as Given[3],
+					undefined
+				);
+			};
+			for (const [feerate, fee] of [
+				[253, 244],
+				[1_000, 968],
+				[2_500, 2_420]
+			]) {
+				// The least that a claim is made of, the fee, and the two anchors.
+				const most = 1_463 + fee + 660;
+				expect(staysThere(feerate, most), String(feerate)).to.equal(true);
+				expect(staysThere(feerate, most + 1), String(feerate)).to.equal(false);
+				// What the listing names goes first.
+				expect(staysThere(feerate, 1_463 + 4_840 + 660, 5_000)).to.equal(true);
+				expect(staysThere(feerate, 1_464 + 4_840 + 660, 5_000)).to.equal(false);
+			}
 		});
 	});
 

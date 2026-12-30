@@ -1752,8 +1752,16 @@ export interface IAssetNode {
 	/** The peers the node has a connection to. `remoteInit` is set once init is exchanged. */
 	listPeers(): { pubkey: string; remoteInit?: unknown }[];
 	getRawChannel(channelId: Buffer): IAssetChannel | null | undefined;
-	/** The node's channel manager, which alone tells a final channel's commitment feerate. Absent on a stand-in. */
+	/**
+	 * The node's channel manager, which alone tells a final channel's
+	 * commitment feerate, and whether the node's output of a closed one is
+	 * spent. Absent on a stand-in.
+	 */
 	getChannelManager?(): unknown;
+	/** Where the node's claims of a closed channel pay to. Absent on a stand-in. */
+	getSweepDestinationScript?(): Buffer;
+	/** The feerate the node closes channels at. Null until it has an estimate, absent on a stand-in. */
+	getFeeSnapshot?(): { currentSatPerVbyte: number } | null;
 	getPeerCustomRecords(peerPubkey: string): Map<bigint, Buffer>;
 	/**
 	 * An overlay channel's info, or a profile channel's from an engine whose
@@ -2025,6 +2033,12 @@ export const engineApi = ():
 				declared: names(api.declared)
 			}
 		: undefined;
+};
+
+/** Whether the engine names something as a surface, or has at least declared it. */
+export const declares = (name: string): boolean => {
+	const { declared = [], surfaces = [] } = engineApi() ?? {};
+	return declared.includes(name) || surfaces.includes(name);
 };
 
 /** The node methods only an engine with asset channels has. */

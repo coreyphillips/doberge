@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { createRequire } from 'module';
 import path from 'path';
+import { Transaction } from 'bitcoinjs-lib';
 import { encoding, type tapgarden } from 'doberge';
 import {
 	ungroupedParent,
@@ -9,14 +10,19 @@ import {
 import { pub } from '../../../tests/unit/dual_funding_fixtures';
 import {
 	closeDustLimit,
+	closeEstimate,
 	closeFee,
 	closeLayout,
 	closeOutputs,
 	closePair,
 	closeParent,
 	closeProposal,
+	closeShares,
+	LEAST_FEERATE,
+	leastClaimed,
 	type CloseOutputValue,
-	type CloseProposal
+	type CloseProposal,
+	type CloseShare
 } from '../src/lightning-close-layout';
 import type { CloseKeys } from '../src/lightning-close-store';
 import { hex, pack } from '../src/lightning-dual-funding-data';
@@ -474,6 +480,187 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 			// The sweep reaches each end, the exception among them.
 			for (const [end, n] of Object.entries(count))
 				expect(n, end).to.be.greaterThan(20);
+		});
+	});
+
+	it("the least output of a commitment that is ever claimed, by the engine's own builder and the least it bids", () => {
+		interface Leaf {
+			script: Buffer;
+			controlBlock: Buffer;
+		}
+		const load = createRequire(__filename);
+		const { script, crypto, node } = load('beignet/lightning') as {
+			script: {
+				buildTaprootToLocalOutput(...given: unknown[]): {
+					output: Buffer;
+					delay: Leaf;
+				};
+				buildTaprootToRemoteOutput(...given: unknown[]): {
+					output: Buffer;
+					spend: Leaf;
+				};
+			};
+			crypto: { getPublicKey(key: Buffer): Buffer };
+			node: {
+				LightningNode: {
+					prototype: { resolveForceCloseFeeRatePerVbyte(): number };
+				};
+			};
+		};
+		const { finalLeafClaim } = load(
+			path.join(
+				path.dirname(load.resolve('beignet/lightning')),
+				'chain/final-output-claims.js'
+			)
+		) as { finalLeafClaim(...given: unknown[]): object | null };
+		const rate =
+			node.LightningNode.prototype.resolveForceCloseFeeRatePerVbyte.call({
+				feeAdvisor: { getCurrentRate: () => 1 }
+			});
+		const key = Buffer.alloc(32, 2);
+		const [other, own] = [Buffer.alloc(32, 1), key].map((each) =>
+			crypto.getPublicKey(each)
+		);
+		const theirs = script.buildTaprootToRemoteOutput(own, undefined, 'final');
+		const outputs = [144, 2016].map((delay) => {
+			const args = [other, own, delay, undefined, 'final'];
+			const { output, delay: leaf } = script.buildTaprootToLocalOutput(...args);
+			return { output, leaf, delay, ours: true };
+		});
+		outputs.push({
+			output: theirs.output,
+			leaf: theirs.spend,
+			delay: 1,
+			ours: false
+		});
+		for (const { output, leaf, delay, ours } of outputs)
+			for (const f of FORMS) {
+				const to = SCRIPTS[f].script;
+				const claimed = (value: bigint): boolean => {
+					const parent = new Transaction();
+					parent.addInput(Buffer.alloc(32, 9), 0);
+					parent.addOutput(output, Number(value));
+					return !!finalLeafClaim(
+						parent,
+						0,
+						output,
+						leaf,
+						key,
+						to,
+						rate,
+						delay
+					);
+				};
+				const least = leastClaimed(to, ours);
+				expect(
+					[claimed(least - 1n), claimed(least)],
+					`${f}, ${delay}`
+				).to.deep.equal([false, true]);
+			}
+	});
+
+	describe('what each side gets', () => {
+		const share = (withUnits: bigint, sats: bigint): CloseShare => ({
+			withUnits,
+			sats
+		});
+
+		it('reads it off the values of any close, in their order', () => {
+			let seed = 7;
+			const next = (n: number): number => {
+				seed = (seed * 1103515245 + 12345) % 2147483648;
+				return Math.floor(seed / 65536) % n;
+			};
+			const pick = <V>(values: readonly V[]): V => values[next(values.length)];
+			const alone = { initiator: 0, acceptor: 0 };
+			for (let n = 0; n < 20000; n++) {
+				const c: Case = {
+					holds: pick([
+						[true, true],
+						[true, false],
+						[false, true]
+					] as [boolean, boolean][]),
+					forms: [pick(FORMS), pick(FORMS)],
+					balances: [
+						BigInt(next(next(2) ? 3000 : 200000)),
+						BigInt(next(next(2) ? 1500 : 200000))
+					],
+					split: BigInt(next(2)),
+					rate: pick([253, 1000, 5000])
+				};
+				let outputs: CloseOutputValue[];
+				try {
+					outputs = closeOutputs(c.holds, factsOf(c));
+				} catch {
+					continue;
+				}
+				const sum = (
+					owner: CloseOutputValue['owner'],
+					kind: CloseOutputValue['kind']
+				): bigint =>
+					outputs
+						.filter((o) => o.owner === owner && o.kind === kind)
+						.reduce((total, o) => total + o.value, 0n);
+				const plain = outputs.filter((o) => o.kind === 'bitcoin');
+				if (plain.length === 1) alone[plain[0].owner]++;
+				expect(
+					closeShares(
+						outputs.map((o) => o.value),
+						c.holds,
+						c.balances[1]
+					),
+					outputs.map((o) => `${o.owner} ${o.kind} ${o.value}`).join()
+				).to.deep.equal([
+					share(sum('initiator', 'asset'), sum('initiator', 'bitcoin')),
+					share(sum('acceptor', 'asset'), sum('acceptor', 'bitcoin'))
+				]);
+			}
+			// A bitcoin output that is the only one was either side's.
+			expect(alone.initiator).to.be.greaterThan(100);
+			expect(alone.acceptor).to.be.greaterThan(100);
+			// Of two, each has its own, also where they are worth the same.
+			expect(
+				closeShares([330n, 330n, 9_670n, 9_670n], [true, true], 10_000n)
+			).to.deep.equal([share(330n, 9_670n), share(330n, 9_670n)]);
+		});
+
+		it('says beforehand what this wallet would get, and nothing where the opener cannot pay', () => {
+			// Three outputs: the units of one side, and the bitcoin of both, to a
+			// taproot address of this wallet's and the peer's own form.
+			const fee = feeOf(1, ['p2tr', 'p2wpkh'], 750);
+			expect(
+				closeEstimate([false, true], [20_000n, 9_000n], true, 750)
+			).to.deep.equal([share(0n, 20_000n - fee), share(330n, 8_670n)]);
+			expect(
+				closeEstimate([true, false], [20_000n, 9_000n], false, 750)
+			).to.deep.equal([share(330n, 19_670n - fee), share(0n, 9_000n)]);
+			// Too little for an output of its own lies with the units, and
+			// without units goes to the fee.
+			expect(
+				closeEstimate([true, true], [20_000n, 500n], false, 750)?.[1]
+			).to.deep.equal(share(500n, 0n));
+			expect(
+				closeEstimate([true, false], [20_000n, 200n], false, 750)?.[1]
+			).to.deep.equal(share(0n, 0n));
+			// The least that the peer's own form can hold is less than here.
+			for (const [isInitiator, sats] of [
+				[true, 300n],
+				[false, 0n]
+			] as const)
+				expect(
+					closeEstimate([true, false], [20_000n, 300n], isInitiator, 750)?.[1]
+				).to.deep.equal(share(0n, sats));
+			// It pays at the least there is, and no more.
+			const few = [500n, 9_000n] as const;
+			expect(closeEstimate([false, true], few, true, 5_000)).to.equal(
+				undefined
+			);
+			expect(
+				closeEstimate([false, true], few, true, LEAST_FEERATE)
+			).to.not.equal(undefined);
+			expect(
+				closeEstimate([false, true], [100n, 9_000n], true, LEAST_FEERATE)
+			).to.equal(undefined);
 		});
 	});
 

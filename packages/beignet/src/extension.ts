@@ -4,6 +4,7 @@
  * `createAssetExtension`, and reads the routes: docs/beignet.md.
  */
 import { address, asset, isTapError, proof, store } from 'doberge';
+import { closes } from './extension-close';
 import {
 	AssetRefusal,
 	codeFor,
@@ -35,9 +36,11 @@ import type {
 	ExtensionHandler,
 	ExtensionPart
 } from './extension-types';
+import { dialer } from './extension-wait';
 import { createBeignetAdapter, type BeignetAdapter } from './index';
 import {
 	assetLightningSupport,
+	declares,
 	engineApi,
 	type IAssetNode
 } from './lightning-engine';
@@ -47,6 +50,8 @@ import type { PrimaryPricePolicy } from './lightning-payments';
 import type { AssetLightningStartOptions } from './lightning-service';
 import { lightningStore } from './lightning-store';
 
+export type { AssetExtensionCloseCheck } from './extension-close';
+export type { AssetExtensionClose } from './extension-closing';
 export { ASSET_EXTENSION_CODES } from './extension-codes';
 export type { AssetExtensionCode } from './extension-codes';
 export type { AssetExtensionRole } from './extension-networks';
@@ -94,6 +99,7 @@ const VERSION = '0.1.0';
 const PARTS: readonly ExtensionPart[] = [
 	payments,
 	switches,
+	closes,
 	primarySide,
 	names,
 	reads
@@ -110,6 +116,8 @@ const SURFACES = [
 	'assetConversion:v1'
 ];
 const PRIMARY_SURFACE = 'prepareForward';
+/** With an engine that has not even declared it, a channel closes by force alone. */
+const CLOSE_SURFACE = 'assetClose:v1';
 
 const networkOf = (name: string): ExtensionCore['network'] => {
 	if (!Object.keys(NETWORKS).includes(name))
@@ -183,6 +191,7 @@ const createHost = (
 				assetSpliceRecovery: true,
 				assetSplicePayments: true,
 				assetConversion: {},
+				assetClose: declares(CLOSE_SURFACE),
 				contribution: () => undefined,
 				selectContribution: declined,
 				selectSplice: declined
@@ -369,11 +378,13 @@ const attach = (
 			}
 			return primary;
 		},
+		dial: (peer) => dial(peer),
 		failing: () => pass.failing(),
 		ask: () => pass.ask(),
 		emit: (event, data) => context.emit(event, data),
 		fault
 	};
+	const dial = dialer(core);
 
 	const start = (): void => {
 		// One that failed late has left its service behind.

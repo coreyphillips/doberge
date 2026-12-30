@@ -242,7 +242,28 @@ export const ASSET_EXTENSION_CODES = {
 	UNPAID_INVOICES: {
 		status: 409,
 		message:
-			'Invoices in the old unit are not paid yet, and cannot be after a switch.'
+			'Invoices in the unit of the channel are not paid yet, and cannot be after this.'
+	},
+	// Closing the channel together with the other side.
+	CLOSE_NOT_OFFERED: {
+		status: 409,
+		message:
+			'This wallet or the other side cannot close the channel together with the other.'
+	},
+	CLOSE_FEE_SHORT: {
+		status: 409,
+		message:
+			'The side that opened the channel has too little bitcoin in it to pay for closing it.'
+	},
+	PAYMENTS_UNDER_WAY: {
+		status: 409,
+		message:
+			'Payments are under way in the channel, and the close waits for them.'
+	},
+	UNITS_ON_CHAIN: {
+		status: 409,
+		message:
+			'The units of the channel would lie on chain, where they cannot be sent yet.'
 	},
 	// What a primary offers, and what its operator has to look after.
 	PRICE_MISSING: {
@@ -428,6 +449,23 @@ export const switchCodeFor = (error: unknown): AssetExtensionCode => {
 	return said && (said !== 'SWITCH_FAILED' || code === 'WALLET_ERROR')
 		? said
 		: code;
+};
+
+/** The code for a refusal of a close together. The host's and the engine's come before anything is on record. */
+export const closeCodeFor = (error: unknown): AssetExtensionCode => {
+	const { code, details } = read(error);
+	if (
+		code === BeignetLightningErrorCode.Unsupported ||
+		code === BeignetLightningErrorCode.Recovery ||
+		details?.reason === 'peer-outdated'
+	)
+		return 'CLOSE_NOT_OFFERED';
+	if (details?.reason === 'anchor-unfunded') return 'CLOSE_FEE_SHORT';
+	if (details?.reason === 'state') return 'RECORDS_UNREADABLE';
+	// The engine is at something else with the channel.
+	return code === BeignetLightningErrorCode.Channel
+		? 'CHANNEL_SETTLING'
+		: codeFor(error);
 };
 
 const DAY_MS = 86_400_000;

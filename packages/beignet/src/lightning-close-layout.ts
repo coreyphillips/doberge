@@ -43,6 +43,23 @@ export function closeDustLimit(script: Buffer): bigint {
 	if (form(34, 0x00, 0x20)) return 330n;
 	return 354n;
 }
+
+/** The least the engine pays for a claim, in sat/vB, whatever the network asks. */
+const CLAIM_RATE = 10;
+/**
+ * What a claim of this side's output of a commitment takes beside the script
+ * that it pays, in vbytes: of the other side's commitment, and of its own.
+ */
+const CLAIM_VBYTES = { theirs: 95, own: 104 };
+/**
+ * The least that a commitment has to give this side, without units, for the
+ * engine ever to claim it into `script`. The engine's own builder is not in
+ * its exports. `own`: it is this side's commitment.
+ */
+export const leastClaimed = (script: Buffer, own: boolean): bigint =>
+	BigInt(CLAIM_RATE * (CLAIM_VBYTES[own ? 'own' : 'theirs'] + script.length)) +
+	closeDustLimit(script);
+
 export const isTaproot = (script: Buffer): boolean =>
 	script.length === 34 && script[0] === 0x51 && script[1] === 0x20;
 
@@ -139,6 +156,40 @@ export function closeOutputs(
 	if (paid < least || paid > least + DUST_ALLOWANCE)
 		fail("This close cannot place the opener's remaining satoshis");
 	return outputs;
+}
+
+/** What a side gets of a close, in satoshis. */
+export interface CloseShare {
+	/** What lies with its units. */
+	withUnits: bigint;
+	/** Its output without units. */
+	sats: bigint;
+}
+/**
+ * What each side gets of a close, the opener first, from the values of its
+ * outputs as `closeOutputs` puts them in order. `acceptor` is the acceptor's
+ * balance.
+ */
+export function closeShares(
+	values: readonly bigint[],
+	holds: AssetOpenPair<boolean>,
+	acceptor: bigint
+): AssetOpenPair<CloseShare> {
+	const shares: AssetOpenPair<CloseShare> = [
+		{ withUnits: 0n, sats: 0n },
+		{ withUnits: 0n, sats: 0n }
+	];
+	const left = [...values];
+	holds.forEach((has, side) => {
+		if (has) shares[side].withUnits = left.shift() ?? 0n;
+	});
+	// One that is alone is the acceptor's where it is worth all it has left.
+	const theirs =
+		left.length === 1 && left[0] === acceptor - shares[1].withUnits;
+	left.forEach((value, side) => {
+		shares[theirs ? 1 : side].sats = value;
+	});
+	return shares;
 }
 
 /** What a side offers for its asset output. Keys are lowercase hex. */
@@ -386,7 +437,7 @@ export function closeLayout(
 }
 
 /** The lowest feerate a close is agreed at. */
-const LEAST_FEERATE = 253;
+export const LEAST_FEERATE = 253;
 const program = (head: string, length: number, tail = ''): Buffer =>
 	Buffer.concat([
 		Buffer.from(head, 'hex'),
@@ -428,3 +479,36 @@ export const openerNeverPays = (
 			return true;
 		}
 	});
+
+/** Where this wallet has its bitcoin paid, and where a Beignet peer does. */
+const OWN_SCRIPT = program('5120', 32);
+const BEIGNET_SCRIPT = program('0014', 20);
+/**
+ * About what each side would get if this wallet asked for a close now, the
+ * opener first. Undefined where the opener cannot pay for it at this feerate.
+ */
+export const closeEstimate = (
+	holds: AssetOpenPair<boolean>,
+	balances: AssetOpenPair<bigint>,
+	isInitiator: boolean,
+	feeratePerKw: number
+): AssetOpenPair<CloseShare> | undefined => {
+	const [opener, acceptor] = balances;
+	try {
+		const outputs = closeOutputs(holds, {
+			balances: [opener, acceptor],
+			fundingSats: opener + acceptor,
+			scripts: isInitiator
+				? [OWN_SCRIPT, BEIGNET_SCRIPT]
+				: [BEIGNET_SCRIPT, OWN_SCRIPT],
+			feeratePerKw
+		});
+		return closeShares(
+			outputs.map(({ value }) => value),
+			holds,
+			acceptor
+		);
+	} catch {
+		return undefined;
+	}
+};
