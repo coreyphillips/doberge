@@ -84,6 +84,8 @@ const readsOf = ({
 	};
 };
 
+const FAILURES = ['whole', 'entry', 'odd', 'half', 'path', 'height'] as const;
+
 /** What `run` rejects with. */
 const rejection = async (run: () => Promise<unknown>): Promise<TapError> => {
 	let value: unknown;
@@ -165,11 +167,13 @@ describe('What the chain server is asked, and what no answer means', () => {
 		const { server } = world;
 		let failed = 0;
 		for (const [name, read] of Object.entries(readsOf(world)))
-			for (const how of ['whole', 'entry', 'odd', 'half'] as const)
+			for (const how of FAILURES)
 				for (let at = 1; at <= requests[name].length; at++) {
 					const request = requests[name][at - 1];
 					// Nothing tells a list that comes back short, and the engine reads the tip.
 					if (how === 'half' && /^(getHistory|listUn|sub)/.test(request))
+						continue;
+					if ((how === 'path' || how === 'height') && !/^getM/.test(request))
 						continue;
 					server.asked.length = 0;
 					server.fails = { at, how };

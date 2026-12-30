@@ -3730,7 +3730,7 @@ day ago.
   asset stays. A primary that does not answer within four seconds gives way
   to the list it gave last since the daemon started. Of a primary itself the
   list has no prices: `GET /primary` has the app's own.
-- `GET /primary` and four `POST` routes under it are a primary's alone (see
+- `GET /primary` and five `POST` routes under it are a primary's alone (see
   "What a primary trades" below).
 
 An asset is named in the same way everywhere:
@@ -4241,6 +4241,85 @@ primary's switches in the long run
 a version 1 address on the `courier` of the options, for exactly those units:
 one address for each coin. The asset need not be offered yet.
 
+**Its bitcoin, in coins of the right size.** Each switch takes a bitcoin coin
+of its own, and so do each wallet's way back and the claim of each payment.
+What an operator pays in is one coin, which can do one of these at a time. The
+module can split it, and does so only once it is asked to.
+
+`POST /primary/coins` takes `{ keep: { wallets, sats } }`: for how many wallets
+there should be enough, 1 to 10, and how large their channels are, 100,000 to
+1,000,000,000 sats. It answers what `GET /primary` answers. With
+`{ keep: null }` nothing new is split. These are the coins, at `r` sat/vB:
+
+|Coin|Sats|How many|Two wallets of 200,000 sats, at 10 sat/vB|
+|---|---|---|---|
+|small, for the claims of payments|3 x (370 x r + 330)|2 for each wallet, plus 2|6 of 12,090|
+|for a wallet's way back|`sats` / 1.98, which is half of the channel and its reserve, or 750 x r where that is more, plus 1,546|1 for each wallet|2 of 102,557|
+|to stand by for a switch|3,000 x r, or a way back where that is less|1|1 of 30,000|
+|the fee of the split|r x (78.5 + 31 for each coin)||3,580|
+
+Together that is 311,234 sats in one payment. `r` is the rate at which the
+engine pays for claims: one and a half times its estimate for six blocks, and
+10 at the least.
+
+`coins.keep` of `GET /primary` is null until this is asked for. Then it has
+`wallets` and `sats`, and:
+
+- `enoughFor`: for how many of the wallets there is enough. A person goes by
+  this number.
+- `needsSats`: what all of it takes in one payment at the rate of now, which is
+  `satPerVbyte`. `missingSats`: what one more payment has to bring, 0 when
+  nothing is missing. It is for a payment to an address of the kind that the
+  daemon gives by itself, P2WPKH: one to a taproot address can need more. An app
+  shows these two and computes neither. They move with the fees, so something
+  can be missing a day later though nothing was spent. A payment counts as soon
+  as the wallet sees it. While a wallet switches `missingSats` is null, since
+  change comes back.
+- `split`: the one under way, as `{ txid, feeSats, at, confirmations, needed }`.
+  It is over with 6 confirmations, which is `needed`.
+- `reason`: why nothing is split though something is missing. It is null too in
+  the minute before a split begins.
+- `lastDay`: how many `splits` there were in the last 24 hours, and their
+  `feeSats`.
+
+The module splits the largest free coin, when that makes enough for one more
+wallet, or for the first payments: four small coins and two larger ones. With
+no other coin there, that takes one of 111,010 sats at 10 sat/vB. It makes what
+is missing, and the last of the new coins takes the rest. A taproot coin pays
+for no claim. Where a coin for one is all that is missing, a taproot coin is
+made into one that does. The module never joins coins, so one payment can do
+where several of the same sum do not. It takes no coin that is frozen, that
+something else holds, that has no block yet or that has units on it. In 24
+hours it makes three splits at the most, for 3% of the free bitcoin at the
+most. A payment never waits for a split: one that would take a coin from the
+claims waits instead.
+
+|`reason`|What it means|
+|---|---|
+|`COINS_SHORT`|no coin is large enough: add `missingSats` in one payment|
+|`COINS_UNCONFIRMED`|what came in has no block yet, and is split once it has one|
+|`SPLIT_AFTER_SWITCH`|a wallet is switching, or has a quote for a switch. Each split waits for quotes an hour at the most|
+|`SPLIT_AFTER_PAYMENT`|the claims of payments that are under way need the coin that would be split|
+|`SPLIT_FEES_HIGH`|above 50 sat/vB only the small coins for the first payments are made, and above 200 nothing|
+|`SPLIT_DAY_LIMIT`|the splits or the fees of the last 24 hours are at their limit|
+|`PRIMARY_STOPPED`|nothing is split until the primary is resumed|
+|`ASSETS_STARTING`, `RECORDS_UNREADABLE`|what the module goes by is not there yet, or does not read|
+
+A split is one transaction. It is signed once at the rate of that moment,
+written down before it is sent, and sent again until it has a block, also after
+a restart. Nothing ever replaces it, and `{ keep: null }` does not end it. When
+fees rise first, it confirms once they fall to what it pays. Nothing is lost
+meanwhile, but the coin it splits cannot be used. The new coins lie at an
+address of the wallet's change side. Until they have a block they are not
+`free`, so `NO_FREE_COIN` or `SPARE_COINS_LOW` can come for some minutes,
+though a switch can use them already.
+
+An older version of this module leaves what a newer one has written. A split
+that was sent confirms by itself. One that was not leaves its coin frozen,
+which `coins.kept` counts, until the newer version runs again or the operator
+lets it go with the daemon's `POST /utxo/unfreeze`. The newer version claims
+such a coin again and sends the split, unless something else has taken it.
+
 `GET /primary` says:
 
 - `now`, this node's own time; `stopped`, since when; and `day`, the UTC day
@@ -4266,7 +4345,8 @@ one address for each coin. The asset need not be offered yet.
   a switch, or is of a kind they do not take; that is `unconfirmed`; and that
   lies `withUnits`, which no balance shows. `forSwitch` counts the free coins
   that pay for a switch alone, and `spare` those that the claims of payments
-  need.
+  need. `keep` is what `POST /primary/coins` asked for, and how that stands
+  (above).
 - `terms`: the forwarding terms that wallets are told, and what the daemon
   charges, once it has an ordinary channel to read that from.
 - `warnings`: each has a `code`, what it is about, and `has` and `needs` in
@@ -4287,8 +4367,9 @@ one address for each coin. The asset need not be offered yet.
 |`RECORDS_UNREADABLE`|a record does not read, and what it would say is left out|
 
 A 0 that the operator chose is no shortage. The event `assets:primary` comes
-when a warning comes or goes, and at a stop and its end. The module looks
-every 30 seconds.
+when a warning comes or goes, at a stop and its end, when a split begins or
+ends, and when the `reason` of `coins.keep` is another. The module looks every
+30 seconds.
 
 ## Scope
 

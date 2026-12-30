@@ -22,9 +22,11 @@ const client = createRequire(require.resolve('beignet'))(
 
 /**
  * A request fails as a whole, by the server's word for its one entry, or by an
- * answer that is of no use: nothing, or half of the bytes asked for.
+ * answer that is of no use: nothing, or half of the bytes asked for. The place
+ * of a transaction in its block may also lead to another block, or be the one
+ * at another height.
  */
-export type Failure = 'whole' | 'entry' | 'odd' | 'half';
+export type Failure = 'whole' | 'entry' | 'odd' | 'half' | 'path' | 'height';
 const half = (hex: string): string => hex.slice(0, hex.length / 2);
 interface Entries {
 	data: Record<string, unknown>[];
@@ -199,6 +201,14 @@ export class TestServer {
 						? half(whole)
 						: { ...(whole as object), merkle: [null] }
 			};
+		}
+		if (how === 'path' || how === 'height') {
+			const place = answer() as { merkle: string[]; block_height: number };
+			const wrong =
+				how === 'path'
+					? { merkle: place.merkle.map(() => '99'.repeat(32)) }
+					: { block_height: place.block_height + 1 };
+			return { error: false, data: { ...place, ...wrong } };
 		}
 		return how
 			? { error: true, data: 'connection dropped' }

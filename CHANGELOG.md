@@ -17,10 +17,12 @@ together under one version.
   `tapgarden.isNoAnswer(error)` looks for it. The codes that `BeignetChain`
   gave before are the same. A `ChainBridge` of your own rejects `verifyHeader`
   with that code where it could not find out. Any other error still says that
-  the block is not on the best chain.
+  the block is not on the best chain. The errors in a report of
+  `recovery.resume()` keep their `cause` for it.
 - A failed read of a script's history is an error too. Beignet's wallet answers
   it with an empty list, so a transaction counted as absent, and an output as
-  unspent.
+  unspent. One such answer could end an open for good that a peer began and the
+  engine had lost.
 - The payouts of a closed channel that are home are looked at once a block, and
   no longer every 3 seconds.
 - An asset Lightning host gives its node to the wallet's chain when it starts.
@@ -34,6 +36,15 @@ together under one version.
   `provenBlocks`, for a bridge that can prove blocks.
 - `proof.verifyTxMerkleProof` takes no 64 bytes that read as a transaction for
   a pair of hashes.
+- The extension can keep a primary's bitcoin in coins of the right size.
+  `POST /primary/coins { keep: { wallets, sats } }` says for how many wallets,
+  and the module splits the largest coin into those that their switches, their
+  ways back and the claims of payments take. `coins.keep` of `GET /primary` says
+  what that needs, what is missing, for how many wallets there is enough, and
+  why nothing is split. It is off until it is asked for. Then it makes three
+  splits in 24 hours at the most, for 3% of the free bitcoin at the most. It
+  never joins coins and never replaces a split
+  ([its coins](docs/beignet.md#what-a-primary-trades-and-what-that-risks)).
 - Asset Lightning: `start()` refuses a wallet whose network is not the one of
   the `hrp` that its host was made with (`ERR_BEIGNET_LN_INVALID`). Before
   this only the proof formats of the two were compared, so a host for mainnet

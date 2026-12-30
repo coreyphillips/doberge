@@ -97,14 +97,18 @@ const within = <T>(text: string, check: () => T): T => {
 		return no(text);
 	}
 };
-/** `check`, or `text` for any throw or rejection inside it. */
+/**
+ * `check`, or `text` for any throw or rejection inside it but one: a chain
+ * without an answer says nothing of what is checked, and rejects as it did.
+ */
 const withinAsync = async <T>(
 	text: string,
 	check: () => Promise<T>
 ): Promise<T> => {
 	try {
 		return await check();
-	} catch {
+	} catch (error) {
+		if (tapgarden.isNoAnswer(error)) throw error;
 		return no(text);
 	}
 };

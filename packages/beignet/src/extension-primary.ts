@@ -1,5 +1,7 @@
 import { address, courier, tapfreighter, type rfq } from 'doberge';
 import { AssetRefusal, isNotYet } from './extension-codes';
+import { CoinKeeper } from './extension-coins';
+import { isWhole, WISHES, type CoinsWish } from './extension-coins-table';
 import { within } from './extension-pass';
 import { Prices } from './extension-price';
 import {
@@ -77,12 +79,14 @@ const unitsOf = (name: string, value: unknown, fewest = 0n): string =>
 	BigInt(value) <= MOST_UNITS
 		? value
 		: bad(`${name} must be whole units from ${fewest} to 2^64-1, as a string`);
-const ppmOf = (name: string, value: unknown, most: number): number =>
-	Number.isSafeInteger(value) &&
-	(value as number) >= 0 &&
-	(value as number) <= most
-		? (value as number)
-		: bad(`${name} must be a whole number from 0 to ${most}`);
+const wholeOf = (
+	name: string,
+	value: unknown,
+	limits: readonly [number, number]
+): number =>
+	isWhole(value, limits)
+		? value
+		: bad(`${name} must be a whole number from ${limits.join(' to ')}`);
 const assetIdOf = (value: unknown): string =>
 	typeof value === 'string' &&
 	/^[0-9a-f]{64}$/i.test(value) &&
@@ -114,7 +118,7 @@ const offerOf = (value: unknown): AssetExtensionOffer => {
 			: fieldsOf('room', room, ['sharePpm', 'maxUnits']);
 	return {
 		assetId: assetIdOf(given.assetId),
-		spreadPpm: ppmOf('spreadPpm', given.spreadPpm, MOST_SPREAD_PPM),
+		spreadPpm: wholeOf('spreadPpm', given.spreadPpm, [0, MOST_SPREAD_PPM]),
 		maxUnitsOut,
 		maxUnitsIn: unitsOf('maxUnitsIn', given.maxUnitsIn),
 		dailyUnits: {
@@ -122,7 +126,7 @@ const offerOf = (value: unknown): AssetExtensionOffer => {
 			in: unitsOf('dailyUnits.in', daily.in)
 		},
 		room: {
-			sharePpm: ppmOf('room.sharePpm', sharePpm, MILLION),
+			sharePpm: wholeOf('room.sharePpm', sharePpm, [0, MILLION]),
 			maxUnits: unitsOf('room.maxUnits', maxUnits)
 		}
 	};
@@ -135,6 +139,17 @@ const offersOf = ({ body }: ExtensionRequest): AssetExtensionOffer[] => {
 	if (new Set(checked.map(({ assetId }) => assetId)).size !== checked.length)
 		bad('offers must name each asset once');
 	return checked;
+};
+
+/** Null takes the wish back. */
+const wishOf = ({ body }: ExtensionRequest): CoinsWish | null => {
+	const { keep } = fieldsOf('the body', body, ['keep']);
+	if (keep === null) return null;
+	const { wallets, sats } = fieldsOf('keep', keep, ['wallets', 'sats']);
+	return {
+		wallets: wholeOf('keep.wallets', wallets, WISHES.wallets),
+		sats: wholeOf('keep.sats', sats, WISHES.sats)
+	};
 };
 
 /** What the courier says of an asset it does not know, and the wallet where it asks nobody. */
@@ -222,6 +237,12 @@ export const primarySide: ExtensionPart = {
 			method: 'POST',
 			path: '/primary/address',
 			summary: 'An address for units of an asset, to stock this primary'
+		},
+		{
+			method: 'POST',
+			path: '/primary/coins',
+			summary:
+				'Has the module keep the bitcoin in coins of the right size, or no longer'
 		}
 	],
 	events: ['primary'],
@@ -239,14 +260,24 @@ export const primarySide: ExtensionPart = {
 		let told = '';
 		/** Answers `GET /primary`, and tells the app when it warns of something else now. */
 		const look = async (): Promise<AssetExtensionPrimary> => {
-			const view = await primaryView(core, { offers, unread, trades, prices });
-			const { stopped, warnings } = view;
+			const view = await primaryView(core, {
+				offers,
+				unread,
+				trades,
+				prices,
+				keeper
+			});
+			const { stopped, warnings, coins } = view;
 			const news = [
-				...(stopped === null ? [] : ['stopped']),
+				stopped !== null && 'stopped',
 				...warnings.map(({ code, assetId, direction }) =>
 					[code, assetId, direction].join()
-				)
-			].join(' ');
+				),
+				coins.keep?.reason,
+				coins.keep?.split?.txid
+			]
+				.filter(Boolean)
+				.join(' ');
 			if (news !== told && !over) core.emit('primary', {});
 			told = news;
 			return view;
@@ -261,6 +292,7 @@ export const primarySide: ExtensionPart = {
 			changed: lookAgain,
 			fault: core.fault
 		});
+		const keeper = new CoinKeeper(core, trades, lookAgain);
 
 		/** What a quote may still commit the primary to. None where the count does not read. */
 		const limit = (
@@ -362,7 +394,11 @@ export const primarySide: ExtensionPart = {
 					await prices.ask();
 					return look();
 				},
-				'POST /primary/address': (request) => addressFor(core, request)
+				'POST /primary/address': (request) => addressFor(core, request),
+				'POST /primary/coins': (request): Promise<AssetExtensionPrimary> => {
+					keeper.set(wishOf(request));
+					return look();
+				}
 			},
 			steps: [
 				// The freighter leaves alone an address that nobody has paid yet.
@@ -388,7 +424,8 @@ export const primarySide: ExtensionPart = {
 						return sent.length > 0;
 					}
 				},
-				{ name: 'names', run: () => nameHeld(core) }
+				{ name: 'names', run: () => nameHeld(core) },
+				{ name: 'coins', run: () => keeper.run() }
 			],
 			stop(): void {
 				over = true;

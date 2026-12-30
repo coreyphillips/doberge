@@ -5,7 +5,8 @@ import {
 	err,
 	Network,
 	ok,
-	Wallet
+	Wallet,
+	type IWalletStorage
 } from 'beignet';
 import type { IBeignetExtension } from 'beignet/node';
 import { createRequire } from 'module';
@@ -161,14 +162,15 @@ export const SOME_TXID = knownTx(FUNDED.anchorTx);
 /** A wallet of Beignet's that has no server; what is on chain is the test's. */
 const offlineWallet = async (
 	chain: FakeChain,
-	network: string
+	network: string,
+	storage: IWalletStorage = createMemoryStorage()
 ): Promise<Wallet> => {
 	const wallet = unwrap(
 		await Wallet.create({
 			mnemonic: MNEMONIC,
 			network: network === 'mainnet' ? Network.bitcoin : Network.regtest,
 			addressType: EAddressType.p2wpkh,
-			storage: createMemoryStorage(),
+			storage,
 			electrumOptions: { net, tls },
 			remainOffline: true
 		})
@@ -301,6 +303,10 @@ export const boot = async (
 		node?: FakeNode;
 		/** Whether the database is gone, as for a daemon that has stopped. */
 		closed?: () => boolean;
+		/** Where the wallet keeps its own data. */
+		walletStorage?: IWalletStorage;
+		/** Readies the wallet before the module has it. */
+		wallet?: (wallet: Wallet) => void;
 		attachOnly?: boolean;
 	} = {}
 ): Promise<Booted> => {
@@ -310,7 +316,8 @@ export const boot = async (
 	const chain = given.chain ?? { height: 120, down: false };
 	const channels = given.channels ?? [];
 	const network = given.network ?? 'regtest';
-	const wallet = await offlineWallet(chain, network);
+	const wallet = await offlineWallet(chain, network, given.walletStorage);
+	given.wallet?.(wallet);
 	const node =
 		given.node ??
 		fakeNode(

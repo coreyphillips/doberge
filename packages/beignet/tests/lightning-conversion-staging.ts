@@ -328,6 +328,24 @@ export const freighterOver = (
 };
 export const freighterOf = (p: Party): tapfreighter.Freighter =>
 	freighterOver(p.s.wallet);
+/** `units` sent whole to somebody else, as `p`'s stores tell it: held, then spent. */
+export const sentWhole = async (
+	p: Party,
+	units: readonly tapgarden.OwnedAssetRecord[]
+): Promise<void> => {
+	const { stores } = p.s.wallet;
+	const reservationId = 'sent whole';
+	expect(await stores.assets.reserveAssets!(reservationId, units)).to.equal(
+		true
+	);
+	expect(
+		await stores.commitAssetTransition!({
+			reservationId,
+			inputs: units,
+			outputs: []
+		})
+	).to.equal(true);
+};
 
 /**
  * To an asset, the taker the opener, the balances that buy exactly the

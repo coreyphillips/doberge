@@ -1131,6 +1131,13 @@ export class BeignetWallet implements AnchorWallet {
 			.filter((u) => `${u.tx_hash}:${u.tx_pos}` === coin);
 		return rows.length > 0 && rows.every((u) => u.freezeTag === tag);
 	}
+	/** Whether this reservation alone holds a coin, also one that the last scan no longer lists. */
+	reserves(
+		reservationId: string,
+		{ txid, vout }: { txid: string; vout: number }
+	): boolean {
+		return this.ownsFeeCoin(`${txid}:${vout}`, fundingTag(reservationId));
+	}
 	// A PSBT that fails here can never be signed, so the flows fund again.
 	private checkFunding(psbt: Psbt): void {
 		const record = psbt.data.globalMap.unknownKeyVals?.find((v) =>

@@ -1,6 +1,14 @@
 import { address, tapfreighter, type rfq, type tapgarden } from 'doberge';
 import { comingOf } from './extension-closing';
 import type { AssetExtensionCode } from './extension-codes';
+import {
+	isQuoting,
+	isSwitching,
+	readCoins,
+	type AssetExtensionKeep,
+	type CoinKeeper
+} from './extension-coins';
+import { BESIDE_FEE } from './extension-coins-table';
 import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionOffer } from './extension-primary';
 import type { Prices } from './extension-price';
@@ -125,6 +133,8 @@ export interface AssetExtensionPrimary {
 		forSwitch: { count: number | null; leastSats: number };
 		/** What the claims of payments may take, and what is there for them. */
 		spare: { ready: number; needed: number; coinSats: number } | null;
+		/** Null while the operator has not asked the module to keep coins of the right size. */
+		keep: AssetExtensionKeep | null;
 		reason: Reason;
 	};
 	/** What the wallets are told that a payment through this node costs, and what the node charges. */
@@ -143,12 +153,11 @@ export interface Offered {
 	unread: readonly string[];
 	trades: Trades;
 	prices: Prices;
+	keeper: CoinKeeper;
 }
 
 /** The fewest spare coins beyond those that claims need: what one more payment may take. */
 const SPARE_COINS = 4;
-/** What a switch takes from a coin beside its fee: an output for units, and the least change. */
-const BESIDE_FEE = 1_546n;
 /** In sat/vB, while the engine names no rate. */
 const FEE_RATE = 10;
 /** The most coins that the flat fee pays for in a switch to bitcoin. The host takes the largest first. */
@@ -160,12 +169,8 @@ const larger = (a: bigint, b: bigint): bigint => (a > b ? a : b);
 const smaller = (a: bigint, b: bigint): bigint => (a < b ? a : b);
 const total = (all: readonly bigint[]): bigint =>
 	all.reduce((sum, each) => sum + each, 0n);
-const largestFirst = (all: readonly bigint[]): bigint[] =>
-	[...all].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
-/** P2WPKH or P2TR, which are all that a switch takes. */
-const isNative = (script: Buffer): boolean =>
-	(script.length === 22 && script[0] === 0) ||
-	(script.length === 34 && script[0] === 0x51);
+const satsOf = (coins: readonly { sats: number }[]): bigint[] =>
+	coins.map(({ sats }) => BigInt(sats));
 
 /** What an offer trades in one direction, once `used` units of its cap are. */
 export const limitsOf = (
@@ -250,6 +255,8 @@ interface Channels {
 	closing: Channel[];
 	/** Whether a channel holds units that do not read. */
 	unreadable: boolean;
+	/** Whether a channel is being switched. */
+	switching: boolean;
 }
 /** Fills in the units in the channels, and what is under way in them. */
 const readChannels = (
@@ -259,9 +266,15 @@ const readChannels = (
 	trades: Trades,
 	held: HeldOf
 ): Channels => {
-	const found: Channels = { widest: 0n, closing: [], unreadable: false };
+	const found: Channels = {
+		widest: 0n,
+		closing: [],
+		unreadable: false,
+		switching: false
+	};
 	for (const channel of channelsOf(core, node, service)) {
 		const { view, word, conversion } = channel;
+		found.switching ||= isSwitching(channel);
 		const row = channel.row as unknown as ConversionChannelInfo;
 		const { host } =
 			(conversion && service.conversionStatus(row.channelId)) || {};
@@ -307,26 +320,6 @@ const readChannels = (
 	return found;
 };
 
-/** The coins that carry no units, by what can be done with them. */
-const readCoins = async (
-	{ adapter }: ExtensionCore,
-	withUnits: ReadonlySet<string>
-): Promise<Record<'free' | 'kept' | 'unconfirmed', bigint[]>> => {
-	const coins = {
-		free: [] as bigint[],
-		kept: [] as bigint[],
-		unconfirmed: [] as bigint[]
-	};
-	for (const coin of await adapter.anchor.walletCoins()) {
-		if (withUnits.has(`${coin.txid}:${coin.vout}`)) continue;
-		const kept = coin.frozen !== undefined || !isNative(coin.script);
-		coins[kept ? 'kept' : coin.height > 0 ? 'free' : 'unconfirmed'].push(
-			coin.value
-		);
-	}
-	return { ...coins, free: largestFirst(coins.free) };
-};
-
 /** More than there is. */
 const NO_SUCH_SUM = 2n ** 64n;
 /** What it takes in coins, in sats, to switch each of the wallets back, which is the fee at least. */
@@ -356,7 +349,7 @@ const wayBackSats = (
 
 export const primaryView = async (
 	core: ExtensionCore,
-	{ offers, unread, trades, prices }: Offered
+	{ offers, unread, trades, prices, keeper }: Offered
 ): Promise<AssetExtensionPrimary> => {
 	const assets = new Map<string, Held>();
 	const held: HeldOf = (assetId) => {
@@ -418,6 +411,20 @@ export const primaryView = async (
 	for (const { assetId, direction, units } of quoted ?? [])
 		if (units) held(assetId).quoted[direction] += units;
 	const sponsor = await read(() => core.host.sponsorStatus());
+	const wish = await read(() => keeper.wish());
+	const records = wish && (await read(() => keeper.records()));
+	const keep =
+		wish &&
+		(await read(() =>
+			keeper.view(wish, {
+				started: !!service,
+				coins: anchors && coins,
+				sponsor,
+				switching: channels?.switching,
+				quoting: quoted && isQuoting(quoted),
+				records
+			})
+		));
 	const stated = core.settings.forwardingTerms;
 	const terms =
 		node &&
@@ -499,8 +506,8 @@ export const primaryView = async (
 			warn('OFFER_MISSING', { assetId, direction: 'in' });
 	}
 	const leastCoin = conversionFeeSats(feeratePerKw) + BESIDE_FEE;
-	if (coins) {
-		const { free } = coins;
+	const free = coins && satsOf(coins.free);
+	if (free) {
 		const [largest = 0n] = free;
 		if (largest < leastCoin)
 			warn('NO_FREE_COIN', { has: Number(largest), needs: Number(leastCoin) });
@@ -604,15 +611,16 @@ export const primaryView = async (
 			};
 		}),
 		coins: {
-			free: countOf(coins?.free),
-			kept: countOf(coins?.kept),
-			unconfirmed: countOf(coins?.unconfirmed),
+			free: countOf(free),
+			kept: countOf(coins && satsOf(coins.kept)),
+			unconfirmed: countOf(coins && satsOf(coins.unconfirmed)),
 			withUnits: countOf(locked && [...locked.values()]),
 			forSwitch: {
-				count: coins?.free.filter((value) => value >= leastCoin).length ?? null,
+				count: free?.filter((value) => value >= leastCoin).length ?? null,
 				leastSats: Number(leastCoin)
 			},
 			spare: spare ?? null,
+			keep: keep ?? null,
 			reason: coins && locked ? null : 'RECORDS_UNREADABLE'
 		},
 		terms: {
