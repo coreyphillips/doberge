@@ -10,8 +10,9 @@
  * A tarball with anything but the compiled files, their declarations and
  * their maps is refused, and so is one with the text of src/ in a map.
  * It then installs the tarballs with Beignet into an empty CommonJS project,
- * as a host does, and fails unless every entry point loads, `npm ls` is
- * clean, and npm resolved one copy of each package in ONE_COPY.
+ * as a host does, and fails unless every entry point loads and is the only
+ * way in, `npm ls` is clean, and npm resolved one copy of each package in
+ * ONE_COPY.
  *
  * `--beignet` is the Beignet version to install them with, by default the
  * one the adapter is tested on. A working tree with uncommitted changes is
@@ -70,6 +71,12 @@ const ONE_COPY = {
  * as many copies as it likes do no harm (#190).
  */
 const BYTES_ONLY = ['@noble/hashes', '@noble/ciphers', 'bech32'];
+
+/**
+ * The file with the switch of jointly funded channels on mainnet, which the
+ * tests turn and nobody else can: no entry point leads to it.
+ */
+const SWITCH = 'doberge/dist/lightning/dual-funding-network.js';
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
@@ -274,21 +281,51 @@ const smokeTest = (tarballs, manifests, beignet, info) => {
 			)
 		);
 		const probe = `
+			const names = ${JSON.stringify(manifests.map((m) => m.name))};
 			const loaded = {};
-			for (const id of ${JSON.stringify(entries)})
+			const given = new Set();
+			const walk = (value) => {
+				if (!value || typeof value !== 'object' || given.has(value)) return;
+				given.add(value);
+				Object.values(value).forEach(walk);
+			};
+			for (const id of ${JSON.stringify(entries)}) {
 				loaded[id] = Object.keys(require(id)).length;
-			const builds = ${JSON.stringify(manifests.map((m) => m.name))}.map(
-				(id) => require(id).buildInfo()
-			);
+				walk(require(id));
+			}
+			const builds = names.map((id) => require(id).buildInfo());
 			const { version } = require('@doberge/beignet/extension')
 				.createAssetExtension({ role: 'primary' });
-			process.stdout.write(JSON.stringify({ loaded, builds, version }));
+			const reached = names
+				.flatMap((name) =>
+					fs
+						.readdirSync('node_modules/' + name + '/dist', { recursive: true })
+						.filter((file) => file.endsWith('.js'))
+						.map((file) => name + '/dist/' + file.replaceAll(path.sep, '/'))
+				)
+				.filter((id) => {
+					try {
+						return require.resolve(id);
+					} catch (error) {
+						return error.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED';
+					}
+				});
+			const { mainnetDualFunding } = require(
+				path.resolve('node_modules', ${JSON.stringify(SWITCH)})
+			);
+			if (!mainnetDualFunding || given.has(mainnetDualFunding))
+				reached.push('mainnetDualFunding');
+			process.stdout.write(
+				JSON.stringify({ loaded, builds, version, reached })
+			);
 		`;
-		const { loaded, builds, version } = JSON.parse(
+		const { loaded, builds, version, reached } = JSON.parse(
 			capture(process.execPath, ['-e', probe], { cwd: project })
 		);
 		for (const id of entries)
 			if (!loaded[id]) fail(`require('${id}') exported nothing`);
+		if (reached.length)
+			fail(`a host reaches past the entry points: ${reached.join(', ')}`);
 		for (const build of builds)
 			if (build?.commit !== info.commit || build?.builtAt !== info.builtAt)
 				fail(`buildInfo() returned ${JSON.stringify(build)}`);

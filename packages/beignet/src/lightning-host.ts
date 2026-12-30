@@ -50,7 +50,10 @@ import { JOINT_REFUSAL, jointNetwork, networksWith } from './network';
 export interface AssetLightningHostOptions<F = unknown> {
 	/** Where everything is kept: `lightningStore(backend, prefix)`. */
 	store: lightning.LightningStore;
-	/** The Taproot Asset address prefix of the network: `tapbc`, `taptb` or `taprt`. */
+	/**
+	 * The Taproot Asset address prefix of the wallet's network: `tapbc`,
+	 * `taptb` or `taprt`. `start` refuses an adapter on a network of another.
+	 */
 	hrp: string;
 	/**
 	 * What the engine may spend on the fees of a channel's fixed outputs.
