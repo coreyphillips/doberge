@@ -880,6 +880,13 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			const channelId = asset(booted, 2);
 			booted.chain.blocks = {};
 			await block(booted, 121);
+			const flows = watchFlows();
+			undo.push(flows.undo);
+			/** Whether a pass has run since this was asked last. */
+			const passed = async (): Promise<boolean> => {
+				await settle();
+				return flows.calls.splice(0).includes('lightning');
+			};
 			const first = async (
 				phase: string,
 				counted: number | null
@@ -898,25 +905,19 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			// The other side begins it, and nobody tells of that.
 			says(booted, channelId, 'SHUTTING_DOWN');
 			await first('waiting', null);
+			expect(await passed()).to.equal(true);
 			// It has waited for so long that the next pass is a minute away.
 			clock.ms += 120_000;
 			await block(booted, 122);
 			bothSign(booted, channelId);
 			await first('confirming', 0);
+			expect(await passed()).to.equal(true);
 			// What it knows already asks for nothing.
-			await settle();
-			const flows = watchFlows();
-			try {
-				for (let i = 0; i < 3; i++) await check(booted, channelId);
-				await settle();
-				expect(flows.calls).to.deep.equal([]);
-				says(booted, channelId, 'FORCE_CLOSED');
-				await check(booted, channelId);
-				await settle();
-				expect(flows.calls).to.include('lightning');
-			} finally {
-				flows.undo();
-			}
+			for (let i = 0; i < 3; i++) await check(booted, channelId);
+			expect(await passed()).to.equal(false);
+			says(booted, channelId, 'FORCE_CLOSED');
+			await check(booted, channelId);
+			expect(await passed()).to.equal(true);
 		});
 
 		it('sees it at once where the host says that something of the channel has changed', async () => {
@@ -1371,6 +1372,30 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 					phase === 'done'
 				);
 			}
+		});
+
+		it('counts these two days from the moment one side closed alone, however long the close had waited for both', async () => {
+			clock.ms = NOW;
+			const booted = await up();
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			const channelId = asset(booted, 2, {
+				units: [0n, 1000n],
+				msat: [1_553_000n, 90_000_000n],
+				row: { feeratePerKw: 1_000 },
+				theirs: true
+			});
+			await start(booted, channelId);
+			await block(booted, 121);
+			expect(kept(booted)).to.include({ phase: 'waiting' });
+			clock.ms += 3 * 86_400_000;
+			says(booted, channelId, 'FORCE_CLOSED');
+			for (const height of [553, 554]) {
+				await block(booted, height);
+				expect(kept(booted)).to.include({ phase: 'forced', sats: 1_553 });
+			}
+			clock.ms += 2 * 86_400_000 + 1;
+			await block(booted, 842);
+			expect(kept(booted)).to.include({ phase: 'done', sats: 0 });
 		});
 
 		it('keeps to what the engine says of bitcoin that came back, and waits for units in a payment beside it', async () => {
