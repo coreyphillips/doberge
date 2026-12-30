@@ -1,0 +1,307 @@
+import type { Wallet } from 'beignet';
+import { expect } from 'chai';
+import { address, mssmt, proof, type TapError } from 'doberge';
+import { createRequire } from 'module';
+import { askedHeight, inSetting } from '../../../tests/unit/joint_network';
+import * as root from '../src';
+import * as extension from '../src/extension';
+import * as entry from '../src/lightning';
+import * as network from '../src/network';
+import { closePolicy, statesClose } from './lightning-close-service-fixture';
+import { fakeBackend, fakeNode, fakeWallet, tick } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
+
+/*
+ * The network of an asset Lightning host: what it refuses where it is made
+ * and where it starts, that it looks its network up once, and what its
+ * passes say for a wallet of another one.
+ */
+const { V0, V1 } = mssmt.BranchVersion;
+const E = entry.BeignetLightningErrorCode;
+type Options = Partial<entry.AssetLightningHostOptions>;
+
+const JOINT = `${E.Unsupported}: Dual funding requires the dualFunding:v1 engine surface on regtest`;
+/** Every opt-in of jointly funded channels. */
+const dualFunding = closePolicy({
+	assetSplicePayments: true,
+	assetConversion: {},
+	assetClose: true
+});
+/** The library's networks, and the names that Beignet's wallet has for its own. */
+const NAMES = [...Object.keys(address.TapHrp), 'bitcoin', 'testnet', ''];
+const PREFIXES = [
+	...Object.values(address.TapHrp),
+	'',
+	'TAPRT',
+	'tapbc ',
+	'toString',
+	undefined
+] as string[];
+/** The networks of each prefix, whichever kind of channel they run. */
+const OF: Record<string, string[]> = {
+	tapbc: ['mainnet'],
+	taptb: ['testnet3', 'testnet4', 'signet'],
+	taprt: ['regtest']
+};
+
+/** What `run` refuses with, its code first, or undefined where it does not. */
+const refusal = (run: () => unknown): string | undefined => {
+	try {
+		run();
+	} catch (error) {
+		return (error as TapError).message;
+	}
+	return undefined;
+};
+
+describe('the network of an asset Lightning host', () => {
+	let undo = (): void => undefined;
+	beforeEach(() => {
+		undo = statesClose();
+	});
+	afterEach(() => undo());
+
+	/** A store, and what a host did with it. */
+	const watchedStore = (): {
+		store: Options['store'];
+		rows: Map<string, string>;
+		used: () => number;
+	} => {
+		const { rows, ...backend } = fakeBackend();
+		let used = 0;
+		const store = entry.lightningStore({
+			...backend,
+			transaction: (run) => {
+				used++;
+				return backend.transaction(run);
+			}
+		});
+		return { store, rows, used: () => used };
+	};
+	/** A wallet of `name`, and what a host read of it beside its network and format. */
+	const watchedWallet = (
+		name: string,
+		tree: mssmt.BranchVersion
+	): { wallet: entry.AssetLightningWallet; reads: string[] } => {
+		const reads: string[] = [];
+		const wallet = new Proxy(
+			{ ...fakeWallet(tree), network: name as address.TapNetwork },
+			{
+				get: (w, key): unknown => {
+					if (key !== 'network' && key !== 'freighter') reads.push(String(key));
+					return Reflect.get(w, key);
+				}
+			}
+		);
+		return { wallet, reads };
+	};
+	const start = {
+		fetchProvenance: async (): Promise<never> => {
+			throw Error('not reached in this test');
+		}
+	};
+
+	it('has one frozen record of each network, and no single one for a prefix of three', async () => {
+		const rows = Object.keys(OF).flatMap((hrp) => network.networksWith(hrp));
+		expect(
+			rows.map((n) => [n.name, n.engine, n.wallet, n.hrp, n.coinType])
+		).to.deep.equal([
+			['mainnet', 'mainnet', 'bitcoin', 'tapbc', 0],
+			['testnet3', 'testnet', 'testnet', 'taptb', 1],
+			['testnet4', 'testnet', 'testnet', 'taptb', 1],
+			['signet', 'signet', 'signet', 'taptb', 1],
+			['regtest', 'regtest', 'regtest', 'taprt', 1]
+		]);
+		for (const n of rows) {
+			expect(n.hrp).to.equal(address.TapHrp[n.name]);
+			expect(n.heights).to.deep.equal(proof.networkActivationHeights(n.name));
+			expect(Object.isFrozen(n) && Object.isFrozen(n.heights)).to.equal(true);
+		}
+		await inSetting({ network: 'mainnet' }, async () => {
+			const joint = PREFIXES.map((hrp) => network.jointNetwork(hrp));
+			expect(joint.filter(Boolean)).to.deep.equal([
+				{ ...rows[0], tag: 'Mainnet' },
+				{ ...rows[4], tag: 'Regtest' }
+			]);
+			for (const n of joint) expect(Object.isFrozen(n)).to.equal(true);
+		});
+	});
+
+	it('refuses jointly funded channels where it is made, on every network but regtest, before it touches its store', async () => {
+		for (const [name, taken] of [
+			['regtest', ['taprt']],
+			// Its setting is the only one that turns the switch.
+			['mainnet', ['tapbc', 'taprt']]
+		] as const)
+			await inSetting({ network: name }, async () => {
+				for (const hrp of PREFIXES) {
+					const { store, rows, used } = watchedStore();
+					const made = refusal(() =>
+						entry.createAssetLightningHost({ store: store!, hrp, dualFunding })
+					);
+					const runs = (taken as readonly string[]).includes(hrp);
+					expect(made, `${name}: ${hrp}`).to.equal(runs ? undefined : JOINT);
+					if (!runs) expect(used()).to.equal(0);
+					expect(rows.size).to.equal(0);
+				}
+			});
+	});
+
+	it('is not made for a prefix that no network has', () => {
+		for (const hrp of PREFIXES.filter((p) => !OF[p])) {
+			const { store, rows } = watchedStore();
+			expect(
+				refusal(() => entry.createAssetLightningHost({ store: store!, hrp })),
+				hrp
+			).to.equal(`${E.Channel}: Unsupported asset channel network`);
+			expect(rows.size).to.equal(0);
+		}
+	});
+
+	it('starts for a wallet of its own network alone, and touches nothing of another', async () => {
+		const started = async (
+			hrp: string,
+			more: Options,
+			tree: mssmt.BranchVersion,
+			text: (name: string) => string
+		): Promise<void> => {
+			const { store, rows, used } = watchedStore();
+			const made = entry.createAssetLightningHost({
+				store: store!,
+				hrp,
+				...more
+			});
+			made.attachment.bind(fakeNode());
+			const before = used();
+			for (const name of NAMES) {
+				if (OF[hrp].includes(name)) continue;
+				const { wallet, reads } = watchedWallet(name, tree);
+				expect(
+					refusal(() => made.start(wallet, start)),
+					`${hrp}: ${name}`
+				).to.equal(text(name));
+				expect(made.service()).to.equal(undefined);
+				expect(reads).to.deep.equal([]);
+				expect(used()).to.equal(before);
+				expect(rows.size).to.equal(0);
+			}
+			for (const name of OF[hrp]) {
+				const { wallet, reads } = watchedWallet(name, tree);
+				const service = made.start(wallet, start);
+				expect(reads, `${hrp}: ${name}`).not.to.deep.equal([]);
+				await tick();
+				service.close();
+			}
+		};
+		const differs =
+			(hrp: string) =>
+			(name: string): string =>
+				`${E.Invalid}: hrp ${hrp} is not the address prefix of the wallet's network, ${name}`;
+		// Without the option, on every network: a prefix is not looked at more.
+		await started('tapbc', {}, V1, differs('tapbc'));
+		await started('taptb', {}, V1, differs('taptb'));
+		await started('taprt', {}, V0, differs('taprt'));
+		await started('taprt', { dualFunding }, V0, () => JOINT);
+		await inSetting({ network: 'mainnet' }, async () => {
+			const more = { ...askedHeight(), dualFunding };
+			await started('tapbc', more, V1, () => JOINT);
+			await started('taprt', { dualFunding }, V0, () => JOINT);
+		});
+	});
+
+	it('looks its network up once, where it is made', async () => {
+		const seen: string[] = [];
+		const module = network as { jointNetwork: typeof network.jointNetwork };
+		const was = module.jointNetwork;
+		module.jointNetwork = (hrp): ReturnType<typeof was> => {
+			seen.push(hrp);
+			return was(hrp);
+		};
+		try {
+			const { store } = watchedStore();
+			const plain = entry.createAssetLightningHost({
+				store: store!,
+				hrp: 'taprt'
+			});
+			expect(plain.service()).to.equal(undefined);
+			expect(seen).to.deep.equal([]);
+			const made = entry.createAssetLightningHost({
+				store: store!,
+				hrp: 'taprt',
+				dualFunding
+			});
+			for (let i = 0; i < 2; i++) {
+				made.attachment.bind(fakeNode());
+				const service = made.start(fakeWallet(V0), start);
+				await service.resume();
+				await tick();
+				made.close();
+			}
+			expect(seen).to.deep.equal(['taprt']);
+		} finally {
+			module.jointNetwork = was;
+		}
+	});
+
+	it('says once what each of its passes did not do for a wallet of another network', async () => {
+		const { store } = watchedStore();
+		const did = (what: string): string =>
+			`${E.ConversionRefused}: The ${what} did nothing: the wallet is on signet, and this host's channels are on regtest`;
+		// The next process's host says it again, once.
+		for (let process = 0; process < 2; process++) {
+			const errors: unknown[] = [];
+			const made = dualConversionHost(
+				store!,
+				{ feerateMarginPerKw: 250 },
+				(error) => errors.push(error)
+			);
+			await made.attach(watchedWallet('signet', V0).wallet);
+			for (let block = 0; block < 3; block++) {
+				await made.importPass();
+				await made.reanchorPass();
+				await made.closedPass(['aa'.repeat(32)]);
+			}
+			expect(errors.map((e) => (e as Error).message)).to.deep.equal([
+				did('restored import of conversion outputs'),
+				did('re-anchor of retracted conversions'),
+				did('settle of closed conversions')
+			]);
+		}
+	});
+
+	it("gives a wallet's keys the coin type of its network, and none to a name that it does not know", () => {
+		const keysOf = (name: string): root.BeignetKeys =>
+			new root.BeignetKeys(
+				{ network: name } as Wallet,
+				new root.MemoryKeyIndexStore()
+			);
+		for (const [name, coinType] of [
+			['bitcoin', 0],
+			['testnet', 1],
+			['signet', 1],
+			['regtest', 1]
+		] as const)
+			expect(keysOf(name).coinType, name).to.equal(coinType);
+		for (const name of ['mainnet', 'testnet3', 'testnet4', '', 'toString'])
+			expect(refusal(() => keysOf(name))).to.equal(
+				`${root.BeignetErrorCode.Network}: no asset keys for Beignet network "${name}"`
+			);
+	});
+
+	it('keeps its records inside the package', () => {
+		const load = createRequire(__filename);
+		for (const at of [
+			'@doberge/beignet/dist/network.js',
+			'@doberge/beignet/dist/lightning-host.js',
+			'@doberge/beignet/network',
+			'doberge/dist/lightning/dual-funding-network.js'
+		])
+			expect(() => load(at), at).to.throw(Error, 'is not defined by "exports"');
+		const kept = new Set<unknown>(Object.values(network));
+		for (const surface of [root, entry, extension]) {
+			expect(surface).not.to.have.property('mainnetDualFunding');
+			for (const [name, value] of Object.entries(surface))
+				expect(kept.has(value), name).to.equal(false);
+		}
+	});
+});

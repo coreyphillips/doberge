@@ -2112,7 +2112,7 @@ describe('a restored primary brings home the outputs a conversion gave it (#2151
 			}
 		});
 
-		it('one pass at a time; a detach stops it between rows; nothing with no wallet attached and nothing off regtest; it writes no conversion row and reads no chain under the wallet lock', async () => {
+		it('one pass at a time; a detach stops it between rows; nothing with no wallet attached, and nothing for one of another network, which it says once; it writes no conversion row and reads no chain under the wallet lock', async () => {
 			const s = await toBitcoinOf(2, '0');
 			await bury(s);
 			expect(outputRows(s.backup).length, s.name).to.equal(2);
@@ -2138,22 +2138,30 @@ describe('a restored primary brings home the outputs a conversion gave it (#2151
 			};
 			await pass(d);
 			expect(Object.keys(importsOf(d)).length, d.name).to.equal(1);
-			// No wallet attached, and a wallet off regtest: nothing.
-			for (const r of [
-				await restoredOf(s, storesOf(s, 'after'), {
-					attach: false,
-					name: s.name + ' restored with no wallet'
-				}),
-				await restoredOf(s, storesOf(s, 'after'), {
-					network: 'testnet',
-					name: s.name + ' restored off regtest'
-				})
-			]) {
-				await pass(r);
+			// No wallet attached, and a wallet of another network: nothing.
+			for (const [r, says] of [
+				[
+					await restoredOf(s, storesOf(s, 'after'), {
+						attach: false,
+						name: s.name + ' restored with no wallet'
+					}),
+					[]
+				],
+				[
+					await restoredOf(s, storesOf(s, 'after'), {
+						network: 'testnet3',
+						name: s.name + ' restored on another network'
+					}),
+					[
+						"ERR_BEIGNET_LN_CONVERSION_REFUSED The restored import of conversion outputs did nothing: the wallet is on testnet3, and this host's channels are on regtest"
+					]
+				]
+			] as const) {
+				for (let i = 0; i < 2; i++) await pass(r);
 				expect(r.answers.reads, r.name).to.deep.equal([]);
 				expect(r.calls, r.name).to.deep.equal([]);
 				expect(importsOf(r), r.name).to.deep.equal({});
-				expect(said(r), r.name).to.deep.equal([]);
+				expect(said(r), r.name).to.deep.equal(says);
 			}
 			// A full pass over both rows behind: no conversion row, no chain read
 			// under the lock, the restored rows themselves untouched.
