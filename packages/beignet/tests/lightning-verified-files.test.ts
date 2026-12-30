@@ -11,7 +11,7 @@ import {
 	fundingTip,
 	VerifiedFundingFiles
 } from '../src/lightning-verified-files';
-import { SILENCE, withoutAnswer } from './chain-silence';
+import { SILENCE, silence } from './chain-silence';
 
 /*
  * The verified-file cache of a splice funding's proofs (#245), over chains
@@ -628,10 +628,19 @@ describe("a splice funding's verified proof files (#245)", function () {
 		await run(cache, plain, 1, counted(plain).ctx);
 		const w = watched(plain),
 			v = counted(plain);
-		const again = (): Promise<unknown> =>
-			run(cache, plain, 1, v.ctx, { chain: w.chain });
-		expect(await rejection(withoutAnswer(w.chain, again))).to.contain(SILENCE);
-		await again();
+		const again = (chain: tapgarden.ReorgChain): Promise<unknown> =>
+			run(cache, plain, 1, v.ctx, { chain });
+		const silent = { ...w.chain };
+		silence(silent);
+		const { verifyHeader } = silent;
+		let asked = 0;
+		silent.verifyHeader = (...block): Promise<void> => {
+			asked++;
+			return verifyHeader(...block);
+		};
+		expect(await rejection(again(silent))).to.contain(SILENCE);
+		expect(asked, 'the first block without an answer ends it').to.equal(1);
+		await again(w.chain);
 		expect([v.n.proofs, w.n.waits]).to.deep.equal([0, 0]);
 	});
 
