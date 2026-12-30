@@ -76,6 +76,9 @@ export const networksWith = (hrp: string): readonly NetworkRecord[] =>
  */
 export const networksOf = (network: string): readonly NetworkRecord[] =>
 	NETWORKS.filter((n) => n.wallet === network);
+/** The network that the adapter of a wallet calls `name`. */
+export const networkNamed = (name: string): NetworkRecord | undefined =>
+	NETWORKS.find((n) => n.name === name);
 
 /** The network of a host whose channels two wallets fund together. */
 export type JointNetwork = NetworkRecord & lightning.DualFundingNetwork;

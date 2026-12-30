@@ -45,7 +45,12 @@ import {
 	type AssetLightningStartOptions,
 	type AssetLightningWallet
 } from './lightning-service';
-import { JOINT_REFUSAL, jointNetwork, networksWith } from './network';
+import {
+	JOINT_REFUSAL,
+	jointNetwork,
+	networkNamed,
+	networksWith
+} from './network';
 
 export interface AssetLightningHostOptions<F = unknown> {
 	/** Where everything is kept: `lightningStore(backend, prefix)`. */
@@ -742,13 +747,20 @@ export const createAssetLightningHost = <F = unknown>(
 					BeignetLightningErrorCode.Invalid,
 					'fetchProvenance is required'
 				);
+			// The network before the formats: with another one those differ too.
+			if (network && adapter.network !== network.name)
+				return refuse(BeignetLightningErrorCode.Unsupported, JOINT_REFUSAL);
+			const own = networkNamed(adapter.network);
+			if (!own || !networks.includes(own))
+				return refuse(
+					BeignetLightningErrorCode.Invalid,
+					`hrp ${options.hrp} is not the address prefix of the wallet's network, ${adapter.network}${own ? `: give ${own.hrp}` : ''}`
+				);
 			if (adapter.freighter.splitTree !== splitTree)
 				return refuse(
 					BeignetLightningErrorCode.Invalid,
 					'the wallet and its Lightning host must be made with the same splitTreeActivationHeight'
 				);
-			if (network && adapter.network !== network.name)
-				return refuse(BeignetLightningErrorCode.Unsupported, JOINT_REFUSAL);
 			if (startOptions.forwarding || startOptions.primary !== undefined) {
 				if (!forwards)
 					return refuse(
@@ -779,12 +791,6 @@ export const createAssetLightningHost = <F = unknown>(
 			const pricing = policy
 				? primaryNodePrice(payments, policy, conversions)
 				: (startOptions.price ?? userNodePrice(payments, { now }));
-			// Last, so that every other refusal keeps its text.
-			if (!networks.some((n) => n.name === adapter.network))
-				return refuse(
-					BeignetLightningErrorCode.Invalid,
-					`hrp ${options.hrp} is not the address prefix of the wallet's network, ${adapter.network}`
-				);
 			const started: AssetLightningService = new AssetLightningService(
 				node,
 				adapter,

@@ -44,6 +44,12 @@ const OF: Record<string, string[]> = {
 	taprt: ['regtest']
 };
 
+/** The prefix to give for the network `name`, where the refusal knows it. */
+const own = (name: string): string => {
+	const hrp = Object.keys(OF).find((p) => OF[p].includes(name));
+	return hrp ? `: give ${hrp}` : '';
+};
+
 /** What `run` refuses with, its code first, or undefined where it does not. */
 const refusal = (run: () => unknown): string | undefined => {
 	try {
@@ -196,7 +202,7 @@ describe('the network of an asset Lightning host', () => {
 		const differs =
 			(hrp: string) =>
 			(name: string): string =>
-				`${E.Invalid}: hrp ${hrp} is not the address prefix of the wallet's network, ${name}`;
+				`${E.Invalid}: hrp ${hrp} is not the address prefix of the wallet's network, ${name}${own(name)}`;
 		// Without the option, on every network: a prefix is not looked at more.
 		await started('tapbc', {}, V1, differs('tapbc'));
 		await started('taptb', {}, V1, differs('taptb'));

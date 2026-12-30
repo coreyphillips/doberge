@@ -63,6 +63,11 @@ const ASKED: Record<string, string[]> = {
 const SWITCH = 'mainnetDualFunding';
 /** What a network is told by, and may not be asked for in place. */
 const TOLD_BY = /(^|\W)(network|hrp|chainParamsHrp|coinType)$/i;
+/** The functions that are told a coin type, and as which argument. */
+const COIN_TYPE_OF: Record<string, number> = {
+	tapKeyPath: 0,
+	bip32DerivationFromKeyDesc: 1
+};
 
 const HEIGHTS = new Set<number>([
 	...Object.values(ACTIVATION_HEIGHTS),
@@ -166,8 +171,8 @@ const known = (
 					? n.expression.name
 					: n.expression;
 				asked.get(text(callee))?.push(file);
-				if (text(callee) === 'tapKeyPath' && hasNumber(n.arguments[0]))
-					written.push(`${file}: ${text(n)}`);
+				const told = n.arguments[COIN_TYPE_OF[text(callee)]];
+				if (told && hasNumber(told)) written.push(`${file}: ${text(n)}`);
 			}
 			ts.forEachChild(n, visit);
 		};
@@ -239,6 +244,10 @@ describe('where the code knows a network', () => {
 				[
 					'tapKeyPath(1, family, index)',
 					{ written: 'tapKeyPath(1, family, index)' }
+				],
+				[
+					'tappsbt.bip32DerivationFromKeyDesc(key, 1)',
+					{ written: 'tappsbt.bip32DerivationFromKeyDesc(key, 1)' }
 				],
 				['const from = 978_493', { written: '978_493' }],
 				['const again = jointNetwork(hrp)', { asked: file }],
