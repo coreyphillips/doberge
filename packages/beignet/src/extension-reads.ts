@@ -1,6 +1,7 @@
 import {
 	closeOf,
 	closesByChannel,
+	feerateOf,
 	isLeft,
 	isOver,
 	type AssetExtensionClose
@@ -17,6 +18,7 @@ import {
 import type { ExtensionCore, ExtensionPart } from './extension-types';
 import { connection, states } from './extension-wait';
 import { carrierMsat } from './lightning-carrier';
+import { paymentsLeft } from './lightning-conversion-terms';
 import type { IAssetNode, IConversionStatus } from './lightning-engine';
 import type {
 	AssetChannelView,
@@ -87,9 +89,10 @@ export interface AssetExtensionState {
 		/** The other side's units, by the same rule. */
 		receivableUnits: string | null;
 		/**
-		 * How many more payments this side's bitcoin in the channel carries: 0
-		 * when it holds too little for one. Null where that is not known, which
-		 * is so for any more than that, and while `availableUnits` says none.
+		 * How many more payments this side's bitcoin in the channel carries, one
+		 * after the other. Null where that is not known: before Beignet 0.47.12
+		 * for a channel that was opened with units, and while `availableUnits`
+		 * says none for the channel's sake.
 		 */
 		sendablePayments: number | null;
 		/** The wallet's units of this asset on chain, which are not in the channel. */
@@ -329,33 +332,54 @@ const unknown = (reason: Reason): AssetExtensionLimit => ({
 	reason
 });
 
-/** How many payments each side's bitcoin carries. A side below one carrier is sure to carry none. */
-const carriedBy = (
+/**
+ * How many more payments each side's bitcoin carries. Of a switched channel
+ * the engine does not say it. It is counted here by what the engine and the
+ * host refuse, so that a person hears of it before a payment fails.
+ */
+export const carriedBy = (
+	core: Pick<ExtensionCore, 'storage'>,
+	row: ChannelRow,
 	view: AssetChannelView,
 	node: IAssetNode
 ): { here: number | null; there: number | null } => {
-	const info = node.getAuxiliaryChannelInfo(view.channelId!);
-	const least = info && carrierMsat(info.dustLimitSatoshis);
-	const count = (said?: number, holds?: bigint): number | null =>
-		least !== undefined && holds !== undefined && holds < least
-			? 0
-			: (said ?? null);
+	const info = node.getAuxiliaryChannelInfo(row.channelId);
+	const { sendablePayments: here, receivablePayments: there } = view;
+	if (!info) return { here: here ?? null, there: there ?? null };
+	const dust = info.dustLimitSatoshis;
+	const rate = feerateOf(core, row);
+	const count = (holds: bigint, opener: boolean): number | null => {
+		// A side below one carrier is sure to carry none.
+		if (holds < carrierMsat(dust)) return 0;
+		if (info.kind !== 'profile' || rate === undefined) return null;
+		const limit = String(dust);
+		return paymentsLeft(
+			holds,
+			opener,
+			view.fundingSatoshis,
+			{
+				dustLimitSats: { opener: limit, acceptor: limit },
+				commitmentFeeratePerKw: rate
+			},
+			info.htlcs.length
+		);
+	};
 	return {
-		here: count(view.sendablePayments, info?.localBalanceMsat),
-		there: count(view.receivablePayments, info?.remoteBalanceMsat)
+		here: here ?? count(info.localBalanceMsat, view.initiator),
+		there: there ?? count(info.remoteBalanceMsat, !view.initiator)
 	};
 };
 
 /** The units of a channel that holds an asset, and what a payment can carry. */
 const assetSideOf = (
-	{ names }: ExtensionCore,
+	core: ExtensionCore,
 	channel: Channel,
 	onChain: AssetExtensionState['onChain'],
 	service: AssetLightningService,
 	node: IAssetNode,
 	connected: boolean
 ): Pick<AssetExtensionState, 'unit' | 'assetBalance' | 'send' | 'receive'> => {
-	const { view } = channel;
+	const { row, view } = channel;
 	const [units, ...more] = view?.assets ?? [];
 	const { local, remote } = units ?? {};
 	const stopped = stoppedBy(channel, connected);
@@ -382,12 +406,14 @@ const assetSideOf = (
 			receive: unknown(reason)
 		};
 	}
-	const unit = names.of(hex(units.assetId));
+	const unit = core.names.of(hex(units.assetId));
 	const usable = !stopped || PASSING.includes(stopped);
 	const available = local > view.reserved ? local - view.reserved : 0n;
 	const home = onChain.assets?.find(({ assetId }) => assetId === unit.assetId);
 	// Of a channel that has failed, the engine may list no bitcoin at all.
-	const carried = usable ? carriedBy(view, node) : { here: null, there: null };
+	const carried = usable
+		? carriedBy(core, row, view, node)
+		: { here: null, there: null };
 	const assetBalance = {
 		totalUnits: String(local),
 		availableUnits: usable ? String(available) : '0',

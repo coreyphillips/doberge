@@ -171,6 +171,33 @@ export const conversionReserveMsat = (
 	return 1000n * (least + cost);
 };
 
+/**
+ * How many more asset payments, one after the other, a side's bitcoin
+ * carries: what it holds above `conversionKeepMsat`, whose room for payments
+ * is counted in, by the carrier. The opener pays for a commitment with one
+ * payment beside the `pending` ones. The engine refuses an add below the
+ * reserve, and the host a round below the payout floor. It is never one too
+ * many, and one too few only for a side that pays all its units at once: no
+ * floor binds it then.
+ */
+export const paymentsLeft = (
+	balanceMsat: bigint,
+	opener: boolean,
+	capacitySats: bigint,
+	facts: KeepFacts,
+	pending: number
+): number => {
+	const carrier = carrierMsat(largerDust(facts));
+	const cost = (htlcs: number): bigint =>
+		opener ? openerCostSats(facts.commitmentFeeratePerKw, htlcs) : 0n;
+	const free =
+		balanceMsat -
+		conversionKeepMsat(opener, capacitySats, facts, true) +
+		BigInt(CONVERSION_PAYMENT_ROOM) * carrier -
+		1000n * (cost(pending + 1) - cost(1));
+	return free > 0n ? Number(free / carrier) : 0;
+};
+
 /** What `units` whole units are worth at `rate`, in msat, as the protocol rounds. */
 export const unitsWorthMsat = (units: bigint, rate: rfq.FixedPoint): bigint =>
 	rfq.unitsToMilliSatoshi({ coefficient: units, scale: 0 }, rate);

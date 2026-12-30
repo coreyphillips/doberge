@@ -154,6 +154,17 @@ export const isSettled = (
 	(close?.row.phase === 'forced' || close?.row.phase === 'done') &&
 	settings.now() - close.row.updatedAt > SETTLED_MS;
 /**
+ * The feerate of the commitments of a channel that holds an asset, in
+ * sat/kw. Before Beignet 0.47.12 the engine does not list it, and only the
+ * host's record of a switch has it.
+ */
+export const feerateOf = (
+	{ storage }: Pick<ExtensionCore, 'storage'>,
+	{ channelId, feeratePerKw }: ChannelRow
+): number | undefined =>
+	feeratePerKw ??
+	convertedFeerate(lightningStore(storage, ROWS.lightning), channelId);
+/**
  * Whether the bitcoin that this side had in a channel, and that has not come
  * back, stays there for good. The engine never claims what is worth less
  * than its claim costs at the least feerate, and does not say so. Nor does
@@ -163,28 +174,19 @@ export const isSettled = (
 export const isLeft = (
 	core: ExtensionCore,
 	node: IAssetNode,
-	{ channelId, feeratePerKw }: ChannelRow,
+	row: ChannelRow,
 	{ initiator, recovery }: AssetChannelView,
 	close: Close | undefined
 ): boolean => {
-	const info = node.getAuxiliaryChannelInfo(channelId);
+	const info = node.getAuxiliaryChannelInfo(row.channelId);
 	const script = node.getSweepDestinationScript?.();
 	if (recovery !== 'complete' || info?.state !== 'FORCE_CLOSED' || !script)
 		return false;
 	const least = leastClaimed(script, isSettled(core, close));
-	// The opener paid for the commitment. Before 0.47.12 the engine does not
-	// list what it paid: with too low a feerate the rest looks larger, and is
-	// waited for.
+	// The opener paid for the commitment. Where nothing says how much, the
+	// least there is: the rest looks larger then, and is waited for.
 	const cost = (): bigint =>
-		openerCostSats(
-			feeratePerKw ??
-				convertedFeerate(
-					lightningStore(core.storage, ROWS.lightning),
-					channelId
-				) ??
-				LEAST_FEERATE,
-			0
-		);
+		openerCostSats(feerateOf(core, row) ?? LEAST_FEERATE, 0);
 	return info.localBalanceMsat / 1000n - (initiator ? cost() : 0n) < least;
 };
 

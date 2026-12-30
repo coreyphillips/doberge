@@ -40,6 +40,13 @@ together under one version.
   delay.
 - `AssetLightningService.checkClose(channelId)` makes the checks of
   `closeChannel()` that need no wallet, and changes nothing.
+- `sendablePayments` in `/state` of the extension says how many more payments
+  the wallet's bitcoin carries in a channel that was switched, where it was null
+  before. With none left `send` says `CHANNEL_BITCOIN_SHORT`, and no quote is
+  given. Until now `/state` still named `maxUnits`, a quote was given, and
+  `POST /send` refused with `PAYMENT_NOT_ADMITTED`, "try again in a moment",
+  however often it was tried. `receive` says `PEER_CHANNEL_BITCOIN_SHORT` in the
+  same way ([what `/state` says](docs/beignet.md#the-extension-an-app-loads)).
 
 ## 0.1.0, 30 December 2026
 
