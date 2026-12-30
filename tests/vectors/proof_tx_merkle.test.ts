@@ -103,8 +103,7 @@ describe('transaction merkle proofs', () => {
 		const refused = (bytes: Buffer): boolean => {
 			expect(bytes).to.have.length(64);
 			const [left, right] = [bytes.subarray(0, 32), bytes.subarray(32)];
-			// Whoever a transaction pays can choose what follows it in a block, so
-			// the first of the two stands, with any hash behind it.
+			// The first of the two stands, with any hash behind it.
 			const top = hashMerkleBranches(left, right);
 			expect(
 				merkleBranchRoot(left, { nodes: [right], bits: [true] })
