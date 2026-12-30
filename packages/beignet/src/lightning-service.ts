@@ -109,11 +109,7 @@ import {
 } from './lightning-dual-conversion';
 import { openerNeverPays } from './lightning-close-layout';
 import { importedChannels } from './lightning-close-store';
-import {
-	closeRefusal,
-	ownTaprootKey,
-	type DualCloseHost
-} from './lightning-dual-close';
+import { closeRefusal, type DualCloseHost } from './lightning-dual-close';
 import {
 	fundingBalances,
 	liveBalances,
@@ -4837,9 +4833,20 @@ export class AssetLightningService {
 			!!info.undelivered ||
 			!!info.roundInProgress;
 		const root = view.fundings[0];
-		if (!moving && root && read?.rootSatoshis !== undefined) {
-			const pair = <T>(local: T, peer: T): [T, T] =>
-				view.initiator ? [local, peer] : [peer, local];
+		const local = info.localBalanceMsat / 1000n;
+		const remote = info.remoteBalanceMsat / 1000n;
+		// The store has the funding of a splice a moment before the engine lists
+		// its balances. Both have to be of one funding, whose millisatoshis can
+		// split one satoshi (`checkCloseFacts`).
+		const split = (read?.rootSatoshis ?? 0n) - local - remote;
+		if (
+			!moving &&
+			root &&
+			read?.rootSatoshis !== undefined &&
+			(split === 0n || split === 1n)
+		) {
+			const pair = <T>(ours: T, peers: T): [T, T] =>
+				view.initiator ? [ours, peers] : [peers, ours];
 			if (
 				openerNeverPays(
 					pair(
@@ -4847,10 +4854,7 @@ export class AssetLightningService {
 						root.balances.some((b) => b.peer > 0n)
 					),
 					{
-						balances: pair(
-							info.localBalanceMsat / 1000n,
-							info.remoteBalanceMsat / 1000n
-						),
+						balances: pair(local, remote),
 						fundingSats: read.rootSatoshis
 					},
 					view.initiator,
@@ -4875,11 +4879,7 @@ export class AssetLightningService {
 		this.requireCloseable(closes, id);
 		const script = p2trKey(await this.wallet.anchor.taprootInternalKey());
 		this.active();
-		try {
-			ownTaprootKey(this.wallet, script, 330n);
-		} catch (error) {
-			throw closeRefusal(hex(id), 'own-shutdown', true, message(error), error);
-		}
+		closes.requireOwnScript(hex(id), script);
 		return script;
 	}
 

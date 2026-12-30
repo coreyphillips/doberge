@@ -481,12 +481,24 @@ export const createAssetLightningHost = <F = unknown>(
 							...args: Parameters<DualConversionHost['revertConversionFunding']>
 						): Promise<void> => conversions.revertConversionFunding(...args)
 					}),
-					// All six of the engine's close members, or none (#202). Not
+					// All of the engine's close members, or none (#202). Not
 					// through running(): the engine asks for a retain, a confirm
 					// and an abandon before the service starts, and each answers
 					// from the store as far as it can.
 					...(closes && {
 						assetCloseVersion: 1 as const,
+						// Asked by an engine with beignet#2335, before a close of
+						// this node's own or of the peer's is on record: after that
+						// the channel can only close. An earlier one never asks.
+						checkClose: (
+							...args: Parameters<DualCloseHost['checkClose']>
+						): void => {
+							closes.checkClose(...args);
+							// It knows an opener that can never pay, of the channels
+							// the engine lists to a host with payments alone.
+							if (declared)
+								service?.checkClose(Buffer.from(args[0].channelId, 'hex'));
+						},
 						proposeClose: (
 							...args: Parameters<DualCloseHost['proposeClose']>
 						): ReturnType<DualCloseHost['proposeClose']> =>

@@ -72,9 +72,10 @@ together under one version.
   ([closing the channel](docs/beignet.md#closing-the-channel)).
 - **What people will notice.** The daemon's own `POST /channel/close`, and any
   button of an app that uses it, now closes a channel that holds an asset too,
-  where it refused before. It checks none of what `GET /close` does, so an app
-  should ask there. Units that a wallet still has lie on chain afterwards, where
-  the extension cannot send them yet: offer the switch back to bitcoin first.
+  where it refused before. Up to Beignet 0.47.13 it checks none of what
+  `GET /close` does, so an app should ask there. Units that a wallet still has
+  lie on chain afterwards, where the extension cannot send them yet: offer the
+  switch back to bitcoin first.
 - A channel that held an asset and has no units left counts as closing in
   `/state` until its bitcoin is out of it, or is too little to pay for its own
   claim. Before, `/state` named no channel from the moment one side had closed it
@@ -82,6 +83,11 @@ together under one version.
   delay.
 - `AssetLightningService.checkClose(channelId)` makes the checks of
   `closeChannel()` that need no wallet, and changes nothing.
+- A Beignet later than 0.47.13 asks the host for these checks itself, before it
+  closes a channel by its own `POST /channel/close` or because the peer asked for
+  it. A close that this wallet cannot finish is then not on its record. Before, it
+  was, and the channel could only wait, in most cases for a force close
+  ([what is refused](docs/beignet.md#a-cooperative-close-on-regtest)).
 - `sendablePayments` in `/state` of the extension says how many more payments
   the wallet's bitcoin carries in a channel that was switched, where it was null
   before. With none left `send` says `CHANNEL_BITCOIN_SHORT`, and no quote is

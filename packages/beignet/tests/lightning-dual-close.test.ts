@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
 import { Transaction } from 'bitcoinjs-lib';
-import { proof, tapchannelmsg } from '../../../src';
+import { mssmt, proof, tapchannelmsg } from '../../../src';
 import type { lightning } from '../../../src';
 import { pub, sign } from '../../../tests/unit/dual_funding_fixtures';
 import {
@@ -11,6 +11,7 @@ import {
 	restoreAssetLightningBackup
 } from '../src/lightning-backup';
 import type { DualCloseHost } from '../src/lightning-dual-close';
+import { FORMAT_TEXTS, madeTree } from '../src/lightning-dual-format';
 import {
 	encodeFundingEvidence,
 	hex,
@@ -78,7 +79,8 @@ import {
 	lockedUnits,
 	openedParent,
 	groupedParents,
-	splicedParents
+	splicedParents,
+	watchedWallet
 } from './lightning-close-world';
 import { dualCloseHost, dualFundingWallet } from './lightning-joint-hosts';
 
@@ -312,6 +314,48 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 			expect(unpack<object>(small.auths[1])).to.not.have.property('plainKey');
 		});
 
+		it('C6: an engine that asks before a close is on record hears of a peer and of an address that no close can have', async () => {
+			const s = await Session.of(opening, {
+				scripts: [bip86(pub(71)), bip86(pub(72))]
+			});
+			const { V0, V1 } = mssmt.BranchVersion;
+			const own = madeTree(opening.sides[0].wallet);
+			for (const i of [0, 1]) {
+				const says = (peers?: mssmt.BranchVersion): Promise<unknown> => {
+					const host = dualCloseHost(s.stores[i]);
+					// Undefined: not started, so neither can be told yet.
+					if (peers !== undefined)
+						host.attach(
+							watchedWallet(opening.sides[i].wallet, s.watched[i]),
+							NO_HISTORY,
+							(peer) => {
+								expect(peer).to.equal(s.context(i).peer);
+								return peers;
+							}
+						);
+					return outcome(async () => host.checkClose(s.context(i), s.bitcoin));
+				};
+				s.watched[i].taproot = [pub(71 + i)];
+				const rows = allRows(s.stores[i]);
+				expect(await says()).to.deep.equal(await says(own));
+				expect(await says(own)).to.deep.equal(await outcome(async () => {}));
+				const refused = (text: string): unknown =>
+					throws('ERR_BEIGNET_LN_CLOSE ' + text);
+				expect(await says(own === V1 ? V0 : V1)).to.deep.equal(
+					refused(own === V1 ? FORMAT_TEXTS.peer : FORMAT_TEXTS.own)
+				);
+				// The key of the other side's address is not its own.
+				s.watched[i].taproot = [pub(72 - i)];
+				expect(await says()).to.deep.equal(await outcome(async () => {}));
+				expect(await says(own)).to.deep.equal(
+					refused(
+						'This close pays a taproot address this wallet has no key for'
+					)
+				);
+				expect(allRows(s.stores[i])).to.deep.equal(rows);
+			}
+		});
+
 		it('C7: a side with no satoshis, its units in an output the opener pays for', async () => {
 			const { bitcoin } = await Session.of(opening);
 			const s = await wholeClose(opening, {
@@ -485,7 +529,7 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 			}
 		});
 
-		it("F4: a store restored with a conversion's locator refuses all three members", async () => {
+		it("F4: a store restored with a conversion's locator refuses all three members and the engine's check", async () => {
 			const at = eraParent(apa, 'its seed', seedAt(apa), 1n);
 			await refusesRestored(at, 'tap/recovery/v1/conversion-locator/');
 		});
@@ -517,7 +561,10 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 			for (const run of [
 				(): Promise<unknown> => s.hosts[i].proposeClose(s.context(i)),
 				(): Promise<unknown> => s.describeOne(i),
-				(): Promise<unknown> => s.prepareOne(i)
+				(): Promise<unknown> => s.prepareOne(i),
+				// What an engine asks before any of them.
+				async (): Promise<unknown> =>
+					s.hosts[i].checkClose(s.context(i), s.bitcoin)
 			])
 				expect(await outcome(run)).to.deep.equal(
 					throws(
@@ -736,7 +783,7 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 				);
 		});
 
-		it("F4: a store restored with an opening's locator refuses all three members", async () => {
+		it("F4: a store restored with an opening's locator refuses all three members and the engine's check", async () => {
 			await refusesRestored(opening, 'tap/recovery/v1/dual-opening/');
 		});
 

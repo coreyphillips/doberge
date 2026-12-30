@@ -937,18 +937,19 @@ turns it on for every app ([its routes](./beignet.md#closing-the-channel)). It
 does not cover these:
 
 - **A close `closeChannel` did not start.** One the peer starts, or one asked
-  of the engine directly, as the daemon's `POST /channel/close` does, is not
-  checked first. An opener that cannot pay, or
-  a taproot address this wallet has no key for, then leaves the channel
-  closing, and only a force close ends it.
+  of the engine directly, as the daemon's `POST /channel/close` does, is
+  checked first by a Beignet later than 0.47.13 only. With an earlier one, an
+  opener that cannot pay, or a taproot address this wallet has no key for,
+  leaves the channel closing, and only a force close ends it.
 - **The fee.** It is fixed when the close is signed, and is not raised after.
 - **A host without `assetSplicePayments`.** The service neither lists these
   channels nor closes them, by force either. The peer can still start a close,
   and the wallet brings its units back. Force close such a channel through the
   node.
-- **A wallet restored from a backup.** It cannot close cooperatively, and is
-  told so before a close it starts itself. A close that was signed but not yet
-  imported when the backup is used is not brought home.
+- **A wallet restored from a backup.** It cannot close cooperatively.
+  `closeChannel` says so first, and a Beignet later than 0.47.13 before any
+  other close too. A close that was signed but not yet imported when the backup
+  is used is not brought home.
 - **Turning the option off early.** It must stay on until every close is
   imported.
 - **A deep reorganisation.** A close that leaves the chain after 6 blocks is
