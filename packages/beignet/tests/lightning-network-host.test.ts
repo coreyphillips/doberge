@@ -216,16 +216,16 @@ describe('the network of an asset Lightning host', () => {
 						given.push(of);
 					}
 				} as unknown as entry.AssetLightningWallet['chain'];
+				const splitTree = wallet.freighter.splitTree === V1 ? V0 : V1;
 				const nodes = [fakeNode(), fakeNode()];
 				for (const node of nodes) {
 					made.attachment.bind(node);
 					// A start that is refused for another reason leaves the wallet
 					// to its own sends and receives.
-					expect(
-						refusal(() =>
-							made.start({ ...wallet, chain }, { ...start, forwarding: true })
-						)
-					).to.contain('forwards: true');
+					const other = { ...wallet, chain, freighter: { splitTree } as never };
+					expect(refusal(() => made.start(other, start))).to.contain(
+						'splitTreeActivationHeight'
+					);
 					made.start({ ...wallet, chain }, start);
 					await tick();
 					made.close();

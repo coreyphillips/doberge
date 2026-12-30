@@ -101,10 +101,15 @@ describe('the whole life of jointly funded channels', function () {
 		const before = JSON.parse(readFileSync(at, 'utf8')) as typeof asked;
 		expect(before['look again']).to.have.length(2);
 		expect(asked).to.deep.equal({ ...before, 'look again': [] });
-		// On mainnet the same, of other transactions at other heights.
+		// On mainnet the same, of other transactions at other heights, but for
+		// the looks at blocks, which are proved there: a file's go together, and
+		// a spend that ends a switch is looked up.
+		const looks = / (currentHeight|verifyHeader|spender|confirmed)\b/;
 		const kinds = (all: typeof asked): string[] =>
 			Object.entries(all).flatMap(([act, lines]) =>
-				lines.map((line) => `${act}: ${line.replace(/[0-9a-f]{16}|\d+/g, '_')}`)
+				lines
+					.filter((line) => !looks.test(line))
+					.map((line) => `${act}: ${line.replace(/[0-9a-f]{16}|\d+/g, '_')}`)
 			);
 		expect(kinds((await lifeOn('mainnet', this)).asked)).to.deep.equal(
 			kinds(asked)

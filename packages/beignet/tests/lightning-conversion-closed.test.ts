@@ -26,7 +26,9 @@ import type {
 	IAssetNode
 } from '../src/lightning-engine';
 import {
+	closeOnCandidate,
 	closeSays,
+	closingOf,
 	confirm,
 	display,
 	freighterOf,
@@ -35,6 +37,7 @@ import {
 	staged,
 	verify,
 	type Party,
+	type Spend,
 	type Staged
 } from './lightning-conversion-staging';
 import { fakeFunding } from './lightning-conversion-world';
@@ -166,54 +169,6 @@ const bury = async (x: Staged, depth = depthOf(x)): Promise<void> => {
 	const height = await x.env.chain.txBlockHeight(proof.txid(x.tx));
 	const tip = await x.env.chain.currentHeight();
 	if (tip - height + 1 < depth) x.env.chain.mine(height + depth - 1 - tip);
-};
-
-type Spend = { transaction: proof.MsgTx; height: number };
-/** A close: what spends the candidate's funding output. */
-const closingOf = (x: Staged): proof.MsgTx => ({
-	...x.tx,
-	txIn: [
-		{
-			prevOut: { hash: proof.txid(x.tx), index: x.index },
-			signatureScript: Buffer.alloc(0),
-			witness: [],
-			sequence: 0
-		}
-	]
-});
-/**
- * The channel closed on the candidate's branch: at both sides the
- * candidate's funding output reads spent while `on`, every other output as
- * before. Each read is still counted. Where blocks are proved the close is
- * proved in one.
- */
-const closeOnCandidate = (x: Staged): { on: boolean } => {
-	const close = { on: true };
-	const id = proof.txid(x.tx);
-	const closing = closingOf(x);
-	for (const p of [x.giver, x.taker]) {
-		const chain = p.s.wallet.chain;
-		if (chain.provenBlocks) {
-			const { confirmed } = chain;
-			chain.spender = async (): Promise<Spend> => ({
-				transaction: closing,
-				height: 1
-			});
-			chain.confirmed = (
-				tx,
-				depth
-			): ReturnType<NonNullable<typeof confirmed>> =>
-				confirmed!(tx === closing ? x.tx : tx, depth);
-		}
-		const was = chain.isAnchorUnspent.bind(chain);
-		chain.isAnchorUnspent = async (op, script): Promise<boolean> => {
-			const unspent = await was(op, script);
-			return close.on && op.hash.equals(id) && op.index === x.index
-				? false
-				: unspent;
-		};
-	}
-	return close;
 };
 
 /** The pass of `host` for the attempts `cued`, by default this world's, raced against ten seconds. */

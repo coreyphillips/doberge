@@ -208,6 +208,24 @@ export const provenBlocksOf = (
 	}
 });
 
+/** Has `chain` prove its blocks, and each made from it by its own word. */
+const provesItsBlocks = (chain: FakeChain): void => {
+	const to = { configurable: true, enumerable: true };
+	Object.defineProperty(chain, 'provenBlocks', {
+		...to,
+		get(this: FakeChain) {
+			return provenBlocksOf(this);
+		},
+		set(this: FakeChain, value: ChainBridge['provenBlocks']) {
+			Object.defineProperty(this, 'provenBlocks', {
+				...to,
+				value,
+				writable: true
+			});
+		}
+	});
+};
+
 /**
  * Mines each broadcast transaction into its own block of [filler, tx]. On
  * mainnet, where an engine proves blocks, its own are proved.
@@ -228,8 +246,7 @@ export class FakeChain implements ChainBridge {
 
 	constructor(wallet: FakeWallet) {
 		this.wallet = wallet;
-		if (jointNetwork().name === 'mainnet')
-			this.provenBlocks = provenBlocksOf(this);
+		if (jointNetwork().name === 'mainnet') provesItsBlocks(this);
 	}
 
 	/** Drops every block; each transaction confirms again under a new header. */

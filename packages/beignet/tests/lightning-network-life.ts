@@ -85,6 +85,7 @@ import {
 import { NOW } from './lightning-conversion-fixture';
 import { COINS, signingWallet } from './lightning-conversion-signing';
 import {
+	closeOnCandidate,
 	confirm,
 	freighterOf,
 	freighterOver,
@@ -983,14 +984,10 @@ const unlocked = async (life: Life): Promise<void> => {
 			attempt: CLOSED,
 			...ownCoins
 		});
-		const id = proof.txid(x.tx);
 		await x.env.chain.waitForConfirmation(x.tx, 6);
+		// A commitment spent the new funding.
+		closeOnCandidate(x);
 		for (const p of parties(x)) {
-			// A commitment spent the new funding.
-			const { chain } = p.s.wallet;
-			const was = chain.isAnchorUnspent.bind(chain);
-			chain.isAnchorUnspent = async (op, script): Promise<boolean> =>
-				!(op.hash.equals(id) && op.index === x.index) && was(op, script);
 			life.restart([p.s.store]);
 			await life.host(p.s.store).passes([], [hex(x.w.attempt)]);
 		}
