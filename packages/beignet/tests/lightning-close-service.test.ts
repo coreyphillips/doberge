@@ -6,6 +6,7 @@ import {
 	dualRecoveryPrefix
 } from '../src/lightning-dual-backup';
 import { closeImportKey, closeNamespace } from '../src/lightning-close-store';
+import type { DualCloseHost } from '../src/lightning-dual-close';
 import { conversionEraKey } from '../src/lightning-dual-conversion-store';
 import {
 	holdsOf,
@@ -139,8 +140,36 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 	): Promise<Refusal | undefined> =>
 		refusalOf(async () => made.service.checkClose(channelId));
 	/**
+	 * What an engine that asks before it records a close is told, of one that
+	 * pays this side `balance` at `script`.
+	 */
+	const engineAsks = (
+		made: CloseService,
+		channelId: Buffer,
+		script = Buffer.from(OWN, 'hex'),
+		balance = 50_000n
+	): Promise<Refusal | undefined> => {
+		const { checkClose } = made.host.attachment.auxiliaryChannels
+			.dualFunding as unknown as {
+			checkClose: DualCloseHost['checkClose'];
+		};
+		const { info } =
+			made.node.channels.find((c) => c.info.channelId.equals(channelId)) ?? {};
+		return refusalOf(async () =>
+			checkClose(
+				{
+					channelId: channelId.toString('hex'),
+					peer: info?.peerPubkey ?? KEY.toString('hex'),
+					isInitiator: false
+				},
+				{ balances: [0n, balance], scripts: [undefined, script] }
+			)
+		);
+	};
+	/**
 	 * A refusal before the engine is asked, with nothing written or said. The
-	 * check alone says the same, but for what only the wallet can say.
+	 * check alone says the same, but for what only the wallet can say, and an
+	 * engine that asks is told all of it.
 	 */
 	const refuses = async (
 		made: CloseService,
@@ -150,9 +179,11 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 		walletAlone = false
 	): Promise<void> => {
 		const rows = new Map(made.backend.rows);
-		expect(await checkOf(made, channel.info.channelId), name).to.deep.equal(
+		const id = channel.info.channelId;
+		expect(await checkOf(made, id), name).to.deep.equal(
 			walletAlone ? undefined : expected
 		);
+		expect(await engineAsks(made, id), name).to.deep.equal(expected);
 		expect(await closeOf(made, channel), name).to.deep.equal(expected);
 		expect(made.node.closed, name).to.deep.equal([]);
 		expect(new Map(made.backend.rows), name).to.deep.equal(rows);
@@ -183,6 +214,7 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 			const id = channel.info.channelId;
 			channel.info.temporaryChannelId = Buffer.alloc(32, 0x12);
 			expect(await checkOf(made, id)).to.equal(undefined);
+			expect(await engineAsks(made, id)).to.equal(undefined);
 			expect(made.node.closed).to.deep.equal([]);
 			expect(made.service.channels()[0].recovery).to.equal('none');
 			expect(await closeOf(made, channel)).to.equal(undefined);
@@ -225,6 +257,22 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 				);
 				await forces(made, channel);
 			}
+			// An engine names where the close pays, which can be anywhere: a
+			// taproot address needs the wallet's key only if an output pays it.
+			const made = start();
+			const id = channelIn(made).info.channelId;
+			const foreign = Buffer.concat([Buffer.of(0x51, 0x20), ASSET]);
+			const segwit = Buffer.concat([Buffer.of(0, 20), Buffer.alloc(20, 7)]);
+			expect(await engineAsks(made, id, segwit)).to.equal(undefined);
+			expect(await engineAsks(made, id, foreign, 683n)).to.equal(undefined);
+			expect(await engineAsks(made, id, foreign, 684n)).to.deep.include({
+				code: 'ERR_BEIGNET_LN_CLOSE',
+				details: {
+					reason: 'own-shutdown',
+					permanent: true,
+					channelId: id.toString('hex')
+				}
+			});
 		});
 
 		it("the engine's refusal keeps its text, and says and changes nothing here", async () => {
@@ -279,6 +327,7 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 						)
 					).to.deep.equal(UNKNOWN);
 				expect(await checkOf(made, channelId)).to.deep.equal(UNKNOWN);
+				expect(await engineAsks(made, channelId)).to.deep.equal(UNKNOWN);
 			}
 			expect(made.node.closed).to.deep.equal([]);
 		});
@@ -570,6 +619,28 @@ describe("the service's close of a profile channel (#202 TC3)", () => {
 					await forces(made, channel);
 				}
 			});
+
+		it('is not judged by a value and balances of two fundings, as right after a splice', async () => {
+			// The acceptor took 800,000 sats out. The store has the new funding, and
+			// the engine still lists the balances from before.
+			for (const initiator of [true, false]) {
+				const made = start();
+				const [local, remote] = initiator
+					? [100_000n, 900_000n]
+					: [900_000n, 100_000n];
+				const channel = channelIn(made, {
+					initiator,
+					assets: [{ assetId: ASSET, local: 40n, peer: 60n }],
+					fundingSatoshis: 200_000,
+					localBalanceMsat: local * 1000n,
+					remoteBalanceMsat: remote * 1000n
+				});
+				const name = initiator ? 'opener' : 'acceptor';
+				const { channelId } = channel.info;
+				expect(await checkOf(made, channelId), name).to.equal(undefined);
+				expect(await engineAsks(made, channelId), name).to.equal(undefined);
+			}
+		});
 
 		it('is not judged while the balances can still move', async () => {
 			for (const moving of [

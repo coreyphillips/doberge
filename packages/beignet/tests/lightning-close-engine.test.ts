@@ -8,11 +8,13 @@ import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
 import { formatHeight, peerFormat } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost } from '../src/lightning';
 import { importedChannels } from '../src/lightning-close-store';
+import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
 import { hex, ownedScript } from '../src/lightning-dual-funding-data';
 import type { AssetLightningService } from '../src/lightning-service';
 import {
 	CANDIDATE,
 	copyOf,
+	eraKey,
 	paidRounds,
 	pair,
 	recordFunding,
@@ -36,7 +38,7 @@ import {
 	type ImportSide,
 	type Parent
 } from './lightning-close-world';
-import { fakeNode } from './lightning-fakes';
+import { fakeNode, fakeProfileChannel } from './lightning-fakes';
 
 /*
  * A whole cooperative close by the engine's own code (#202 TC3): its
@@ -46,9 +48,13 @@ import { fakeNode } from './lightning-fakes';
  */
 
 interface Port {
+	/** Asks the host too, on an engine that does (`Engine.asks`). */
+	assertCanStart(id: string, script: Buffer): void;
 	start(id: string, script: Buffer): void;
 	shutdown(peer: string, id: string, payload: Buffer): boolean;
 	frame(peer: string, subtype: number, raw: Buffer): void;
+	/** A block came: what was refused is asked again when it is due. */
+	block(): void;
 	destroy(): void;
 }
 interface Engine {
@@ -57,11 +63,15 @@ interface Engine {
 	funding(store: unknown, id: string): unknown;
 	matches(close: unknown, raw: Buffer): boolean;
 	complete(host: unknown): boolean;
-	confirm(
+	/** What the engine calls once the transaction that ended a channel is deep. */
+	end(
 		this: unknown,
 		id: string,
+		outpoint: string,
 		spender: () => Promise<Buffer>
 	): Promise<void>;
+	/** Whether it asks the host before a close is on record (beignet#2335). */
+	asks: boolean;
 	decode(payload: Buffer): { subtype: number; payload: Buffer };
 	SHUTDOWN: number;
 	CUSTOM: number;
@@ -82,6 +92,19 @@ const engine = (): Engine | undefined => {
 	const from = (file: string): Record<string, never> =>
 		load(path.join(lib, file)) as Record<string, never>;
 	const steps = from('storage/asset-close.js');
+	// The engine with beignet#2335 has the first, every earlier one the second.
+	const { endAssetClose, confirmAssetClose } = (
+		from('channel/channel-manager.js').ChannelManager as unknown as {
+			prototype: {
+				endAssetClose?: Engine['end'];
+				confirmAssetClose?(
+					this: unknown,
+					id: string,
+					spender: () => Promise<Buffer>
+				): Promise<void>;
+			};
+		}
+	).prototype;
 	const custom = from('message/custom.js') as unknown as {
 		BEIGNET_CUSTOM_MESSAGE_TYPE: number;
 		decodeCustomMessage: Engine['decode'];
@@ -92,11 +115,12 @@ const engine = (): Engine | undefined => {
 		funding: steps.assetCloseFunding,
 		matches: from('storage/final-simple-close.js').matchFinalSimpleCloseSpend,
 		complete: from('channel/asset-close-provider.js').completeAssetCloseHost,
-		confirm: (
-			from('channel/channel-manager.js').ChannelManager as unknown as {
-				prototype: { confirmAssetClose: Engine['confirm'] };
-			}
-		).prototype.confirmAssetClose,
+		end:
+			endAssetClose ??
+			function (id, _outpoint, spender): Promise<void> {
+				return confirmAssetClose!.call(this, id, spender);
+			},
+		asks: endAssetClose !== undefined,
 		decode: custom.decodeCustomMessage,
 		SHUTDOWN: (
 			from('message/types.js') as unknown as {
@@ -151,6 +175,7 @@ const storageOf = (
 	};
 	let close: Record<string, unknown> | null = null;
 	const claims = new Map<string, { transcript: string; result?: Buffer }>();
+	const told = new Map<string, Buffer>();
 	const authority = {
 		claimed: (slot: string): boolean => claims.has(slot),
 		claim: (slot: string, transcript: string): Buffer | undefined => {
@@ -210,6 +235,11 @@ const storageOf = (
 		loadFinalSimpleClose: () => close && structuredClone(close),
 		matchFinalSimpleCloseSpend: (_id: string, raw: Buffer) =>
 			e.matches(close, raw),
+		// What the engine keeps of a host that was told how a channel ended.
+		finalSponsoredClaim: (_id: string, key: string, raw?: string) => {
+			if (raw && !told.has(key)) told.set(key, Buffer.from(raw, 'hex'));
+			return told.get(key) ?? null;
+		},
 		assetCloseSigning: () => claims.size > 0,
 		assetCloseStep: (
 			id: string,
@@ -240,20 +270,29 @@ const settled = async (done: () => boolean, name: string): Promise<void> => {
 	expect(done(), name).to.equal(true);
 };
 
-/** The engine closes `parent`: side `starter` asks, both sign, the chain confirms, both import. */
-const engineClose = async (
+/** The two devices of `parent`, each with its own host, and what a case reads of them. */
+interface Pair {
+	devices: [Device, Device];
+	s: Session;
+	fundingTx: Transaction;
+	records(i: number): Promise<tapgarden.OwnedAssetRecord[]>;
+	/** Where the close of side `i` pays. */
+	script(i: 0 | 1): Buffer;
+	/** Both devices see `blocks` more blocks. */
+	mine(blocks: number): void;
+}
+const pairOf = async (
 	e: Engine,
 	parent: Parent,
 	keys: [number, number],
-	starter: 0 | 1,
-	isEra = false
-): Promise<void> => {
+	isEra = false,
+	payments = true
+): Promise<Pair> => {
 	const imported = (await importParent(parent)) as Parent & {
 		imports: [ImportSide, ImportSide];
 	};
 	const s = await Session.of(imported);
 	const id = parent.sides[0].channelId;
-	const [asset] = Object.keys(parent.units);
 	const at = parent.outpoint;
 	const records = (i: number): Promise<tapgarden.OwnedAssetRecord[]> =>
 		imported.imports[i].stores.assets.listAssets();
@@ -271,6 +310,7 @@ const engineClose = async (
 	expect(fundingTx.getId()).to.equal(at.split(':')[0]);
 	const taproot = [pub(61), pub(62)];
 	const devices = [] as unknown as [Device, Device];
+	let height = 100;
 	for (const i of [0, 1] as const) {
 		s.watched[i].taproot = [taproot[i]];
 		s.watched[i].kept = [];
@@ -278,12 +318,28 @@ const engineClose = async (
 			store: s.stores[i],
 			hrp: 'taprt',
 			...formatHeight(),
-			dualFunding: closePolicy({ assetClose: true })
+			dualFunding: closePolicy({
+				assetClose: true,
+				assetSplicePayments: payments
+			})
 		});
 		const { peer } = parent.sides[i];
-		host.attachment.bind(
-			fakeNode([{ pubkey: peer, remoteInit: {}, records: peerFormat() }])
-		);
+		const node = fakeNode([
+			{ pubkey: peer, remoteInit: {}, records: peerFormat() }
+		]);
+		// The engine lists an asset channel to a host with payments alone.
+		if (payments) {
+			const { balances } = s.bitcoin;
+			const channel = fakeProfileChannel(
+				1,
+				peer,
+				balances[i] * 1000n,
+				balances[1 - i] * 1000n
+			);
+			channel.info.channelId = Buffer.from(id, 'hex');
+			node.channels.push(channel);
+		}
+		host.attachment.bind(node);
 		const service = host.start(
 			watchedWallet(imported.sides[i].wallet, s.watched[i]),
 			NO_HISTORY
@@ -320,7 +376,7 @@ const engineClose = async (
 			busy: (): unknown => false,
 			splicing: (): unknown => false,
 			terms: (): unknown => ({ script: bip86(taproot[i]), feeratePerKw: 253 }),
-			height: (): unknown => 100,
+			height: (): unknown => height,
 			send: (_to: string, type: number, payload: Buffer): void => {
 				const raw = Buffer.from(payload);
 				// The other device reads it on a turn of its own, as from a socket.
@@ -349,8 +405,43 @@ const engineClose = async (
 			calls
 		};
 	}
+	return {
+		devices,
+		s,
+		fundingTx,
+		records,
+		script: (i) => bip86(taproot[i]),
+		mine: (blocks): void => {
+			height += blocks;
+			for (const { port } of devices) port.block();
+		}
+	};
+};
+const stop = ({ devices }: Pair): void => {
+	for (const d of devices) {
+		d.port.destroy();
+		d.service.close();
+	}
+};
+
+/** The engine closes `parent`: side `starter` asks, both sign, the chain confirms, both import. */
+const engineClose = async (
+	e: Engine,
+	parent: Parent,
+	keys: [number, number],
+	starter: 0 | 1,
+	isEra = false,
+	payments = true
+): Promise<void> => {
+	const made = await pairOf(e, parent, keys, isEra, payments);
+	const { devices, s, records } = made;
+	const id = parent.sides[0].channelId;
+	const [asset] = Object.keys(parent.units);
+	const at = parent.outpoint;
 	try {
-		devices[starter].port.start(id, bip86(taproot[starter]));
+		const { port } = devices[starter];
+		port.assertCanStart(id, made.script(starter));
+		port.start(id, made.script(starter));
 		await settled(
 			() => devices.every((d) => d.broadcast.length || d.reports.length),
 			parent.name
@@ -363,13 +454,20 @@ const engineClose = async (
 		expect(devices[1].broadcast[0].equals(raw), parent.name).to.equal(true);
 		const tx = proof.decodeTx(raw);
 		expect(tx.txIn[0].witness.map((w) => w.length)).to.deep.equal([64]);
-		for (const d of devices) expect(d.calls).to.include('retainClose');
+		for (const d of devices) {
+			expect(d.calls).to.include('retainClose');
+			// Each host once, before anything else is asked of it.
+			expect(d.calls.filter((c) => c === 'checkClose').length).to.equal(
+				e.asks ? 1 : 0
+			);
+			if (e.asks) expect(d.calls[0]).to.equal('checkClose');
+		}
 		await parent.env.wallet.broadcast(tx);
 		await parent.env.chain.waitForConfirmation(tx, 6);
 		for (const i of [0, 1] as const) {
 			const d = devices[i];
 			const confirm = (): Promise<void> =>
-				e.confirm.call(
+				e.end.call(
 					{
 						config: {
 							finalOpening: { storage: d.storage, root: d.root },
@@ -377,6 +475,7 @@ const engineClose = async (
 						}
 					},
 					id,
+					at,
 					async () => raw
 				);
 			await confirm();
@@ -409,10 +508,95 @@ const engineClose = async (
 			);
 		}
 	} finally {
-		for (const d of devices) {
-			d.port.destroy();
-			d.service.close();
-		}
+		stop(made);
+	}
+};
+
+const RESTORED =
+	'A restored payout wallet cannot close a channel cooperatively';
+/** The wallet of side `restored` came from a backup: neither side's close gets on its record. */
+const engineRefuses = async (
+	e: Engine,
+	parent: Parent,
+	keys: [number, number],
+	restored: 0 | 1
+): Promise<void> => {
+	const made = await pairOf(e, parent, keys);
+	const { devices, s } = made;
+	const id = parent.sides[0].channelId;
+	const other = restored ? 0 : 1;
+	const recorded = (i: 0 | 1): unknown =>
+		(
+			devices[i].storage as { loadFinalSimpleClose(): unknown }
+		).loadFinalSimpleClose();
+	s.stores[restored].transaction((tx) => {
+		tx.put('tap/channel/v1/restored', '1');
+		tx.put(dualRecoveryPrefix + id, '{}');
+	});
+	try {
+		// Its own close: nothing is recorded, and nothing leaves the device.
+		expect(() =>
+			devices[restored].port.assertCanStart(id, made.script(restored))
+		).to.throw(RESTORED);
+		expect(recorded(restored)).to.equal(null);
+		// The other side's: refused, and the other side is told why.
+		const { port } = devices[other];
+		port.assertCanStart(id, made.script(other));
+		port.start(id, made.script(other));
+		await settled(
+			() => devices.every((d) => d.reports.length),
+			'both sides say that the close was refused'
+		);
+		for (const d of devices)
+			expect(d.reports.join(' '), parent.name).to.include(RESTORED);
+		expect(recorded(restored)).to.equal(null);
+		expect(devices[restored].calls).to.deep.equal(['checkClose', 'checkClose']);
+		for (const d of devices) expect(d.broadcast).to.deep.equal([]);
+	} finally {
+		stop(made);
+	}
+};
+
+/**
+ * The close of the other side, while side `asked` cannot read a row of its
+ * store: refused, and on its record and signed by both once it can.
+ */
+const engineAsksAgain = async (
+	e: Engine,
+	parent: Parent,
+	keys: [number, number],
+	asked: 0 | 1
+): Promise<void> => {
+	const made = await pairOf(e, parent, keys);
+	const { devices, s, mine } = made;
+	const id = parent.sides[0].channelId;
+	const other = asked ? 0 : 1;
+	const { storage, calls } = devices[asked];
+	const recorded = (): unknown =>
+		(storage as { loadFinalSimpleClose(): unknown }).loadFinalSimpleClose();
+	const store = s.stores[asked];
+	store.transaction((tx) => tx.put(eraKey(id), 'not a row'));
+	try {
+		devices[other].port.start(id, made.script(other));
+		await settled(
+			() => devices.every((d) => d.reports.length),
+			'both sides say that the close was refused'
+		);
+		mine(5);
+		expect(calls).to.deep.equal(['checkClose']);
+		expect(recorded()).to.equal(null);
+		store.transaction((tx) => tx.remove(eraKey(id)));
+		mine(1);
+		await settled(
+			() => devices.every((d) => d.broadcast.length),
+			'both sides sign the close'
+		);
+		expect(calls.slice(0, 2)).to.deep.equal(['checkClose', 'checkClose']);
+		expect(calls).to.include('retainClose');
+		const [[ours], [theirs]] = devices.map((d) => d.broadcast);
+		expect(ours.equals(theirs), parent.name).to.equal(true);
+	} finally {
+		stop(made);
 	}
 };
 
@@ -428,6 +612,25 @@ describe("E1: a cooperative close by the engine's own code (#202 TC3)", function
 		const { opening } = await openedParent();
 		for (const starter of [0, 1] as const)
 			await engineClose(e!, opening, [41, 42], starter);
+	});
+
+	it('hosts that take no payments close too, though their engine lists them no channel', async () => {
+		const { opening } = await openedParent();
+		await engineClose(e!, opening, [41, 42], 0, false, false);
+	});
+
+	it('a wallet restored from a backup: refused before it is on record, by either side', async function () {
+		if (!e!.asks) this.skip();
+		const { opening } = await openedParent();
+		for (const restored of [0, 1] as const)
+			await engineRefuses(e!, opening, [41, 42], restored);
+	});
+
+	it("a refusal that passes: the peer's close is asked again 6 blocks later, and goes through", async function () {
+		if (!e!.asks) this.skip();
+		const { opening } = await openedParent();
+		for (const asked of [0, 1] as const)
+			await engineAsksAgain(e!, opening, [41, 42], asked);
 	});
 
 	it('a conversion era after rounds', async () => {

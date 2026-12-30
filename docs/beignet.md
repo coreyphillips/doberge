@@ -2728,9 +2728,22 @@ the engine, and the channel stays open:
 - `ERR_BEIGNET_LN_RECOVERY`: the wallet was restored from a backup.
 - `ERR_BEIGNET_KEY`: the Bitcoin wallet does not watch taproot addresses.
 
+A close can begin without `closeChannel` too: by the daemon's own
+`POST /channel/close`, or by the peer. A Beignet later than 0.47.13 asks the
+host about these first, and the host answers with the same checks, of the
+address that the engine names. A refused close is not on this side's record.
+One of this node's own has to be asked for again. A peer that asked keeps the
+close on its own record: it sends no payment over the channel any more, still
+settles this wallet's, and is told the reason if its Beignet is later than
+0.47.13 too. This node asks the host again 6 blocks later and on the next
+connection, and the close goes on once nothing stands in its way. With 0.47.13
+and earlier such a close is on record all the same. The channel then takes no
+payment any more, and the close waits until what stands in its way has passed,
+or for a force close.
+
 `checkClose(channelId)` refuses in the same way, asks nobody and changes
-nothing. It leaves out the wallet's own address, so `own-shutdown` and
-`ERR_BEIGNET_KEY` come from `closeChannel` alone.
+nothing. It leaves out the wallet's own address, so it never says
+`own-shutdown` or `ERR_BEIGNET_KEY`.
 
 `closeChannel({ channelId, force: true })` makes none of these checks. It is
 the way out when a cooperative close cannot finish.
@@ -3961,7 +3974,9 @@ claim stays where it is: the close is `done` without it, and `sats` is 0. Should
 the chain take another closing transaction within two days, the row follows it.
 
 - The other side can begin a close too, or the daemon, and either side can force
-  one. The wallet shows it all the same, from the moment it sees it.
+  one. The wallet shows it all the same, from the moment it sees it. One that
+  [this wallet refuses](#a-cooperative-close-on-regtest) is not shown: its
+  channel stays as it is.
 - While the other side is away, a `waiting` close goes on by itself once both
   are connected, after a restart of either too. It costs nothing to wait, but a
   payment that is under way keeps its deadline, at which the node closes the
@@ -3977,9 +3992,12 @@ the chain take another closing transaction within two days, the row follows it.
   answer says how it stands.
 - A channel that closes before its switch is done, or while it is held for one,
   has no `close`. Its switch says what is known.
-- The daemon's own `POST /channel/close` closes such a channel too, and makes
-  none of these checks: a side that cannot pay, or a wallet that was restored
-  from a backup, then stays in `waiting` with the reason. So an app asks here.
+- The daemon's own `POST /channel/close` closes such a channel too. Up to
+  Beignet 0.47.13 it makes none of these checks: a side that cannot pay, or a
+  wallet that was restored from a backup, then stays in `waiting` with the
+  reason. A later one refuses what [the host
+  refuses](#a-cooperative-close-on-regtest), but it names no cost and none of
+  the codes below. So an app asks here.
 - Do not go back to an earlier version of this module while a close is
   `waiting` or `confirming`. Units that come back meanwhile are taken in once
   this version runs again.

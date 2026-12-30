@@ -39,7 +39,7 @@ const MEMBERS = [
 	'confirmClose',
 	'abandonClose'
 ] as const;
-const CLOSE_KEYS = ['assetCloseVersion', ...MEMBERS].sort();
+const CLOSE_KEYS = ['assetCloseVersion', 'checkClose', ...MEMBERS].sort();
 const NOT_BOOLEAN =
 	'ERR_BEIGNET_LN_INVALID ERR_BEIGNET_LN_INVALID: dualFunding.assetClose must be a boolean';
 const UNSUPPORTED =
@@ -106,7 +106,8 @@ describe('the option of the cooperative close (#202 TC3)', () => {
 				[...today, ...CLOSE_KEYS].sort()
 			);
 			expect(hook.assetCloseVersion, at).to.equal(1);
-			for (const name of MEMBERS) expect(hook[name], name).to.be.a('function');
+			for (const name of ['checkClose', ...MEMBERS])
+				expect(hook[name], name).to.be.a('function');
 			// Beside the other opt-ins too.
 			const both = Object.keys(hookOf({ assetSplicePayments: true }));
 			expect(
@@ -190,6 +191,64 @@ describe('the option of the cooperative close (#202 TC3)', () => {
 			} finally {
 				proto[name] = own;
 			}
+		}
+	});
+
+	it("O1: the engine's check is the close host's, and the service's too while that runs with payments", () => {
+		states(() => statesClose());
+		const channelId = 'c5'.repeat(32);
+		const asked: unknown[][] = [];
+		let refuser: string | undefined;
+		const answer = (...call: unknown[]): void => {
+			asked.push(call);
+			if (call[0] === refuser) throw Error('refused by the ' + refuser);
+		};
+		const proto = DualCloseHost.prototype;
+		const { checkClose: own } = proto;
+		proto.checkClose = (...given): void => answer('host', ...given);
+		const given = [
+			{ channelId, peer: PEER, isInitiator: true, startedBy: 'peer' },
+			{ balances: [1n, 2n], scripts: [Buffer.of(1), undefined] }
+		];
+		const host = ['host', ...given];
+		try {
+			for (const assetSplicePayments of [true, undefined]) {
+				const made = hostWith({ assetClose: true, assetSplicePayments });
+				const { checkClose } = made.attachment.auxiliaryChannels
+					.dualFunding as unknown as {
+					checkClose(...given: unknown[]): unknown;
+				};
+				/** The engine hears each refusal at once, as it takes no promise. */
+				const asks = (calls: unknown[][]): void => {
+					const ask = (): unknown => checkClose(...given);
+					for (refuser of [undefined, ...calls.map(([who]) => String(who))]) {
+						asked.length = 0;
+						if (refuser) expect(ask).to.throw('refused by the ' + refuser);
+						else expect(ask()).to.equal(undefined);
+						const upTo = calls.findIndex(([who]) => who === refuser);
+						expect(asked).to.deep.equal(
+							refuser ? calls.slice(0, upTo + 1) : calls
+						);
+					}
+				};
+				asks([host]);
+				made.attachment.bind(fakeNode([{ pubkey: PEER, remoteInit: {} }]));
+				const service = made.start(fakeWallet(), {
+					fetchProvenance: async () => {
+						throw Error('not reached in this test');
+					}
+				});
+				service.checkClose = (id): void => answer('service', id);
+				asks(
+					assetSplicePayments
+						? [host, ['service', Buffer.from(channelId, 'hex')]]
+						: [host]
+				);
+				service.close();
+				asks([host]);
+			}
+		} finally {
+			proto.checkClose = own;
 		}
 	});
 

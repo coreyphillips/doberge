@@ -16,6 +16,7 @@ import {
 } from './lightning-close-import';
 import {
 	checkCloseFacts,
+	closeDustLimit,
 	closeLayout,
 	closePair,
 	closeParent,
@@ -354,6 +355,54 @@ export class DualCloseHost {
 				false,
 				refusal.text
 			);
+	}
+
+	/**
+	 * Refuses a close that pays this side a taproot address the wallet has no
+	 * key for, as `layout` does, which runs once the close is on record.
+	 */
+	requireOwnScript(channelId: string, script: Buffer): void {
+		const { attached } = this;
+		if (!attached || !isTaproot(script)) return;
+		try {
+			ownTaprootKey(attached.wallet, script, 330n);
+		} catch (error) {
+			throw closeRefusal(
+				channelId,
+				'own-shutdown',
+				true,
+				error instanceof Error ? error.message : String(error),
+				error
+			);
+		}
+	}
+
+	/**
+	 * What an engine with beignet#2335 asks before a close is on record, its
+	 * own or the peer's: from then on the channel can only close.
+	 */
+	checkClose(
+		{
+			channelId,
+			peer,
+			isInitiator
+		}: Pick<IAssetCloseContext, 'channelId' | 'peer' | 'isInitiator'>,
+		{
+			balances,
+			scripts
+		}: {
+			balances: AssetOpenPair<bigint>;
+			scripts: AssetOpenPair<Buffer | undefined>;
+		}
+	): void {
+		this.canClose(channelId);
+		this.requirePeer(channelId, peer);
+		const own = isInitiator ? 0 : 1;
+		const script = scripts[own];
+		// A side with units and less than its asset output and this one take is
+		// paid nowhere: its bitcoin stays with the units.
+		if (script && balances[own] >= 330n + closeDustLimit(script))
+			this.requireOwnScript(channelId, script);
 	}
 
 	/** This side's keys for its asset output. A repeat of an attempt gives the same bytes. */
