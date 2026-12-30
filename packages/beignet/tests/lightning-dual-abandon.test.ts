@@ -5,7 +5,6 @@ import {
 	fixture,
 	acknowledge
 } from '../../../tests/unit/dual_funding_fixtures';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	bytes,
 	encodeFundingEvidence,
@@ -21,6 +20,7 @@ import type {
 	IOpeningCandidate
 } from '../src/lightning-engine';
 import type { AssetLightningWallet } from '../src/lightning-service';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 const PEER = '02'.repeat(33);
 
@@ -101,7 +101,7 @@ async function atSigning() {
 		})
 	);
 	keep(store, 'exits/' + id, Buffer.of(1));
-	const service = new DualFundingWallet(
+	const service = dualFundingWallet(
 		{
 			lock,
 			chain: env.chain,

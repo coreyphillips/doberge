@@ -33,8 +33,8 @@ import {
 } from '../src/lightning-backup';
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
 import * as dualBackup from '../src/lightning-dual-backup';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
+import type { DualConversionHost } from '../src/lightning-dual-conversion';
+import type { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	hex,
 	ownedScript,
@@ -158,6 +158,7 @@ import {
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
+import { dualConversionHost, dualFundingWallet } from './lightning-joint-hosts';
 
 // The views and claims build taproot outputs: this bitcoinjs-lib needs its
 // curve when the file runs alone.
@@ -471,7 +472,7 @@ const restoredOf = (
 		})
 	} as unknown as AssetLightningWallet;
 	const funding = quiet(
-		new DualFundingWallet(wallet, store, policyOf(), {
+		dualFundingWallet(wallet, store, policyOf(), {
 			fetchProvenance: async (): Promise<never> => {
 				throw Error('Unexpected external history');
 			},
@@ -1390,7 +1391,7 @@ const htlcFlow = async (
 			const wallet = (h.wallet as unknown as { wallet: AssetLightningWallet })
 				.wallet;
 			const w = quiet(
-				new DualFundingWallet(
+				dualFundingWallet(
 					{ ...wallet, chain },
 					h.store,
 					policyOf(),
@@ -2024,7 +2025,7 @@ describe('a restored wallet claims a converted channel by era (#2151 T7a)', func
 			const s = era.seats[1];
 			const backup = assetLightningBackup(s.store);
 			const store = emptyStore();
-			const host = new DualConversionHost(store, { feerateMarginPerKw: 250 });
+			const host = dualConversionHost(store, { feerateMarginPerKw: 250 });
 			await host.abandonConversion(
 				{
 					channelId: 'cd'.repeat(32),
@@ -2171,7 +2172,7 @@ describe('a restored wallet claims a converted channel by era (#2151 T7a)', func
 					expect(await outcome(call), `${s.name} ${name}`).to.deep.equal(
 						throws(T.funding)
 					);
-				const host = new DualConversionHost(h.store, {
+				const host = dualConversionHost(h.store, {
 					feerateMarginPerKw: 250
 				});
 				host.link({
@@ -2216,7 +2217,7 @@ describe('a restored wallet claims a converted channel by era (#2151 T7a)', func
 			const g = x.giver;
 			const s = giver(era);
 			const h = restoredOf(s, assetLightningBackup(s.store), 'retract');
-			const host = new DualConversionHost(h.store, { feerateMarginPerKw: 250 });
+			const host = dualConversionHost(h.store, { feerateMarginPerKw: 250 });
 			host.link({
 				quotes: new lightning.QuoteBook(h.store, { now: (): bigint => 1_000n }),
 				node: () =>
@@ -2311,7 +2312,7 @@ describe('a restored wallet claims a converted channel by era (#2151 T7a)', func
 				const store = emptyStore();
 				restoreAssetLightningBackup(store, backup, { assetConversion: true });
 				const said: unknown[] = [];
-				const host = new DualConversionHost(
+				const host = dualConversionHost(
 					store,
 					{ feerateMarginPerKw: 250 },
 					(error) => said.push(error)
@@ -3734,7 +3735,7 @@ interface Converting {
 const converting = async (toAsset: boolean): Promise<Converting> => {
 	const made = startedService();
 	const payments = innards(made.service).payments as unknown as AssetPayments;
-	const host = new DualConversionHost(made.store, { feerateMarginPerKw: 250 });
+	const host = dualConversionHost(made.store, { feerateMarginPerKw: 250 });
 	const node = made.node as unknown as IAssetNode;
 	host.link({
 		quotes: payments.quotes,

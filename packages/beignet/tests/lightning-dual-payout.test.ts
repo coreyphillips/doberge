@@ -24,12 +24,12 @@ import {
 import assert from 'node:assert/strict';
 import { Transaction } from 'bitcoinjs-lib';
 import { lightning } from '../../../src';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
 import { retainSplice, spliceKey } from '../src/lightning-dual-splice-proposal';
-import { claimedOutputs, PayoutWallet } from '../src/lightning-dual-payout';
+import { claimedOutputs } from '../src/lightning-dual-payout';
 import type { IAssetOpeningPayout } from '../src/lightning-engine';
 import type { AssetLightningWallet } from '../src/lightning-service';
 import type { LocalPlan } from '../src/lightning-dual-funding-data';
+import { dualFundingWallet, payoutWallet } from './lightning-joint-hosts';
 
 describe('confirmed dual-funded channel payout', () => {
 	it('rejects a changed funding transaction before signing a sweep or storing any payout', async () => {
@@ -37,7 +37,7 @@ describe('confirmed dual-funded channel payout', () => {
 			throw Error('Unexpected wallet access');
 		};
 		const store = new lightning.MemoryLightningStore();
-		const service = new PayoutWallet({} as AssetLightningWallet, store, {
+		const service = payoutWallet({} as AssetLightningWallet, store, {
 			fetchProvenance: dirty
 		});
 		const funding = new Transaction();
@@ -239,7 +239,7 @@ describe('recovering the agreed issuance from commitment zero', () => {
 				throw Error('Missing confirmed history');
 			}
 		};
-		let service = new PayoutWallet(wallet, store, options);
+		let service = payoutWallet(wallet, store, options);
 		try {
 			// A splice retains the opening's payout key while the funded outpoint and wallet proof attempt change.
 			const candidateFunding = Transaction.fromHex(ctx.candidate.fundingTxHex);
@@ -313,7 +313,7 @@ describe('recovering the agreed issuance from commitment zero', () => {
 				prefix + 'exit-depths',
 				pack({ parent: 1, candidate: 1 })
 			);
-			const candidatePayouts = new DualFundingWallet(
+			const candidatePayouts = dualFundingWallet(
 				wallet,
 				candidateStore,
 				{
@@ -351,7 +351,7 @@ describe('recovering the agreed issuance from commitment zero', () => {
 			const coreSweep = proof.decodeTx(sweep.toBuffer());
 			await env.wallet.broadcast(coreSweep);
 			state = 'confirmed';
-			service = new PayoutWallet(wallet, store, options);
+			service = payoutWallet(wallet, store, options);
 			const repeat = await service.recover(
 				{
 					...ctx,

@@ -45,6 +45,7 @@ import {
 	fakeWallet,
 	withAssetEngine
 } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 /*
  * The late settle of #2151 T4b3 (contract v1.1), built on the host class
@@ -255,7 +256,7 @@ const nextProcess = async (
 	p: Party
 ): Promise<{ host: DualConversionHost; errors: unknown[] }> => {
 	const errors: unknown[] = [];
-	const host = new DualConversionHost(
+	const host = dualConversionHost(
 		p.s.store,
 		{ feerateMarginPerKw: 250 },
 		(error) => errors.push(error)

@@ -16,7 +16,7 @@ import {
 import {
 	CONVERSION_RESTART_REASON,
 	CONVERSION_VERIFY_TEXTS,
-	DualConversionHost
+	type DualConversionHost
 } from '../src/lightning-dual-conversion';
 import {
 	conversionAttemptKey,
@@ -90,6 +90,7 @@ import {
 	type FakeBackend,
 	type Started
 } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 // An engine resolved outside the checkout brings its own bitcoinjs-lib.
 initEccLib(ecc);
@@ -209,7 +210,7 @@ const served = async (options: { handed?: boolean } = {}): Promise<Served> => {
 	services.push(made);
 	const payments = innards(made.service).payments as unknown as AssetPayments;
 	const errors: unknown[] = [];
-	const host = new DualConversionHost(
+	const host = dualConversionHost(
 		made.store,
 		{ feerateMarginPerKw: 250 },
 		(error) => errors.push(error)
@@ -569,7 +570,7 @@ describe('the conversion host prune (#2151 T7c)', () => {
 			await tombstone(s, 0x28, 0x48);
 			dropQuotes(s);
 			const before = all(s);
-			const bare = new DualConversionHost(s.store, { feerateMarginPerKw: 250 });
+			const bare = dualConversionHost(s.store, { feerateMarginPerKw: 250 });
 			bare.bound();
 			await bare.attach(s.wallet);
 			expect(all(s)).to.deep.equal(before);

@@ -10,7 +10,13 @@ import {
 } from '../../src';
 import { acknowledge, pub, secret } from './dual_funding_fixtures';
 import { formatHeight, fromTree, madeTree } from './joint_format';
-import { newEnv, TestKeys, type Env } from './tapgarden_fixtures';
+import { hrp } from './joint_network';
+import {
+	newEnv,
+	testKeys,
+	type Env,
+	type TestKeys
+} from './tapgarden_fixtures';
 
 interface GroupedFundingFixture {
 	env: Env;
@@ -28,7 +34,7 @@ export async function groupedFundingFixture(
 	transferAnchorValue = 1000n
 ): Promise<GroupedFundingFixture> {
 	const env = newEnv({ activationHeight: 1, ...formatHeight() });
-	const bob = new TestKeys(Buffer.alloc(32, 63));
+	const bob = testKeys(Buffer.alloc(32, 63));
 	async function mint(
 		name: string,
 		units: bigint,
@@ -79,7 +85,7 @@ export async function groupedFundingFixture(
 				})
 			}
 		],
-		'taprt',
+		hrp(),
 		true,
 		tappsbt.VPacketVersion.V1
 	);
@@ -124,7 +130,7 @@ export async function groupedFundingFixture(
 		[first.file, second.file].map(async (file, i) => {
 			const p = proof.fileLastProof(file);
 			const ownership = await lightning.signFundingOwnershipProof(p, {
-				chainParamsHrp: 'taprt',
+				chainParamsHrp: hrp(),
 				signer: owners[i],
 				scriptKeyDerivation: derive(keys[i])
 			});
@@ -143,7 +149,7 @@ export async function groupedFundingFixture(
 		{ assetId: idB, initiator: 0n, acceptor: 250n }
 	];
 	const request: lightning.DualFundingRequest = {
-		chainParamsHrp: 'taprt',
+		chainParamsHrp: hrp(),
 		attemptId: secret(30),
 		termsDigest: secret(31),
 		initiatorKey: pub(1).subarray(1),

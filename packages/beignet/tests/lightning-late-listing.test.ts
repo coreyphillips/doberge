@@ -26,7 +26,7 @@ import {
 	ownedScript,
 	type LocalPlan
 } from '../src/lightning-dual-funding-data';
-import { PayoutWallet } from '../src/lightning-dual-payout';
+import type { PayoutWallet } from '../src/lightning-dual-payout';
 import type { IAssetOpeningPayout } from '../src/lightning-engine';
 import { assetInputKey } from '../src/lightning-recovery';
 import {
@@ -34,6 +34,7 @@ import {
 	type AssetRecoveryReport
 } from '../src/lightning-recovery-service';
 import type { AssetLightningWallet } from '../src/lightning-service';
+import { payoutWallet } from './lightning-joint-hosts';
 
 /*
  * A closed channel's units, imported while the chain server does not list
@@ -250,7 +251,7 @@ const payout = async (): Promise<Closed> => {
 		freighter: tapfreighter.Freighter,
 		onError?: () => void
 	): PayoutWallet =>
-		new PayoutWallet(
+		payoutWallet(
 			{
 				keys: c.keys,
 				lock: tapgarden.storesLock(c.stores),

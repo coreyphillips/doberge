@@ -40,12 +40,9 @@ import type {
 	ConversionProposal
 } from '../src/lightning-conversion-propose';
 import { originalDualRecoveryLocator } from '../src/lightning-dual-backup';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
+import type { DualConversionHost } from '../src/lightning-dual-conversion';
 import { readConversionEra } from '../src/lightning-dual-conversion-store';
-import {
-	DualFundingWallet,
-	type FinalOpeningFunding
-} from '../src/lightning-dual-funding';
+import type { FinalOpeningFunding } from '../src/lightning-dual-funding';
 import {
 	bytes,
 	hex,
@@ -121,6 +118,7 @@ import {
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
+import { dualConversionHost, dualFundingWallet } from './lightning-joint-hosts';
 import {
 	agreedDigest,
 	profileInfo,
@@ -908,7 +906,7 @@ const claims = async (
 	rows: Rows
 ): Promise<Record<string, Outcome>> => {
 	const { store } = storeOf(rows);
-	const wallet = new DualFundingWallet(
+	const wallet = dualFundingWallet(
 		d.p.s.wallet,
 		store,
 		{} as DualFundingPolicy,
@@ -2332,7 +2330,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 				rows: Rows,
 				channelId: string
 			): ReturnType<DualConversionHost['conversionLedger']> => {
-				const host = new DualConversionHost(
+				const host = dualConversionHost(
 					storeOf(rows).store,
 					{ feerateMarginPerKw: 250 },
 					() => undefined
@@ -2397,7 +2395,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 						},
 						store,
 						payments: { quotes: { get: (): undefined => undefined } },
-						conversions: new DualConversionHost(
+						conversions: dualConversionHost(
 							store,
 							{ feerateMarginPerKw: 250 },
 							() => undefined
@@ -2690,7 +2688,7 @@ const walletOver = async (
 	row: { isOpener?: boolean; feeratePerKw?: number }
 ): Promise<Started> => {
 	const made = startedService();
-	const host = new DualConversionHost(
+	const host = dualConversionHost(
 		made.store,
 		{ feerateMarginPerKw: 250 },
 		() => undefined

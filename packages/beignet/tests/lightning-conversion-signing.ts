@@ -41,6 +41,7 @@ import {
 	type WorldOptions,
 	type WorldSide
 } from './lightning-conversion-world';
+import { jointNetwork } from '../../../tests/unit/joint_network';
 import type { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
 
 /*
@@ -79,10 +80,11 @@ export const FUNDING_KEY = Buffer.concat([
 	Buffer.from('ts-tap'),
 	Buffer.from([0])
 ]);
-/** A TAP key's path, as Beignet's keys derive it on regtest. */
-export const TAP_PATH = new RegExp(
-	`^m/${TAP_KEY_PURPOSE}'/1'/0'/(\\d+)'/0/(\\d+)$`
-);
+/** A TAP key's path, as Beignet's keys derive it on the network of the test. */
+const tapPath = (): RegExp =>
+	new RegExp(
+		`^m/${TAP_KEY_PURPOSE}'/${jointNetwork().coinType}'/0'/(\\d+)'/0/(\\d+)$`
+	);
 export const display = (hash: Buffer): string =>
 	Buffer.from(hash).reverse().toString('hex');
 
@@ -155,7 +157,7 @@ export const signingWallet = (
 	const coinAt = (spec: CoinSpec, n: number): WorldCoin & { path: string } => {
 		const purpose =
 			spec.kind === 'p2wpkh' ? 84 : spec.kind === 'p2pkh' ? 44 : 86;
-		const path = `m/${purpose}'/1'/0'/0/${n}`;
+		const path = `m/${purpose}'/${jointNetwork().coinType}'/0'/0/${n}`;
 		const key = ROOT.derivePath(path).publicKey;
 		const script =
 			spec.kind === 'p2wpkh'
@@ -225,7 +227,7 @@ export const signingWallet = (
 	}
 	/** The key of a derivation path: TAP's from the ring, a coin's from the root. */
 	const keyAt = (path: string): { publicKey: Buffer; privateKey: Buffer } => {
-		const tap = TAP_PATH.exec(path);
+		const tap = tapPath().exec(path);
 		if (!tap) {
 			const node = ROOT.derivePath(path);
 			return { publicKey: node.publicKey, privateKey: node.privateKey! };
@@ -305,7 +307,11 @@ export const signingWallet = (
 							'anchor has no owned key derivation'
 						);
 					const desc = tappsbt.keyDescFromBip32Derivation(a.bip32Derivation[0]);
-					const path = tapKeyPath(1, desc.family, desc.index);
+					const path = tapKeyPath(
+						jointNetwork().coinType,
+						desc.family,
+						desc.index
+					);
 					if (!keyAt(path).publicKey.equals(a.internalKey))
 						throw new TapError(
 							BeignetErrorCode.Key,

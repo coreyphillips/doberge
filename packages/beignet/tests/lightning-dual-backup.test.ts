@@ -4,10 +4,10 @@ import {
 	assetLightningBackup,
 	restoreAssetLightningBackup
 } from '../src/lightning-backup';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
 import type { IAssetOpenContext } from '../src/lightning-engine';
 import { point } from '../src/lightning-dual-funding-data';
 import { openingFixture } from './lightning-dual-splice-fixture';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 describe('a backup of an enrolled dual-funded asset channel', function () {
 	this.timeout(30000);
@@ -21,7 +21,7 @@ describe('a backup of an enrolled dual-funded asset channel', function () {
 		const touched = (): never => {
 			throw Error('Live funding policy was consulted');
 		};
-		const provider = new DualFundingWallet(
+		const provider = dualFundingWallet(
 			device.wallet,
 			restored,
 			{

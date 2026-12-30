@@ -16,6 +16,7 @@ import {
 	madeTree,
 	peerFormat
 } from '../../../tests/unit/joint_format';
+import { hrp, jointNetwork } from '../../../tests/unit/joint_network';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -1888,7 +1889,7 @@ export const fakeWallet = (
 	const stores = tapfreighter.memoryFreighterStores();
 	let index = 0;
 	return {
-		network: 'regtest',
+		network: jointNetwork().name,
 		keys: {
 			deriveNextKey: async (family: number) => ({
 				pubKey: KEY,
@@ -2022,7 +2023,7 @@ export const startedService = (
 	const clock = { now: 1_000n };
 	const host = createAssetLightningHost<unknown>({
 		store,
-		hrp: 'taprt',
+		hrp: hrp(),
 		// As a wallet that opens channels on an engine without fixed HTLC
 		// outputs has to: the tapd form of signatures, with every peer.
 		allowLegacyHtlcSignatures: (): boolean => true,

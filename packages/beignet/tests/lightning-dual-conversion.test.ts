@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import {
-	DualConversionHost,
+	type DualConversionHost,
 	conversionDirection,
 	parentOutPoint,
 	spliceRole
@@ -17,6 +17,7 @@ import {
 import type { IAssetConversionContext } from '../src/lightning-engine';
 import { lightningStore, type AssetLightningWallet } from '../src/lightning';
 import { fakeBackend, fakeWallet, KEY, tick } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 const PEER = KEY.toString('hex');
 const OTHER_PEER = '03' + KEY.subarray(1).toString('hex');
@@ -78,7 +79,7 @@ const world = (): World => {
 		backend,
 		store,
 		host: (onError): DualConversionHost =>
-			new DualConversionHost(store, POLICY, onError),
+			dualConversionHost(store, POLICY, onError),
 		rows: (): Record<string, string> =>
 			store.transaction((tx) =>
 				Object.fromEntries(

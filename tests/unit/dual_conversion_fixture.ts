@@ -17,6 +17,7 @@ import {
 } from './dual_funding_fixtures';
 import { fund, groupedFundingFixture } from './dual_grouped_funding_fixture';
 import { formatHeight, fromTree, madeTree } from './joint_format';
+import { hrp } from './joint_network';
 import { newEnv, type Env, type TestKeys } from './tapgarden_fixtures';
 import { keyFromRecord, type KeyDescriptor } from '../../src/tapgarden';
 
@@ -182,7 +183,7 @@ async function oneCoin(
 					})
 				}
 			],
-			'taprt',
+			hrp(),
 			true,
 			tappsbt.VPacketVersion.V1
 		);
@@ -219,7 +220,7 @@ async function oneCoin(
 			);
 			proof.appendProof(provenance, suffix);
 			const ownership = await lightning.signFundingOwnershipProof(suffix, {
-				chainParamsHrp: 'taprt',
+				chainParamsHrp: hrp(),
 				signer: env.keys,
 				scriptKeyDerivation: derivation(key)
 			});
@@ -415,7 +416,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 				tweakedScriptKey: derivation(keys[i])
 			})
 		})),
-		'taprt',
+		hrp(),
 		true,
 		tappsbt.VPacketVersion.V1
 	);
@@ -464,7 +465,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 		const provenance = proof.decodeFile(proof.encodeFile(history));
 		proof.appendProof(provenance, suffix);
 		const ownership = await lightning.signFundingOwnershipProof(suffix, {
-			chainParamsHrp: 'taprt',
+			chainParamsHrp: hrp(),
 			signer: env.keys,
 			scriptKeyDerivation: derivation(keys[i])
 		});
@@ -809,7 +810,7 @@ export async function spendWithdrawal(
 ) {
 	const sweep = tapchannel.prepareAssetSweep({
 		proofs: [receipt.proof],
-		chainParamsHrp: 'taprt',
+		chainParamsHrp: hrp(),
 		internalKey: pub(41),
 		genScriptKey: () => ({ pubKey: pub(42) }),
 		outputIndex: 0,

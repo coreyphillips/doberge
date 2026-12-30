@@ -9,7 +9,8 @@ import { keyFromRecord } from '../../src/tapgarden';
 import * as psbt from '../../src/tappsbt';
 import * as send from '../../src/tapsend';
 import { formatHeight, fromTree, madeTree } from './joint_format';
-import { TestKeys, newEnv, type Env } from './tapgarden_fixtures';
+import { hrp } from './joint_network';
+import { newEnv, testKeys, type Env } from './tapgarden_fixtures';
 
 export const secret = (byte: number): Buffer => Buffer.alloc(32, byte);
 export const pub = (byte: number): Buffer =>
@@ -20,7 +21,7 @@ export const sign = (digest: Buffer, byte: number): Buffer =>
 /** One mint split between two independent key rings with a confirmed history each. */
 export async function fixture() {
 	const env = newEnv({ activationHeight: 1, ...formatHeight() });
-	const owners = [env.keys, new TestKeys(Buffer.alloc(32, 21))];
+	const owners = [env.keys, testKeys(Buffer.alloc(32, 21))];
 	await env.minter.queue({
 		name: 'opening input',
 		type: AssetType.Normal,
@@ -60,7 +61,7 @@ export async function fixture() {
 	const [packet] = send.distributeCoins(
 		[genesis],
 		allocations,
-		'taprt',
+		hrp(),
 		true,
 		psbt.VPacketVersion.V1
 	);
@@ -105,7 +106,7 @@ export async function fixture() {
 			proof.appendProof(provenance, suffix);
 			await proof.verifyFile(provenance, context);
 			const ownership = await signFundingOwnershipProof(suffix, {
-				chainParamsHrp: 'taprt',
+				chainParamsHrp: hrp(),
 				signer: owner,
 				scriptKeyDerivation: derivations[i]
 			});
@@ -120,7 +121,7 @@ export async function fixture() {
 		})
 	);
 	const request = {
-		chainParamsHrp: 'taprt' as const,
+		chainParamsHrp: hrp(),
 		attemptId: secret(31),
 		termsDigest: secret(30),
 		initiatorKey: pub(1).subarray(1),

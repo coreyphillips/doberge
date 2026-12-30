@@ -11,6 +11,7 @@ import {
 import { groupedFundingFixture } from '../../../tests/unit/dual_grouped_funding_fixture';
 import { fixture, pub } from '../../../tests/unit/dual_funding_fixtures';
 import { fromTree, madeTree } from '../../../tests/unit/joint_format';
+import { hrp, jointNetwork } from '../../../tests/unit/joint_network';
 import { hostLock } from '../../../tests/unit/tapgarden_fixtures';
 import { versionOfTree } from '../src/lightning-dual-format';
 import {
@@ -193,7 +194,7 @@ export async function openingFixture(
 			const joint: tapchannel.JointCommitmentRequest = {
 				firstKey: request.initiatorKey,
 				secondKey: request.acceptorKey,
-				chainParamsHrp: 'taprt',
+				chainParamsHrp: hrp(),
 				stxo: true,
 				spender: true,
 				splitTree: request.splitTree,
@@ -303,7 +304,7 @@ export async function openingFixture(
 		);
 		const flags = { unspent: true };
 		const wallet = {
-			network: 'regtest',
+			network: jointNetwork().name,
 			lock: hostLock().lock,
 			keys: owners[i],
 			stores,

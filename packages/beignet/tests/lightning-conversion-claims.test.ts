@@ -21,7 +21,7 @@ import {
 	type DualRecoveryLocator
 } from '../src/lightning-dual-backup';
 import {
-	DualFundingWallet,
+	type DualFundingWallet,
 	type FinalOpeningFunding
 } from '../src/lightning-dual-funding';
 import {
@@ -98,6 +98,7 @@ import {
 import { exerciseUpdate } from './lightning-dual-update-world';
 import { internals } from './lightning-engine-internals';
 import { fakeBackend } from './lightning-fakes';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 // The HTLC world's fixture builds taproot outputs: this bitcoinjs-lib needs
 // its curve when the file runs alone.
@@ -689,7 +690,7 @@ const funded = async <V>(
 	run: (w: DualFundingWallet, store: lightning.LightningStore) => Promise<V>
 ): Promise<V> => {
 	const { store } = storeOf(rows);
-	const w = new DualFundingWallet(
+	const w = dualFundingWallet(
 		wallet,
 		store,
 		{} as DualFundingPolicy,
@@ -2264,7 +2265,7 @@ describe('claims on a converted channel, by funding (#2151 T5b2)', function () {
 					op.hash.equals(ctx.parent.getHash())
 						? !!ctx.parent.outs[op.index]?.script.equals(script)
 						: unspent(op, script);
-				const w = new DualFundingWallet(
+				const w = dualFundingWallet(
 					p.s.wallet,
 					p.s.store,
 					{} as DualFundingPolicy,

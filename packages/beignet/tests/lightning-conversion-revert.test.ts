@@ -47,6 +47,7 @@ import {
 	fakeWallet,
 	withAssetEngine
 } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 /*
  * revertConversionFunding of #2151 T4b2 (contract v1.2), built on the host
@@ -225,7 +226,7 @@ const revert = (
 
 /** A second host over `s`'s store, as the next process makes it: linked, no wallet attached. */
 const nextHost = (s: WorldSide, errors: unknown[] = []): DualConversionHost => {
-	const host = new DualConversionHost(
+	const host = dualConversionHost(
 		s.store,
 		{ feerateMarginPerKw: 250 },
 		(error) => errors.push(error)
@@ -788,7 +789,7 @@ describe('revertConversionFunding of the wallet host (#2151 T4b2)', function () 
 			}
 			putRow(p, revertKey(x.digest), first[revertKey(x.digest)]);
 			// A reporter that throws, in each reported case, changes no answer.
-			const throwing = new DualConversionHost(
+			const throwing = dualConversionHost(
 				p.s.store,
 				{ feerateMarginPerKw: 250 },
 				() => {
@@ -2546,10 +2547,8 @@ describe('revertConversionFunding of the wallet host (#2151 T4b2)', function () 
 			const store = lightningStore(fakeBackend(), 'tap/ln/');
 			const errors: unknown[] = [];
 			// No wallet attached and no start(): the host as the engine's sweep meets it.
-			const host = new DualConversionHost(
-				store,
-				{ feerateMarginPerKw: 250 },
-				(e) => errors.push(e)
+			const host = dualConversionHost(store, { feerateMarginPerKw: 250 }, (e) =>
+				errors.push(e)
 			);
 			const record = (
 				attempt: string,

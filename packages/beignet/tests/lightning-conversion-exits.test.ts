@@ -25,7 +25,6 @@ import {
 	CONVERSION_TERMS_TEXTS,
 	mostUnitsWithin
 } from '../src/lightning-conversion-terms';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
 import {
 	conversionAttemptKey,
 	conversionJson,
@@ -100,6 +99,7 @@ import {
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 // An engine resolved outside the checkout brings its own bitcoinjs-lib.
 initEccLib(ecc);
@@ -1700,7 +1700,7 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 					started.push(made);
 					const payments = innards(made.service)
 						.payments as unknown as AssetPayments;
-					const host = new DualConversionHost(made.store, {
+					const host = dualConversionHost(made.store, {
 						feerateMarginPerKw: 250
 					});
 					host.link({

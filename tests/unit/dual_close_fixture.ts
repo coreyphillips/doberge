@@ -15,6 +15,7 @@ import {
 	type CountingVerification
 } from './dual_conversion_fixture';
 import { madeTree } from './joint_format';
+import { hrp } from './joint_network';
 import type { Env } from './tapgarden_fixtures';
 
 type Owner = 'initiator' | 'acceptor';
@@ -253,7 +254,7 @@ export async function threeIssuanceParent(): Promise<CloseParent> {
 	const mint = proof.fileLastProof(provenance);
 	const key = tapgarden.keyFromRecord(coin.scriptKeyDescriptor!);
 	const ownership = await lightning.signFundingOwnershipProof(mint, {
-		chainParamsHrp: 'taprt',
+		chainParamsHrp: hrp(),
 		signer: env.keys,
 		scriptKeyDerivation: {
 			rawKey: keychain.toPsbtKeyDescriptor(key),

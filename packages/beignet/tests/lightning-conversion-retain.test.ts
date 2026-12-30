@@ -15,7 +15,7 @@ import { peerFormat } from '../../../tests/unit/joint_format';
 import { readConversionFinal } from '../src/lightning-conversion-plan';
 import type { ConversionParentPart } from '../src/lightning-conversion-plan';
 import type { ConversionLocalPlan } from '../src/lightning-conversion-propose';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
+import type { DualConversionHost } from '../src/lightning-dual-conversion';
 import { loadWalletSpliceExits } from '../src/lightning-dual-splice-exits';
 import {
 	conversionAttemptKey,
@@ -76,6 +76,7 @@ import {
 	point as updatePoint
 } from './lightning-dual-update-fixture';
 import { internals } from './lightning-engine-internals';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 // An engine resolved outside the checkout brings its own bitcoinjs-lib.
 initEccLib(ecc);
@@ -1409,7 +1410,7 @@ describe('retainConversionExits of the wallet host (#2151 T3b)', function () {
 	describe('I4: the buyer to bitcoin, crashed between its retain and its funding signature', () => {
 		/** A second host over `s`'s store, as the next process makes it. */
 		const nextHost = (s: WorldSide): DualConversionHost => {
-			const host = new DualConversionHost(s.store, { feerateMarginPerKw: 250 });
+			const host = dualConversionHost(s.store, { feerateMarginPerKw: 250 });
 			const node = {
 				listChannels: (): unknown[] => [],
 				getAuxiliaryChannelInfo: (): undefined => undefined,

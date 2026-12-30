@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import * as native from 'beignet/lightning';
 import { proof, tapgarden, type TapError } from 'doberge';
 import { peerFormat } from '../../../tests/unit/joint_format';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
+import type { DualConversionHost } from '../src/lightning-dual-conversion';
 import { conversionNamespace } from '../src/lightning-dual-conversion-store';
 import { hex } from '../src/lightning-dual-funding-data';
 import type { IAssetNode } from '../src/lightning-engine';
@@ -15,6 +15,7 @@ import {
 	type Party,
 	type Staged
 } from './lightning-conversion-staging';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 /*
  * A retracted conversion's own outputs (#240), over T4a2's chain staging:
@@ -157,7 +158,7 @@ const nextProcess = async (
 	p: Party
 ): Promise<{ host: DualConversionHost; errors: unknown[] }> => {
 	const errors: unknown[] = [];
-	const host = new DualConversionHost(
+	const host = dualConversionHost(
 		p.s.store,
 		{ feerateMarginPerKw: 250 },
 		(error) => errors.push(error)

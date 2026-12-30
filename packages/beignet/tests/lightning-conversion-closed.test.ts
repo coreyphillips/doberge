@@ -43,6 +43,7 @@ import {
 	fakeWallet,
 	withAssetEngine
 } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 /*
  * A released conversion whose candidate confirms and whose channel is then
@@ -206,7 +207,7 @@ const nextProcess = async (
 	p: Party
 ): Promise<{ host: DualConversionHost; errors: unknown[] }> => {
 	const errors: unknown[] = [];
-	const host = new DualConversionHost(
+	const host = dualConversionHost(
 		p.s.store,
 		{ feerateMarginPerKw: 250 },
 		(error) => errors.push(error)

@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import * as native from 'beignet/lightning';
-import { encoding, lightning, proof, tapchannelmsg, type rfq } from 'doberge';
+import { encoding, lightning, tapchannelmsg, type rfq } from 'doberge';
 import { peerFormat } from '../../../tests/unit/joint_format';
 import * as eras from '../src/lightning-asset-era';
 import { assetLightningBackup } from '../src/lightning-backup';
@@ -12,7 +12,7 @@ import {
 	type ConversionStartContext
 } from '../src/lightning-conversion-start';
 import type { ConversionLedger } from '../src/lightning-conversion-terms';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
+import type { DualConversionHost } from '../src/lightning-dual-conversion';
 import {
 	hex,
 	unbytes,
@@ -53,6 +53,7 @@ import {
 	apaWorld,
 	attemptKey,
 	contextOf,
+	convertedOf,
 	copyJson,
 	corruptSeed,
 	edited,
@@ -77,20 +78,22 @@ import {
 	roundParent,
 	rowsOf,
 	seedDigest,
+	seedOf,
 	seedParents,
 	spliceOf,
 	spliceOut,
 	storeOf,
 	syncOutcome,
 	taker,
+	takerRole,
 	throws,
 	without,
 	world,
 	type Era,
 	type Outcome,
-	type ParentOf,
 	type Rows,
 	type Seat,
+	type SecondParent,
 	type Spliced
 } from './lightning-conversion-era-world';
 import {
@@ -104,10 +107,10 @@ import {
 	conversionWorld,
 	exitViews,
 	finalized,
-	type ConvertedParent,
 	type World
 } from './lightning-conversion-world';
 import { internals } from './lightning-engine-internals';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 /*
  * The second conversion (#2151 T5b4c, contract v1.2 section 6): a
@@ -151,64 +154,6 @@ const X = {
 };
 const refused = (text: string): Outcome => throws(`${R} ${text}`);
 
-/** A converted era's device as the to-bitcoin world's side takes it. */
-const deviceOf = (s: Seat): ConvertedParent['devices'][number] => ({
-	store: s.store,
-	wallet: s.p.s.wallet
-});
-
-/** The parent of a second conversion: the era's live funding at `state`, as each seat holds it. */
-interface SecondParent {
-	state: bigint;
-	parents: [ParentOf, ParentOf];
-	/** The opener's balance at `state`, msat: the era's seed balance when left out. */
-	opener?: bigint;
-}
-const seedOf = (era: Era): SecondParent => ({
-	state: era.N,
-	parents: seedParents(era)
-});
-
-/** `era` as a to-bitcoin world's parent at `at`. */
-const convertedOf = (
-	era: Era,
-	at: SecondParent
-): ConvertedParent & { env: Staged['env'] } => {
-	const p = at.parents[0];
-	const value = BigInt(p.tx.outs[p.index].value);
-	const opener =
-		at.opener ?? BigInt(era.x.w.terms.firstCommitment.balanceMsat.opener);
-	return {
-		devices: [deviceOf(era.seats[0]), deviceOf(era.seats[1])],
-		channelId: era.seats[0].channelId,
-		assetId: issuanceOf(era),
-		stateNumber: String(at.state),
-		parent: {
-			tx: proof.decodeTx(p.tx.toBuffer()),
-			index: p.index,
-			value,
-			keys: {
-				opener: unhex(p.funding.localFundingPubkey!, 33),
-				acceptor: unhex(p.funding.remoteFundingPubkey!, 33)
-			},
-			root: Buffer.from(p.fundingRoot)
-		},
-		holders: [
-			[at.parents[0].local, at.parents[0].remote],
-			[at.parents[1].local, at.parents[1].remote]
-		],
-		keyIndex: [
-			at.parents[0].funding.localFundingKeyIndex!,
-			at.parents[1].funding.localFundingKeyIndex!
-		],
-		balanceMsat: {
-			opener: String(opener),
-			acceptor: String(value * 1000n - opener)
-		},
-		env: era.x.env
-	};
-};
-
 /**
  * The second conversions' attempt bytes: above every first conversion's,
  * each in its era's own stores. 0xc0 to 0xdf only: from 0xe0 they would
@@ -221,9 +166,6 @@ const nextSecond = (): number => {
 	if (seconds >= 0x20) throw Error('no second attempt byte left');
 	return 0xc0 + seconds++;
 };
-const takerRole = (era: Era): 'opener' | 'acceptor' =>
-	taker(era).me === 0 ? 'opener' : 'acceptor';
-
 /** `era`'s conversion to bitcoin over `at`, its terms verified at both sides, ready to propose. */
 const secondWorld = (era: Era, at: SecondParent): Promise<World> => {
 	const attempt = nextSecond();
@@ -447,7 +389,7 @@ const hostOver = async (
 			direction: 'to-bitcoin'
 		})
 	} as unknown as IAssetNode;
-	const host = new DualConversionHost(
+	const host = dualConversionHost(
 		store,
 		{ feerateMarginPerKw: 250 },
 		() => undefined
@@ -662,7 +604,7 @@ describe('the second conversion (#2151 T5b4c)', function () {
 				for (const s of era.seats) {
 					const rows = rowsOf(s.store);
 					const read = (r: Rows): ConversionLedger =>
-						new DualConversionHost(
+						dualConversionHost(
 							storeOf(r),
 							{ feerateMarginPerKw: 250 },
 							() => undefined
@@ -1199,7 +1141,7 @@ describe('the second conversion (#2151 T5b4c)', function () {
 						s.name
 					).to.equal(undefined);
 					expect(
-						new DualConversionHost(
+						dualConversionHost(
 							s.store,
 							{ feerateMarginPerKw: 250 },
 							() => undefined
@@ -1376,7 +1318,7 @@ describe('the second conversion (#2151 T5b4c)', function () {
 						undefined
 					]);
 					expect(
-						new DualConversionHost(
+						dualConversionHost(
 							storeOf(rows),
 							{ feerateMarginPerKw: 250 },
 							() => undefined

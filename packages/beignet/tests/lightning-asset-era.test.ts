@@ -9,7 +9,7 @@ import {
 	dualRecoveryPrefix,
 	originalDualRecoveryLocator
 } from '../src/lightning-dual-backup';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
+import type { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	bytes,
 	hex,
@@ -50,6 +50,7 @@ import type { AssetLightningStartOptions } from '../src/lightning-service';
 import { lightningStore } from '../src/lightning-store';
 import { openingFixture } from './lightning-dual-splice-fixture';
 import { fakeBackend, FUNDED, FUNDED_ASSET } from './lightning-fakes';
+import { dualFundingWallet } from './lightning-joint-hosts';
 import { profileStore } from './lightning-profile-fixture';
 
 type Fixture = Awaited<ReturnType<typeof openingFixture>>;
@@ -274,7 +275,7 @@ describe('a channel asset era, read through one reader (#2151 T5a)', function ()
 		d: Device,
 		run: (wallet: DualFundingWallet) => unknown
 	): Promise<unknown> => {
-		const wallet = new DualFundingWallet(
+		const wallet = dualFundingWallet(
 			d.wallet,
 			d.store,
 			{} as DualFundingPolicy,

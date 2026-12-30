@@ -52,6 +52,7 @@ import {
 	fakeWallet,
 	withAssetEngine
 } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 // The proofs verify taproot outputs: this bitcoinjs-lib needs its curve
 // when the file runs alone.
@@ -619,10 +620,8 @@ const restoredOf = async (
 			})
 	} as unknown as AssetLightningWallet;
 	const errors: unknown[] = [];
-	const host = new DualConversionHost(
-		store,
-		{ feerateMarginPerKw: 250 },
-		(error) => errors.push(error)
+	const host = dualConversionHost(store, { feerateMarginPerKw: 250 }, (error) =>
+		errors.push(error)
 	);
 	if (o.attach !== false) await host.attach(wallet);
 	return {

@@ -15,7 +15,7 @@ import {
 	madeTree,
 	spliceBundle
 } from '../../../tests/unit/joint_format';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
+import type { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	bytes,
 	fundingFiles,
@@ -68,6 +68,7 @@ import {
 	fundingInternal,
 	fundingPrivateKey
 } from './lightning-dual-splice-test-keys';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 const pair = <T>(v: T[]): AssetOpenPair<T> => [v[0], v[1]];
 const ids = [41, 42],
@@ -344,39 +345,38 @@ export async function openUpdateWorld(
 		opened.device(1, generation)
 	]);
 	await Promise.all(ds.map((d) => d.importConfirmed(true)));
-	const wallets = ds.map(
-		(d) =>
-			new DualFundingWallet(
-				d.wallet,
-				d.store,
-				{
-					...optIn,
-					contribution: () => undefined,
-					selectContribution: async () => {
-						throw Error('Unexpected opening');
-					},
-					selectSplice: async (c) =>
-						c.role === 'initiator'
-							? {
-									assets: bitcoinOnly
-										? []
-										: [{ assetId: opened.idA, delta: -10n }],
-									relativeSatoshis: -debitSats,
-									maximumFeeSats: 250n
-								}
-							: { assets: [], relativeSatoshis: 0n, maximumFeeSats: 0n },
-					...(channel.selectSplice && {
-						selectSplice: channel.selectSplice(opened)
-					})
+	const wallets = ds.map((d) =>
+		dualFundingWallet(
+			d.wallet,
+			d.store,
+			{
+				...optIn,
+				contribution: () => undefined,
+				selectContribution: async () => {
+					throw Error('Unexpected opening');
 				},
-				{
-					fetchProvenance: async () => {
-						throw Error('Unexpected external history');
-					},
-					groupProofResolver: async () =>
-						proof.encodeFile(opened.verification.groupProofs![0])
-				}
-			)
+				selectSplice: async (c) =>
+					c.role === 'initiator'
+						? {
+								assets: bitcoinOnly
+									? []
+									: [{ assetId: opened.idA, delta: -10n }],
+								relativeSatoshis: -debitSats,
+								maximumFeeSats: 250n
+							}
+						: { assets: [], relativeSatoshis: 0n, maximumFeeSats: 0n },
+				...(channel.selectSplice && {
+					selectSplice: channel.selectSplice(opened)
+				})
+			},
+			{
+				fetchProvenance: async () => {
+					throw Error('Unexpected external history');
+				},
+				groupProofResolver: async () =>
+					proof.encodeFile(opened.verification.groupProofs![0])
+			}
+		)
 	);
 	const tx = Transaction.fromBuffer(proof.encodeTx(opened.result.transaction));
 	return { opened, devices: ds, wallets, tx, outpoint: tx.getId() + ':0' };

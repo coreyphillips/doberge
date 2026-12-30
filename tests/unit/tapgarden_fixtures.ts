@@ -27,6 +27,7 @@ import {
 	type SignVirtualTxRequest,
 	type WalletAnchor
 } from '../../src/tapgarden';
+import { jointKeys, jointNetwork } from './joint_network';
 
 const N = BigInt(
 	'0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141'
@@ -96,6 +97,10 @@ export class TestKeys implements KeyRing, AssetSigner {
 		return Buffer.from(ecc.signSchnorr(req.sigHash, d, Buffer.alloc(32)));
 	}
 }
+
+/** The key ring of a test's wallet, as the setting of its world has them made. */
+export const testKeys = (seed?: Buffer<ArrayBuffer>): TestKeys =>
+	jointKeys()?.(seed) ?? new TestKeys(seed);
 
 const CHANGE_KEY = Buffer.from(
 	ecc.pointFromScalar(Buffer.alloc(32, 0x42), true) as Uint8Array
@@ -320,7 +325,7 @@ export interface Env {
 }
 
 export const newEnv = (opts: Partial<MinterConfig> = {}): Env => {
-	const keys = new TestKeys();
+	const keys = testKeys();
 	const wallet = new FakeWallet();
 	const chain = new FakeChain(wallet);
 	const stores = memoryMintStores();
@@ -330,7 +335,7 @@ export const newEnv = (opts: Partial<MinterConfig> = {}): Env => {
 		wallet,
 		chain,
 		stores,
-		network: 'regtest',
+		network: jointNetwork().name,
 		...opts
 	};
 	return { keys, wallet, chain, stores, config, minter: new Minter(config) };

@@ -1,7 +1,7 @@
 import { lightning, rfq, type mssmt, type tapgarden } from 'doberge';
 import { peerFormat } from '../../../tests/unit/joint_format';
 import { conversionMarkerRecord } from '../src/lightning-conversion-quote';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
+import type { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
 	ConversionChannelInfo,
 	IAssetConversionParentFacts,
@@ -16,6 +16,7 @@ import {
 	KEY,
 	type FakeBackend
 } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 import { profileStore, type ProfileUnits } from './lightning-profile-fixture';
 
 /*
@@ -294,10 +295,8 @@ export const conversionSide = async (
 	const clock = { now: NOW };
 	const book = new lightning.QuoteBook(store, { now: (): bigint => clock.now });
 	const errors: unknown[] = [];
-	const host = new DualConversionHost(
-		store,
-		{ feerateMarginPerKw: 250 },
-		(error) => errors.push(error)
+	const host = dualConversionHost(store, { feerateMarginPerKw: 250 }, (error) =>
+		errors.push(error)
 	);
 	const wallet = fakeWallet();
 	let peerRecords = peerFormat;

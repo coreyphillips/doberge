@@ -25,7 +25,6 @@ import {
 	conversionQuoteUseKey
 } from '../src/lightning-dual-conversion-store';
 import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
 	IAssetConversionTerms,
 	IAssetNode,
@@ -81,6 +80,7 @@ import {
 	type FakeNode,
 	type Started
 } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 import {
 	alias,
 	closePrimaries,
@@ -2548,7 +2548,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				p.switch.policy = {
 					assets: [entry({ asset: { assetId: FUNDED_ASSET } })]
 				};
-				const host = new DualConversionHost(p.store, {
+				const host = dualConversionHost(p.store, {
 					feerateMarginPerKw: 250
 				});
 				const rows = [

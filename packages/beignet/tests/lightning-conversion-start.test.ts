@@ -18,7 +18,6 @@ import {
 	conversionQuoteUseKey,
 	conversionTermsKey
 } from '../src/lightning-dual-conversion-store';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
 	IAssetConversionTerms,
 	IConversionStartResult,
@@ -57,6 +56,7 @@ import {
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 /*
  * The app-facing conversion API of #2151 T1b-app over fakes, on every
@@ -112,10 +112,9 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 	describe('S1: the up-front refusals', () => {
 		it('without the conversion opt-in each method refuses, whatever the start options name, and a closed service refuses first', async () => {
 			const made = startedService(undefined, {
-				conversions: new DualConversionHost(
-					new lightning.MemoryLightningStore(),
-					{ feerateMarginPerKw: 250 }
-				)
+				conversions: dualConversionHost(new lightning.MemoryLightningStore(), {
+					feerateMarginPerKw: 250
+				})
 			} as never);
 			services.push(made);
 			const asked = quotingPeer(made);

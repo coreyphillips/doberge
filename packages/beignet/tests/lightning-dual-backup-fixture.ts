@@ -7,7 +7,6 @@ import {
 	restoreAssetLightningBackup,
 	type AssetLightningBackup
 } from '../src/lightning-backup';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
 import { unhex } from '../src/lightning-dual-funding-data';
 import type { WalletSpliceExitReceipt } from '../src/lightning-dual-splice-exits';
 import {
@@ -15,6 +14,7 @@ import {
 	type IAssetOpeningPayout
 } from '../src/lightning-engine';
 import type { openingFixture } from './lightning-dual-splice-fixture';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 type Opening = Awaited<ReturnType<typeof openingFixture>>;
 type Device = Awaited<ReturnType<Opening['device']>>;
@@ -86,7 +86,7 @@ export async function recoverFromSpliceBackups(
 		const unexpected = (): never => {
 			throw Error('Unexpected signing or negotiation');
 		};
-		const restored = new DualFundingWallet(
+		const restored = dualFundingWallet(
 			wallet,
 			store,
 			{

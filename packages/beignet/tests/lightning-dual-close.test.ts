@@ -10,8 +10,7 @@ import {
 	assetLightningBackup,
 	restoreAssetLightningBackup
 } from '../src/lightning-backup';
-import { DualCloseHost } from '../src/lightning-dual-close';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
+import type { DualCloseHost } from '../src/lightning-dual-close';
 import {
 	encodeFundingEvidence,
 	hex,
@@ -81,6 +80,7 @@ import {
 	groupedParents,
 	splicedParents
 } from './lightning-close-world';
+import { dualCloseHost, dualFundingWallet } from './lightning-joint-hosts';
 
 /*
  * The wallet host's cooperative close (#202 TC2): two hosts agree, sign and
@@ -284,7 +284,7 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 			}
 			// A wallet that answers another key than the script's.
 			const s = await (await Session.of(opening, { scripts })).propose();
-			const host = new DualCloseHost(s.stores[0]);
+			const host = dualCloseHost(s.stores[0]);
 			const wallet = Object.assign(
 				Object.create(opening.sides[0].wallet) as AssetLightningWallet,
 				{
@@ -1129,7 +1129,7 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 			await s.abandonOne(0);
 			expect(s.kept(0)).to.deep.equal({});
 			const empty = storeOf({});
-			await new DualCloseHost(empty).abandonClose(s.context(0), 'unknown');
+			await dualCloseHost(empty).abandonClose(s.context(0), 'unknown');
 			expect(allRows(empty)).to.deep.equal({});
 		});
 
@@ -1451,7 +1451,7 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 							})
 						}
 					);
-					const funding = new DualFundingWallet(
+					const funding = dualFundingWallet(
 						wallet,
 						store,
 						{

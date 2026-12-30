@@ -30,7 +30,7 @@ import {
 } from '../src/lightning-conversion-propose';
 import {
 	CONVERSION_RESTART_REASON,
-	DualConversionHost
+	type DualConversionHost
 } from '../src/lightning-dual-conversion';
 import {
 	conversionAttemptKey,
@@ -71,6 +71,7 @@ import {
 	KEY,
 	tick
 } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 /*
  * proposeConversion of #2151 T2a over fakes, on every engine: each side's
@@ -1680,7 +1681,7 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 		it('abandons verified, proposed, prepared and retained attempts with the restart text before attach returns, and the pass releases each; abandoned and signed are untouched, and an unreadable record is said and left', async () => {
 			const s = seeded();
 			const said: unknown[] = [];
-			const host = new DualConversionHost(
+			const host = dualConversionHost(
 				s.store,
 				{ feerateMarginPerKw: 250 },
 				() => undefined
@@ -1753,7 +1754,7 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 		it('a store fault in the step is said and clears the flag: no later attach of the bind runs it, and the records wait for the next bind', async () => {
 			const s = seeded();
 			const said: unknown[] = [];
-			const host = new DualConversionHost(s.store, { feerateMarginPerKw: 250 });
+			const host = dualConversionHost(s.store, { feerateMarginPerKw: 250 });
 			host.bound();
 			s.backend.broken = 'transaction';
 			const r = releasing();
@@ -1773,7 +1774,7 @@ describe('proposeConversion of the wallet host (#2151 T2a)', function () {
 
 		it('without a bind, an attach runs no step', async () => {
 			const s = seeded();
-			const host = new DualConversionHost(s.store, { feerateMarginPerKw: 250 });
+			const host = dualConversionHost(s.store, { feerateMarginPerKw: 250 });
 			const before = s.rows();
 			await host.attach(releasing().wallet);
 			expect(s.rows()).to.deep.equal(before);

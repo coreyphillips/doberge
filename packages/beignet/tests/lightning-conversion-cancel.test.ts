@@ -35,7 +35,7 @@ import {
 	conversionNamespace,
 	conversionReleaseKey
 } from '../src/lightning-dual-conversion-store';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
+import type { DualConversionHost } from '../src/lightning-dual-conversion';
 import {
 	hex,
 	point,
@@ -73,6 +73,7 @@ import {
 	type Retained,
 	type Signing
 } from './lightning-conversion-signing';
+import { dualConversionHost } from './lightning-joint-hosts';
 
 // An engine resolved outside the checkout brings its own bitcoinjs-lib.
 initEccLib(ecc);
@@ -423,7 +424,7 @@ const refuses = async (
 
 /** A second host over `s`'s store, as the next process makes it: linked, no wallet attached. */
 const nextHost = (s: WorldSide): DualConversionHost => {
-	const host = new DualConversionHost(s.store, { feerateMarginPerKw: 250 });
+	const host = dualConversionHost(s.store, { feerateMarginPerKw: 250 });
 	const node = {
 		listChannels: (): unknown[] => [],
 		getAuxiliaryChannelInfo: (): undefined => undefined,
