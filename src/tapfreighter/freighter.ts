@@ -2268,12 +2268,13 @@ export class Freighter {
 	 * Checks every proof less than reorgSafeDepth deep in the stored files of
 	 * unspent assets, received ones included, and in the files of sends at
 	 * or past proof delivery until the send's block is seen that deep. A file
-	 * whose last block has gone is checked at every depth. A proof whose block left the best chain moves to
-	 * the block holding its anchor transaction now, once that block is
-	 * minConfirmations deep. Each repaired file is verified before it is
-	 * stored, and a send whose files changed delivers them again. Returns
-	 * what was repaired or failed. Anything that failed is tried again on
-	 * the next pass.
+	 * whose last block has gone is checked at every depth, and so is each file
+	 * where the chain proves blocks: it asks nobody again for those that it
+	 * keeps. A proof whose block left the best chain moves to the block holding
+	 * its anchor transaction now, once that block is minConfirmations deep.
+	 * Each repaired file is verified before it is stored, and a send whose
+	 * files changed delivers them again. Returns what was repaired or failed.
+	 * Anything that failed is tried again on the next pass.
 	 */
 	async repairProofs(): Promise<ProofRepair[]> {
 		const tip = await this.cfg.chain.currentHeight();

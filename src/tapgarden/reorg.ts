@@ -208,10 +208,15 @@ export class ReorgRepair {
 		return block;
 	}
 
+	/** Every height where blocks are proved: one that is kept costs nothing. */
+	private looksAt(height: number): boolean {
+		return !!this.chain.provenBlocks || this.watched(height);
+	}
+
 	/** Where blocks are proved, those that this pass checks in `proofs` are asked for together. */
 	private async ahead(proofs: readonly Proof[]): Promise<void> {
 		await this.chain.provenBlocks?.ahead(
-			blocksOf(proofs).filter(({ height }) => this.watched(height))
+			blocksOf(proofs).filter(({ height }) => this.looksAt(height))
 		);
 	}
 
@@ -258,7 +263,7 @@ export class ReorgRepair {
 		for (const input of p.additionalInputs)
 			if (await this.repairFile(input)) moved = true;
 		if (
-			(orphaned || this.watched(p.blockHeight)) &&
+			(orphaned || this.looksAt(p.blockHeight)) &&
 			!(await this.onBestChain(p.blockHeader, p.blockHeight))
 		) {
 			const block = await this.block(p.anchorTx);

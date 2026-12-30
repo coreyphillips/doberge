@@ -511,7 +511,8 @@ the same depth before it imports. Call `minter.repairProofs()` and
 `freighter.repairProofs()` on each new block: any proof less than
 `reorgSafeDepth` (6) deep whose block was replaced is moved to the block
 holding the same transaction now, verified, stored, and published or
-delivered again. `freighter.repairProof(locator)` and
+delivered again. Where blocks are proved, `freighter.repairProofs()` looks at
+every proof of a file, however deep. `freighter.repairProof(locator)` and
 `minter.repairBatch(id)` check one file or batch at any depth, for a host
 that was offline during a reorg. A transaction that does not confirm again
 is not handled, unless another send of the same units confirms in its place.

@@ -1,6 +1,15 @@
 import { strict as assert } from 'node:assert';
 import { mock } from 'node:test';
-import { lightning, proof, tapgarden, type asset } from 'doberge';
+import {
+	asset,
+	courier,
+	lightning,
+	proof,
+	tapfreighter,
+	tapgarden,
+	type tapsend
+} from 'doberge';
+import { FakeWallet, TestKeys } from '../../../tests/unit/tapgarden_fixtures';
 import { BeignetChain, type BlockAnswer, type BlockProver } from '../src/chain';
 import { PROVEN_BLOCKS } from '../src/proven-blocks';
 import {
@@ -17,7 +26,8 @@ import {
 
 /*
  * What a node proved is kept, how often it is asked for what it could not
- * prove, and what happens to a kept block that the chain server has elsewhere.
+ * prove, and what happens to a kept block that the chain server has elsewhere,
+ * and to the files of a wallet that name it.
  */
 const { ChainNoAnswer } = tapgarden.TapgardenErrorCode;
 const MINUTE = 60_000;
@@ -44,6 +54,28 @@ const far = (count: number, from = 0): asset.NamedBlock[] =>
 		header: headerOf(from + i),
 		height: 1000 * (from + i + 1)
 	}));
+
+/** A wallet over a server, where what it sends waits for the next block. */
+class Payer extends FakeWallet implements tapfreighter.TransferWallet {
+	constructor(private readonly server: TestServer) {
+		super();
+	}
+	override async broadcast(tx: proof.MsgTx): Promise<void> {
+		await super.broadcast(tx);
+		const { mempool } = this.server;
+		if (!mempool.includes(tx)) mempool.push(tx);
+	}
+	async fundTransfer(
+		template: tapsend.AnchorTemplate
+	): Promise<{ psbt: string; template: tapsend.AnchorTemplate }> {
+		return { psbt: proof.encodeTx(template.tx).toString('hex'), template };
+	}
+	async signTransfer(psbt: string): Promise<proof.MsgTx> {
+		const tx = proof.decodeTx(Buffer.from(psbt, 'hex'));
+		for (const input of tx.txIn) input.witness = [Buffer.alloc(64, 1)];
+		return tx;
+	}
+}
 
 describe('What a node proved is kept', () => {
 	const now = Date.now;
@@ -99,6 +131,15 @@ describe('What a node proved is kept', () => {
 			);
 		}
 	});
+
+	/** The second is undefined where the engine that the tests run on proves no blocks. */
+	const PROVERS = [
+		['a node', (): BlockProver => new TestNode(server)],
+		[
+			"the engine's own prover",
+			(): BlockProver | undefined => engineOver(server)
+		]
+	] as const;
 
 	it('a block with 144 on it is not asked for again, by the next start neither, and any other is left to the node', async () => {
 		const engine = new TestNode(server);
@@ -433,13 +474,75 @@ describe('What a node proved is kept', () => {
 			assert.equal(await standing(chain, 1), 'there');
 		});
 
-		for (const [name, engine] of [
-			['a node', (): BlockProver => new TestNode(server)],
-			[
-				"the engine's own prover",
-				(): BlockProver | undefined => engineOver(server)
-			]
-		] as const)
+		for (const [name, engine] of PROVERS)
+			it(`has every height in a stored file with it, whether the server counts wrong or right again, by ${name}`, async function () {
+				const prover = engine();
+				if (!prover) return this.skip();
+				const keys = new TestKeys();
+				const config = {
+					keyRing: keys,
+					signer: keys,
+					wallet: new Payer(server),
+					chain: over(prover),
+					stores: tapfreighter.memoryFreighterStores(),
+					network: 'regtest' as const,
+					courier: (): courier.MemoryCourier => new courier.MemoryCourier()
+				};
+				const minter = new tapgarden.Minter(config);
+				const freighter = new tapfreighter.Freighter(config);
+				await minter.queue({
+					name: 'flow asset',
+					type: asset.AssetType.Normal,
+					amount: 1000n
+				});
+				const { batchId } = await minter.finalize({ feeRate: 1 });
+				server.mine(...server.mempool);
+				await minter.waitForConfirmation(batchId);
+				const own = async (): Promise<tapgarden.OwnedAssetRecord> =>
+					(await freighter.listAssets()).find((a) => !a.spent && !a.watchOnly)!;
+				/** By how many the height of each proof in its file is wrong. */
+				const wrong = async (): Promise<number[]> => {
+					const { assetId, scriptKey, anchorOutPoint } = await own();
+					const { proofs } = config.stores;
+					const file = proof.decodeFile(
+						(await proofs.getProofFile(assetId, scriptKey, anchorOutPoint))!
+					);
+					return file.proofs.map((_, i) => {
+						const { blockHeader, blockHeight } = proof.fileProofAt(file, i);
+						const at = server.headers.findIndex(
+							({ timestamp }) => timestamp === blockHeader.timestamp
+						);
+						return blockHeight - at;
+					});
+				};
+				const spend = async (): Promise<void> => {
+					const { id } = await freighter.burn({
+						assetId: Buffer.from((await own()).assetId, 'hex'),
+						amount: 1n,
+						feeRate: 1
+					});
+					server.mine(...server.mempool);
+					await freighter.waitForConfirmation(id);
+				};
+				while ((await wrong()).length < 8) await spend();
+				const pass = async (): Promise<void> => {
+					server.mine();
+					await freighter.repairProofs();
+					await idle();
+				};
+				for (let i = 0; i < 150; i++) server.mine();
+				await pass();
+				for (const off of [1, 0]) {
+					server.off = off;
+					// Five rows are read again in each, so some are found late.
+					for (let i = 0; i < 12; i++) await pass();
+					const all = await wrong();
+					assert.deepEqual(all, Array(all.length).fill(off));
+					await spend();
+				}
+			});
+
+		for (const [name, engine] of PROVERS)
 			it(`does not count however sure ${name} is, until the server has it there again`, async function () {
 				// The server counts every height one too high, its tip too, and
 				// is an honest one from then on, all in one run of the node.
@@ -479,13 +582,7 @@ describe('What a node proved is kept', () => {
 			});
 	});
 
-	for (const [name, engine] of [
-		['a node', (): BlockProver => new TestNode(server)],
-		[
-			"the engine's own prover",
-			(): BlockProver | undefined => engineOver(server)
-		]
-	] as const)
+	for (const [name, engine] of PROVERS)
 		it(`a block is not taken at a height next to its own, near the tip or deep below it, by ${name}`, async function () {
 			const prover = engine();
 			if (!prover) return this.skip();

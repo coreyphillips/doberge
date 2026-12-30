@@ -6849,7 +6849,7 @@ describe('tapfreighter where blocks are proved', function () {
 	for (const proved of [false, true])
 		it(`${
 			proved
-				? 'asks for the blocks of a checked file again however deep the tip puts them'
+				? 'asks for the blocks of a checked file again however deep the tip puts them, and moves one that is not there'
 				: 'and no more for those that are deep where a server is taken at its word'
 		}`, async () => {
 			const e = await env();
@@ -6872,6 +6872,15 @@ describe('tapfreighter where blocks are proved', function () {
 			expect(paid).equal(
 				proved ? 'Error: header not on the best chain' : 'paid'
 			);
+			const [own] = await live(e);
+			if (state) state.asked.length = 0;
+			const moved = await e.freighter.repairProofs();
+			expect(moved.some(({ id }) => id.endsWith(own.anchorOutPoint))).equal(
+				proved
+			);
+			// Those of each file together.
+			if (state) expect(state.asked).not.deep.include([]);
+			await pay(e, 100n);
 		});
 
 	it('has units imported by hand on hold while the server does not list their coin, and never takes them for spent', async () => {
