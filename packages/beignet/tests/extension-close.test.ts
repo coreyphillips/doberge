@@ -212,7 +212,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 		feeSats: null,
 		txid: null,
 		confirmations: null,
-		needed: 6,
+		needed: 7,
 		reason: null,
 		at: NOW,
 		now: NOW,
@@ -794,14 +794,18 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			expect((await state(booted)).close).to.deep.equal(
 				said({ confirmations: 6 })
 			);
-			expect(await state(booted)).to.deep.include({
-				channel: { channelId, state: 'closing', held: false, closing: true },
-				othersClosing: 0
-			});
-			// The host takes it in.
+			// The engine names it to the host with the sixth block above its own.
+			for (const height of [136, 137]) {
+				await block(booted, height);
+				expect(await state(booted)).to.deep.include({
+					channel: { channelId, state: 'closing', held: false, closing: true },
+					othersClosing: 0,
+					close: said({ confirmations: 7 })
+				});
+			}
 			takenIn(hostStore(booted.rows), channelId, attempt, txid);
-			await block(booted, 136);
-			const over = said({ phase: 'done', confirmations: 6 });
+			await block(booted, 138);
+			const over = said({ phase: 'done', confirmations: 7 });
 			expect(await state(booted)).to.deep.include({
 				unit: null,
 				channel: null,
@@ -818,7 +822,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			hostStore(booted.rows).transaction((tx) => {
 				for (const key of tx.keys('dual-close/v1/import/')) tx.remove(key);
 			});
-			await block(booted, 137);
+			await block(booted, 139);
 			expect(await start(booted, channelId)).to.deep.equal(over);
 			expect((await state(booted)).channel).to.equal(null);
 			expect(booted.node.closed).to.have.length(1);
@@ -864,10 +868,10 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			expect(Date.now() - begun).to.be.lessThan(3_000);
 			// The host has it a moment after its last block.
 			booted.chain.blocks = { [txid]: 121 };
-			await block(booted, 126);
+			await block(booted, 127);
 			expect(kept(booted)).to.include({
 				phase: 'confirming',
-				confirmations: 6
+				confirmations: 7
 			});
 			takenIn(hostStore(booted.rows), channelId, attempt, txid);
 			begun = Date.now();
@@ -1053,7 +1057,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				phase: 'done',
 				txid: second.txid,
 				sats: 8_302,
-				confirmations: 6
+				confirmations: 7
 			});
 		});
 
@@ -1092,14 +1096,14 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				await start(booted, channelId);
 				const { txid, attempt } = bothSign(booted, channelId, values);
 				booted.chain.blocks = { [txid]: 121 };
-				await block(booted, 126);
-				const said = { units: '0', sats, feeSats, txid, confirmations: 6 };
+				await block(booted, 127);
+				const said = { units: '0', sats, feeSats, txid, confirmations: 7 };
 				expect((await state(booted)).close).to.include({
 					phase: 'confirming',
 					...said
 				});
 				takenIn(hostStore(booted.rows), channelId, attempt, txid);
-				await block(booted, 127);
+				await block(booted, 128);
 				expect((await state(booted)).channel).to.equal(null);
 				expect((await history(booted))[0]).to.include({
 					phase: 'done',
@@ -1120,7 +1124,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				sats: 8_986,
 				feeSats: FEE,
 				txid,
-				confirmations: 6
+				confirmations: 7
 			});
 			expect(await state(booted)).to.include({ channel: null, close: null });
 			await block(booted, 122);

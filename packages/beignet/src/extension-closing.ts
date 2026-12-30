@@ -10,7 +10,7 @@ import type { Channel, ChannelRow } from './extension-reads';
 import { ROWS } from './extension-rows';
 import type { ExtensionCore } from './extension-types';
 import { connection, states } from './extension-wait';
-import { CLOSE_DEPTH } from './lightning-close-import';
+import { CLOSE_BLOCKS } from './lightning-close-import';
 import {
 	closeEstimate,
 	closeShares,
@@ -382,7 +382,7 @@ export const closeNow = (
 		feeSats: null,
 		txid: null,
 		confirmations: null,
-		needed: CLOSE_DEPTH,
+		needed: CLOSE_BLOCKS,
 		reason: null
 	};
 	if (together) {
@@ -398,7 +398,7 @@ export const closeNow = (
 			txid,
 			sats,
 			feeSats,
-			confirmations: over ? CLOSE_DEPTH : blocks
+			confirmations: over ? CLOSE_BLOCKS : blocks
 		};
 	}
 	if (state === 'FORCE_CLOSED')

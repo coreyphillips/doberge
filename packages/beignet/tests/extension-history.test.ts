@@ -71,8 +71,8 @@ const closeActOf = (number: number): object => ({
 	sats: 9_670,
 	feeSats: 0,
 	txid: '7a'.repeat(32),
-	confirmations: 6,
-	needed: 6,
+	confirmations: 7,
+	needed: 7,
 	reason: null
 });
 /** An invoice of long ago that nobody paid. */

@@ -3904,9 +3904,9 @@ confirmations, needed, reason, at, now }`, the same in both answers, in the
 |`phase`|What it says|
 |---|---|
 |`waiting`|asked for, and not signed by both sides. `reason` says what for: `PEER_UNREACHABLE`, `PAYMENTS_UNDER_WAY`, `CLOSE_FEE_SHORT` or `CLOSE_NOT_OFFERED`, or `RECORDS_UNREADABLE` where a record of the channel does not read. Null while the two agree on it|
-|`confirming`|both have signed. `sats` and `feeSats` are exact from here on, `txid` is the transaction, and it has `confirmations` of the `needed` 6 blocks. Null: not read yet. The other side is not needed any more|
+|`confirming`|both have signed. `sats` and `feeSats` are exact from here on, `txid` is the transaction, and it has `confirmations` of the `needed` 7 blocks, its own and six above. Null: not read yet. The other side is not needed any more|
 |`forced`|one side closed the channel alone. What the wallet had there is on its way back. `sats` is all its bitcoin in the channel, before the fees of the closing transaction and of the claim|
-|`done`|all that comes back is the wallet's. A close that both signed is done at its 6 blocks, also for a side without units. After a force close, units have to be 6 blocks deep and bitcoin in a block. Final|
+|`done`|all that comes back is the wallet's. A close that both signed is done with its 7th block, also for a side without units. After a force close, units have to be 6 blocks deep and bitcoin in a block. Final|
 
 The bitcoin of a `confirming` close is in the wallet's own balance from the
 moment the wallet sees the transaction: do not add `sats` to it.
@@ -4215,7 +4215,7 @@ one address for each coin. The asset need not be offered yet.
   wallet's way back.
 - `units`: each unit is in one place. `inChannels` are this side's in channels
   that do not close. `coming` are sent here, or on their way back from a
-  channel that closes, until they are in a block, or 6 blocks deep after a
+  channel that closes, until they are in a block, or have 7 blocks after a
   close that both signed. `onChain` is the rest, and `free` the part of it that
   a switch can take, by coin in `pieces`, the largest first. A coin with a
   second asset, or one whose history is missing, is not among them. `histories`
