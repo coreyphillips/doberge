@@ -149,13 +149,14 @@ class Closes {
 		return live;
 	}
 
-	/** A channel that holds an asset, and its close. */
+	/** A channel that holds an asset, or that a switch holds up, and its close. */
 	private find(
 		{ node, service }: Live,
 		id: string
 	): { channel?: Channel; close: AssetExtensionClose | null } {
 		const channel = everyChannel(this.core, node, service).find(
-			({ row }) => row.auxiliary && hex(row.channelId) === id
+			({ row, conversion, held }) =>
+				(row.auxiliary || conversion || held) && hex(row.channelId) === id
 		);
 		const close = channel ? closeOf(this.core, node, service, channel) : null;
 		// Of one that was over before anybody looked nothing is left to say.

@@ -525,6 +525,44 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				);
 			});
 
+		it('a switch of a bitcoin channel too, which nobody closes until it is over', async () => {
+			const booted = await up();
+			const channelId = plain(booted, 1, {
+				state: 'ERRORED',
+				conversion: {
+					state: 'released',
+					attempt: ATTEMPT,
+					direction: 'to-asset'
+				}
+			});
+			const held = plain(booted, 2, {
+				state: 'ERRORED',
+				conversion: { state: 'adopted', held: true }
+			});
+			for (const [id, reason] of [
+				[channelId, 'SWITCH_IN_PROGRESS'],
+				[held, 'CHANNEL_HELD']
+			]) {
+				expect(await check(booted, id)).to.deep.include({
+					can: false,
+					reason,
+					gets: null,
+					feeSats: null,
+					warnings: [],
+					close: null
+				});
+				expect(
+					await booted.refused('/close', { channelId: id })
+				).to.deep.include({ code: reason, details: { started: false } });
+			}
+			// Over again, it is the daemon's to close.
+			Object.assign(booted.channels[0], {
+				state: 'NORMAL',
+				conversion: undefined
+			});
+			expect((await check(booted, channelId)).reason).to.equal('NO_CHANNEL');
+		});
+
 		it('the engine, after the check: the channel goes on, and nothing is on record', async () => {
 			const booted = await up();
 			const channelId = asset(booted, 2);
