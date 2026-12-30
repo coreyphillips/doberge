@@ -4250,18 +4250,20 @@ engine pays for claims: one and a half times its estimate for six blocks, and
 The module splits the largest free coin, when that makes enough for one more
 wallet, or for the first payments: four small coins and two larger ones. With
 no other coin there, that takes one of 111,010 sats at 10 sat/vB. It makes what
-is missing, and the last of the new coins takes the rest. It never joins coins,
-so one payment can do where several of the same sum do not. It takes no coin
-that is frozen, that something else holds, that has no block yet or that has
-units on it. In 24 hours it makes three splits at the most, for 3% of the free
-bitcoin at the most. A payment never waits for a split: one that would take a
-coin from the claims waits instead.
+is missing, and the last of the new coins takes the rest. A taproot coin pays
+for no claim. Where a coin for one is all that is missing, a taproot coin is
+made into one that does. The module never joins coins, so one payment can do
+where several of the same sum do not. It takes no coin that is frozen, that
+something else holds, that has no block yet or that has units on it. In 24
+hours it makes three splits at the most, for 3% of the free bitcoin at the
+most. A payment never waits for a split: one that would take a coin from the
+claims waits instead.
 
 |`reason`|What it means|
 |---|---|
 |`COINS_SHORT`|no coin is large enough: add `missingSats` in one payment|
 |`COINS_UNCONFIRMED`|what came in has no block yet, and is split once it has one|
-|`SPLIT_AFTER_SWITCH`|a wallet is switching, or has a quote for a switch. Quotes are waited for an hour at the most|
+|`SPLIT_AFTER_SWITCH`|a wallet is switching, or has a quote for a switch. Each split waits for quotes an hour at the most|
 |`SPLIT_FEES_HIGH`|above 50 sat/vB only the small coins for the first payments are made, and above 200 nothing|
 |`SPLIT_DAY_LIMIT`|the splits or the fees of the last 24 hours are at their limit|
 |`PRIMARY_STOPPED`|nothing is split until the primary is resumed|
