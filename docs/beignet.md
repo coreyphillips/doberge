@@ -485,7 +485,30 @@ for. A `ChainBridge` of your own says it the same way: any other error of its
 
 An asset Lightning host gives its node to the wallet's chain when it starts.
 Where that node proves blocks (`proveBlocks:v1` among the engine's surfaces),
-it says from then on whether a block is real, in place of the server.
+it says from then on whether a block is real, and the server is no longer taken
+at its word:
+
+- A block counts once the node has proved it, with as many confirmations as
+  the proof shows. A height that the server gives ends nothing: a payout, a
+  send, a switch or a reservation is over for good once a block that is proved
+  that deep says so.
+- The server still has the word on whether an output is unspent. An import by
+  hand takes nothing out of the wallet for it: it marks the anchor
+  `spentExternally`, as `{ markSpentExternally: true }` does.
+- Rules for proofs that begin at a height go by the time in the block's header
+  as well.
+- The blocks of a file are asked for together, after everything else in it was
+  checked but its time locks, which go by blocks too. While one of them has no
+  answer the file waits, until the next block or for a minute.
+- A block with 144 more on it stays proved. It has a row in the host's store,
+  under `tap/blocks/v1/`, and is not asked for again. The store keeps 10,000 of
+  them. `assetLightningBackup` leaves them out, and a backup goes into a store
+  that has them.
+
+A `ChainBridge` of your own that has `provenBlocks` needs
+`confirmed(transaction, depth)` and `spender(outPoint)` as well: from these the
+host reads what is over for good. `start()` refuses one that lacks either with
+`ERR_BEIGNET_LN_UNSUPPORTED`.
 
 A flow waits for `minConfirmations` (1 on regtest, 6 elsewhere) before
 proofs are built, stored, published and delivered, and a receive waits for
@@ -493,7 +516,8 @@ the same depth before it imports. Call `minter.repairProofs()` and
 `freighter.repairProofs()` on each new block: any proof less than
 `reorgSafeDepth` (6) deep whose block was replaced is moved to the block
 holding the same transaction now, verified, stored, and published or
-delivered again. `freighter.repairProof(locator)` and
+delivered again. Where blocks are proved, `freighter.repairProofs()` looks at
+every proof of a file, however deep. `freighter.repairProof(locator)` and
 `minter.repairBatch(id)` check one file or batch at any depth, for a host
 that was offline during a reorg. A transaction that does not confirm again
 is not handled, unless another send of the same units confirms in its place.
@@ -1497,7 +1521,9 @@ bitcoin backs up as version 2 too.
 store that
 holds no Lightning rows but those an abandon or a revert the engine told
 before the service started writes (an abandoned attempt, its release, a
-revert and its marker), which it keeps as they are, and refuses any other.
+revert and its marker) and the blocks that a node proved
+([chain trust](#chain-trust)), which it keeps as they are, and refuses any
+other.
 It restores version 2 only with `options.assetConversion` set to true,
 and refuses it whole otherwise ("the backup holds a converted channel:
 restore it with the assetConversion option"); create the host that uses

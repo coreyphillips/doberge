@@ -560,7 +560,13 @@ export async function prepareWalletSplice(
 		);
 		if (
 			(await wallet.chain.currentHeight()) - confirmed.blockHeight + 1 <
-			origin.minimumDepth
+				origin.minimumDepth ||
+			!(await tapgarden.provenDepth(
+				wallet.chain,
+				confirmed.blockHeader,
+				confirmed.blockHeight,
+				origin.minimumDepth
+			))
 		)
 			throw Error('Original splice input is below its confirmed opening depth');
 		for (const input of req.inputs.filter(

@@ -70,6 +70,24 @@ describe('full proof verification (step 8)', () => {
 		expect(snap.outPoint.index).to.equal(last.inclusionProof.outputIndex);
 	});
 
+	it('verifyFile lets the rest of the process run while it checks a long file', async () => {
+		const f = decodeFile(hexFile('proof-file.hex'));
+		let checked = 0;
+		let turn: number | undefined;
+		setTimeout(() => (turn = checked), 0);
+		await verifyFile(f, {
+			...acceptAll,
+			merkleVerifier: async () => {
+				const end = Date.now() + 30;
+				while (Date.now() < end);
+				checked++;
+			}
+		});
+		expect(checked).to.equal(f.proofs.length);
+		expect(turn).to.be.greaterThan(0);
+		expect(turn).to.be.lessThan(checked);
+	});
+
 	it('verifyFile rejects proof-file.hex with an unknown version', async () => {
 		const f = decodeFile(hexFile('proof-file.hex'));
 		await expectCode(

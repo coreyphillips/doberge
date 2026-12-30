@@ -11,6 +11,7 @@ import {
 	unhex
 } from '../src/lightning-dual-funding-data';
 import { loadOpeningSpliceParent } from '../src/lightning-dual-splice-parent';
+import { provenTo } from './chain-proofs';
 import { openingFixture } from './lightning-dual-splice-fixture';
 import { jointRecord } from './lightning-joint-hosts';
 
@@ -113,6 +114,17 @@ describe('confirmed opening as the parent of an asset splice', function () {
 		await assert.rejects(
 			loadOpeningSpliceParent(d.wallet, d.store, jointRecord(), d.query)
 		);
+	});
+	it('takes the depth of the opening from the proof of its block, where blocks are proved', async () => {
+		const d = await opened.device(1);
+		await d.importConfirmed();
+		const load = () =>
+			loadOpeningSpliceParent(d.wallet, d.store, jointRecord(), d.query);
+		await assert.rejects(
+			provenTo(d.wallet.chain, 2, load),
+			/insufficient confirmations/
+		);
+		await provenTo(d.wallet.chain, 3, load);
 	});
 	it('requires the original device to control the retained joint key locator', async () => {
 		const initiator = await opened.device(0);

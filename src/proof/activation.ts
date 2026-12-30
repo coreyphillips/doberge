@@ -31,6 +31,16 @@ export const SPLIT_TREE_ACTIVATION_HEIGHTS = {
 	testnet4: 164_500
 } as const;
 
+/**
+ * The time in the header of the first block at each of mainnet's heights.
+ * Every block after it has a later time and every one before it an earlier
+ * one, so a header tells which rules its proof is under, as its height does.
+ */
+const ACTIVATION_TIMES: ReadonlyMap<number, number> = new Map([
+	[ACTIVATION_HEIGHTS.mainnet, 1_792_174_529],
+	[SPLIT_TREE_ACTIVATION_HEIGHTS.mainnet, 1_796_229_686]
+]);
+
 export type ActivationNetwork = keyof typeof ACTIVATION_HEIGHTS;
 
 const heightOf = (
@@ -136,19 +146,36 @@ export const checkActivationEvidence = (
 	return undefined;
 };
 
-/** Whether the block after the chain tip is at or past `height`, if it is set. */
+/**
+ * Whether the block after the chain tip is at or past `height`, if it is set.
+ * Mainnet is past both of its heights, so the tip is not asked for there.
+ */
 export const appliesToNextBlock = async (
 	height: number | undefined,
 	chain: Pick<ChainLookup, 'currentHeight'>
 ): Promise<boolean> =>
-	height !== undefined && (await chain.currentHeight()) + 1 >= height;
+	height !== undefined &&
+	(ACTIVATION_TIMES.has(height) || (await chain.currentHeight()) + 1 >= height);
+
+/**
+ * Whether the rules of `height` apply to a confirmed proof: by the height it
+ * gives, or, for one of mainnet's, by the time in its header. A zero height is
+ * never exempt because the header verifier does not bind it to the anchor
+ * block.
+ */
+const appliesToBlock = (
+	p: Pick<Proof, 'blockHeight'> & Partial<Pick<Proof, 'blockHeader'>>,
+	height: number
+): boolean =>
+	p.blockHeight === 0 ||
+	p.blockHeight >= height ||
+	(p.blockHeader?.timestamp ?? 0) >= (ACTIVATION_TIMES.get(height) ?? Infinity);
 
 /**
  * Whether the proof must satisfy the activation rules. A confirmed proof is
- * exempt only below the activation height, and a zero height is never
- * exempt because the header verifier does not bind it to the anchor block.
- * An unconfirmed proof cannot confirm before the block after the chain tip,
- * so that block's height stands in for its own.
+ * exempt only in a block before the activation height. An unconfirmed one
+ * cannot confirm before the block after the chain tip, so that block's height
+ * stands in for its own.
  */
 export const activationRequired = async (
 	p: Proof,
@@ -157,9 +184,7 @@ export const activationRequired = async (
 	skipChainVerification: boolean
 ): Promise<boolean> => {
 	if (activationHeight === undefined) return false;
-	if (!skipChainVerification) {
-		return p.blockHeight === 0 || p.blockHeight >= activationHeight;
-	}
+	if (!skipChainVerification) return appliesToBlock(p, activationHeight);
 	if (!chainLookup) {
 		throw new TapError(
 			ProofErrorCode.NoChainLookup,
@@ -196,12 +221,11 @@ export const proofSplitTreeVersions = async (
 
 /** Whether one of the heights applies to the block of a confirmed proof. */
 export const activationApplies = (
-	p: Pick<Proof, 'blockHeight'>,
+	p: Parameters<typeof appliesToBlock>[0],
 	heights: ActivationHeights
 ): boolean =>
 	[heights.activationHeight, heights.splitTreeActivationHeight].some(
-		(height) =>
-			height !== undefined && (p.blockHeight === 0 || p.blockHeight >= height)
+		(height) => height !== undefined && appliesToBlock(p, height)
 	);
 
 /**

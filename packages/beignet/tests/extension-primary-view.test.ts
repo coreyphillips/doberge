@@ -41,7 +41,11 @@ import {
 	type Primary
 } from './extension-primary-fixture';
 import { keptClose, takenIn } from './lightning-close-service-fixture';
-import { staged, type Staged } from './lightning-conversion-staging';
+import {
+	closeOnCandidate,
+	staged,
+	type Staged
+} from './lightning-conversion-staging';
 import { mintedCoin } from './lightning-conversion-world';
 
 const B = 'b2'.repeat(32);
@@ -98,14 +102,10 @@ const freeze = async (
 };
 
 /** The switch is six blocks deep, its channel is closed on it, and the primary's host takes in what it pays. */
-const settle = async ({ w, tx, index, env, giver }: Staged): Promise<void> => {
-	const { chain } = giver.s.wallet;
-	const unspent = chain.isAnchorUnspent.bind(chain);
-	chain.isAnchorUnspent = async (at, script): Promise<boolean> =>
-		!(at.hash.equals(proof.txid(tx)) && at.index === index) &&
-		unspent(at, script);
-	env.chain.mine(6);
-	await giver.s.host.closedPass([w.attempt.toString('hex')]);
+const settle = async (x: Staged): Promise<void> => {
+	closeOnCandidate(x);
+	x.env.chain.mine(6);
+	await x.giver.s.host.closedPass([x.w.attempt.toString('hex')]);
 };
 
 /** A primary with all it needs, which has nothing to look after. */

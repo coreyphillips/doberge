@@ -62,7 +62,8 @@ import {
 	checkDepth,
 	checkNetwork,
 	DEFAULT_REORG_SAFE_DEPTH,
-	defaultMinConfirmations
+	defaultMinConfirmations,
+	provenDepth
 } from './reorg';
 import {
 	recordScriptKeyType,
@@ -1061,14 +1062,17 @@ export class Minter {
 		// The stored block may have been reorged out since, or the chain may
 		// have shortened below the configured depth. The signed tx is the
 		// same, so wait for the block that holds it now.
-		const buried =
-			(await this.cfg.chain.currentHeight()) - b.block.height + 1 >= this.depth;
-		const standing = await blockStanding(
-			this.cfg.chain,
-			decodeBlockHeader(unhex(b.block.header)),
-			b.block.height
-		);
-		if (!buried || standing !== 'there') await this.confirm(b);
+		const { chain } = this.cfg;
+		const { height } = b.block;
+		const header = decodeBlockHeader(unhex(b.block.header));
+		const buried = (await chain.currentHeight()) - height + 1 >= this.depth;
+		const standing = await blockStanding(chain, header, height);
+		if (
+			!buried ||
+			standing !== 'there' ||
+			!(await provenDepth(chain, header, height, this.depth))
+		)
+			await this.confirm(b);
 		const stored = b.block;
 		const anchorTx = this.signedTx(b);
 		const minted = await this.mintingProofs(b, anchorTx, {
@@ -1186,15 +1190,17 @@ export class Minter {
 			if (b.state !== BatchState.Finalized || !b.block)
 				fail(TapgardenErrorCode.InvalidBatchState, `state ${b.state}`);
 			const stored = b.block!;
-			const standing = await blockStanding(
-				this.cfg.chain,
-				decodeBlockHeader(unhex(stored.header)),
-				stored.height
-			);
+			const { chain } = this.cfg;
+			const header = decodeBlockHeader(unhex(stored.header));
+			const standing = await blockStanding(chain, header, stored.height);
 			if (standing === 'there') {
 				// Never retired by age alone: an orphaned block's old height
 				// says nothing about how deep the transaction is now.
-				if (tip !== undefined && tip - stored.height + 1 >= this.safeDepth) {
+				if (
+					tip !== undefined &&
+					tip - stored.height + 1 >= this.safeDepth &&
+					(await provenDepth(chain, header, stored.height, this.safeDepth))
+				) {
 					b.buried = true;
 					await this.save(b);
 				}

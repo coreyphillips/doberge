@@ -53,6 +53,7 @@ import {
 	withAssetEngine
 } from './lightning-fakes';
 import { dualConversionHost } from './lightning-joint-hosts';
+import { proving } from './chain-proofs';
 import { NO_ANSWER, withoutAnswer } from './chain-silence';
 
 // The proofs verify taproot outputs: this bitcoinjs-lib needs its curve
@@ -500,6 +501,18 @@ const restoredOf = async (
 		txBlockHeight: async (txid: Buffer): Promise<number> => {
 			read('height');
 			return env.chain.txBlockHeight(txid);
+		},
+		provenBlocks: env.chain.provenBlocks,
+		confirmed: async (
+			tx: proof.MsgTx,
+			depth = 1
+		): Promise<object | undefined> => {
+			const spend = [...answers.spends.values()].find(
+				(answer) => answer !== 'throw' && answer.transaction === tx
+			) as { height: number } | undefined;
+			if (!spend) return env.chain.confirmed(tx, depth);
+			const tip = answers.tip ?? (await env.chain.currentHeight());
+			return tip - spend.height + 1 >= depth ? {} : undefined;
 		}
 	};
 	chain.transactionStatus = async (
@@ -1923,6 +1936,33 @@ describe('a restored primary brings home the outputs a conversion gave it (#2151
 					height: tip - 7
 				});
 			}
+		});
+
+		it('where blocks are proved it ends once a proof puts the spender at the depth, whatever height the chain server gives', async () => {
+			const s = await toBitcoinOf(1, '0');
+			await bury(s);
+			const r = await restoredOf(s, storesOf(s, 'after'), {
+				name: s.name + ' restored, a spender proved'
+			});
+			let depth: number | undefined;
+			proving(r.wallet.chain, () => depth);
+			r.answers.status = 'unconfirmed';
+			r.answers.spends.set(parentOf(s), {
+				transaction: conflictOf(s.x.tx, 1),
+				height: 1
+			});
+			await pass(r);
+			expect(importsOf(r)).to.deep.equal({});
+			expect(said(r)).to.deep.equal([NO_ANSWER]);
+			depth = 5;
+			await pass(r);
+			expect(importsOf(r)).to.deep.equal({});
+			depth = 6;
+			await pass(r);
+			expect(importsOf(r)[importKey(s)]).to.deep.include({
+				outcome: 'ended'
+			});
+			expect(said(r)).to.deep.equal([NO_ANSWER]);
 		});
 
 		it('an ended row is read again at each pass: a spender reorganised out reopens the row, which then imports; a spender still there keeps it; a read that throws keeps it ended, said once; a port without spender ends nothing, the row waiting, said once', async () => {

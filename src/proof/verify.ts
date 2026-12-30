@@ -2,6 +2,7 @@ import { TapError, isTapError } from '../errors';
 import { ecc, SECP256K1_N } from '../crypto/keys';
 import type { Asset, OutPoint, PrevId } from '../asset/types';
 import { NUMS_KEY } from '../asset/burn';
+import type { NamedBlock } from '../asset/chain';
 import { assetId } from '../asset/commitment';
 import {
 	hasSplitCommitmentWitness,
@@ -50,7 +51,15 @@ export interface FileVerifyOptions {
 	skipChainVerificationForFinalProof?: boolean;
 	skipTimeLockValidationForFinalProof?: boolean;
 	skipTimeLockValidationForAllProofs?: boolean;
+	/**
+	 * Check everything but whether the blocks are real and the time locks over,
+	 * and ask nobody for a block.
+	 */
+	skipHeaderVerification?: boolean;
 }
+
+/** A long file gives way to the rest of the process after this many milliseconds. */
+const TURN_MS = 50;
 
 const SEQUENCE_LOCK_TIME_DISABLED = 1n << 31n;
 
@@ -145,7 +154,8 @@ const verifyAssetStateTransition = async (
 		inputs.push({ prevId: prevIdOf(p.prevOut, prev.asset), asset: prev.asset });
 	}
 	for (const f of p.additionalInputs) {
-		const result = await (ctx.fileVerifier?.(f) ?? verifyFile(f, ctx));
+		const result = await (ctx.fileVerifier?.(f) ??
+			verifyProofsFrom(f, 0, undefined, ctx));
 		inputs.push({
 			prevId: prevIdOf(result.outPoint, result.asset),
 			asset: result.asset
@@ -163,6 +173,7 @@ const verifyAssetStateTransition = async (
 		chainLookup: ctx.chainLookup,
 		blockHeight: p.blockHeight,
 		skipTimeLockValidation,
+		later: ctx.later,
 		splitTreeVersions: await proofSplitTreeVersions(
 			p,
 			ctx.splitTreeActivationHeight,
@@ -308,8 +319,47 @@ export const verifyFile = (
  * to `prev`, as {@link verifyFile} would verify the rest: the whole hash
  * chain, then each later proof against the snapshot before it. A file grown
  * by one proof costs one proof's checks instead of its whole history.
+ *
+ * Where the chain proves blocks, those of the file and of the files that it
+ * carries are asked for last and all together, so a file that is wrong in
+ * itself asks for none of them. Its time locks, which go by blocks too, are
+ * looked at after them.
  */
 export const verifyFileFrom = async (
+	f: File,
+	from: number,
+	prev: AssetSnapshot | undefined,
+	ctx: VerifierContext,
+	opts: FileVerifyOptions = {}
+): Promise<AssetSnapshot> => {
+	const { skipHeaderVerification } = opts;
+	const proven = ctx.chainLookup?.provenBlocks;
+	if (!proven && !skipHeaderVerification)
+		return verifyProofsFrom(f, from, prev, ctx, opts);
+	const blocks: NamedBlock[] = [];
+	const locks: (() => Promise<void>)[] = [];
+	const snapshot = await verifyProofsFrom(
+		f,
+		from,
+		prev,
+		{
+			...ctx,
+			headerVerifier: async (header, height): Promise<void> => {
+				blocks.push({ header, height });
+			},
+			later: (check) => void locks.push(check)
+		},
+		opts
+	);
+	if (skipHeaderVerification) return snapshot;
+	await proven?.ahead(blocks);
+	for (const { header, height } of blocks)
+		await ctx.headerVerifier(header, height);
+	for (const check of locks) await check();
+	return snapshot;
+};
+
+const verifyProofsFrom = async (
 	f: File,
 	from: number,
 	prev: AssetSnapshot | undefined,
@@ -349,7 +399,12 @@ export const verifyFileFrom = async (
 				await ctx.groupVerifier(key);
 		}
 	};
+	let turn = Date.now();
 	for (let i = 0; i < proofs.length; i++) {
+		if (Date.now() - turn > TURN_MS) {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			turn = Date.now();
+		}
 		const p = proofs[i];
 		const last = i === proofs.length - 1;
 		const usesTimeLock = assetUsesTimeLock(p.asset);

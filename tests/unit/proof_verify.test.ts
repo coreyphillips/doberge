@@ -15,7 +15,14 @@ import { collectSpenders, collectSTXO } from '../../src/asset/spender';
 import { ProofErrorCode } from '../../src/proof/errors';
 import { decodeProof, encodeProof, type Proof } from '../../src/proof/proof';
 import { decodeFile } from '../../src/proof/file';
-import { checkActivationEvidence } from '../../src/proof/activation';
+import {
+	ACTIVATION_HEIGHTS,
+	activationApplies,
+	appliesToNextBlock,
+	checkActivationEvidence,
+	SPLIT_TREE_ACTIVATION_HEIGHTS
+} from '../../src/proof/activation';
+import { blockHash, decodeBlockHeader } from '../../src/proof/tx';
 import {
 	verifyFileIntegrity,
 	verifyProofIntegrity,
@@ -541,6 +548,61 @@ describe('proof integrity verification', function () {
 				verifyProofIntegrity(p, at(100), opts),
 				ProofErrorCode.NoChainLookup
 			);
+		});
+
+		it('a proof in a block of mainnet is under the rules from the time of the block that has one of its heights, whatever height it gives', async () => {
+			// The last block before each height, and the first one with it.
+			const blocks = [
+				[
+					ACTIVATION_HEIGHTS.mainnet,
+					'0040c523037d02100ff9f5c6d15bd1017069a095098ee16d37fc00000000000000000000c7353aa4f7b57f759650035ba5c4964791035fc5c384a1f2ff17812f443f60e2c468d26a93000217d3825138',
+					'0020ee20f30c9d968a645b93395663ec3c68b207b0017f9b379d000000000000000000005e9a5bd6dafdd4cdc9791f9c81c38bda2572c3d16810621f1010c11b67e9c5d2c169d26a930002174febaae7'
+				],
+				[
+					SPLIT_TREE_ACTIVATION_HEIGHTS.mainnet,
+					'00e0e6236d4bac8267b2d0409f293094c5ca5e61fc5e8181898e00000000000000000000a5a1541aa6e75451375106c3ff5f9bf00ff748e3bff4a11154f507b01f52d4c19a47106ba3f00117b1306abb',
+					'0060542633a35d66d618659391285ad6954c90ce0134c8da93e101000000000000000000ee7ddd123dbae56f3c0a75ff46116a4c03be28f227b16ac77ce0f540d2e50def364a106ba3f001171c86e10d'
+				]
+			] as const;
+			const p = regtestProof(CONFIRMED_SPLIT);
+			for (const [rule, last, first] of blocks) {
+				const [before, from] = [last, first].map((h) =>
+					decodeBlockHeader(hex(h))
+				);
+				expect(from.prevBlock.equals(blockHash(before))).to.equal(true);
+				for (const [blockHeader, blockHeight, applies] of [
+					[before, rule - 1, false],
+					[before, rule, true],
+					[from, rule, true],
+					[from, rule - 1, true],
+					[from, 1, true],
+					[{ ...from, timestamp: from.timestamp - 1 }, rule - 1, false]
+				] as const) {
+					const moved = { ...p, blockHeader, blockHeight };
+					for (const key of [
+						'activationHeight',
+						'splitTreeActivationHeight'
+					] as const)
+						expect(activationApplies(moved, { [key]: rule })).to.equal(applies);
+					const checked = verifyProofIntegrity(moved, {
+						...acceptAll,
+						activationHeight: rule
+					});
+					await (applies
+						? expectCode(checked, ProofErrorCode.TransitionV1Required)
+						: checked);
+				}
+				// Any other height goes by the height alone.
+				const own = { ...p, blockHeader: from, blockHeight: rule };
+				expect(activationApplies(own, { activationHeight: rule + 1 })).to.equal(
+					false
+				);
+				// Both are in the past, so nobody is asked for the tip.
+				const unasked = {
+					currentHeight: (): Promise<never> => Promise.reject(Error('asked'))
+				};
+				expect(await appliesToNextBlock(rule, unasked)).to.equal(true);
+			}
 		});
 
 		it('no activation height turns the rules off', async () => {

@@ -207,27 +207,75 @@ describe('the network of an asset Lightning host', () => {
 					name
 				).to.equal(needed);
 				over.close();
-				const made = host();
-				const given: unknown[] = [];
+				const store = watchedStore().store!;
+				const made = host({ dualFunding, store });
+				const given: unknown[][] = [];
 				const chain = {
-					proveBlocksWith: (node: unknown): void => {
+					proveBlocksWith: (...of: unknown[]): void => {
 						expect(made.service(), 'before anything runs').to.equal(undefined);
-						given.push(node);
+						given.push(of);
 					}
 				} as unknown as entry.AssetLightningWallet['chain'];
+				const splitTree = wallet.freighter.splitTree === V1 ? V0 : V1;
 				const nodes = [fakeNode(), fakeNode()];
 				for (const node of nodes) {
 					made.attachment.bind(node);
+					// A start that is refused for another reason leaves the wallet
+					// to its own sends and receives.
+					const other = { ...wallet, chain, freighter: { splitTree } as never };
+					expect(refusal(() => made.start(other, start))).to.contain(
+						'splitTreeActivationHeight'
+					);
 					made.start({ ...wallet, chain }, start);
 					await tick();
 					made.close();
 				}
-				expect(nodes.map((node, i) => given[i] === node)).to.deep.equal([
-					true,
-					true
-				]);
-				expect(given).to.have.length(2);
+				expect(
+					given.map(([node, kept], i) => [
+						node === nodes[Math.floor(i / 2)],
+						kept === store
+					])
+				).to.deep.equal(Array(4).fill([true, true]));
 			});
+	});
+
+	it('does not start over a chain that proves blocks and cannot say by them what is over', async () => {
+		await inSetting({ network: 'regtest' }, async () => {
+			const made = entry.createAssetLightningHost({
+				store: watchedStore().store!,
+				hrp: 'taprt',
+				...askedHeight()
+			});
+			const read = async (): Promise<undefined> => undefined;
+			const reads = { confirmed: read, spender: read };
+			for (const [without, missing] of [
+				[['confirmed', 'spender'], 'confirmed and spender'],
+				[['confirmed'], 'confirmed'],
+				[['spender'], 'spender'],
+				[[], undefined]
+			] as const)
+				for (const has of [
+					{ provenBlocks: {} },
+					// It proves them from the start on.
+					{
+						proveBlocksWith(this: { provenBlocks?: object }): void {
+							this.provenBlocks = {};
+						}
+					}
+				]) {
+					const chain: Record<string, unknown> = { ...has, ...reads };
+					for (const one of without) delete chain[one];
+					const wallet = { ...fakeWallet(), chain: chain as never };
+					made.attachment.bind(fakeNode());
+					expect(refusal(() => made.start(wallet, start))).to.equal(
+						missing &&
+							`${E.Unsupported}: A wallet's chain with provenBlocks needs ${missing} as well, or its host would end nothing for good`
+					);
+					expect(!!made.service()).to.equal(!missing);
+					await tick();
+					made.close();
+				}
+		});
 	});
 
 	it('is not made for a prefix that no network has', () => {

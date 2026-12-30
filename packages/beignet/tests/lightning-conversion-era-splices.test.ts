@@ -114,6 +114,7 @@ import {
 	world
 } from './lightning-conversion-era-world';
 import { jointRecord } from './lightning-joint-hosts';
+import { provenTo } from './chain-proofs';
 import { NO_ANSWER, silence } from './chain-silence';
 
 // The views and claims build taproot outputs: this bitcoinjs-lib needs its
@@ -391,6 +392,27 @@ describe('SP2: splices at a seed of 0 (#2151 T5b4b)', function () {
 			)?.spent,
 			'the change coin spent'
 		).to.equal(true);
+		// The head is buried by the proof of its block, where blocks are proved.
+		for (const s of two.seats) {
+			const load = (most: number): Promise<Outcome> =>
+				provenTo(s.p.s.wallet.chain, most, () =>
+					outcome(async () => {
+						const head = contextOf(s, into.child[0].outpoint, 0n, undefined, 1);
+						const { chain } = s.p.s.wallet;
+						await loadWalletSpliceParent(
+							s.p.s.wallet,
+							s.store,
+							jointRecord(),
+							head
+						);
+						return !!chain.provenBlocks;
+					})
+				);
+			expect(await load(1), s.name).to.deep.equal(
+				throws('Adopted funding is not buried and unspent')
+			);
+			expect(await load(100), s.name).to.deep.equal({ value: true });
+		}
 		// The head's path: a second splice of world 2 at state 0 over the child.
 		const again = await spliceOf(two, {
 			tag: nextTag(),
@@ -836,6 +858,12 @@ describe('SP2: splices at a seed of 0 (#2151 T5b4b)', function () {
 						'too shallow',
 						(): Promise<Outcome> =>
 							withChain(s, { tip: era.x.block.height }, () => load()),
+						T.depth
+					],
+					[
+						'too shallow by the proof of its block',
+						(): Promise<Outcome> =>
+							provenTo(wallet.chain, x.depth - 1, () => load()),
 						T.depth
 					],
 					[

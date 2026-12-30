@@ -2,7 +2,9 @@ import {
 	decodeFile,
 	fileLastProof,
 	encodeFile,
-	newFile
+	newFile,
+	replaceLastProof,
+	type File
 } from '../../src/proof/file';
 import { expect } from 'chai';
 import {
@@ -66,6 +68,7 @@ import {
 	TapsendErrorCode,
 	type AnchorTemplate
 } from '../../src/tapsend';
+import * as packets from '../../src/tapsend/send';
 import {
 	Freighter,
 	parcelFee,
@@ -108,6 +111,7 @@ import {
 	FakeWallet,
 	FakeChain,
 	hostLock,
+	provenBlocksOf,
 	TestKeys
 } from './tapgarden_fixtures';
 import { keyValueStores, memoryKeyValueBackend } from '../../src/store';
@@ -6681,5 +6685,381 @@ describe('tapfreighter flow controls', () => {
 		);
 		expect(w.asked).deep.equal([{ maxFee: 300n }, { maxFee: 300n }]);
 		expect(parcelFee(prepared)!.fee).equal(250n);
+	});
+});
+
+describe('tapfreighter where blocks are proved', function () {
+	this.timeout(30_000);
+	type Env = Awaited<ReturnType<typeof env>>;
+	const COURIER = 'universerpc://localhost:10029';
+	const AWAY = new TapError(TapgardenErrorCode.ChainNoAnswer, 'away');
+	const rejection = async (pending: Promise<unknown>): Promise<unknown> => {
+		try {
+			await pending;
+		} catch (error) {
+			return error;
+		}
+		return expect.fail('resolved');
+	};
+	/** Has the chain of `e` prove its blocks from now on. */
+	const proving = (
+		e: Env
+	): {
+		/** The heights of each list of blocks that was asked for. */
+		asked: number[][];
+		/** How many confirmations a proof shows at most. */
+		most: number;
+		/** Nobody can tell of any block while it is set. */
+		fails?: Error;
+	} => {
+		const state: ReturnType<typeof proving> = { asked: [], most: Infinity };
+		const { chain } = e.cfg;
+		chain.provenBlocks = {
+			...provenBlocksOf(chain, () => state.most),
+			ahead: async (blocks): Promise<void> => {
+				state.asked.push(blocks.map(({ height }) => height));
+				if (state.fails) throw state.fails;
+			}
+		};
+		return state;
+	};
+	const live = async (e: Env): Promise<OwnedAssetRecord[]> =>
+		(await e.freighter.listAssets()).filter((a) => !a.spent && !a.watchOnly);
+	const pay = async (
+		e: Env,
+		amount: bigint,
+		freighter = e.freighter
+	): Promise<SendParcel> =>
+		freighter.waitForConfirmation(
+			(
+				await freighter.send({
+					addresses: [await address(e, amount)],
+					feeRate: 1
+				})
+			).id
+		);
+	const sentTx = (p: SendParcel): MsgTx =>
+		decodeTx(Buffer.from(p.signedTx!, 'hex'));
+	/** What `run` sends is locked by the clock until `until`. */
+	const lockedUntil = async <T>(
+		until: bigint,
+		run: () => Promise<T>
+	): Promise<T> => {
+		const module = packets as {
+			prepareOutputAssets: typeof packets.prepareOutputAssets;
+		};
+		const was = module.prepareOutputAssets;
+		module.prepareOutputAssets = (packet, ...rest): void => {
+			for (const output of packet.outputs) output.lockTime = until;
+			was(packet, ...rest);
+		};
+		try {
+			return await run();
+		} finally {
+			module.prepareOutputAssets = was;
+		}
+	};
+	const exported = async (
+		e: Env,
+		{ assetId: id, scriptKey, anchorOutPoint }: OwnedAssetRecord
+	): Promise<File> =>
+		decodeFile(
+			await e.freighter.exportProof(
+				Buffer.from(id, 'hex'),
+				Buffer.from(scriptKey, 'hex'),
+				anchorOutPoint
+			)
+		);
+	/** `file` with another amount in its last proof, and its hashes right. */
+	const altered = (file: File): File => {
+		const last = fileLastProof(file);
+		last.asset.amount += 1n;
+		const wrong = { version: file.version, proofs: [...file.proofs] };
+		replaceLastProof(wrong, last);
+		return wrong;
+	};
+
+	it('asks for the blocks of a file last and all together, and for none of one that is wrong in itself', async () => {
+		const e = await env();
+		// Two outputs merged into one: its file carries the file of the second.
+		const [{ asset: minted, assetId: id }] = await live(e);
+		const own = await e.freighter.createAddress({
+			genesis: decodeAsset(Buffer.from(minted, 'hex')).genesis,
+			amount: 400n,
+			proofCourierAddr: COURIER
+		});
+		for (const run of [
+			(): Promise<SendParcel> =>
+				e.freighter.send({ addresses: [own], feeRate: 1 }),
+			(): Promise<SendParcel> =>
+				e.freighter.consolidate({
+					assetId: Buffer.from(id, 'hex'),
+					feeRate: 1
+				})
+		])
+			await e.freighter.waitForConfirmation((await run()).id);
+		const file = await exported(e, (await live(e))[0]);
+		expect(fileLastProof(file).additionalInputs).length(1);
+
+		const counts = countChain(e.cfg.chain);
+		const ctx = e.freighter.verifierContext();
+		const known = await verifyFile(file, ctx);
+		const headers = counts.headers;
+		// The mint and the split are in both files, and the merge in one.
+		expect(headers).equal(5);
+		counts.reset();
+		const state = proving(e);
+		expect(await verifyFile(file, ctx)).deep.equal(known);
+		expect(state.asked.map((blocks) => blocks.length)).deep.equal([headers]);
+		expect(counts.headers).equal(headers);
+
+		const quiet = async (run: () => Promise<unknown>): Promise<void> => {
+			state.asked.length = counts.headers = 0;
+			await run();
+			expect([state.asked, counts.headers]).deep.equal([[], 0]);
+		};
+		await quiet(() => rejection(verifyFile(altered(file), ctx)));
+		await quiet(() => verifyFile(file, ctx, { skipHeaderVerification: true }));
+		state.fails = AWAY;
+		expect(await rejection(verifyFile(file, ctx))).equal(AWAY);
+		expect(counts.headers).equal(0);
+		state.fails = undefined;
+		// One that is not there refuses the file, as it does without proofs.
+		(e.cfg.chain as Chain).replace(fileLastProof(file).anchorTx);
+		expect(String(await rejection(verifyFile(file, ctx)))).equal(
+			'Error: header not on the best chain'
+		);
+		expect(state.asked).length(2);
+	});
+
+	it('looks at the time locks of a file after its blocks, and at none where one of those is not there', async () => {
+		const e = await env();
+		const chain = e.cfg.chain as Chain;
+		let now = 1_900_000_000;
+		chain.meanBlockTimestamp = async (): Promise<number> => now;
+		const p = await lockedUntil(1_800_000_000n, () => pay(e, 100n));
+		const file = await exported(e, (await live(e))[0]);
+		const ctx = e.freighter.verifierContext();
+		proving(e);
+		const asked: string[] = [];
+		const noted = (of: object, name: string): void => {
+			const real = Reflect.get(of, name) as (...given: unknown[]) => unknown;
+			Reflect.set(of, name, (...given: unknown[]): unknown => {
+				asked.push(name);
+				return real.apply(of, given);
+			});
+		};
+		noted(chain.provenBlocks!, 'ahead');
+		noted(chain, 'verifyHeader');
+		noted(chain, 'meanBlockTimestamp');
+		const blocks = ['ahead', 'verifyHeader', 'verifyHeader'];
+		await verifyFile(file, ctx);
+		expect(asked).deep.equal([...blocks, 'meanBlockTimestamp']);
+
+		now = 1_700_000_000;
+		const early = await rejection(verifyFile(file, ctx));
+		expect(isTapError(early, VmErrorCode.UnfinalizedAsset)).equal(true);
+		asked.length = 0;
+		await verifyFile(file, ctx, { skipHeaderVerification: true });
+		expect(asked).deep.equal([]);
+		chain.replace(sentTx(p));
+		expect(String(await rejection(verifyFile(file, ctx)))).equal(
+			'Error: header not on the best chain'
+		);
+		expect(asked).deep.equal(blocks);
+	});
+
+	it('takes no units whose time lock is not over, though the first look at their file finds nothing wrong', async () => {
+		const e = await env(1);
+		let now = 1_900_000_000;
+		e.cfg.chain.meanBlockTimestamp = async (): Promise<number> => now;
+		const addr = await address(e, 100n, AddressVersion.V2);
+		const p = await lockedUntil(1_800_000_000n, () =>
+			e.freighter.send({ addresses: [addr], feeRate: 1 })
+		);
+		await e.freighter.waitForConfirmation(p.id);
+		const state = proving(e);
+		now = 1_700_000_000;
+		const early = await rejection(e.receiver.receive(addr));
+		expect(isTapError(early, VmErrorCode.UnfinalizedAsset)).equal(true);
+		expect(state.asked).not.deep.equal([]);
+		const { receives } = e.receiverCfg.stores;
+		expect((await receives.getReceive(encodeAddress(addr)))!.state).equal(
+			ReceiveState.Located
+		);
+		expect(await e.receiver.listBalances()).deep.equal([]);
+		now = 1_900_000_000;
+		await e.receiver.receive(addr);
+		expect((await e.receiver.listBalances())[0].balance).equal(100n);
+	});
+
+	it('counts how deep a send is by the proof of its block, and not by the height of the tip alone', async () => {
+		const e = await env();
+		const deep = new Freighter({ ...e.cfg, minConfirmations: 3 });
+		const chain = e.cfg.chain as Chain;
+		const state = proving(e);
+		const p = await deep.send({
+			addresses: [await address(e, 400n)],
+			feeRate: 1
+		});
+		const at = async (): Promise<SendState> =>
+			(await deep.getParcel(p.id)).state;
+		const shallow = async (run: () => Promise<unknown>): Promise<void> => {
+			state.most = 2;
+			const error = await run();
+			expect(isTapError(error, TapgardenErrorCode.NotBuried)).equal(true);
+			state.most = 3;
+		};
+		await shallow(() => rejection(deep.waitForConfirmation(p.id)));
+		expect(await at()).equal(SendState.WaitTxConf);
+		await deep.advance(p.id, SendState.StorePostAnchorTxConf);
+		// A block that was deep enough, and is not by its proof any more.
+		await shallow(async () => (await deep.resume())[0].error);
+		expect(await at()).equal(SendState.StorePostAnchorTxConf);
+		await deep.resume();
+		expect(await at()).equal(SendState.Complete);
+
+		// Nor does the watcher leave it alone by the tip.
+		chain.mine(20);
+		for (const [most, buried] of [
+			[5, undefined],
+			[6, true]
+		] as const) {
+			state.most = most;
+			await deep.repairProofs();
+			expect((await deep.getParcel(p.id)).buried).equal(buried);
+		}
+	});
+
+	for (const proved of [false, true])
+		it(`${
+			proved
+				? 'asks for the blocks of a checked file again however deep the tip puts them, and moves one that is not there'
+				: 'and no more for those that are deep where a server is taken at its word'
+		}`, async () => {
+			const e = await env();
+			const chain = e.cfg.chain as Chain;
+			const p = await pay(e, 100n);
+			chain.mine(100);
+			const state = proved ? proving(e) : undefined;
+			await pay(e, 100n);
+			chain.mine(100);
+			if (state) state.asked.length = 0;
+			await pay(e, 100n);
+			// Those of the input's file, together.
+			if (state) expect(state.asked[0]).length(3);
+			chain.mine(100);
+			chain.replace(sentTx(p));
+			const paid = await pay(e, 100n).then(
+				() => 'paid',
+				(error: unknown) => String(error)
+			);
+			expect(paid).equal(
+				proved ? 'Error: header not on the best chain' : 'paid'
+			);
+			const [own] = await live(e);
+			if (state) state.asked.length = 0;
+			const moved = await e.freighter.repairProofs();
+			expect(moved.some(({ id }) => id.endsWith(own.anchorOutPoint))).equal(
+				proved
+			);
+			// Those of each file together.
+			if (state) expect(state.asked).not.deep.include([]);
+			await pay(e, 100n);
+		});
+
+	it('asks for every block of a file that was checked while a server was taken at its word', async () => {
+		const e = await env();
+		await pay(e, 100n);
+		(e.cfg.chain as Chain).mine(100);
+		await pay(e, 100n);
+		const state = proving(e);
+		await pay(e, 100n);
+		expect(state.asked[0]).length(3);
+	});
+
+	it('has units imported by hand on hold while the server does not list their coin, and never takes them for spent', async () => {
+		const e = await env();
+		const [a] = await live(e);
+		const bytes = await e.freighter.exportProof(
+			Buffer.from(a.assetId, 'hex'),
+			Buffer.from(a.scriptKey, 'hex')
+		);
+		proving(e);
+		const server = lateServer(e);
+		const other = new Freighter({
+			...e.cfg,
+			stores: memoryFreighterStores()
+		});
+		const imported = await other.importProof(bytes, {
+			scriptKey: keyFromRecord(a.scriptKeyDescriptor!),
+			anchorKey: keyFromRecord(a.anchorKeyDescriptor!)
+		});
+		expect([imported.spent, imported.spentExternally]).deep.equal([
+			false,
+			true
+		]);
+		expect(await other.listBalances()).deep.equal([]);
+		server.late = false;
+		await other.reconcile();
+		expect((await other.listBalances())[0].balance).equal(1000n);
+	});
+
+	it("asks for no block of somebody else's file, or of the file of its group, that is wrong in itself", async () => {
+		const e = await env(1);
+		const chain = e.cfg.chain as Chain;
+		const courier = e.cfg.courier!(COURIER) as MemoryCourier;
+		const minter = new Minter({
+			...e.cfg,
+			wallet: e.wallet,
+			proofPublisher: courier
+		});
+		for (const name of ['anchor', 'reissue']) {
+			const groupKey = (await live(e)).find(
+				(a) => a.name === 'anchor'
+			)?.groupKey;
+			await minter.queue({
+				name,
+				type: AssetType.Normal,
+				amount: 50n,
+				...(groupKey
+					? { groupKey: Buffer.from(groupKey, 'hex') }
+					: { newGroup: true })
+			});
+			const m = await minter.finalize({ feeRate: 1 });
+			await minter.waitForConfirmation(m.batchId);
+		}
+		const reissued = (await live(e)).find((a) => a.name === 'reissue')!;
+		const addr = await e.receiver.createAddress({
+			genesis: decodeAsset(Buffer.from(reissued.asset, 'hex')).genesis,
+			groupKey: Buffer.from(reissued.groupKey!, 'hex'),
+			amount: 20n,
+			version: AddressVersion.V1,
+			proofCourierAddr: COURIER
+		});
+		const p = await e.freighter.send({ addresses: [addr], feeRate: 1 });
+		await e.freighter.waitForConfirmation(p.id);
+		const state = proving(e);
+		const counts = countChain(chain);
+		/** The receive with one of the courier's answers altered: its files' blocks that were asked for. */
+		const receive = async (
+			what: 'receiveProof' | 'receiveGroupProof'
+		): Promise<number[]> => {
+			const honest = courier[what].bind(courier) as (
+				of: never
+			) => Promise<Buffer>;
+			courier[what] = async (of: never): Promise<Buffer> =>
+				encodeFile(altered(decodeFile(await honest(of))));
+			state.asked.length = counts.headers = 0;
+			await rejection(e.receiver.receive(addr));
+			courier[what] = honest;
+			return [state.asked.length, counts.headers];
+		};
+		expect(await receive('receiveProof')).deep.equal([0, 0]);
+		// Those of the file itself, which is right, and none of its group's.
+		const [asked] = await receive('receiveGroupProof');
+		expect(asked).equal(1);
+		expect((await e.receiver.receive(addr)).state).equal(ReceiveState.Complete);
+		expect((await e.receiver.listBalances())[0].balance).equal(20n);
 	});
 });

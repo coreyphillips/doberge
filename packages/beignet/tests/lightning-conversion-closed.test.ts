@@ -26,7 +26,9 @@ import type {
 	IAssetNode
 } from '../src/lightning-engine';
 import {
+	closeOnCandidate,
 	closeSays,
+	closingOf,
 	confirm,
 	display,
 	freighterOf,
@@ -35,9 +37,11 @@ import {
 	staged,
 	verify,
 	type Party,
+	type Spend,
 	type Staged
 } from './lightning-conversion-staging';
 import { fakeFunding } from './lightning-conversion-world';
+import { proving } from './chain-proofs';
 import { SILENCE, withoutAnswer } from './chain-silence';
 import {
 	engineStatesItsOwnContract,
@@ -165,27 +169,6 @@ const bury = async (x: Staged, depth = depthOf(x)): Promise<void> => {
 	const height = await x.env.chain.txBlockHeight(proof.txid(x.tx));
 	const tip = await x.env.chain.currentHeight();
 	if (tip - height + 1 < depth) x.env.chain.mine(height + depth - 1 - tip);
-};
-
-/**
- * The channel closed on the candidate's branch: at both sides the
- * candidate's funding output reads spent while `on`, every other output as
- * before. Each read is still counted.
- */
-const closeOnCandidate = (x: Staged): { on: boolean } => {
-	const close = { on: true };
-	const id = proof.txid(x.tx);
-	for (const p of [x.giver, x.taker]) {
-		const chain = p.s.wallet.chain;
-		const was = chain.isAnchorUnspent.bind(chain);
-		chain.isAnchorUnspent = async (op, script): Promise<boolean> => {
-			const unspent = await was(op, script);
-			return close.on && op.hash.equals(id) && op.index === x.index
-				? false
-				: unspent;
-		};
-	}
-	return close;
 };
 
 /** The pass of `host` for the attempts `cued`, by default this world's, raced against ten seconds. */
@@ -824,6 +807,43 @@ describe("a released conversion whose channel closes on its candidate before the
 			expect(closedOf(x, g)).to.deep.equal(row);
 			expect(await assetsOf(g)).to.deep.equal(units);
 			expect(g.suspended).to.have.length(suspended);
+		});
+	});
+
+	describe('CL6d: where blocks are proved', () => {
+		it('it settles once a proof puts the candidate at the depth and the spend of its funding output in a block, and not by what the chain server says of either', async function () {
+			if (!revocable()) return this.skip();
+			const x = await staged({ toAsset: true, change: true, attempt: 0x4d });
+			const g = x.giver;
+			closeOnCandidate(x);
+			await bury(x);
+			const { chain } = g.s.wallet;
+			const spend = closingOf(x);
+			chain.spender = async (): Promise<Spend> => ({
+				transaction: spend,
+				height: 1
+			});
+			let depth: number | undefined;
+			let most = depthOf(x);
+			proving(
+				chain,
+				(tx) => (tx === spend ? depth : most),
+				() => most
+			);
+			const said = g.s.errors.length;
+			// Nobody can prove the spend, or it is in no block by its proof.
+			await changesNothing(x, g);
+			depth = 0;
+			await changesNothing(x, g);
+			expect(g.s.errors.slice(said).map(textOf)).to.deep.equal([SILENCE]);
+			// The candidate is one block short by its proof.
+			depth = 1;
+			most--;
+			await changesNothing(x, g);
+			most++;
+			const before = g.s.errors.length;
+			await close(x, g);
+			await endedAt(x, g, await blockOf(x), before);
 		});
 	});
 

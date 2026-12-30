@@ -1,4 +1,5 @@
 import { proof, TapError, tapgarden } from 'doberge';
+import { isProven } from './block-prover';
 import {
 	CONVERSION_LOCK_TEXTS,
 	matchedFiles,
@@ -235,7 +236,11 @@ const importRow = async (
 	for (const input of tx.txIn) {
 		const spent = await chain.spender(input.prevOut);
 		if (!spent || proof.txid(spent.transaction).equals(txid)) continue;
-		if (spent.height >= 1 && tip - spent.height + 1 >= depth) {
+		if (
+			spent.height >= 1 &&
+			tip - spent.height + 1 >= depth &&
+			(await isProven(chain, spent.transaction, depth))
+		) {
 			const ended: ConversionImportRow = {
 				version: 1,
 				outcome: 'ended',

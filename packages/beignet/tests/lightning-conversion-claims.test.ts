@@ -66,6 +66,7 @@ import { pub } from '../../../tests/unit/dual_funding_fixtures';
 import { CHANNEL } from './lightning-conversion-fixture';
 import { OUTPUT_PREFIX, ownedRowsOf } from './lightning-conversion-owned-row';
 import {
+	closeOnCandidate,
 	closeSays,
 	confirm,
 	ctxOf,
@@ -2282,7 +2283,7 @@ describe('claims on a converted channel, by funding (#2151 T5b2)', function () {
 						: [];
 				if (shape === 'candidate') {
 					// The conversion's own part is settled first, once it is deep.
-					p.unspent = false;
+					closeOnCandidate(x);
 					x.env.chain.mine(6);
 					await p.s.host.closedPass([hex(x.w.attempt)]);
 				}

@@ -29,6 +29,7 @@ import {
 	storedFundingTree,
 	unpack
 } from '../src/lightning-dual-funding-data';
+import { provenTo } from './chain-proofs';
 import {
 	openingFixture,
 	ownSpliceRows,
@@ -863,6 +864,20 @@ describe('two original wallets preparing asset splice proofs', function () {
 			f.condition[i].active = false;
 			await assert.rejects(p[i].authorize(consents));
 			assert(sig.length > 0);
+		}
+	});
+	it('signs for the opened funding once the proof of its block shows the depth it was opened with, where blocks are proved', async () => {
+		const f = await fixture(opened, 'Bitcoin only');
+		const p = await f.prepare(await f.propose());
+		const consents = paired(await Promise.all(p.map((x) => x.consent())));
+		for (const i of [0, 1]) {
+			const { chain } = f.devices[i].wallet;
+			const sign = () => p[i].authorize(consents);
+			await assert.rejects(
+				provenTo(chain, 2, sign),
+				/below its confirmed opening depth/
+			);
+			await provenTo(chain, 3, sign);
 		}
 	});
 	it('requires the fresh-generation local opening record even when the current engine view and splice request both report generation four', async () => {
