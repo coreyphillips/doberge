@@ -19,8 +19,8 @@ import type {
 } from './lightning-service';
 import {
 	bytes,
-	encodeFundingEvidence,
 	encodeSpliceFundingEvidence,
+	encodeWholeSpliceEvidence,
 	hex,
 	normalized,
 	ownedScript,
@@ -32,6 +32,7 @@ import {
 	type FundingEvidence,
 	type Side
 } from './lightning-dual-funding-data';
+import { treeOfVersion } from './lightning-dual-format';
 import { loadWalletSpliceParent } from './lightning-dual-splice-generation';
 import { spliceOwnKey } from './lightning-dual-splice-store';
 import {
@@ -39,6 +40,7 @@ import {
 	spliceEvidence,
 	checkCurrent,
 	localSplice,
+	requireSpliceFormat,
 	spliceContext,
 	spliceKey,
 	spliceOwner,
@@ -122,7 +124,7 @@ function checkedPair(
 	const parse = (raw: Buffer, owner: Side): SpliceProposal => {
 		const p = unpack<SpliceProposal>(raw);
 		if (
-			p.version !== 1 ||
+			p.version !== local.proposal.version ||
 			p.owner !== owner ||
 			p.channelId !== ctx.channelId ||
 			p.oldOutpoint !== point(ctx.oldOutpoint) ||
@@ -163,6 +165,7 @@ async function spliceRequest(
 	checkCurrent(store, ctx);
 	const local = localSplice(store, ctx);
 	if (!local) throw Error('Missing local splice proposal');
+	requireSpliceFormat(wallet, store, ctx, local);
 	const pair = checkedPair(ctx, raws, local);
 	if (
 		!Buffer.isBuffer(digest) ||
@@ -338,6 +341,7 @@ async function spliceRequest(
 		lockTime,
 		stxo: true,
 		spender: true,
+		splitTree: treeOfVersion(pair[0].version),
 		initiatorKey: unhex(pair[0].jointKey, 32),
 		acceptorKey: unhex(pair[1].jointKey, 32),
 		groupKey: origin.groupKey,
@@ -582,6 +586,7 @@ export async function prepareWalletSplice(
 				!live ||
 				live.spent ||
 				live.spentExternally ||
+				live.refused ||
 				live.watchOnly ||
 				live.asset !== r.asset ||
 				live.reservedBy !== prefix
@@ -681,40 +686,37 @@ export async function prepareWalletSplice(
 			const transaction = proof.encodeTx(complete.transaction);
 			const receipts = complete.prove();
 			// The form follows the attempt (#245): a kept final row's, version 1
-			// included, else the plan's. Version 2 keeps the funding output's
-			// files alone, and this side's own change and withdrawal files by
-			// its proposal's output serials, each its own row; the peer keeps
-			// its own. The final digest, equal at both sides, binds every file.
+			// included, else the plan's. The present one keeps the funding
+			// output's files alone, and this side's own change and withdrawal
+			// files by its proposal's output serials, each its own row; the peer
+			// keeps its own. The final digest, equal at both sides, binds every
+			// file.
 			const kept = spliceEvidence(store, prefix + 'final');
-			const version = kept
+			const alone = kept
 				? unpack<FundingEvidence>(
 						unbytes(unpack<{ proofs: string }>(unbytes(kept)).proofs)
-					).version
-				: local.bundleVersion === 2
-					? 2
-					: 1;
+					).version !== 1
+				: local.bundleVersion === 2;
 			const serials = local.proposal.outputs
 				.filter((o) => o.role !== 'bitcoin')
 				.map((o) => BigInt(o.serial));
-			const own =
-				version === 2
-					? receipts.filter((r) =>
-							serials.includes(req.outputs[r.outputIndex].serialId)
-						)
-					: [];
-			const fundingProofs =
-				version === 2
-					? encodeSpliceFundingEvidence(
-							id,
-							receipts
-								.filter((r) => r.outputIndex === fundingIndex)
-								.map((r) => r.provenance)
-						)
-					: encodeFundingEvidence(
-							id,
-							receipts.map((r) => r.provenance),
-							'splice'
-						);
+			const own = alone
+				? receipts.filter((r) =>
+						serials.includes(req.outputs[r.outputIndex].serialId)
+					)
+				: [];
+			const fundingProofs = alone
+				? encodeSpliceFundingEvidence(
+						id,
+						receipts
+							.filter((r) => r.outputIndex === fundingIndex)
+							.map((r) => r.provenance),
+						req.splitTree
+					)
+				: encodeWholeSpliceEvidence(
+						id,
+						receipts.map((r) => r.provenance)
+					);
 			const result = pack({
 				transaction: bytes(transaction),
 				root: hex(complete.fundingRoot),

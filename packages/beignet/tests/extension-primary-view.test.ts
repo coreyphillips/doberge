@@ -339,6 +339,22 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 				]
 			],
 			[
+				'too little bitcoin to switch back a wallet without a unit beside one with units',
+				(p) => {
+					asset(p, 4, { units: [1_000_000n, 0n], row: { ...MILLION } });
+					return coins(p, [2 * LEAST - 1]);
+				},
+				(p) => coins(p, [LEAST, LEAST]),
+				[
+					warning('BITCOIN_SHORT', {
+						assetId: null,
+						direction: 'in',
+						has: 2 * LEAST - 1,
+						needs: 2 * LEAST
+					})
+				]
+			],
+			[
 				'fewer units than the largest channel buys',
 				(p) => put(p, p.stock, { amount: '999999' }),
 				(p) => put(p, p.stock, { amount: '1000000' }),
@@ -633,7 +649,8 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 			await p.offer(offerOf());
 			await put(p, await coinOf(1, 300n, 1_001n));
 			await put(p, await coinOf(2, 2_000n, 1_002n));
-			// Set aside for a send, without its key, watched only, and gone.
+			// Set aside for a send, without its key, watched only, gone, and with a
+			// proof that the network takes no more.
 			const { record } = await put(p, await coinOf(3, 500n, 1_003n));
 			await storesOf(p.rows).assets.reserveAssets!('a send', [record]);
 			await put(p, await coinOf(4, 60n, 1_004n), {
@@ -642,6 +659,7 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 			await put(p, await coinOf(5, 7_000n), { watchOnly: true });
 			await put(p, await coinOf(6, 8_000n), { spent: true });
 			await put(p, await coinOf(7, 9_000n), { spentExternally: true });
+			await put(p, await coinOf(9, 10_000n), { refused: 'old-format' });
 			asset(p, 1, { units: [600n, 400n], row: MILLION });
 			asset(p, 2, { units: [70n, 30n], row: MILLION });
 			const units = {
@@ -669,10 +687,11 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 			expect(other).to.deep.include({ offer: null, price: null });
 			expect(other.units).to.deep.include({ onChain: '4', pieces: [] });
 			expect(other.today.out).to.deep.equal({ used: '0', left: null });
-			// The bitcoin that lies with them, and is in no balance.
+			// The bitcoin that lies with them, and is in no balance: also with
+			// those that the network takes no more.
 			expect((await p.view()).coins.withUnits).to.deep.equal({
-				count: 5,
-				sats: 5_015
+				count: 6,
+				sats: 6_015
 			});
 		});
 

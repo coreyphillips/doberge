@@ -113,7 +113,7 @@ const bundleOf = async (
 	const bundle = fundingFiles(unhex(r.candidate.fundingProofs));
 	const files = [
 		...bundle.files,
-		...(bundle.version === 2
+		...(bundle.alone
 			? [...ownSpliceRows(s.store, Buffer.from(bundle.id, 'hex')).values()].map(
 					(b) => proof.decodeFile(b)
 				)

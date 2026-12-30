@@ -296,12 +296,12 @@ async function verified(
 	}
 	const bundle = fundingFiles(unhex(branch.fundingProofs));
 	if (bundle.id !== attempt) throw Error('Foreign candidate funding receipt');
-	// A version 2 bundle (#245) holds the funding output's files alone, and
-	// this side's own change and withdrawal files are its rows beside the
-	// attempt. The peer's are not looked for: the final digest both sides
-	// agreed at finalize binds their hashes. Version 1 reads as before.
-	const own = bundle.version === 2 ? retainedOwnFiles(store, prefix) : [];
-	if (bundle.version === 2)
+	// A bundle of the funding output's files alone (#245) has this side's own
+	// change and withdrawal files as rows beside the attempt. The peer's are
+	// not looked for: the final digest both sides agreed at finalize binds
+	// their hashes. One of every output's files reads as before.
+	const own = bundle.alone ? retainedOwnFiles(store, prefix) : [];
+	if (bundle.alone)
 		for (const [key, match] of expected)
 			if (!match.mine && match.kind !== 'funding') expected.delete(key);
 	const files = [
@@ -327,12 +327,12 @@ async function verified(
 			index = snap.outPoint.index,
 			key = index + '/' + id;
 		const match = expected.get(key);
-		// Version 2: each bundle file the funding's, each row its own key's.
+		// Alone: each bundle file the funding's, each row its own key's.
 		const row =
 			n < bundle.files.length ? undefined : own[n - bundle.files.length];
 		if (
 			!match ||
-			(bundle.version === 2 &&
+			(bundle.alone &&
 				(row
 					? row.key !== key || match.kind === 'funding'
 					: match.kind !== 'funding')) ||

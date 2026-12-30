@@ -2,8 +2,19 @@ import assert from 'node:assert/strict';
 import * as ecc from '@bitcoinerlab/secp256k1';
 import * as native from 'beignet/lightning';
 import { Transaction } from 'bitcoinjs-lib';
-import { encoding, proof, tapchannelmsg, type lightning } from '../../../src';
+import {
+	encoding,
+	mssmt,
+	proof,
+	tapchannelmsg,
+	type lightning
+} from '../../../src';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
+import {
+	fromTree,
+	madeTree,
+	spliceBundle
+} from '../../../tests/unit/joint_format';
 import { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	bytes,
@@ -180,6 +191,11 @@ const pinned = (
 	records: readonly string[],
 	receipts: Record<string, PeerUpdateReceipt> = {}
 ): void => {
+	// A round has the format of each funding that it covers, and these are of
+	// the older one: the opening's is what the test begins with, a splice's is
+	// what the wallets make.
+	const formats = [fromTree(), ...round.members.slice(1).map(madeTree)];
+	if (formats.some((tree) => tree !== mssmt.BranchVersion.V0)) return;
 	const kept: [string, string | undefined][] = [
 		...records.map((record): [string, string | undefined] => [
 			record,
@@ -268,6 +284,8 @@ export interface UpdateWorldChannel {
 	 */
 	payouts?: boolean;
 	selectSplice?(opened: UpdateWorld['opened']): SelectWalletSplice;
+	/** The version of the split trees it was opened with. */
+	splitTree?: mssmt.BranchVersion;
 }
 
 /**
@@ -318,7 +336,8 @@ export async function openUpdateWorld(
 				};
 			}
 		},
-		channel.single
+		channel.single,
+		channel.splitTree
 	);
 	const ds = await Promise.all([
 		opened.device(0, generation),
@@ -943,8 +962,11 @@ export async function exerciseUpdate(
 				);
 				const funded = await both((i) => plans[i].finalize(consent, auth));
 				assert.deepEqual(funded[0], funded[1]);
-				// A live splice's bundle is version 2 too (#245).
-				assert.equal(fundingFiles(funded[0].fundingProofs).version, 2);
+				// A live splice's bundle is its funding files alone too (#245).
+				assert.equal(
+					fundingFiles(funded[0].fundingProofs).version,
+					spliceBundle()
+				);
 				const next = Transaction.fromBuffer(funded[0].transaction);
 				assert.equal(next.ins.length, 1);
 				assert.deepEqual(next.ins[0].hash, tx.getHash());

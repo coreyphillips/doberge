@@ -1,5 +1,6 @@
 import { lightning, rfq, TapError } from 'ts-tap';
 import { HELD } from './lightning-asset-era';
+import { carrierMsat } from './lightning-carrier';
 import { importedChannels } from './lightning-close-store';
 import { listedClosed } from './lightning-conversion-closed';
 import {
@@ -81,7 +82,9 @@ export interface AssetConversionTrade {
 	units: bigint;
 	/**
 	 * What the taker pays (to an asset) or is paid (to bitcoin) in msat:
-	 * the units' worth at `rate`, with the flat fee added or taken off.
+	 * the units' worth at `rate`, with the flat fee added or taken off. To
+	 * bitcoin it is below 0 where the units are worth less than the fee: the
+	 * taker's bitcoin in the channel pays the rest.
 	 */
 	bitcoinMsat: bigint;
 	/** The flat fee in sats, within `bitcoinMsat`. */
@@ -120,7 +123,9 @@ export interface AssetConversionQuoteView {
 	 * The trade a start would make at the listing's balances now. Only an
 	 * estimate: a start converts the whole balance at the facts the engine
 	 * reads then. `startConversion` takes what this wallet gives of it as
-	 * `gives`: to an asset `(bitcoinMsat + 999n) / 1000n`, to bitcoin `units`.
+	 * `gives`: to an asset `(bitcoinMsat + 999n) / 1000n`, to bitcoin `units`,
+	 * which can be 0. To bitcoin `bitcoinMsat` can be below 0, as in
+	 * `AssetConversionTrade`.
 	 */
 	estimate: { units: bigint; bitcoinMsat: bigint };
 	/**
@@ -142,11 +147,22 @@ export interface AssetConversionQuoteView {
  * estimate, only the quote and the start tell.
  */
 export type AssetConversionCheck =
-	| { ok: true }
+	| {
+			ok: true;
+			/**
+			 * To bitcoin: how much of the fee this wallet's own bitcoin can pay, in
+			 * sats, since it is not needed on the channel. While the wallet holds
+			 * units, what the payment of the last ones takes with it is off already.
+			 * The units pay what it does not. A wallet about to spend its last units
+			 * can go back only at a fee up to this, until it is paid again:
+			 * `ceil(feeratePerKw * 3)` sats.
+			 */
+			spareSats?: bigint;
+	  }
 	| {
 			ok: false;
 			reason: AssetConversionReason;
-			/** With `below-reserve`, and with `nothing` to an asset: the bitcoin that is missing. */
+			/** With `below-reserve` and `fee-short`, and with `nothing` to an asset: the bitcoin that is missing. */
 			needs?: AssetConversionNeeds;
 	  };
 
@@ -233,7 +249,7 @@ export const CONVERSION_START_TEXTS = {
 	channelId: 'a conversion names its channel by a 32-byte ID',
 	quoteId: 'a conversion names its quote by a 32-byte ID',
 	gives:
-		'a conversion gives a whole amount above 0: sats to an asset, units to bitcoin',
+		'a conversion gives a whole amount: sats above 0 to an asset, units or none to bitcoin',
 	feeRate: 'feeRate must give a conversion feerate from 253 to 100000 sat/kw',
 	assetId: 'a conversion quote names an asset ID of 32 bytes',
 	asset: 'a conversion to an asset names the asset ID it buys',
@@ -306,7 +322,7 @@ const channelOf = (
 	c: ConversionStartContext,
 	channelId: Buffer
 ): { row: ConversionChannelInfo; peer: Buffer; toAsset: boolean } => {
-	const row = convertingChannel(c.node, channelId);
+	const row = convertingChannel(c.node, channelId, c.store);
 	if (!row) return refuse(Code.UnknownChannel, T.unknownChannel);
 	c.conversions.requireConvertible(channelId);
 	return {
@@ -317,8 +333,10 @@ const channelOf = (
 	};
 };
 
+/** A peer that is here, and makes this wallet's transition proof format. */
 const requirePeer = (c: ConversionStartContext, peer: Buffer): void => {
 	if (!c.connected(peer)) refuse(Code.PeerOffline, E.peer);
+	c.conversions.requirePeerFormat(hex(peer));
 };
 
 /**
@@ -469,15 +487,36 @@ export const belowReserve = (row: ConversionChannelInfo): boolean => {
 };
 
 /**
+ * What this side's bitcoin can pay of a fee to bitcoin, in msat: all above
+ * what the builder keeps on a bitcoin channel. Below 0 where it lacks some.
+ */
+const spareMsat = (row: ConversionChannelInfo): bigint =>
+	BigInt(row.localBalanceMsat) -
+	conversionKeepMsat(
+		row.isOpener === true,
+		BigInt(row.fundingSatoshis),
+		listingFacts(row)
+	);
+
+/** The units this side holds in the channel it converts to bitcoin. */
+const ownUnits = ({
+	ledger,
+	assetId
+}: NonNullable<ReturnType<typeof preconditions>>): bigint =>
+	ledger.view?.fundings[0].balances.find((b) => b.assetId.equals(assetId))
+		?.local ?? 0n;
+
+/**
  * Refuses a trade the channel's balances leave no room for, whatever the
  * rate. Both sides must be at their reserve, as both engines ask of a start.
  * To an asset this side must also hold more than its keep, its units' carrier
  * and the room for its asset payments included as the builder keeps them,
- * and the fee; to bitcoin a unit of the asset.
+ * and the fee; to bitcoin the fee, where it holds no unit that could pay any
+ * of it.
  *
  * The sentence is the one the step that would refuse next says: the engine's
- * at a start, whose reserve check goes first, and the builder's "nothing to
- * trade" at a quote. The reason and what is missing are the same at both.
+ * at a start, whose reserve check goes first, and the builder's at a quote.
+ * The reason and what is missing are the same at both.
  */
 const tradeable = (
 	row: ConversionChannelInfo,
@@ -489,12 +528,6 @@ const tradeable = (
 	// first, and a channel that is over or not open yet to the engine.
 	if (!addsUp(row) || (step === 'start' && listedReason(row))) return;
 	const code = Code.ConversionRefused;
-	if (bitcoin) {
-		const held = bitcoin.ledger.view?.fundings[0].balances.find((b) =>
-			b.assetId.equals(bitcoin.assetId)
-		);
-		if ((held?.local ?? 0n) < 1n) refuse(code, X.nothing);
-	}
 	const under = belowReserve(row);
 	const above = aboveReserve(row);
 	// What this side lacks of what the trade must leave it; the other lacks
@@ -511,6 +544,14 @@ const tradeable = (
 			) +
 			1000n * conversionFeeSats(feeratePerKw) -
 			BigInt(row.localBalanceMsat);
+	if (bitcoin && !under) {
+		const short = 1000n * conversionFeeSats(feeratePerKw) - spareMsat(row);
+		if (!ownUnits(bitcoin) && short > 0n)
+			refuseFor('fee-short', code, X.feeShort, {
+				side: 'local',
+				satoshis: (short + 999n) / 1000n
+			});
+	}
 	if (!under && lacks <= 0n) return;
 	const nothing = !bitcoin && lacks > 0n && (step === 'quote' || !under);
 	const text = nothing ? X.nothing : E.reserve;
@@ -535,10 +576,11 @@ const startChecks = async (
 	row: ConversionChannelInfo,
 	toAsset: boolean,
 	assetId?: Buffer
-): Promise<void> => {
+): Promise<ReturnType<typeof preconditions>> => {
 	const bitcoin = preconditions(c, row, toAsset, assetId);
 	if (bitcoin) await proofsFit(c, row);
 	tradeable(row, bitcoin, CONVERSION_FEERATE_MIN_PER_KW, 'start');
+	return bitcoin;
 };
 
 /**
@@ -864,9 +906,10 @@ export async function startConversion(
 	const { quoteId, gives } = params;
 	if (!Buffer.isBuffer(quoteId) || quoteId.length !== 32)
 		refuse(Code.Invalid, T.quoteId);
-	if (gives !== undefined && !(typeof gives === 'bigint' && gives > 0n))
+	if (gives !== undefined && !(typeof gives === 'bigint' && gives >= 0n))
 		refuse(Code.Invalid, T.gives);
 	const { row, peer, toAsset } = channelOf(c, channelId);
+	if (toAsset && gives === 0n) refuse(Code.Invalid, T.gives);
 	requirePeer(c, peer);
 	const channel = hex(channelId);
 	const assetId = startableQuote(c, peer, quoteId, channel, toAsset);
@@ -910,7 +953,8 @@ export async function startConversion(
 			cause: failure.error,
 			details: {
 				reason: reason === 'unfit' ? (listedReason(row) ?? reason) : reason,
-				...(reason === 'changed' && { gives: start.exact })
+				...(reason === 'changed' && { gives: start.exact }),
+				...(start.needs && { needs: start.needs })
 			}
 		});
 	}
@@ -974,8 +1018,13 @@ export async function canConvert(
 				view.issuances.some((held) => held.equals(asset)) ? 'nothing' : 'unfit'
 			);
 		}
-		await startChecks(c, row, toAsset);
-		return listed ? no(listed) : { ok: true };
+		const bitcoin = await startChecks(c, row, toAsset);
+		if (listed) return no(listed);
+		if (!bitcoin) return { ok: true };
+		// The payment that spends the last units takes a carrier with them.
+		const last = ownUnits(bitcoin) ? carrierMsat(BigInt(ESTIMATE_DUST)) : 0n;
+		const spare = (spareMsat(row) - last) / 1000n;
+		return { ok: true, spareSats: spare > 0n ? spare : 0n };
 	} catch (error) {
 		if (!(error instanceof TapError)) throw error;
 		const needs = error.details?.needs as AssetConversionNeeds | undefined;

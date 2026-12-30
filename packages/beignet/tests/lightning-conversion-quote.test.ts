@@ -1,7 +1,8 @@
 import * as native from 'beignet/lightning';
 import { createHash } from 'crypto';
 import { expect } from 'chai';
-import { lightning, rfq, TapError } from 'ts-tap';
+import { lightning, mssmt, rfq, TapError } from 'ts-tap';
+import { formatHeight, peerFormat } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -17,6 +18,7 @@ import {
 	conversionTermsOf
 } from '../src/lightning-conversion-terms';
 import {
+	conversionAttemptKey,
 	conversionCoinsKey,
 	conversionEraKey,
 	conversionQuotaKey,
@@ -88,6 +90,7 @@ import {
 	OTHER
 } from './lightning-profile-fixture';
 
+const { V0, V1 } = mssmt.BranchVersion;
 /** The code of an error (`Error` for one with none) and its text. */
 const spoken = (error: unknown): string =>
 	`${(error as TapError).code ?? 'Error'} ${(error as Error).message.replace(
@@ -251,12 +254,22 @@ const giving = async (
 				...options
 			}),
 		use: (request): void =>
-			side.store.transaction((tx) =>
+			side.store.transaction((tx) => {
+				const attempt = 'ef'.repeat(32);
 				tx.put(
 					conversionQuoteUseKey(TAKER_HEX, request.id.toString('hex')),
-					JSON.stringify({ version: 1, attempt: 'ef'.repeat(32) })
-				)
-			)
+					JSON.stringify({ version: 1, attempt })
+				);
+				tx.put(
+					conversionAttemptKey(attempt),
+					JSON.stringify({
+						version: 1,
+						attempt,
+						channelId: CHANNEL,
+						state: 'verified'
+					})
+				);
+			})
 	};
 };
 /** The giver's wallet was restored from a backup that held another channel's payout. */
@@ -384,14 +397,14 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 					}
 			// The feerate moves the sale, in a small channel for either side.
 			expect(sales).to.deep.equal([
-				'253 1000000 false 576676',
-				'253 1000000 true 577615',
-				'253 100000 false 50986',
-				'253 100000 true 51925',
-				'5000 1000000 false 571319',
-				'5000 1000000 true 577615',
-				'5000 100000 false 43263',
-				'5000 100000 true 49559'
+				'253 1000000 false 573706',
+				'253 1000000 true 574645',
+				'253 100000 false 48016',
+				'253 100000 true 48955',
+				'5000 1000000 false 568349',
+				'5000 1000000 true 574645',
+				'5000 100000 false 40293',
+				'5000 100000 true 46589'
 			]);
 		});
 
@@ -407,6 +420,76 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				coefficient: 101_000_002n,
 				scale: 0
 			});
+		});
+
+		it('to bitcoin from a wallet without a unit whatever is left of the limit, good for the least that an accept can name, and holds none of the limit', async () => {
+			const none = { local: 600_000n, peer: 0n };
+			const last = { local: 599_999n, peer: 1n };
+			// 100 sats that the wallet pays bring the node 101 units.
+			for (const [maxUnitsIn, pays] of [
+				[0n, PAST_IN],
+				[100n, PAST_IN],
+				[101n, 'priced']
+			] as const)
+				for (const kept of [true, false]) {
+					const g = await giving(false, [entry({ maxUnitsIn })], none);
+					g.channels.push({
+						peerPubkey: TAKER_HEX,
+						state: native.channel.ChannelState.NORMAL,
+						localAssetBalance: 200n,
+						remoteAssetBalance: 200n,
+						dustLimitSatoshis: 354n
+					});
+					const row = `${maxUnitsIn} ${kept}`;
+					expect(
+						await g[kept ? 'serve' : 'price'](g.request()),
+						row
+					).to.deep.equal({ assetRate: ASK, expiry: 1_120n, maxInAsset: 1n });
+					expect(
+						await outcome(
+							g.price(paymentRequest(0x61, { sell: true, msat: 100_000n }))
+						),
+						row
+					).to.equal(pays);
+					// The last unit sells the whole channel, as any does.
+					const one = await giving(false, [entry({ maxUnitsIn })], last);
+					expect(await outcome(one.price(one.request())), row).to.equal(
+						PAST_IN
+					);
+				}
+			const whole = await giving(
+				false,
+				[entry({ maxUnitsIn: 600_000n })],
+				last
+			);
+			expect((await whole.price(whole.request())).maxInAsset).to.equal(
+				worth(600_000n, ASK)
+			);
+			// Nor is it more than one of the channel's quotes, or without a price.
+			const g = await giving(false, [entry()], none);
+			await g.serve(g.request());
+			expect(await refusal(g.price(g.request({ seed: 0x32 })))).to.deep.equal([
+				'ERR_BEIGNET_LN_PRICE_BOUND the channel has a live conversion quote',
+				'live-quote'
+			]);
+			expect(g.side.conversionRows()[conversionQuotaKey(CHANNEL)]).to.equal(
+				JSON.stringify({ version: 1, day: 0, count: 1 })
+			);
+			const stopped = await giving(
+				false,
+				[
+					entry({
+						rate: () => {
+							throw new Error('it is stopped');
+						}
+					})
+				],
+				none
+			);
+			expect(await refusal(stopped.price(stopped.request()))).to.deep.equal([
+				'Error it is stopped',
+				'no-price'
+			]);
 		});
 
 		// TF1 (G-B): the engine lists an asset opening and a converted era to
@@ -925,6 +1008,9 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 			const TOO_FEW = `${REFUSED} Asset conversion giver holds too few units to sell`;
 			const NO_PROOF = `${REFUSED} Asset conversion giver units differ from their history or key`;
 			const RESERVE = `${REFUSED} Asset conversion requires both sides at their channel reserve`;
+			/** What the primary says of itself, whose words the wallet reads of the other side. */
+			const PEER_OLDER = `${REFUSED} the peer does not make the newer transition proof format: update the other side`;
+			const OWN_OLDER = `${REFUSED} the peer makes the newer transition proof format, and this wallet was not made to (splitTreeActivationHeight)`;
 			/** `count` quotes to be paid 100 units each, which the wallet has. */
 			const quotes = async (g: Giving, count: number): Promise<void> => {
 				g.channels.push({
@@ -986,6 +1072,18 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 							g.side.store.transaction((tx) =>
 								tx.put(conversionQuotaKey(CHANNEL), quota(24))
 							)
+					},
+					{
+						name: 'a wallet that does not make the newer proof format',
+						says: PEER_OLDER,
+						word: 'outdated',
+						before: (g) => g.side.format(V1, V0)
+					},
+					{
+						name: 'a primary that does not make it',
+						says: OWN_OLDER,
+						word: 'peer-outdated',
+						before: (g) => g.side.format(V0, V1)
 					},
 					{
 						name: "the primary's side below its reserve",
@@ -1180,6 +1278,43 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				expect(counted(day)).to.equal(undefined);
 			});
 
+			it('promises nothing where one of the two has to be updated first: no quote, no coin and none of the quotes of the day, in either direction', async () => {
+				for (const toAsset of [true, false])
+					for (const [own, peers, says] of [
+						[V1, V0, [PEER_OLDER, 'outdated']],
+						[V0, V1, [OWN_OLDER, 'peer-outdated']]
+					] as const) {
+						// The day is over too, the wallet has a quote and the units
+						// are gone: this comes before all that is read for a price.
+						const g = await giving(toAsset);
+						const at = `${toAsset} ${own}`;
+						g.side.format(own, peers);
+						const rows = new Map(g.side.backend.rows);
+						const read = reads(g);
+						const listed = g.side.wallet.stores.assets;
+						const { listAssets } = listed;
+						let lists = 0;
+						listed.listAssets = (): ReturnType<typeof listAssets> => {
+							lists++;
+							return listAssets();
+						};
+						expect(await told(g), at).to.deep.equal(says);
+						expect([read, lists], at).to.deep.equal([[], 0]);
+						expect(g.side.backend.rows, at).to.deep.equal(rows);
+						expect(g.side.book.list(), at).to.deep.equal([]);
+						// Both make the same one, whichever it is.
+						for (const [n, tree] of [V1, V0].entries()) {
+							g.side.format(tree, tree);
+							g.side.clock.now += 86_400n;
+							expect(
+								await told(g, g.request({ seed: 0x32 + n })),
+								`${at} both ${tree}`
+							).to.deep.equal(['priced', undefined]);
+							expect(counted(g)).to.not.equal(undefined);
+						}
+					}
+			});
+
 			it('comes before the quote where the primary could not pay: it holds nothing, frees the channel at once, and counts as one of the day', async () => {
 				for (const [says, spoil] of [
 					[
@@ -1314,7 +1449,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 			const RECEIVER = OTHER;
 			const ELSEWHERE = 'ce'.repeat(32);
 			/** What the asking wallet sells: its 600,000 sats less what it keeps, at the bid. */
-			const SALE = 576_676n;
+			const SALE = 573_706n;
 			/** The least of a whole coin: a quarter of what the capacity buys beside the sale. */
 			const LEAST = SALE + 247_500n;
 			/** The most of one: half as many units as the capacity buys beside those. */
@@ -1476,6 +1611,12 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						passed
 					],
 					['watched', [first, { ...second, watchOnly: true }], 1_000, passed],
+					[
+						'with a proof that the network takes no more',
+						[first, { ...second, refused: 'old-format' }],
+						1_000,
+						passed
+					],
 					[
 						'with another asset on it',
 						[first, second, beside({ assetId: OTHER_ASSET.toString('hex') })],
@@ -1727,7 +1868,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				const none = await holding([9_000_000n], {}, { maxUnitsIn: 600_000n });
 				const plain = none.request();
 				await none.serve(plain);
-				expect(await starts(none, plain, 800_000n, 1)).to.equal('774676');
+				expect(await starts(none, plain, 800_000n, 1)).to.equal('771706');
 			});
 
 			it('are looked up with the quote counted, which is until the book has it or has refused it', async () => {
@@ -1766,10 +1907,10 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				// fee. Where that is high a smaller wallet has nothing to sell.
 				for (const [listed, told, feeratePerKw, smallest, sells] of [
 					[253, undefined, 5_000, 20_682n, false],
-					[5_000, undefined, 253, 20_241n, true],
+					[5_000, undefined, 253, 20_867n, true],
 					[undefined, 253, 5_000, 20_682n, false],
-					[undefined, 5_000, 253, 20_241n, true],
-					[undefined, undefined, 253, 9_321n, true],
+					[undefined, 5_000, 253, 20_867n, true],
+					[undefined, undefined, 253, 9_642n, true],
 					[undefined, undefined, 5_000, 20_682n, false]
 				] as const)
 					for (const short of [0n, 1n]) {
@@ -1899,8 +2040,8 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						conversionTermsDigest(bytes).toString('hex')
 					)
 				).to.deep.equal([
-					'ce17335c16f81bec0657b6aa7ac8056ffe43619d74a80062a0f5c65327af3988',
-					'54324bf262de8b78b372e7bb8191c30d58abca92321e9c04eece4dd71e0f6e46'
+					'4b05c2a9591f3eadaf24ee4fb56791a6679cbe7e4200f015377ad340b17e2560',
+					'2c5ece7a966f07fa956ee6e6fd3f103aa9e4efa535943b56baaf82b5db26f141'
 				]);
 			});
 
@@ -2074,6 +2215,7 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 				const host = createAssetLightningHost<unknown>({
 					store: lightningStore(fakeBackend(), 'tap/ln/'),
 					hrp: 'taprt',
+					...formatHeight(),
 					...(forwards
 						? { fixedOutputFees: { budgetSatoshis: 10_000n }, forwards: true }
 						: {}),
@@ -2425,7 +2567,8 @@ describe('the conversion quote kind (#2151 T1b)', () => {
 						({
 							listChannels: () => rows,
 							getRawChannel: () => null,
-							getAuxiliaryChannelInfo: () => undefined
+							getAuxiliaryChannelInfo: () => undefined,
+							getPeerCustomRecords: () => peerFormat()
 						}) as unknown as IAssetNode,
 					now: () => p.clock.now
 				});

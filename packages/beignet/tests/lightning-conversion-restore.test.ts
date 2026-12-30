@@ -23,6 +23,7 @@ import {
 } from 'ts-tap';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
 import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import { lightningStore } from '../src/lightning';
 import * as eras from '../src/lightning-asset-era';
 import {
@@ -2180,7 +2181,8 @@ describe('a restored wallet claims a converted channel by era (#2151 T7a)', func
 					node: () =>
 						({
 							listChannels: (): unknown[] => [],
-							getAuxiliaryChannelInfo: (): undefined => undefined
+							getAuxiliaryChannelInfo: (): undefined => undefined,
+							getPeerCustomRecords: peerFormat
 						}) as unknown as IAssetNode,
 					now: () => 1_000n
 				});
@@ -2220,7 +2222,8 @@ describe('a restored wallet claims a converted channel by era (#2151 T7a)', func
 				node: () =>
 					({
 						listChannels: (): unknown[] => [],
-						getAuxiliaryChannelInfo: (): undefined => undefined
+						getAuxiliaryChannelInfo: (): undefined => undefined,
+						getPeerCustomRecords: peerFormat
 					}) as unknown as IAssetNode,
 				now: () => 1_000n
 			});
@@ -2318,7 +2321,8 @@ describe('a restored wallet claims a converted channel by era (#2151 T7a)', func
 					node: () =>
 						({
 							listChannels: (): unknown[] => [],
-							getAuxiliaryChannelInfo: (): undefined => undefined
+							getAuxiliaryChannelInfo: (): undefined => undefined,
+							getPeerCustomRecords: peerFormat
 						}) as unknown as IAssetNode,
 					now: () => 1_000n
 				});

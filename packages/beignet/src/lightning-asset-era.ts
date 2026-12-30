@@ -257,6 +257,11 @@ export interface ConversionEra {
 	participants(): AssetOpenPair<EraParticipant> | undefined;
 	/** The era's funding: the conversion's candidate. */
 	funding(): ConversionEraFunding | undefined;
+	/**
+	 * The commitment feerate the terms set for the era's first state, in
+	 * sat/kw. No round of an asset era changes it.
+	 */
+	feeratePerKw(): number | undefined;
 	/** The `final` part's proofs, digest and output. */
 	finalProofs(): ConversionEraProofs | undefined;
 	/** The seed's exits, this side's and its peer's, from `exit-evidence`. */
@@ -638,6 +643,8 @@ export function conversionEraOf(
 			})
 		),
 		funding: (): ConversionEraFunding | undefined => funding,
+		feeratePerKw: (): number | undefined =>
+			terms()?.firstCommitment?.commitmentFeeratePerKw,
 		// The proofs and their digest as the part keeps them, base64 and hex,
 		// never re-encoded: the round's members compare the proofs as base64,
 		// and the receipts carry them so into the claims.

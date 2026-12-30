@@ -558,8 +558,8 @@ describe('the trades of a primary', function () {
 		// At 1,000 sats a unit, over a channel of 1,000,000 sats. The primary
 		// brings 10 units of its own to the switch where it is the opener.
 		for (const [takerRole, toAsset, room, units, whole] of [
-			['opener', true, undefined, '582', '582'],
-			['acceptor', true, 10n, '383', '393'],
+			['opener', true, undefined, '579', '579'],
+			['acceptor', true, 10n, '380', '390'],
 			['opener', false, undefined, '410', '660'],
 			['acceptor', false, undefined, '250', '660']
 		] as const)
@@ -588,15 +588,24 @@ describe('the trades of a primary', function () {
 			}
 			broken = [];
 			await sign(x.giver);
-			expect(count()).to.deep.equal({ out: 582n, in: 0n });
+			expect(count()).to.deep.equal({ out: 579n, in: 0n });
 		});
 
 		it('are none any more when the switch is given up, on the day that counts them', async () => {
 			const x = await agreed();
 			await sign(x.giver);
+			const [{ peer, id }] = x.w.giver.book.list();
+			x.w.giver.host.noteCoins(ctxOf(x.w.giver).channelId, peer, id, ['a:0']);
+			const quoted = (): [bigint, string[]] => [
+				trades.quoted()[0].units,
+				[...trades.quotedCoins()]
+			];
+			expect(quoted()).to.deep.equal([2_000_000n, ['a:0']]);
 			await x.w.giver.host.abandonConversion(ctxOf(x.w.giver), 'gone');
 			expect(stateOfSwitch(x)).to.equal('abandoned');
 			expect(today()).to.deep.equal({});
+			// Nor does its quote hold anything for the rest of its time.
+			expect(quoted()).to.deep.equal([0n, []]);
 		});
 
 		it('leave the day after alone when the switch is given up then', async () => {
@@ -609,7 +618,7 @@ describe('the trades of a primary', function () {
 			await x.w.giver.host.abandonConversion(ctxOf(x.w.giver), 'gone');
 			expect(today()).to.deep.equal({ [A]: { out: 5n, in: 0n } });
 			clock.ms = START;
-			expect(count()).to.deep.equal({ out: 582n, in: 0n });
+			expect(count()).to.deep.equal({ out: 579n, in: 0n });
 		});
 
 		it('are not signed once the quote has run out, which holds no room any more', async () => {
@@ -630,7 +639,7 @@ describe('the trades of a primary', function () {
 			const { expiry } = decodedAccept(x.w.giver.book.list()[0]);
 			clock.ms = Number(expiry) * 1000 - 1;
 			await sign(x.giver);
-			expect(count()).to.deep.equal({ out: 582n, in: 0n });
+			expect(count()).to.deep.equal({ out: 579n, in: 0n });
 		});
 
 		it('are not signed after a stop, nor once it is lifted: the price is from before', async () => {
@@ -667,7 +676,7 @@ describe('the trades of a primary', function () {
 			await sign(x.giver);
 			trades.resume();
 			await sign(x.giver);
-			expect(count()).to.deep.equal({ out: 582n, in: 0n });
+			expect(count()).to.deep.equal({ out: 579n, in: 0n });
 		});
 
 		describe('that end after the signature', () => {
@@ -685,7 +694,7 @@ describe('the trades of a primary', function () {
 				return x;
 			};
 			const countOf = (toAsset: boolean): Record<Direction, bigint> =>
-				toAsset ? { out: 582n, in: 0n } : { out: 0n, in: 410n };
+				toAsset ? { out: 579n, in: 0n } : { out: 0n, in: 410n };
 			/** The engine says that another transaction has ended the switch. */
 			const revert = async (
 				{ giver: { s }, w, ...x }: Staged,

@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { lightning, rfq } from 'ts-tap';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import {
 	primaryNodePrice,
@@ -218,6 +219,7 @@ describe('the sponsor policy of a primary of the private splice profile', () => 
 		const plain = createAssetLightningHost({
 			store: lightningStore(fakeBackend()),
 			hrp: 'taprt',
+			...formatHeight(),
 			fixedOutputFees: {},
 			forwards: true
 		});
@@ -290,6 +292,7 @@ describe('the sponsor policy of a primary of the private splice profile', () => 
 				createAssetLightningHost({
 					store: lightningStore(fakeBackend()),
 					hrp: 'taprt',
+					...formatHeight(),
 					forwards: true
 				})
 			)

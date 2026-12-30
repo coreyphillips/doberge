@@ -10,6 +10,7 @@ import {
 	type TapError
 } from 'ts-tap';
 import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import {
 	assetLightningBackup,
@@ -2058,6 +2059,7 @@ describe('a restored primary brings home the outputs a conversion gave it (#2151
 				const host = createAssetLightningHost({
 					store: lightningStore(fakeBackend(), 'tap/ln/'),
 					hrp: 'taprt',
+					...formatHeight(),
 					dualFunding: {
 						contribution: (): bigint => 50_000n,
 						selectContribution: async (): Promise<{

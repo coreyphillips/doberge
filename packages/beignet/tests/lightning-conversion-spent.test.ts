@@ -1,6 +1,7 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
-import { lightning, mssmt, rfq, TapError } from 'ts-tap';
+import { lightning, rfq, TapError } from 'ts-tap';
+import { madeTree, peerFormat } from '../../../tests/unit/joint_format';
 import {
 	conversionTermsDigest,
 	conversionTermsOf
@@ -123,14 +124,15 @@ const giver = async (
 	const payments = new AssetPayments({
 		store: side.store,
 		chainParamsHrp: 'taprt',
-		splitTree: mssmt.BranchVersion.V0,
+		splitTree: madeTree(),
 		now: (): bigint => side.clock.now
 	});
 	const book = payments.quotes;
 	const node = {
 		listChannels: (): unknown[] => side.rows,
 		getRawChannel: (): null => null,
-		getAuxiliaryChannelInfo: (): undefined => undefined
+		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getPeerCustomRecords: peerFormat
 	} as unknown as IAssetNode;
 	side.host.link({ quotes: book, node: () => node, now: () => side.clock.now });
 	// The peer's channels hold 200 units each way for payments.
@@ -337,6 +339,46 @@ describe('a conversion quote a start used (#251)', () => {
 		expect(await g.serve(paymentRequest(0x63, g.side.clock.now))).to.equal(
 			'kept'
 		);
+	});
+
+	it('a quote holds units and counts against the limits while its switch goes on, and neither once that was given up, its record pruned or not', async () => {
+		const LIMIT =
+			'ERR_BEIGNET_LN_PRICE_BOUND live quotes would commit this node to pay out more of the asset than maxUnitsOut';
+		const HELD =
+			'ERR_BEIGNET_LN_PRICE_BOUND live quotes hold the units that this conversion would take';
+		const use = conversionQuoteUseKey(TAKER_HEX, id(1).toString('hex'));
+		const record = conversionAttemptKey(id(1).toString('hex'));
+		for (const [coins, maxUnitsOut, refused] of [
+			[1, 100_000_000n, HELD],
+			// What one quote commits the node to, and a coin for each.
+			[2, 990_000n, LIMIT]
+		] as const)
+			for (const pruned of [false, true]) {
+				const g = await giver([entry({ maxUnitsOut })]);
+				g.side.records = ownedCoins(Array<bigint>(coins).fill(1_000_000n));
+				const other = (seed: number): Promise<string> =>
+					g.serve(g.request(seed, CHANNELS[1]));
+				expect(await g.serve(g.request(1))).to.equal('kept');
+				expect(await other(2)).to.equal(refused);
+				expect(await g.verify(id(1), 1)).to.equal(true);
+				expect(await other(3)).to.equal(refused);
+				await g.side.host.abandonConversion(g.ctx(1), 'the peer ended it');
+				// A row that does not read says nothing of the end.
+				const rows = g.side.conversionRows();
+				for (const key of [use, record]) {
+					g.side.store.transaction((tx) => tx.put(key, '['));
+					expect(await other(4), key).to.equal(refused);
+					g.side.store.transaction((tx) => tx.put(key, rows[key]));
+				}
+				if (pruned) g.side.store.transaction((tx) => tx.remove(record));
+				expect(
+					rfq.decodeAccept(Buffer.from(g.book.get(TAKER, id(1))!.accept, 'hex'))
+						.expiry > g.side.clock.now
+				).to.equal(true);
+				expect(await other(5), `${refused} ${pruned}`).to.equal('kept');
+				// The quote itself begins nothing more.
+				expect(await g.verify(id(1), 2)).to.equal(false);
+			}
 	});
 
 	it('T9.3: a verify that declines at any check spends nothing, and the quote stays usable by its rules', async () => {
@@ -662,7 +704,8 @@ describe('a conversion quote a start used (#251)', () => {
 		const side = await conversionSide({ linked: false });
 		const node = {
 			listChannels: (): unknown[] => [],
-			getAuxiliaryChannelInfo: (): undefined => undefined
+			getAuxiliaryChannelInfo: (): undefined => undefined,
+			getPeerCustomRecords: peerFormat
 		} as unknown as IAssetNode;
 		expect(() =>
 			side.host.link({

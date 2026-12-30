@@ -149,9 +149,11 @@ async function importedFiles(
 	const internal = tapgarden.keyFromRecord(keys.anchor).pubKey;
 	const out: { record: tapgarden.OwnedAssetRecord; file: Buffer }[] = [];
 	for (const [i, file] of files.entries()) {
-		const snap = await proof.verifyFile(
-			file,
-			wallet.freighter.verifierContext()
+		// Whatever its format, this close is over: units that only an activation
+		// height refuses come home marked, as a claim's do.
+		const { result: snap, refused } = await proof.verifyKept(
+			wallet.freighter.verifierContext(),
+			(context) => proof.verifyFile(file, context)
 		);
 		const last = proof.fileLastProof(file);
 		const a = snap.asset;
@@ -184,6 +186,7 @@ async function importedFiles(
 				...(a.groupKey && { groupKey: hex(a.groupKey.groupPubKey) }),
 				watchOnly: false,
 				spentExternally: !unspent,
+				...(refused && { refused }),
 				scriptKeyDescriptor: keys.script,
 				anchorKeyDescriptor: keys.anchor
 			}

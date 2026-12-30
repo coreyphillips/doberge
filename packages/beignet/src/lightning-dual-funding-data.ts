@@ -4,11 +4,15 @@ import {
 	encoding,
 	keychain,
 	lightning,
+	mssmt,
 	proof,
 	tapgarden,
 	type tappsbt
 } from 'ts-tap';
+import { treeOfVersion, type FormatVersion } from './lightning-dual-format';
 import type { AssetOpenPair, IAssetOpenContext } from './lightning-engine';
+
+const { V0, V1 } = mssmt.BranchVersion;
 // Both holders use one input and a single new P2TR wallet output. The longer
 // delayed leaf plus its revoke and asset siblings bounds either witness.
 function payoutVbytes(leafSize: number): number {
@@ -112,7 +116,8 @@ export interface DualFundingPolicy {
 	}>;
 }
 export interface Proposal {
-	version: 1;
+	/** The version of its split trees (`versionOfTree`). */
+	version: FormatVersion;
 	attempt: string;
 	owner: Side;
 	jointKey: string;
@@ -154,10 +159,13 @@ export interface LocalPlan {
  * Version 2 is a splice's alone (#245): its funding output's files, one per
  * issuance, in `prove()` order, since a Taproot Assets file carries the
  * whole file of every input, so each other output's file repeats the
- * funding's history.
+ * funding's history. Version 3 says that the funding's split trees, and
+ * those of every commitment on it, are of the newer version, and those of
+ * the other two that they are of the older one: a splice's holds the files
+ * version 2 does, any other those of version 1.
  */
 export interface FundingEvidence {
-	version: 1 | 2;
+	version: 1 | 2 | 3;
 	purpose?: 'splice';
 	attempt: string;
 	files: string[];
@@ -250,7 +258,7 @@ export function checkedPair(
 	const pair = raws.map((raw, i) => {
 		const p = unpack<Proposal>(raw);
 		if (
-			p.version !== 1 ||
+			p.version !== local.proposal.version ||
 			p.attempt !== hex(ctx.attempt) ||
 			p.owner !== (i === 0 ? 'initiator' : 'acceptor') ||
 			!Array.isArray(p.assets) ||
@@ -366,6 +374,7 @@ export function publicRequest(
 		termsDigest,
 		stxo: true,
 		spender: true,
+		splitTree: treeOfVersion(pair[0].version),
 		groupKey: pair[0].group ? unhex(pair[0].group, 33) : undefined,
 		initiatorKey: unhex(pair[0].jointKey, 32),
 		acceptorKey: unhex(pair[1].jointKey, 32),
@@ -374,51 +383,94 @@ export function publicRequest(
 		balances: [...balances.values()]
 	};
 }
-export function encodeFundingEvidence(
+const base64Files = (files: proof.File[]): string[] =>
+	files.map((f) => bytes(proof.encodeFile(f)));
+/** The bundle of an opening or a conversion: every output's files. */
+export const encodeFundingEvidence = (
 	id: string,
 	files: proof.File[],
-	purpose?: 'splice'
-): Buffer {
-	return pack({
-		version: 1,
-		...(purpose ? { purpose } : {}),
+	splitTree: mssmt.BranchVersion
+): Buffer =>
+	pack({
+		version: splitTree === V1 ? 3 : 1,
 		attempt: id,
-		files: files.map((f) => bytes(proof.encodeFile(f)))
+		files: base64Files(files)
 	} satisfies FundingEvidence);
-}
-/** A splice's version 2 bundle (#245): its funding output's files alone, in `prove()` order. */
-export const encodeSpliceFundingEvidence = (
+/**
+ * The bundle of a splice begun before one held its funding output's files
+ * alone: every output's files, and split trees of the older version, as all
+ * of its time.
+ */
+export const encodeWholeSpliceEvidence = (
 	id: string,
 	files: proof.File[]
 ): Buffer =>
 	pack({
-		version: 2,
+		version: 1,
 		purpose: 'splice',
 		attempt: id,
-		files: files.map((f) => bytes(proof.encodeFile(f)))
+		files: base64Files(files)
 	} satisfies FundingEvidence);
+/** A splice's bundle of its funding output's files alone (#245), in `prove()` order. */
+export const encodeSpliceFundingEvidence = (
+	id: string,
+	files: proof.File[],
+	splitTree: mssmt.BranchVersion
+): Buffer =>
+	pack({
+		version: splitTree === V1 ? 3 : 2,
+		purpose: 'splice',
+		attempt: id,
+		files: base64Files(files)
+	} satisfies FundingEvidence);
+/** A bundle's fields without its files read, refused where they are out of form. */
+function readEvidence(raw: Buffer): FundingEvidence & { alone: boolean } {
+	const o = unpack<FundingEvidence>(raw);
+	unhex(o.attempt, 32);
+	const splice = o.purpose === 'splice';
+	const alone = splice && (o.version === 2 || o.version === 3);
+	if (
+		(o.version !== 1 && !(o.version === 2 && splice) && o.version !== 3) ||
+		!Array.isArray(o.files) ||
+		!o.files.length ||
+		(o.purpose !== undefined && !splice) ||
+		o.files.length > (alone ? 3 : splice ? 15 : 9)
+	)
+		throw Error('Invalid funding proof bundle');
+	return { ...o, alone };
+}
+const evidenceTree = (
+	o: Pick<FundingEvidence, 'version'>
+): mssmt.BranchVersion => (o.version === 3 ? V1 : V0);
 /**
- * A bundle's attempt, version and files, and each file's bytes as the
- * bundle holds them. Version 2 is read only as a splice's, with one to
- * three files (one per issuance); version 1 as always, up to 15 files for a
- * splice and 9 otherwise.
+ * The version of the split trees of a funding, as its proof bundle says it:
+ * of the transfer that made it, and of every commitment that spends it.
+ */
+export const fundingTree = (raw: Buffer): mssmt.BranchVersion =>
+	evidenceTree(readEvidence(raw));
+/**
+ * As `fundingTree`, of a bundle in base64 as a row holds it. A bundle can
+ * have 4 MiB, and its version is what it begins with: no more of it is read.
+ */
+export const storedFundingTree = (proofs: string): mssmt.BranchVersion =>
+	Buffer.from(proofs.slice(0, 16), 'base64').toString() === '{"version":3'
+		? V1
+		: V0;
+/**
+ * A bundle's attempt, version and files, each file's bytes as the bundle
+ * holds them, its funding's split trees (`fundingTree`), and whether it
+ * holds the funding output's files alone (`alone`). Those are one to three,
+ * one per issuance; else up to 15 files for a splice and 9 otherwise.
  */
 export function fundingFiles(raw: Buffer): {
 	id: string;
-	version: 1 | 2;
+	version: FundingEvidence['version'];
+	splitTree: mssmt.BranchVersion;
+	alone: boolean;
 	files: proof.File[];
 	fileBytes: Buffer[];
 } {
-	const o = unpack<FundingEvidence>(raw);
-	unhex(o.attempt, 32);
-	if (
-		(o.version !== 1 && !(o.version === 2 && o.purpose === 'splice')) ||
-		!Array.isArray(o.files) ||
-		!o.files.length ||
-		(o.purpose !== undefined && o.purpose !== 'splice') ||
-		o.files.length > (o.version === 2 ? 3 : o.purpose === 'splice' ? 15 : 9)
-	)
-		throw Error('Invalid funding proof bundle');
+	const o = readEvidence(raw);
 	// One file at a time, as before, so a bundle bad in two files refuses
 	// with the first file's error.
 	const files: proof.File[] = [],
@@ -428,7 +480,14 @@ export function fundingFiles(raw: Buffer): {
 		fileBytes.push(b);
 		files.push(proof.decodeFile(b));
 	}
-	return { id: o.attempt, version: o.version, files, fileBytes };
+	return {
+		id: o.attempt,
+		version: o.version,
+		splitTree: evidenceTree(o),
+		alone: o.alone,
+		files,
+		fileBytes
+	};
 }
 export const descriptorHash = (o: lightning.DualFundingOutput): Buffer => {
 	if (o.role === 'withdrawal')

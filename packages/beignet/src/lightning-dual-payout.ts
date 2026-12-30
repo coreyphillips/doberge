@@ -24,8 +24,10 @@ import {
 } from './lightning-dual-payout-receipt';
 import {
 	confirmedPayoutHistories,
-	lineageFunding
+	lineageFunding,
+	verifyClaim
 } from './lightning-dual-payout-history';
+import { treeOfCommitment } from './lightning-dual-format';
 import { delayedAssetPayout } from './lightning-dual-revocation';
 import type { DualRecoveryLocator } from './lightning-dual-backup';
 import { recoverHtlcPayout } from './lightning-dual-htlc-payout';
@@ -510,8 +512,7 @@ export class PayoutWallet {
 		);
 		if (this.closed || (state && state !== 'confirmed')) return;
 		await tapgarden.refreshChainInclusion(this.wallet.chain, { files }, 1);
-		const verifier = this.wallet.freighter.verifierContext();
-		for (const f of files) await proof.verifyFile(f, verifier);
+		for (const f of files) await verifyClaim(this.wallet, f);
 		if (this.closed) return;
 		for (const f of files) {
 			const last = proof.fileLastProof(f);
@@ -527,7 +528,7 @@ export class PayoutWallet {
 					anchorKey: tapgarden.keyFromRecord(held.anchor)
 				},
 				undefined,
-				{ markSpentExternally: true }
+				{ markSpentExternally: true, keepRefused: true }
 			);
 			if (this.closed) return;
 			if (
@@ -778,7 +779,13 @@ export class PayoutWallet {
 			ctx.fundingLineage,
 			conversion
 		);
-		return { selected, histories, payoutKey, delayed };
+		return {
+			selected,
+			histories,
+			payoutKey,
+			delayed,
+			splitTree: treeOfCommitment(verified)
+		};
 	}
 
 	private async build(
@@ -789,7 +796,7 @@ export class PayoutWallet {
 		verified?: Awaited<ReturnType<PayoutWallet['verifyPayout']>>
 	): Promise<Transaction | null> {
 		const { parent, outputIndex, feeRate, delay } = ctx;
-		const { selected, histories, payoutKey, delayed } =
+		const { selected, histories, payoutKey, delayed, splitTree } =
 			verified ?? (await this.verifyPayout(ctx, local, source));
 		if (
 			verified &&
@@ -822,7 +829,7 @@ export class PayoutWallet {
 			relativeLockTime: 0n,
 			stxo: true,
 			spender: true,
-			splitTree: tapchannel.JOINT_SPLIT_TREE
+			splitTree
 		});
 		for (const packet of prepared.packets) {
 			if (packet.inputs.length !== 1) throw Error('Ambiguous payout input');

@@ -1,6 +1,7 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { lightning, mssmt, proof, rfq } from 'ts-tap';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -370,6 +371,7 @@ describe('a channel of the private splice profile beside the overlay', () => {
 		const host = createAssetLightningHost({
 			store: lightningStore(fakeBackend()),
 			hrp: 'taprt',
+			...formatHeight(),
 			fixedOutputFees: {},
 			forwards: true
 		});

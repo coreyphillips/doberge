@@ -454,8 +454,15 @@ may offer it on regtest
   the channel moves as before.
 - **The whole balance converts.** To an asset, the wallet's bitcoin in the
   channel buys units at the quote's rate, less what it keeps to carry ten
-  asset payments in a row. To bitcoin, the wallet sells all its units. Part
+  asset payments in a row and to pay the fee of one conversion back, at most a
+  tenth of what it trades. To bitcoin, the wallet sells all its units. Part
   of a balance cannot be converted.
+- **Back to bitcoin without units.** What the units do not cover of the fee
+  comes out of the wallet's bitcoin in the channel, so a wallet that has spent
+  every unit can convert back as well. It cannot once payments have used that
+  bitcoin, or the feerate is much higher than it was: the refusal is
+  `fee-short` and says how much is missing. Until the wallet is paid again, or
+  the feerate is low enough, only a force close is left.
 - **Being paid after it.** A wallet can be paid no more units over the
   converted channel than its primary holds on its side. By default that is
   none, so the wallet can only send at first. A primary with a
@@ -464,8 +471,8 @@ may offer it on regtest
   the trade name them (`receiveUnits`), and the wallet pays and keeps the
   same bitcoin either way. They are 0 when the primary has none to spare,
   when either end runs an earlier version, and on a channel too small for
-  units on both sides: below 9,320 sats at a commitment feerate of 253
-  sat/kw, 20,240 at 5,000.
+  units on both sides: below about 9,800 sats at a commitment feerate of 253
+  sat/kw, 21,000 at 5,000.
 - **Which channels convert.**
   - To bitcoin: an asset channel of the private splice profile that holds
     units of one issuance. A channel holding units of more than one
@@ -526,27 +533,28 @@ may offer it on regtest
   hosts of this library and a payer: both directions, the wallet as the
   channel's opener and as its acceptor, conversions back and again, splices
   over converted channels, the primary's cancel, reverts, reorganisations,
-  restarts at each step, force closes, a breach, restores and the
-  cooperative close. Five of these ran again with units of the primary's own
-  in the conversion. Every host in it checked transfer proofs by the
-  stricter rules mainnet has had since block 971,750, and not in the proof
-  format it has needed since block 978,493, which channels of the private
-  splice profile do not make yet: `dualFunding` and
-  `splitTreeActivationHeight` are refused together. Use Beignet 0.47.11 or
-  later: the run needed fixes that earlier releases lack. 0.47.9 added the
-  plain channel that opens ready to convert, the reserve rule and the hold
-  of a refused adoption. 0.47.10 ended two limits: each chain read that
-  failed while the node checked an old conversion again was reported as an
-  error, now one report after three in a row (beignet#2383), and the coins
-  of an opening or a splice that ended were kept from funding again, but for
-  one case ([below](#limits-still-open), beignet#2311). 0.47.11 ends two
-  more: a payment into a channel, or an invoice over it, refused while the
-  channel's last splice was being checked again (beignet#2398), and a final
-  wallet that could refuse to start after a reboot (beignet#2399). Start
-  each existing final wallet once on 0.47.11 before its machine reboots, so
-  that it takes the new record. The engine can no longer tell a clone or a
-  snapshot of the whole volume from the original: never start one beside
-  it, and never go back to one.
+  restarts at each step, force closes, a breach, restores and the cooperative
+  close. Five of these ran again with units of the primary's own in the
+  conversion. Every host in it checked transfer proofs by the stricter rules
+  mainnet has had since block 971,750, and made the proof format from before
+  block 978,493. Ten of these runs were made again with
+  `splitTreeActivationHeight` at block 1, so in the format mainnet has needed
+  since that block: an opening, conversions both ways, the primary's cancel, a
+  revert, force closes, a breach and the cooperative close. tapd v0.8.9
+  verified the proofs of each. Use Beignet 0.47.11 or later: the run needed
+  fixes that earlier releases lack. 0.47.9 added the plain channel that opens
+  ready to convert, the reserve rule and the hold of a refused adoption.
+  0.47.10 ended two limits: each chain read that failed while the node checked
+  an old conversion again was reported as an error, now one report after three
+  in a row (beignet#2383), and the coins of an opening or a splice that ended
+  were kept from funding again, but for one case ([below](#limits-still-open),
+  beignet#2311). 0.47.11 ends two more: a payment into a channel, or an
+  invoice over it, refused while the channel's last splice was being checked
+  again (beignet#2398), and a final wallet that could refuse to start after a
+  reboot (beignet#2399). Start each existing final wallet once on 0.47.11
+  before its machine reboots, so that it takes the new record. The engine can
+  no longer tell a clone or a snapshot of the whole volume from the original:
+  never start one beside it, and never go back to one.
 - **Going back, and moving to 0.47.9 or later.** While a channel of the private
   splice profile, converted or not, is open and has taken a payment or a
   splice, do not go back to an earlier build of this library or of

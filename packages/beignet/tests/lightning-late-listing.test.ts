@@ -3,6 +3,7 @@ import { Transaction } from 'bitcoinjs-lib';
 import {
 	asset,
 	lightning,
+	mssmt,
 	proof,
 	tapchannel,
 	tapchannelmsg,
@@ -145,7 +146,7 @@ const channel = async (): Promise<Channel> => {
 		],
 		stxo: true,
 		spender: true,
-		splitTree: tapchannel.JOINT_SPLIT_TREE
+		splitTree: request.splitTree
 	};
 	const built = tapchannel.completeJointCommitment(
 		joint,
@@ -283,7 +284,8 @@ const payout = async (): Promise<Closed> => {
 		feeRate: 1,
 		fundingProofs: encodeFundingEvidence(
 			c.id,
-			c.receipts.map((r) => r.provenance)
+			c.receipts.map((r) => r.provenance),
+			mssmt.BranchVersion.V0
 		),
 		exitProofs: tapchannelmsg.encodeCommitment(c.commitment),
 		signSweep: (): Buffer[] => [
@@ -690,7 +692,7 @@ describe('the units of a channel of the older proof format that is closed once a
 			relativeLockTime: 0n,
 			stxo: true,
 			spender: true,
-			splitTree: tapchannel.JOINT_SPLIT_TREE
+			splitTree: mssmt.BranchVersion.V0
 		});
 		const request = tapchannel.virtualSigningRequest(
 			sweep.packets[0],

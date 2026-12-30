@@ -56,15 +56,51 @@ from this repository before it.
   back good. Before that a close which would lose units is refused
   (`ERR_BEIGNET_LN_CLOSE`, reason `peer-outdated`) or not joined. A force
   close gives back its bitcoin and loses the units while both sides hold some.
-  Either side's node makes one on its own when a close is not finished after
-  ten blocks, so have no close under way when you update. An earlier version
-  cannot read a channel that this one opened on those networks, so do not go
-  back to one until it is closed ([channels of the older proof
-  format](docs/beignet.md#channels-of-the-older-proof-format)).
+  Ask for no close before both sides are updated: one that the earlier version
+  finishes loses the units of both. If one is under way and not finished,
+  update both sides right after each other and keep both running until it is
+  done, since either side's node closes by force on its own after ten blocks.
+  An earlier version cannot read a channel that this one opened on those
+  networks, so do not go back to one until it is closed ([channels of the
+  older proof format](docs/beignet.md#channels-of-the-older-proof-format)).
 - Asset Lightning: channels with tapd v0.8.9 or later are refused at their
-  opening until they have been run with this library, and `dualFunding` is
-  refused together with `splitTreeActivationHeight` until its channels make the
-  new format too.
+  opening until they have been run with this library.
+- Asset Lightning: channels of the private splice profile (`dualFunding`,
+  regtest only) make the new format too, where `splitTreeActivationHeight` asks
+  for it: their openings, splices, conversions in both directions and closes
+  together. Both sides need this version and the option. A side that lacks it
+  is refused before anything is chosen, reserved or signed, and the refusal
+  says which one it is: `ASSET_CONVERSION_REASONS` has the new words
+  `peer-outdated` and `outdated`, which `canConvert`, `quoteConversion` and
+  `startConversion` give. A channel made without the option carries no more
+  payments once it is on (`ERR_BEIGNET_LN_OLD_CHANNEL`), until its next splice
+  or conversion makes it one of the new format. Units that the network takes no
+  more are never chosen for such a channel, and a wallet's extension does not
+  count them. Without the option nothing changes
+  ([channels with two contributors](docs/beignet.md#opening-with-two-contributors-on-regtest)).
+- Asset Lightning: a wallet that has spent every unit of its channel can
+  convert it back to bitcoin, and so can one whose units are worth less than
+  the fee. What they do not cover comes out of the wallet's bitcoin in the
+  channel, as long as that keeps its reserve. Until now such a wallet had a
+  force close and nothing else. Where the bitcoin does not cover it either, the
+  refusal is `fee-short`, a new word of `ASSET_CONVERSION_REASONS`, and
+  `details.needs` says how much is missing. In a quote back to bitcoin
+  `estimate.units` can be 0 and `estimate.bitcoinMsat` below 0,
+  `startConversion` takes `gives: 0n`, and `canConvert` says with `spareSats`
+  what the wallet's bitcoin can pay of a fee. So that there is some, a
+  conversion to an asset now leaves the wallet the fee of one conversion back,
+  at most a tenth of what it trades: it buys a little less for the same
+  balance, and the smallest channel with units on both sides grows by some
+  hundred sats. Payments may use it. To an asset, and back without enough units
+  for the fee, both sides need this version, or the terms are refused before
+  anything is reserved or signed. In the extension a switch, its quote and its
+  row in the history have `feeFromBalanceSats`, `GET /switch` warns with
+  `SWITCH_FEE_SHORT` before the last units are spent, and a quote and a start
+  refuse with it ([what a switch
+  trades](docs/beignet.md#switching-the-channel)).
+- Asset Lightning: the quote of a conversion that was given up no longer counts
+  on the primary's outputs of units, or against its limits, for the rest of its
+  time. The primary told other wallets to wait for it, up to ten minutes.
 - Asset Lightning: a primary gives a wallet that converts to an asset one
   output of its units whole where one fits, and gets the same output back. It
   sells a part of it and brings the rest, so no change is left and nothing has

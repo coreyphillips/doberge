@@ -22,6 +22,7 @@ import {
 	type Proposal,
 	type Side
 } from './lightning-dual-funding-data';
+import type { FormatVersion } from './lightning-dual-format';
 import { conversionLocalKey } from './lightning-dual-conversion-store';
 import { selectAssets } from './lightning-dual-proposal';
 import type { IAssetConversionTerms } from './lightning-engine';
@@ -248,7 +249,8 @@ export interface ConversionBitcoinOutput {
  * from 1000 and wallet coins from 3000, by twos.
  */
 export interface ConversionProposal {
-	version: 1;
+	/** The version of its split trees (`versionOfTree`). */
+	version: FormatVersion;
 	attempt: string;
 	channelId: string;
 	termsDigest: string;

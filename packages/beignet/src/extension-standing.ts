@@ -59,6 +59,8 @@ export interface AssetExtensionSwitch {
 	/** What the wallet can be paid right after a switch to an asset. */
 	receiveUnits: string | null;
 	feeSats: number | null;
+	/** What of the fee the units did not cover, on the way back to bitcoin: the wallet's bitcoin in the channel paid it. */
+	feeFromBalanceSats: number | null;
 	/** The transaction that makes the switch, once there is one. */
 	txid: string | null;
 	/** The blocks it has, up to `needed`. */
@@ -99,6 +101,7 @@ export const NEW_SWITCH = {
 	gives: null,
 	gets: null,
 	receiveUnits: null,
+	feeFromBalanceSats: null,
 	txid: null,
 	confirmations: null,
 	needed: CONVERSION_LOCK_DEPTH,
@@ -154,15 +157,20 @@ export const sidesOf = (
 	assetId: Buffer,
 	{ units, bitcoinMsat }: Pick<AssetConversionTrade, 'units' | 'bitcoinMsat'>
 ): Pick<SwitchAct, 'units' | 'sats'> &
-	Record<'gives' | 'gets', NonNullable<SwitchAct['gives']>> => {
+	Record<'gives' | 'gets', NonNullable<SwitchAct['gives']>> & {
+		feeFromBalanceSats: number;
+	} => {
 	const back = to === 'bitcoin';
 	const asset = { assetId: hex(assetId), units: String(units) };
-	const sats = Number((bitcoinMsat + (back ? 0n : 999n)) / 1000n);
+	/** The units pay less than the fee: nothing comes in, and the rest of it leaves. */
+	const short = bitcoinMsat < 0n;
+	const sats = short ? 0 : Number((bitcoinMsat + (back ? 0n : 999n)) / 1000n);
 	return {
 		units: asset.units,
 		sats,
 		gives: back ? asset : { sats },
-		gets: back ? { sats } : asset
+		gets: back ? { sats } : asset,
+		feeFromBalanceSats: short ? Number((999n - bitcoinMsat) / 1000n) : 0
 	};
 };
 const tradeOf = (
@@ -170,7 +178,13 @@ const tradeOf = (
 	trade: AssetConversionTrade
 ): Pick<
 	SwitchAct,
-	'units' | 'sats' | 'gives' | 'gets' | 'feeSats' | 'receiveUnits'
+	| 'units'
+	| 'sats'
+	| 'gives'
+	| 'gets'
+	| 'feeSats'
+	| 'feeFromBalanceSats'
+	| 'receiveUnits'
 > => ({
 	...sidesOf(to, trade.assetId, trade),
 	feeSats: Number(trade.feeSats),
@@ -326,6 +340,7 @@ export const answerOf = (
 		gets,
 		receiveUnits,
 		feeSats,
+		feeFromBalanceSats,
 		txid,
 		confirmations,
 		needed,
@@ -341,6 +356,7 @@ export const answerOf = (
 	gets,
 	receiveUnits,
 	feeSats,
+	feeFromBalanceSats,
 	txid,
 	confirmations,
 	needed,

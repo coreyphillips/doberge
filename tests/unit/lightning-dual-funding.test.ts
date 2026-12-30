@@ -5,9 +5,16 @@ import {
 	completeDualFunding,
 	prepareDualFunding
 } from '../../src/lightning/dual-funding';
+import { BranchVersion } from '../../src/mssmt';
 import * as proof from '../../src/proof';
 import { jointFundingScript } from '../../src/tapchannel';
-import { acknowledge, fixture, pub, secret } from './dual_funding_fixtures';
+import {
+	acknowledge,
+	checkSplitTrees,
+	fixture,
+	pub,
+	secret
+} from './dual_funding_fixtures';
 
 describe('dual-funded virtual transfer of an asset into a channel', () => {
 	it('verifies both owners and returns agreed change, joint funding and confirmed histories for the same issuance', async () => {
@@ -98,6 +105,61 @@ describe('dual-funded virtual transfer of an asset into a channel', () => {
 			expect(receipt.assetId).deep.equal(request.balances[0].assetId);
 			expect(receipt.proof.additionalInputs).to.have.length(1);
 		}
+	});
+
+	it('divides the units in the split tree that the request names, which both consents bind', async () => {
+		const { env, owners, keys, request, verification } = await fixture();
+		await checkSplitTrees(
+			{ env, context: verification.context },
+			async (splitTree) => {
+				const plan = await prepareDualFunding(
+					{ ...request, splitTree },
+					verification
+				);
+				const acks = acknowledge(plan.layoutDigest);
+				const witnesses = await Promise.all(
+					authorizeDualFunding(plan, acks).map(async (spend) => {
+						const i = spend.owner === 'initiator' ? 0 : 1;
+						return {
+							...spend,
+							signature: await owners[i].signVirtualTx({
+								key: keys[i],
+								sigHash: spend.sigHash
+							})
+						};
+					})
+				);
+				return { ...plan, ...completeDualFunding(plan, acks, witnesses) };
+			}
+		);
+		for (const splitTree of [undefined, 2, '1'])
+			await assert.rejects(
+				prepareDualFunding(
+					{ ...request, splitTree: splitTree as BranchVersion },
+					verification
+				),
+				/unsupported dual funding terms/
+			);
+	});
+
+	it('binds the split tree also where nothing is divided, since the commitments on the funding follow it', async () => {
+		const { request, verification } = await fixture();
+		const [{ assetId }] = request.balances;
+		const digest = async (splitTree: BranchVersion): Promise<Buffer> =>
+			(
+				await prepareDualFunding(
+					{
+						...request,
+						splitTree,
+						balances: [{ assetId, initiator: 600n, acceptor: 400n }],
+						outputs: request.outputs.filter((o) => o.role === 'funding')
+					},
+					verification
+				)
+			).layoutDigest;
+		expect(await digest(BranchVersion.V0)).not.deep.equal(
+			await digest(BranchVersion.V1)
+		);
 	});
 
 	it('refuses an absent owner acknowledgement, a substituted layout and any spend without a verified history and live prevout', async () => {

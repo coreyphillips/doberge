@@ -61,7 +61,7 @@ function request(
 			hash: proof.txid(funding),
 			index: ctx.candidate.fundingOutputIndex
 		};
-	const files = fundingFiles(ctx.funding.fundingProofs).files;
+	const { files, splitTree } = fundingFiles(ctx.funding.fundingProofs);
 	const fundingProofs = files
 		.map(proof.fileLastProof)
 		.filter((p) => p.inclusionProof.outputIndex === fundingOutpoint.index);
@@ -173,7 +173,7 @@ function request(
 		balances,
 		stxo: true,
 		spender: true,
-		splitTree: tapchannel.JOINT_SPLIT_TREE
+		splitTree
 	};
 }
 export async function signViews(

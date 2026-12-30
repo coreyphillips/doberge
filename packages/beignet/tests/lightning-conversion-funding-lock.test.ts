@@ -655,7 +655,7 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 				const rebundled = (list: proof.File[], id = bundle.id): string =>
 					JSON.stringify({
 						...final,
-						proofs: bytes(encodeFundingEvidence(id, list))
+						proofs: bytes(encodeFundingEvidence(id, list, bundle.splitTree))
 					});
 				const broken = files.map((f) => proof.decodeFile(proof.encodeFile(f)));
 				expect(brokenWitness(broken), 'a witness to change').to.equal(true);

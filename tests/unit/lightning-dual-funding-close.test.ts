@@ -3,7 +3,14 @@ import { createHash } from 'node:crypto';
 import { asset, lightning, proof } from '../../src';
 import { NUMS_KEY } from '../../src/asset/burn';
 import { assemble, consent } from '../../src/lightning/dual-funding-plan';
-import { acknowledge, pub, secret, sign } from './dual_funding_fixtures';
+import { BranchVersion } from '../../src/mssmt';
+import {
+	acknowledge,
+	checkSplitTrees,
+	pub,
+	secret,
+	sign
+} from './dual_funding_fixtures';
 import { groupedFundingFixture } from './dual_grouped_funding_fixture';
 import {
 	convert,
@@ -28,6 +35,7 @@ import {
 	type PlainKeys,
 	type WithdrawalOutput
 } from './dual_close_fixture';
+import { itOlder, otherTree } from './joint_format';
 
 type Req = lightning.ChannelCloseRequest;
 type Output = lightning.ChannelCloseOutput;
@@ -572,6 +580,33 @@ describe('a cooperative close: determinism', function () {
 			);
 		});
 
+	it('divides the units in the split tree that the request names', async () => {
+		const fx = await close();
+		await checkSplitTrees(fx, async (splitTree) => {
+			const { plan, completed } = await runClose(fx, {
+				...fx.request,
+				splitTree
+			});
+			return { ...plan, ...completed };
+		});
+	});
+
+	it('binds the split tree in its digest also where one side holds every unit, so that nothing is divided', async () => {
+		const { request, verification } = await close(K3);
+		const digests = await Promise.all(
+			[request.splitTree, otherTree()].map(
+				async (splitTree) =>
+					(
+						await lightning.prepareChannelClose(
+							{ ...request, splitTree },
+							verification
+						)
+					).layoutDigest
+			)
+		);
+		assert(!digests[0].equals(digests[1]));
+	});
+
 	it('D2: every field of the plan digest that can change alone changes it', async () => {
 		const fx = await close();
 		const r = fx.request;
@@ -593,6 +628,7 @@ describe('a cooperative close: determinism', function () {
 		});
 		const variants: [string, Req][] = [
 			['the terms', { ...r, termsDigest: secret(83) }],
+			['the split trees', { ...r, splitTree: otherTree() }],
 			['the attempt', { ...r, attemptId: secret(84) }],
 			['the initiator key', { ...r, initiatorKey: xonly(pub(52)) }],
 			['the acceptor key', { ...r, acceptorKey: xonly(pub(52)) }],
@@ -691,49 +727,55 @@ describe('a cooperative close: determinism', function () {
 		);
 	});
 
-	it("D3: K1's layout digest equals the bytes assembled by hand", async () => {
-		const fx = await close();
-		const { plan } = await runClose(fx);
-		const { packets } = consent(plan, fx.consent(plan.layoutDigest));
-		assert.equal(packets.length, 2);
-		const histories = [...fx.request.parent.histories].sort((a, b) =>
-			Buffer.compare(
-				asset.assetId(proof.fileLastProof(a).asset),
-				asset.assetId(proof.fileLastProof(b).asset)
-			)
-		);
-		const { value } = fx.parent.anchor.txOut[fx.parent.outpoint.index];
-		assert.equal(
-			hex(plan.layoutDigest),
-			hex(handLayout(fx.request, value, histories, packets))
-		);
-	});
-
-	it('D3: K1 and P1 keep their plan digest, transaction and proof digest, as recorded from a run of the code commit', async () => {
-		const golden = async (fx: CloseFixture): Promise<string[]> => {
-			const { plan, completed } = await runClose(fx);
-			return [
+	itOlder(
+		"D3: K1's layout digest equals the bytes assembled by hand",
+		async () => {
+			const fx = await close();
+			const { plan } = await runClose(fx);
+			const { packets } = consent(plan, fx.consent(plan.layoutDigest));
+			assert.equal(packets.length, 2);
+			const histories = [...fx.request.parent.histories].sort((a, b) =>
+				Buffer.compare(
+					asset.assetId(proof.fileLastProof(a).asset),
+					asset.assetId(proof.fileLastProof(b).asset)
+				)
+			);
+			const { value } = fx.parent.anchor.txOut[fx.parent.outpoint.index];
+			assert.equal(
 				hex(plan.layoutDigest),
-				hex(proof.txid(completed.transaction)),
-				hex(completed.proofDigest)
-			];
-		};
-		assert.deepEqual(
-			{ K1: await golden(await close()), P1: await golden(await close(P1)) },
-			{
-				K1: [
-					'a1dc30e825cdada909ab582723fd531f78d542862d074b89c1dac325ae956c00',
-					'2d71824208b6dcec4bcb3537f2f9c379dd6ea7b4213b6d85938482acab147db1',
-					'c43bbe2ed1fdc810405033040965c869768b54697bce7b869dc59507d07a6131'
-				],
-				P1: [
-					'90932db03e8722277850fbf51ba59b64af56fda4552de9d67cfa77cb6d191eed',
-					'79fd10aff171bbeef9b23573b69b0a4c368a4b539e2cc5993a7674daa319937e',
-					'96a10f1e0725b7855029f76966882fe9c03cb5973305314ffc14b34c57f862c5'
-				]
-			}
-		);
-	});
+				hex(handLayout(fx.request, value, histories, packets))
+			);
+		}
+	);
+
+	itOlder(
+		'D3: K1 and P1 keep their plan digest, transaction and proof digest, as recorded from a run of the code commit',
+		async () => {
+			const golden = async (fx: CloseFixture): Promise<string[]> => {
+				const { plan, completed } = await runClose(fx);
+				return [
+					hex(plan.layoutDigest),
+					hex(proof.txid(completed.transaction)),
+					hex(completed.proofDigest)
+				];
+			};
+			assert.deepEqual(
+				{ K1: await golden(await close()), P1: await golden(await close(P1)) },
+				{
+					K1: [
+						'a1dc30e825cdada909ab582723fd531f78d542862d074b89c1dac325ae956c00',
+						'2d71824208b6dcec4bcb3537f2f9c379dd6ea7b4213b6d85938482acab147db1',
+						'c43bbe2ed1fdc810405033040965c869768b54697bce7b869dc59507d07a6131'
+					],
+					P1: [
+						'90932db03e8722277850fbf51ba59b64af56fda4552de9d67cfa77cb6d191eed',
+						'79fd10aff171bbeef9b23573b69b0a4c368a4b539e2cc5993a7674daa319937e',
+						'96a10f1e0725b7855029f76966882fe9c03cb5973305314ffc14b34c57f862c5'
+					]
+				}
+			);
+		}
+	);
 
 	it('D4: the proof digest equals the bytes assembled by hand, by output index then asset id', async () => {
 		const fx = await close();
@@ -818,6 +860,11 @@ describe('a cooperative close: refusals', function () {
 		const script = 'invalid close script key';
 		const differ = "close withdrawals differ from the holders' units";
 		const cases: [string, Req, string][] = [
+			...[undefined, 2].map((splitTree): [string, Req, string] => [
+				`split trees of version ${splitTree}`,
+				{ ...r, splitTree: splitTree as BranchVersion },
+				'unsupported close terms'
+			]),
 			['no output', outputs(), size],
 			['33 outputs', outputs(...Array(33).fill(bitcoin)), size],
 			['no row', withParent({ units: [], histories: [] }), size],

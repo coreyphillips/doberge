@@ -647,9 +647,9 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 		const at = { channelId: 'c1'.repeat(32), attempt: 'a1'.repeat(32) };
 		const opener = keysOf(31),
 			acceptor = keysOf(41);
-		const raws = (): [Buffer, Buffer] => [
-			closeProposal(at, 'initiator', opener),
-			closeProposal(at, 'acceptor', acceptor)
+		const raws = (version: 1 | 2 = 1): [Buffer, Buffer] => [
+			closeProposal(at, 'initiator', version, opener),
+			closeProposal(at, 'acceptor', version, acceptor)
 		];
 		const FORM = 'Unexpected asset close proposal';
 
@@ -674,9 +674,36 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 			expect(p.anchorKey).to.equal(raw(32));
 			expect(p.scriptKey).to.match(/^02[0-9a-f]{64}$/);
 			expect(p.scriptKey).to.not.equal('02' + raw(33).slice(2));
-			const pair = closePair(raws(), at, 'initiator', opener);
+			const pair = closePair(raws(), at, 'initiator', 1, opener);
 			expect(pair[0]).to.deep.equal(p);
-			expect(closePair(raws(), at, 'acceptor', acceptor)).to.deep.equal(pair);
+			expect(closePair(raws(), at, 'acceptor', 1, acceptor)).to.deep.equal(
+				pair
+			);
+		});
+
+		it('of version 2 where the split trees are of the newer version, and both sides are of one', () => {
+			for (const [i, raw] of raws(2).entries()) {
+				const older = JSON.parse(raws()[i].toString('utf8')) as object;
+				expect(JSON.parse(raw.toString('utf8'))).to.deep.equal({
+					...older,
+					version: 2
+				});
+			}
+			const pair = closePair(raws(2), at, 'initiator', 2, opener);
+			expect(pair.map((p) => p.version)).to.deep.equal([2, 2]);
+			for (const [made, theirs] of [
+				[1, 2],
+				[2, 1]
+			] as const)
+				expect(() =>
+					closePair(
+						[raws(made)[0], raws(theirs)[1]],
+						at,
+						'initiator',
+						made,
+						opener
+					)
+				).to.throw(FORM);
 		});
 
 		it('a peer proposal of another channel, attempt, owner or version, with a key off the curve or out of form, with a field more or less, or not canonical is refused', () => {
@@ -708,6 +735,7 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 							[raws()[0], pack({ ...good, ...change })],
 							at,
 							'initiator',
+							1,
 							opener
 						),
 					name
@@ -716,14 +744,20 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 			for (const raw of ['', 'null', '[]', text + ' '])
 				expect(
 					() =>
-						closePair([raws()[0], Buffer.from(raw)], at, 'initiator', opener),
+						closePair(
+							[raws()[0], Buffer.from(raw)],
+							at,
+							'initiator',
+							1,
+							opener
+						),
 					JSON.stringify(raw)
 				).to.throw(FORM);
 		});
 
 		it("this side's own proposal is taken to the byte, and a peer's that repeats one of its keys is refused", () => {
 			const other = keysOf(51);
-			expect(() => closePair(raws(), at, 'initiator', other)).to.throw(
+			expect(() => closePair(raws(), at, 'initiator', 1, other)).to.throw(
 				"Asset close proposals differ from this side's own"
 			);
 			expect(() =>
@@ -731,6 +765,7 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 					raws().slice(0, 1) as unknown as AssetOpenPair<Buffer>,
 					at,
 					'initiator',
+					1,
 					opener
 				)
 			).to.throw("Asset close proposals differ from this side's own");
@@ -740,13 +775,14 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 						closePair(
 							[
 								raws()[0],
-								closeProposal(at, 'acceptor', {
+								closeProposal(at, 'acceptor', 1, {
 									...acceptor,
 									[key]: opener[key]
 								})
 							],
 							at,
 							'initiator',
+							1,
 							opener
 						),
 					key

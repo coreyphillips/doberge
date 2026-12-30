@@ -3,6 +3,7 @@ import * as ecc from '@bitcoinerlab/secp256k1';
 import * as native from 'beignet/lightning';
 import { initEccLib } from 'bitcoinjs-lib';
 import { lightning } from 'ts-tap';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost } from '../src/lightning';
 import type { IAuxiliaryChannelConfig } from '../src/lightning-engine';
 import type { UpdateChange } from '../src/lightning-dual-update-types';
@@ -46,6 +47,7 @@ describe('the wallet host and an engine that runs routed asset payments on the p
 			const host = createAssetLightningHost({
 				store: new lightning.MemoryLightningStore(),
 				hrp: 'taprt',
+				...formatHeight(),
 				fixedOutputFees: {},
 				dualFunding: policy(optIn ? { assetSplicePayments: true } : {})
 			});
@@ -79,6 +81,7 @@ describe('the wallet host and an engine that runs routed asset payments on the p
 					const host = createAssetLightningHost({
 						store: world.devices[0].store,
 						hrp: 'taprt',
+						...formatHeight(),
 						dualFunding: policy({ assetSplicePayments: true })
 					});
 					host.attachment.bind(fakeNode());

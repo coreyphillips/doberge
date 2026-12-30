@@ -26,6 +26,7 @@ import {
 	lightningStore
 } from '@ts-tap/beignet/lightning';
 import {
+	activationHeights,
 	bitcoin,
 	configureTapd,
 	connectAdapter,
@@ -257,6 +258,7 @@ export function wallet(
 			const host = createAssetLightningHost({
 				store: hostStore,
 				hrp: 'taprt',
+				splitTreeActivationHeight: activationHeights.splitTreeActivationHeight,
 				fixedOutputFees: {
 					maxFeeSatoshis: 10000n,
 					maxTotalFeeSatoshis: 100000n,

@@ -502,7 +502,9 @@ export interface AssetChannelView {
 	 * Set on a channel opened with the older transition proof format, which
 	 * carries no more payments (`ERR_BEIGNET_LN_OLD_CHANNEL`): update both
 	 * sides, then close it together. A force close gives back its bitcoin,
-	 * and loses its units while both sides hold some.
+	 * and loses its units while both sides hold some. One of the private
+	 * splice profile has the newer format after its next splice or
+	 * conversion too, and carries payments again.
 	 */
 	oldFormat?: true;
 	/**
@@ -4195,6 +4197,7 @@ export class AssetLightningService {
 			info.undeliveredOutcomes > 0
 				? { undeliveredOutcomes: info.undeliveredOutcomes }
 				: {}),
+			...(this.payments.oldFormat(info) ? { oldFormat: true as const } : {}),
 			// A converted or held channel's payment balance is 0, but the units
 			// its row lists are this side's: a close of it is over only once
 			// they are back. Any other view's free units are its payment
@@ -4783,6 +4786,9 @@ export class AssetLightningService {
 		const info = this.payments.paymentInfo(id);
 		if (info?.kind !== 'profile')
 			return fail(NO_CHANNEL, BeignetLightningErrorCode.UnknownChannel);
+		// One that is not here says nothing of itself: the engine refuses it.
+		if (this.connected(Buffer.from(info.peerPubkey, 'hex')))
+			closes.requirePeer(channelId, info.peerPubkey);
 		const read = this.payments.profileReadOf(info);
 		const view = read?.view;
 		if (!payableView(view))

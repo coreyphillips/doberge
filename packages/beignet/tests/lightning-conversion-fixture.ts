@@ -1,4 +1,5 @@
-import { lightning, rfq, type tapgarden } from 'ts-tap';
+import { lightning, rfq, type mssmt, type tapgarden } from 'ts-tap';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import { conversionMarkerRecord } from '../src/lightning-conversion-quote';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
@@ -271,6 +272,8 @@ export interface ConversionSide {
 	gate?: Promise<void>;
 	/** The bytes of the proof history of a coin's record, undefined for none, in place of the wallet's store. */
 	history?(anchorOutPoint: string): number | undefined;
+	/** The version of the split trees that this side makes, and that its peer says it makes. */
+	format(own: mssmt.BranchVersion, peers: mssmt.BranchVersion): void;
 	/** Every row under `dual-conversion/`, by its key in the store. */
 	conversionRows(): Record<string, string>;
 	/** Writes the channel's opening and a round at state 7 in this side's store. */
@@ -297,6 +300,7 @@ export const conversionSide = async (
 		(error) => errors.push(error)
 	);
 	const wallet = fakeWallet();
+	let peerRecords = peerFormat;
 	const side: ConversionSide = {
 		backend,
 		store,
@@ -307,6 +311,11 @@ export const conversionSide = async (
 		errors,
 		rows: [],
 		records: [],
+		format: (own, peers): void => {
+			wallet.freighter = fakeWallet(own).freighter;
+			peerRecords = (): Map<bigint, Buffer> =>
+				lightning.nativeAssetFeatures(peers);
+		},
 		conversionRows: (): Record<string, string> =>
 			store.transaction((tx) =>
 				Object.fromEntries(
@@ -343,6 +352,7 @@ export const conversionSide = async (
 		listChannels: (): unknown[] => side.rows,
 		getRawChannel: (): unknown => (side.ordinary ? {} : null),
 		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getPeerCustomRecords: (): Map<bigint, Buffer> => peerRecords(),
 		getChannelManager: (): unknown => ({
 			finalUpdateStatus: (): unknown =>
 				side.feerate === undefined ? null : { feeratePerKw: side.feerate }

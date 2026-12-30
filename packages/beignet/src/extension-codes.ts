@@ -179,6 +179,11 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'There is nothing to switch: the channel is empty, or holds that already.'
 	},
+	SWITCH_FEE_SHORT: {
+		status: 409,
+		message:
+			'What the wallet has in the channel does not pay the fee of a switch back to bitcoin.'
+	},
 	SWITCH_BELOW_RESERVE: {
 		status: 409,
 		message: 'A side of the channel is below its reserve, so it cannot switch.'
@@ -199,6 +204,14 @@ export const ASSET_EXTENSION_CODES = {
 	SWITCH_NOT_OFFERED: {
 		status: 409,
 		message: 'This wallet or its primary does not offer the switch.'
+	},
+	PRIMARY_OUTDATED: {
+		status: 409,
+		message: 'The primary has to be updated before this channel can switch.'
+	},
+	WALLET_OUTDATED: {
+		status: 409,
+		message: 'This wallet has to be updated before its channel can switch.'
 	},
 	SWITCH_FEERATE: {
 		status: 409,
@@ -269,7 +282,7 @@ export const ASSET_EXTENSION_CODES = {
 	BITCOIN_SHORT: {
 		status: 409,
 		message:
-			'The free coins do not buy back what the wallets hold: add bitcoin, or join small coins, as a switch takes only eight.'
+			'The free coins do not pay for the way back of every wallet: add bitcoin, or join small coins, as one takes only eight.'
 	},
 	NO_FREE_COIN: {
 		status: 409,
@@ -387,6 +400,7 @@ export const SWITCH_CODES: Readonly<
 > = {
 	'below-reserve': 'SWITCH_BELOW_RESERVE',
 	nothing: 'SWITCH_NOTHING',
+	'fee-short': 'SWITCH_FEE_SHORT',
 	busy: 'SWITCH_BUSY',
 	'in-progress': 'SWITCH_IN_PROGRESS',
 	offline: 'PEER_UNREACHABLE',
@@ -399,6 +413,8 @@ export const SWITCH_CODES: Readonly<
 	unfit: 'SWITCH_UNFIT',
 	'not-offered': 'SWITCH_NOT_OFFERED',
 	'proofs-too-big': 'SWITCH_PROOFS_TOO_BIG',
+	'peer-outdated': 'PRIMARY_OUTDATED',
+	outdated: 'WALLET_OUTDATED',
 	'primary-short': 'PRIMARY_SHORT',
 	held: 'CHANNEL_HELD',
 	records: 'SWITCH_RECORDS'

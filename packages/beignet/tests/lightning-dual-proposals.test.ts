@@ -122,7 +122,8 @@ describe('the coins an opening, a splice or a conversion takes its units from', 
 
 	for (const [name, hidden] of [
 		['marked as spent outside the wallet', { spentExternally: true }],
-		['stored as spent', { spent: true }]
+		['stored as spent', { spent: true }],
+		['whose proof the network takes no more', { refused: 'old-format' }]
 	] as const)
 		for (const [which, assetId] of [
 			['another asset', 'aa'.repeat(32)],
@@ -150,6 +151,7 @@ describe('the coins an opening, a splice or a conversion takes its units from', 
 			keys: new TestKeys(Buffer.alloc(32, 5)),
 			chain: { getTransaction: (): void => undefined },
 			anchor: { signTransferInputs: (): void => undefined },
+			freighter: { verifierContext: () => ({}) },
 			stores: {
 				commitAssetTransition: (): void => undefined,
 				assets: {

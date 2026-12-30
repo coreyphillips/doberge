@@ -16,6 +16,9 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  *   `details.needs` says which side, and how much is missing at least.
  * - `nothing`: this side has nothing to convert, or nothing above what the
  *   channel must keep.
+ * - `fee-short`: on the way back to bitcoin, this side's units, if it has any,
+ *   and its bitcoin above what the channel must keep are worth less than the
+ *   fee. `details.needs` says how much bitcoin is missing. Units are as good.
  *
  * Wait, or ask again:
  * - `busy`: a payment, an update, a splice, a funding that is not confirmed,
@@ -45,6 +48,12 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  *   was restored from a backup converts none.
  * - `proofs-too-big`: the proof files of the units pass the size limit.
  *
+ * Update first:
+ * - `peer-outdated`: the other side does not make transition proofs in the
+ *   format that this wallet makes. It has to be updated.
+ * - `outdated`: the other side makes the newer format, and this wallet does
+ *   not. This wallet has to be updated.
+ *
  * Ask the primary's operator:
  * - `primary-short`: it holds too few units or too little bitcoin, or never
  *   trades so many units at once.
@@ -59,6 +68,7 @@ import { BeignetLightningErrorCode } from './lightning-errors';
 export const ASSET_CONVERSION_REASONS = Object.freeze([
 	'below-reserve',
 	'nothing',
+	'fee-short',
 	'busy',
 	'in-progress',
 	'offline',
@@ -71,6 +81,8 @@ export const ASSET_CONVERSION_REASONS = Object.freeze([
 	'unfit',
 	'not-offered',
 	'proofs-too-big',
+	'peer-outdated',
+	'outdated',
 	'primary-short',
 	'held',
 	'records'
@@ -100,7 +112,10 @@ export const CONVERSION_REJECT_WORDS = Object.freeze({
 	'no-price': 'no-price',
 	'live-quote': 'busy',
 	'daily-limit': 'busy',
-	'below-reserve': 'below-reserve'
+	'below-reserve': 'below-reserve',
+	// Said of the wallet that asks, and of the primary itself.
+	outdated: 'outdated',
+	'peer-outdated': 'peer-outdated'
 } as const satisfies Record<string, AssetConversionReason>);
 export type ConversionRejectWord = keyof typeof CONVERSION_REJECT_WORDS;
 const REASON_OF_WORD: ReadonlyMap<string, AssetConversionReason> = new Map(
@@ -216,6 +231,7 @@ const REASON_OF_TEXT: ReadonlyMap<string, AssetConversionReason> = new Map(
 		'Invalid asset conversion feerate margin': 'failed',
 		// The terms, which the quote's estimate and the start build alike.
 		'Asset conversion has nothing to trade': 'nothing',
+		'Asset conversion has too little to pay its fee': 'fee-short',
 		'Asset conversion exceeds its quote': 'expired',
 		'Asset conversion parent balances do not add up': 'records',
 		"Asset conversion would breach the quote giver's reserve": 'below-reserve',
@@ -236,6 +252,10 @@ const REASON_OF_TEXT: ReadonlyMap<string, AssetConversionReason> = new Map(
 		'Asset conversion attempt was abandoned': 'failed',
 		'Asset conversion attempt is already recorded': 'failed',
 		'A restored payout wallet cannot convert a channel': 'not-offered',
+		'Asset conversion requires a peer that makes the newer transition proof format: update the other side':
+			'peer-outdated',
+		'Asset conversion requires the newer transition proof format, which the peer makes and this wallet was not made to (splitTreeActivationHeight)':
+			'outdated',
 		'Asset conversion requires a final channel, not an ordinary one': 'unfit',
 		// The proposal: the primary's units, coins and fee.
 		'Asset conversion giver holds too few units to sell': 'primary-short',

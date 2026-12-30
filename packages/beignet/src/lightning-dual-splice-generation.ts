@@ -9,6 +9,7 @@ import {
 	tapsend
 } from 'ts-tap';
 import {
+	fundingTree,
 	hex,
 	ownedScript,
 	point,
@@ -214,11 +215,13 @@ async function loadConfirmedSpliceFunding(
 					unhex(retainedSpliceReceipt(store, prefix).candidate.localCommitment)
 				);
 	async function verifyInitialExits() {
+		const splitTree = fundingTree(unbytes(final.proofs));
 		const checked = await verifyExitShares(
 			parentExits.local,
 			localOrder,
 			snapshots,
 			verifier,
+			splitTree,
 			ctx.walletGeneration === 5 ? ctx.channelId : undefined
 		);
 		await verifyExitShares(
@@ -226,6 +229,7 @@ async function loadConfirmedSpliceFunding(
 			[...localOrder].reverse(),
 			snapshots,
 			verifier,
+			splitTree,
 			ctx.walletGeneration === 5 ? ctx.channelId : undefined
 		);
 

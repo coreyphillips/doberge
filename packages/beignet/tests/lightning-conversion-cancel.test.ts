@@ -28,6 +28,7 @@ import {
 	MemoryKeyIndexStore,
 	unwrap
 } from '../src';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
 import {
 	conversionAttemptKey,
@@ -149,11 +150,11 @@ const ownFee = (a: FundingArgs): bigint =>
 /**
  * To an asset, by the taker's opening role, the balances that buy exactly
  * the giver's 600 units above the taker's keep, its room for ten asset
- * payments included (TF2): no asset change.
+ * payments included (TF2), and the fee of one way back: no asset change.
  */
 const ALL_UNITS = {
-	opener: { opener: '617594000', acceptor: '382406000' },
-	acceptor: { opener: '383450000', acceptor: '616550000' }
+	opener: { opener: '620594000', acceptor: '379406000' },
+	acceptor: { opener: '380450000', acceptor: '619550000' }
 };
 /** The x-only form a BIP 86 key is spent under. */
 const xOnly = (key: Buffer): Buffer =>
@@ -425,7 +426,8 @@ const nextHost = (s: WorldSide): DualConversionHost => {
 	const host = new DualConversionHost(s.store, { feerateMarginPerKw: 250 });
 	const node = {
 		listChannels: (): unknown[] => [],
-		getAuxiliaryChannelInfo: (): undefined => undefined
+		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getPeerCustomRecords: peerFormat
 	} as unknown as IAssetNode;
 	host.link({ quotes: s.book, node: () => node, now: () => s.clock.now });
 	return host;

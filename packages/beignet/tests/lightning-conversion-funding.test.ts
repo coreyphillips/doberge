@@ -27,6 +27,7 @@ import {
 	MemoryKeyIndexStore,
 	unwrap
 } from '../src';
+import { peerFormat } from '../../../tests/unit/joint_format';
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
 import {
 	conversionAttemptKey,
@@ -215,7 +216,8 @@ const nextHost = (s: WorldSide): DualConversionHost => {
 	const host = new DualConversionHost(s.store, { feerateMarginPerKw: 250 });
 	const node = {
 		listChannels: (): unknown[] => [],
-		getAuxiliaryChannelInfo: (): undefined => undefined
+		getAuxiliaryChannelInfo: (): undefined => undefined,
+		getPeerCustomRecords: peerFormat
 	} as unknown as IAssetNode;
 	host.link({ quotes: s.book, node: () => node, now: () => s.clock.now });
 	return host;

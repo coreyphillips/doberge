@@ -86,7 +86,9 @@ import {
 	conversionReason,
 	listedReason,
 	refusalText,
+	refuseFor,
 	rejecting,
+	type AssetConversionNeeds,
 	type AssetConversionReason
 } from './lightning-conversion-reasons';
 import {
@@ -123,6 +125,7 @@ import {
 	conversionPartKey,
 	conversionCoinsKey,
 	conversionQuotaKey,
+	conversionQuoteOver,
 	conversionQuoteUseKey,
 	conversionReleaseKey,
 	conversionReservation,
@@ -141,6 +144,12 @@ import {
 	type ConversionAttemptRecord,
 	type ConversionCoinsRow
 } from './lightning-dual-conversion-store';
+import {
+	formatRefusal,
+	madeTree,
+	versionOfTree,
+	type FormatRefusal
+} from './lightning-dual-format';
 import { selectAssets } from './lightning-dual-proposal';
 import type {
 	AssetOpenPair,
@@ -162,7 +171,7 @@ import type {
 	IConversionStatus
 } from './lightning-engine';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
-import { profileRead } from './lightning-profile-view';
+import { convertedFeerate, profileRead } from './lightning-profile-view';
 import type { AssetLightningWallet } from './lightning-service';
 
 /**
@@ -237,31 +246,43 @@ export const listedChannel = (
 		: node.listChannels().find((row) => row.channelId.equals(channelId))) as
 		ConversionChannelInfo | undefined;
 
-/**
- * The listing row of one channel as both sides work out a conversion's trade
- * over it: with the commitment feerate, which the listing does not name for a
- * final channel that holds no asset. Left out where the node does not tell it.
- */
-export const convertingChannel = (
-	node: Pick<IAssetNode, 'getChannel' | 'listChannels' | 'getChannelManager'>,
+/** The commitment feerate the node tells of a final channel that holds no asset. */
+const finalFeerate = (
+	node: Pick<IAssetNode, 'getChannelManager'>,
 	channelId: Buffer
-): ConversionChannelInfo | undefined => {
-	const row = listedChannel(node, channelId);
-	if (!row || row.feeratePerKw !== undefined) return row;
+): number | undefined => {
 	try {
 		const manager = node.getChannelManager?.() as
 			| {
 					finalUpdateStatus?(id: string): { feeratePerKw?: number } | null;
 			  }
 			| undefined;
-		const feeratePerKw = manager?.finalUpdateStatus?.(
-			channelId.toString('hex')
-		)?.feeratePerKw;
-		return feeratePerKw === undefined ? row : { ...row, feeratePerKw };
+		return manager?.finalUpdateStatus?.(channelId.toString('hex'))
+			?.feeratePerKw;
 	} catch {
 		// A channel whose state was lost: the engine refuses its start.
-		return row;
+		return undefined;
 	}
+};
+
+/**
+ * The listing row of one channel as both sides work out a conversion's trade
+ * over it: with the commitment feerate, which the listing does not name for a
+ * final channel. The node tells it of one that holds no asset, and this
+ * wallet's own records of one that was converted to an asset. Left out where
+ * neither does, as for a channel that was opened with units.
+ */
+export const convertingChannel = (
+	node: Pick<IAssetNode, 'getChannel' | 'listChannels' | 'getChannelManager'>,
+	channelId: Buffer,
+	store: lightning.LightningStore
+): ConversionChannelInfo | undefined => {
+	const row = listedChannel(node, channelId);
+	if (!row || row.feeratePerKw !== undefined) return row;
+	const feeratePerKw =
+		finalFeerate(node, channelId) ??
+		(row.auxiliary ? convertedFeerate(store, channelId) : undefined);
+	return feeratePerKw === undefined ? row : { ...row, feeratePerKw };
 };
 
 /** What an abandon keeps of its reason, which may be a peer's text. */
@@ -356,7 +377,12 @@ export const CONVERSION_VERIFY_TEXTS = {
 	tooFew: 'Asset conversion giver holds too few units to sell',
 	/** Of a channel that this wallet can never convert (`requireConvertible`). */
 	restored: 'A restored payout wallet cannot convert a channel',
-	ordinary: 'Asset conversion requires a final channel, not an ordinary one'
+	ordinary: 'Asset conversion requires a final channel, not an ordinary one',
+	/** Of a peer that makes the other transition proof format (`requirePeerFormat`). */
+	peerOutdated:
+		'Asset conversion requires a peer that makes the newer transition proof format: update the other side',
+	outdated:
+		'Asset conversion requires the newer transition proof format, which the peer makes and this wallet was not made to (splitTreeActivationHeight)'
 } as const;
 
 /**
@@ -379,10 +405,14 @@ export interface ConversionLink {
 	moved?: () => void;
 }
 
-/** A start under way: the amount that was confirmed for it, if one was, and then the one its terms give. */
+/**
+ * A start under way: the amount that was confirmed for it, if one was, and
+ * then the one its terms give, or the bitcoin that they miss.
+ */
 export interface ConversionStarting {
 	readonly gives?: bigint;
 	exact?: bigint;
+	needs?: AssetConversionNeeds;
 }
 
 /** The conversion quote a call names, read once. */
@@ -687,19 +717,20 @@ export class DualConversionHost {
 		ctx: Omit<IAssetConversionTermsContext, 'attempt'>,
 		request: { reference: Buffer }
 	): Promise<IAssetConversionTerms> {
+		const reference =
+			Buffer.isBuffer(request?.reference) && request.reference.length === 32
+				? request.reference.toString('hex')
+				: '';
+		const start = this.starts.get(reference);
 		try {
 			// A restored store only recovers: first, inside the try, so the
 			// start keeps this text as it keeps each decline.
 			restoredConversion(this.store);
 			const { quotes } = this.ready();
-			const reference =
-				Buffer.isBuffer(request?.reference) && request.reference.length === 32
-					? request.reference.toString('hex')
-					: '';
+			this.requirePeerFormat(ctx.peer);
 			const named = this.namedQuote(quotes, ctx, reference);
 			const ledger = this.ledgerFor(ctx);
 			const terms = conversionTermsOf(ctx, ctx.facts, named.stored, ledger);
-			const start = this.starts.get(reference);
 			if (start?.gives !== undefined) {
 				start.exact = givenBy(ctx, terms, ledger);
 				if (start.exact !== start.gives)
@@ -711,6 +742,8 @@ export class DualConversionHost {
 			return terms;
 		} catch (error) {
 			this.kept.set(String(ctx?.channelId), refusalText(error));
+			if (start && error instanceof TapError)
+				start.needs = error.details?.needs as AssetConversionNeeds | undefined;
 			throw error;
 		}
 	}
@@ -726,8 +759,9 @@ export class DualConversionHost {
 	 * the attempt, the attempt's tell will write nothing either. A store
 	 * fault in that last transaction rejects instead.
 	 *
-	 * The checks: a node, a wallet and a sound context; the digest is the
-	 * terms'; no record of the attempt; the terms' reference names a
+	 * The checks: a node, a wallet, a sound context and a peer that makes
+	 * this wallet's transition proof format; the digest is the terms'; no
+	 * record of the attempt; the terms' reference names a
 	 * conversion quote of `ctx.peer` for this channel and direction, unused,
 	 * unexpired, and, where this side took it, only while this side starts;
 	 * the terms are the ones the quote, the facts and this side's ledger
@@ -763,6 +797,7 @@ export class DualConversionHost {
 			const { quotes, wallet } = this.ready();
 			if (!validContext(ctx) || !ctx.facts || typeof ctx.facts !== 'object')
 				throw Error('Invalid asset conversion context');
+			this.requirePeerFormat(ctx.peer);
 			check = 2;
 			const bytes = JSON.stringify(terms);
 			// A second line behind the engine's own hash of the bytes.
@@ -992,7 +1027,7 @@ export class DualConversionHost {
 			const proposal = (
 				half: Pick<ConversionProposal, 'group' | 'inputs' | 'outputs'>
 			): ConversionProposal => ({
-				version: 1,
+				version: versionOfTree(madeTree(wallet)),
 				attempt,
 				channelId: ctx.channelId,
 				termsDigest: record.termsDigest!,
@@ -1812,7 +1847,7 @@ export class DualConversionHost {
 				BeignetLightningErrorCode.NotReady,
 				'asset channels have not started on this wallet'
 			);
-		return convertingChannel(node, Buffer.from(channelId, 'hex'));
+		return convertingChannel(node, Buffer.from(channelId, 'hex'), this.store);
 	}
 
 	/**
@@ -1826,6 +1861,38 @@ export class DualConversionHost {
 			refuse(code, CONVERSION_VERIFY_TEXTS.restored);
 		if (this.linked?.node()?.getRawChannel(channelId))
 			refuse(code, CONVERSION_VERIFY_TEXTS.ordinary);
+	}
+
+	/**
+	 * Why no conversion can be made with a connected peer, by the transition
+	 * proof formats of the two: undefined where they are the same, and before
+	 * a wallet is attached, which every member refuses by itself.
+	 */
+	peerFormat(peer: string): FormatRefusal | undefined {
+		const node = this.linked?.node();
+		return node && this.wallet
+			? formatRefusal(
+					this.wallet,
+					lightning.peerSplitTree(node.getPeerCustomRecords(peer))
+				)
+			: undefined;
+	}
+
+	/**
+	 * Refuses a peer whose transfers this wallet could not take, or the other
+	 * way round: at both sides, before a quote is asked for or a start begun,
+	 * and again with the terms.
+	 */
+	requirePeerFormat(peer: string): void {
+		const reason = this.peerFormat(peer)?.reason;
+		if (reason)
+			refuseFor(
+				reason,
+				BeignetLightningErrorCode.ConversionRefused,
+				reason === 'outdated'
+					? CONVERSION_VERIFY_TEXTS.outdated
+					: CONVERSION_VERIFY_TEXTS.peerOutdated
+			);
 	}
 
 	/**
@@ -1940,6 +2007,13 @@ export class DualConversionHost {
 	quoteUsed(peer: string, quoteId: string): boolean {
 		return this.store.transaction(
 			(tx) => readConversionQuoteUse(tx, peer, quoteId) !== undefined
+		);
+	}
+
+	/** Whether the conversion that a quote began was given up: it holds nothing more. */
+	quoteOver(peer: string, quoteId: string): boolean {
+		return this.store.transaction((tx) =>
+			conversionQuoteOver(tx, peer, quoteId)
 		);
 	}
 

@@ -4,6 +4,7 @@ import * as native from 'beignet/lightning';
 import { initEccLib, payments, script, Transaction } from 'bitcoinjs-lib';
 import { lightning, proof } from '../../../src';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost } from '../src/lightning';
 import type { DualFundingWallet } from '../src/lightning-dual-funding';
 import type { PendingPayout } from '../src/lightning-dual-payout';
@@ -52,6 +53,7 @@ describe('the wallet host and the engine claim an asset HTLC a wallet coin pays'
 		const hook = createAssetLightningHost({
 			store: new lightning.MemoryLightningStore(),
 			hrp: 'taprt',
+			...formatHeight(),
 			dualFunding: {
 				contribution: (): undefined => undefined,
 				selectContribution: async (): Promise<never> => {

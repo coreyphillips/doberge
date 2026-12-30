@@ -3,7 +3,8 @@ import * as native from 'beignet/lightning';
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
 import path from 'path';
-import { mssmt, rfq } from 'ts-tap';
+import { rfq } from 'ts-tap';
+import { madeTree, peerFormat } from '../../../tests/unit/joint_format';
 import type {
 	UpdateChange,
 	UpdateHtlc
@@ -187,7 +188,11 @@ export const openProfilePair = async (
 ): Promise<ProfilePair> => {
 	const shape = options.engineCarrier ? ENGINE : STAND_IN;
 	const CARRIER = shape.carrierMsat;
-	const world = await openUpdateWorld(false, 4, shape.optIn);
+	// One of the older format carries no payment of a wallet that makes the
+	// newer.
+	const world = await openUpdateWorld(false, 4, shape.optIn, {
+		splitTree: madeTree()
+	});
 	const channelId = Buffer.from(world.opened.attempt, 'hex');
 	const scid = Buffer.alloc(8, 0x2b);
 	const form = assetPaymentForm();
@@ -248,13 +253,13 @@ export const openProfilePair = async (
 		const payments = new AssetPayments({
 			store: world.devices[side].store,
 			chainParamsHrp: 'taprt',
-			splitTree: mssmt.BranchVersion.V0,
+			splitTree: madeTree(),
 			now: (): bigint => now
 		});
 		const node: Record<string, unknown> = {
 			registerRawCustomMessageTypes: (): (() => void) => () => undefined,
 			sendRawCustomMessage: (): void => undefined,
-			getPeerCustomRecords: (): Map<bigint, Buffer> => new Map(),
+			getPeerCustomRecords: peerFormat,
 			getAuxiliaryChannelInfo: (id: Buffer): unknown =>
 				id.equals(channelId) ? info(s) : undefined,
 			getAuxiliaryHtlcMode: (): string => 'fixed',

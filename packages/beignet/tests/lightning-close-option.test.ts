@@ -2,10 +2,20 @@ import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { createRequire } from 'module';
 import path from 'path';
+import { lightning, mssmt } from 'ts-tap';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import { DualCloseHost } from '../src/lightning-dual-close';
+import type { PeerTree } from '../src/lightning-dual-format';
 import { engineApi } from '../src/lightning-engine';
-import { fakeBackend, fakeNode, fakeWallet, tick } from './lightning-fakes';
+import {
+	fakeBackend,
+	fakeNode,
+	fakeWallet,
+	KEY,
+	tick,
+	type FakePeer
+} from './lightning-fakes';
 import {
 	CLOSE,
 	closePolicy,
@@ -19,6 +29,8 @@ import {
  * cooperative close on, what refuses it, and what the engine is handed.
  */
 
+const { V0, V1 } = mssmt.BranchVersion;
+const PEER = KEY.toString('hex');
 const MEMBERS = [
 	'proposeClose',
 	'describeClose',
@@ -41,6 +53,7 @@ const hostWith = (
 	createAssetLightningHost({
 		store: lightningStore(backend, 'tap/ln/'),
 		hrp: 'taprt',
+		...formatHeight(),
 		dualFunding: closePolicy({ assetSplicePayments: undefined, ...more })
 	});
 const hookOf = (more: Record<string, unknown>): Hook =>
@@ -143,6 +156,7 @@ describe('the option of the cooperative close (#202 TC3)', () => {
 		const host = createAssetLightningHost({
 			store: lightningStore(fakeBackend(), 'tap/ln/'),
 			hrp: 'taprt',
+			...formatHeight(),
 			dualFunding: policy as never
 		});
 		policy.assetClose = false;
@@ -194,7 +208,8 @@ describe('the option of the cooperative close (#202 TC3)', () => {
 		};
 		try {
 			const host = hostWith({ assetClose: true });
-			host.attachment.bind(fakeNode());
+			const peers: FakePeer[] = [{ pubkey: PEER, remoteInit: {} }];
+			host.attachment.bind(fakeNode(peers));
 			const fetchProvenance = async (): Promise<never> => {
 				throw Error('not reached in this test');
 			};
@@ -204,9 +219,16 @@ describe('the option of the cooperative close (#202 TC3)', () => {
 				const wallet = fakeWallet();
 				const service = host.start(wallet, { fetchProvenance, ...more });
 				await tick();
+				const [attached] = calls;
+				const says = attached.pop() as PeerTree;
 				expect(calls).to.deep.equal([
 					['attach', wallet, { fetchProvenance, ...more }]
 				]);
+				// What a peer says of the split trees it makes, from the node.
+				peers[0].records = new Map();
+				expect(says(PEER)).to.equal(V0);
+				peers[0].records = lightning.nativeAssetFeatures(V1);
+				expect(says(PEER)).to.equal(V1);
 				service.close();
 				expect(calls.slice(1)).to.deep.equal([['detach']]);
 			}

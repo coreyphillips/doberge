@@ -374,6 +374,27 @@ export function readConversionQuoteUse(
 }
 
 /**
+ * Whether the conversion that the quote `quoteId` of `peer` began was given up.
+ * Nothing more comes of such a quote, so it holds nothing for the rest of its
+ * time. Rows that do not read say no.
+ */
+export const conversionQuoteOver = (
+	tx: lightning.LightningStoreTransaction,
+	peer: string,
+	quoteId: string
+): boolean => {
+	try {
+		const use = readConversionQuoteUse(tx, peer, quoteId);
+		if (!use) return false;
+		// The prune removes only the record of one that was given up.
+		const record = readConversionAttempt(tx, use.attempt);
+		return !record || record.state === 'abandoned';
+	} catch {
+		return false;
+	}
+};
+
+/**
  * The `told/<channelId>` row: the attempt the events are about and what the
  * last of them said, with no `state` before the first.
  */
@@ -471,8 +492,9 @@ export const quotedConversionMost = (
 	});
 /**
  * The coins that the quotes this node gave count on, of those in `quotes` whose
- * time lasts at `now`, but for the quote of the channel `besides`. A row that
- * does not read holds nothing: a start looks for its coins anew.
+ * time lasts at `now`, but for the quote of the channel `besides` and those
+ * whose conversion was given up. A row that does not read holds nothing: a
+ * start looks for its coins anew.
  */
 export const quotedConversionCoins = (
 	store: lightning.LightningStore,
@@ -498,7 +520,8 @@ export const quotedConversionCoins = (
 			if (
 				row &&
 				live.has(`${row.peer}/${row.quote}`) &&
-				Array.isArray(row.coins)
+				Array.isArray(row.coins) &&
+				!conversionQuoteOver(tx, row.peer!, row.quote!)
 			)
 				for (const coin of row.coins) coins.add(coin);
 		}

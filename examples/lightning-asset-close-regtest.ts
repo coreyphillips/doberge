@@ -28,6 +28,7 @@ import {
 	lightningStore
 } from '@ts-tap/beignet/lightning';
 import {
+	activationHeights,
 	bitcoin,
 	configureTapd,
 	connectAdapter,
@@ -120,6 +121,7 @@ function owner(dir: string, role: Role, port: number): Owner {
 			const made = createAssetLightningHost({
 				store: lightningStore(context.storage, 'ln/'),
 				hrp: 'taprt',
+				splitTreeActivationHeight: activationHeights.splitTreeActivationHeight,
 				fixedOutputFees: {
 					maxFeeSatoshis: 10000n,
 					maxTotalFeeSatoshis: 100000n,

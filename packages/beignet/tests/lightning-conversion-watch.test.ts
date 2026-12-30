@@ -1,6 +1,7 @@
 import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import { lightning, type rfq } from 'ts-tap';
+import { formatHeight } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -548,6 +549,7 @@ describe('the conversion event of a started host', () => {
 		const host = createAssetLightningHost<unknown>({
 			store,
 			hrp: 'taprt',
+			...formatHeight(),
 			now: (): bigint => 1_000n,
 			...(options.primary && { forwards: true, fixedOutputFees: {} }),
 			dualFunding: {

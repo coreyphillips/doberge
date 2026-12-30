@@ -8,8 +8,8 @@ import {
 	tappsbt,
 	tapsend
 } from '../../src';
-import { BranchVersion } from '../../src/mssmt';
 import { acknowledge, pub, secret } from './dual_funding_fixtures';
+import { formatHeight, fromTree, madeTree } from './joint_format';
 import { newEnv, TestKeys, type Env } from './tapgarden_fixtures';
 
 interface GroupedFundingFixture {
@@ -27,7 +27,7 @@ interface GroupedFundingFixture {
 export async function groupedFundingFixture(
 	transferAnchorValue = 1000n
 ): Promise<GroupedFundingFixture> {
-	const env = newEnv({ activationHeight: 1 });
+	const env = newEnv({ activationHeight: 1, ...formatHeight() });
 	const bob = new TestKeys(Buffer.alloc(32, 63));
 	async function mint(
 		name: string,
@@ -93,7 +93,7 @@ export async function groupedFundingFixture(
 		second.tip.asset,
 		derive(tapgarden.keyFromRecord(second.coin.scriptKeyDescriptor!))
 	);
-	tapsend.prepareOutputAssets(transfer, BranchVersion.V0);
+	tapsend.prepareOutputAssets(transfer, fromTree());
 	await tapsend.signVirtualTransaction(transfer, env.keys);
 	const roots = tapsend.createOutputCommitments([transfer], {
 		noSTXOProofs: false,
@@ -153,6 +153,7 @@ export async function groupedFundingFixture(
 		lockTime: 0,
 		stxo: true,
 		spender: true,
+		splitTree: madeTree(),
 		balances,
 		inputs,
 		outputs: [
@@ -177,6 +178,7 @@ export async function groupedFundingFixture(
 	};
 	const context: proof.VerifierContext = {
 		activationHeight: 1,
+		...formatHeight(),
 		chainLookup: env.chain,
 		headerVerifier: env.chain.verifyHeader.bind(env.chain),
 		groupVerifier: async (key) => {

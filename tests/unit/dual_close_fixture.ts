@@ -14,6 +14,7 @@ import {
 	signAll,
 	type CountingVerification
 } from './dual_conversion_fixture';
+import { madeTree } from './joint_format';
 import type { Env } from './tapgarden_fixtures';
 
 type Owner = 'initiator' | 'acceptor';
@@ -361,6 +362,7 @@ export async function close(
 			initiatorKey: xonly(50),
 			acceptorKey: xonly(51),
 			...(parent.groupKey ? { groupKey: parent.groupKey } : {}),
+			splitTree: madeTree(),
 			parent: {
 				outpoint,
 				root: parent.root,
@@ -451,6 +453,7 @@ export function mirrorClose(
 		initiatorKey: copy(r.initiatorKey),
 		acceptorKey: copy(r.acceptorKey),
 		...(r.groupKey ? { groupKey: copy(r.groupKey) } : {}),
+		splitTree: r.splitTree,
 		parent: {
 			outpoint: {
 				hash: copy(parent.outpoint.hash),

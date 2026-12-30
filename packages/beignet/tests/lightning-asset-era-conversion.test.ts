@@ -3,7 +3,16 @@ import * as native from 'beignet/lightning';
 import fs from 'fs';
 import path from 'path';
 import { Transaction } from 'bitcoinjs-lib';
-import { asset, lightning, proof, rfq, tapgarden, type TapError } from 'ts-tap';
+import {
+	asset,
+	lightning,
+	mssmt,
+	proof,
+	rfq,
+	tapgarden,
+	type TapError
+} from 'ts-tap';
+import { formatHeight, madeTree } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,
 	lightningStore,
@@ -23,6 +32,7 @@ import {
 } from '../src/lightning-conversion-start';
 import {
 	conversionLedgerAt,
+	conversionTermsDigest,
 	unitsWorthMsat
 } from '../src/lightning-conversion-terms';
 import type {
@@ -72,6 +82,7 @@ import {
 	type PaymentProfileInfo
 } from '../src/lightning-payments';
 import {
+	convertedFeerate,
 	profileDecimalDisplay,
 	readProfileChannel
 } from '../src/lightning-profile-view';
@@ -113,7 +124,8 @@ import {
 import {
 	agreedDigest,
 	profileInfo,
-	profileStore
+	profileStore,
+	wholeRead
 } from './lightning-profile-fixture';
 
 /*
@@ -399,14 +411,15 @@ const decimalsOf = (
  * The view a conversion era's device reads at the era's seed, from its
  * parts: one funding, the era's, at its seed's units, this side's first;
  * the giver's group; this side's opener role; `converted`, with `held`
- * when `held`; and the era's funding output value as `rootSatoshis`.
+ * when `held`; the era's funding output value as `rootSatoshis`; and
+ * whether its split trees are of the older version.
  */
 const seedView = (
 	rows: Rows,
 	attempt: string,
 	channelId: string,
 	held = false
-): { view: unknown; rootSatoshis: bigint } => {
+): { view: unknown; rootSatoshis: bigint; older: boolean } => {
 	const x = partsOf(rows, attempt);
 	const units = x.terms.firstCommitment.units!;
 	const mine = x.record.isOpener ? 'opener' : 'acceptor';
@@ -416,6 +429,7 @@ const seedView = (
 		units.find((u) => u.assetId === id)!;
 	return {
 		rootSatoshis: x.value,
+		older: madeTree() === mssmt.BranchVersion.V0,
 		view: {
 			channelId: Buffer.from(channelId, 'hex'),
 			initiator: x.record.isOpener,
@@ -448,11 +462,8 @@ const seedView = (
 		}
 	};
 };
-const readOf = (
-	rows: Rows,
-	channelId: string
-): { view: unknown; rootSatoshis?: bigint } | undefined =>
-	readProfileChannel(storeOf(rows).store, Buffer.from(channelId, 'hex'), []);
+const readOf = (rows: Rows, channelId: string): ReturnType<typeof wholeRead> =>
+	wholeRead(storeOf(rows).store, Buffer.from(channelId, 'hex'), []);
 
 /** One device of a staged world. */
 interface Device {
@@ -1383,7 +1394,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 					)
 				).to.equal(true);
 				const counted = storeOf(rows);
-				const read = readProfileChannel(
+				const read = wholeRead(
 					counted.store,
 					Buffer.from(d.channelId, 'hex'),
 					[]
@@ -2058,7 +2069,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 					id
 				)!.host!.trade!;
 				expect([trade.units, trade.receiveUnits], d.name).to.deep.equal([
-					383n,
+					380n,
 					10n
 				]);
 				const limits = made.service.paymentLimits();
@@ -2425,47 +2436,10 @@ describe('a channel conversion era, read by the profile view through one reader 
 			const units = BigInt(split.opener) + BigInt(split.acceptor);
 			// The start: quoteConversion to bitcoin, the taker's.
 			{
-				const made = startedService();
-				const host = new DualConversionHost(
-					made.store,
-					{ feerateMarginPerKw: 250 },
-					() => undefined
-				);
+				const id = Buffer.from(taker.channelId, 'hex');
+				const made = await walletOver(takerRows, id, { feeratePerKw: 253 });
 				const payments = innards(made.service)
 					.payments as unknown as AssetPayments;
-				host.link({
-					quotes: payments.quotes,
-					node: () => made.node as never,
-					now: () => made.clock.now
-				});
-				await host.attach(made.wallet);
-				Object.assign(
-					(made.service as unknown as { options: Record<string, unknown> })
-						.options,
-					{ conversions: host }
-				);
-				const id = Buffer.from(taker.channelId, 'hex');
-				const fake = made.node as unknown as Record<string, unknown>;
-				fake.listChannels = (): unknown[] => [
-					{
-						channelId: id,
-						peerPubkey: KEY.toString('hex'),
-						state: native.channel.ChannelState.NORMAL,
-						fundingSatoshis: 1_000_000n,
-						localBalanceMsat: 600_000_000n,
-						remoteBalanceMsat: 400_000_000n,
-						isOpener: true,
-						feeratePerKw: 253,
-						htlcCount: 0,
-						auxiliary: true
-					}
-				];
-				fake.getAuxiliaryChannelInfo = (): unknown =>
-					profileInfo(id, KEY.toString('hex'));
-				made.store.transaction((tx) => {
-					for (const [key, value] of Object.entries(takerRows))
-						tx.put(key, value);
-				});
 				// Past the ledger checks the start asks the peer: the ask is
 				// recorded and ends the call here.
 				const asked: { assetId: Buffer }[] = [];
@@ -2570,6 +2544,73 @@ describe('a channel conversion era, read by the profile view through one reader 
 				);
 			}
 		});
+
+		it("both sides count the opener's commitment fee at the feerate of the conversion that made the channel an asset one, which the node's listing does not name", async () => {
+			const [giver, taker] = b().w1.devices;
+			const [giverRows, takerRows] = b().w1.confirmed;
+			for (const [feerate, opened, joined] of [
+				// Off 600,000 sats: the reserve, the payment of the last units, and
+				// the opener's two anchors and fee with room for one HTLC.
+				[253, 588_697n, 589_645n],
+				[1_000, 587_845n, 589_645n],
+				[2_500, 586_135n, 589_645n]
+			] as const) {
+				const id = Buffer.from(taker.channelId, 'hex');
+				const rows = committingAt(takerRows, taker.attempt, feerate);
+				for (const [isOpener, spareSats] of [
+					[true, opened],
+					[false, joined]
+				] as const) {
+					const made = await walletOver(rows, id, { isOpener });
+					expect(
+						await made.service.canConvert(id, 'to-bitcoin'),
+						`${feerate}, ${isOpener}`
+					).to.deep.equal({ ok: true, spareSats });
+					expect(made.errors).to.deep.equal([]);
+				}
+				// What the listing names goes first.
+				const named = await walletOver(rows, id, { feeratePerKw: 5_000 });
+				expect(
+					await named.service.canConvert(id, 'to-bitcoin'),
+					String(feerate)
+				).to.deep.equal({ ok: true, spareSats: 583_285n });
+				// The primary, whose peer opened the channel.
+				const side = await conversionSide();
+				side.rows = [
+					{
+						channelId: Buffer.from(giver.channelId, 'hex'),
+						peerPubkey: TAKER_HEX,
+						auxiliary: true
+					}
+				];
+				side.store.transaction((tx) => {
+					for (const [key, value] of Object.entries(
+						committingAt(giverRows, giver.attempt, feerate)
+					))
+						tx.put(key, value);
+				});
+				expect(
+					side.host.channelRow(giver.channelId)?.feeratePerKw,
+					String(feerate)
+				).to.equal(feerate);
+			}
+			// A channel that was opened with units has no such record, and one
+			// whose records do not read is refused for them.
+			const id = Buffer.alloc(32, 0x37);
+			const opening = storeOf({});
+			profileStore(opening.store, {
+				channelId: id,
+				initiator: true,
+				assets: [{ assetId: FUNDED_ASSET, local: 40n, peer: 60n }]
+			});
+			expect(convertedFeerate(opening.store, id)).to.equal(undefined);
+			expect(
+				convertedFeerate(
+					storeOf({ ...takerRows, [eraKey(taker.channelId)]: '"era"' }).store,
+					Buffer.from(taker.channelId, 'hex')
+				)
+			).to.equal(undefined);
+		});
 	});
 
 	describe('ER4: what a conversion era view reads', () => {
@@ -2620,6 +2661,72 @@ describe('a channel conversion era, read by the profile view through one reader 
 		});
 	});
 });
+
+/** `rows` with `attempt`'s terms at another commitment feerate, and its record naming those terms. */
+const committingAt = (
+	rows: Rows,
+	attempt: string,
+	commitmentFeeratePerKw: number
+): Rows => {
+	const { record, terms } = partsOf(rows, attempt);
+	const changed = JSON.stringify({
+		...terms,
+		firstCommitment: { ...terms.firstCommitment, commitmentFeeratePerKw }
+	});
+	return {
+		...rows,
+		[partOf(attempt, 'terms')]: changed,
+		[attemptKey(attempt)]: JSON.stringify({
+			...record,
+			termsDigest: hex(conversionTermsDigest(changed))
+		})
+	};
+};
+
+/** A wallet that converts, over the rows of a channel converted to an asset, which its node lists as `row` says. */
+const walletOver = async (
+	rows: Rows,
+	channelId: Buffer,
+	row: { isOpener?: boolean; feeratePerKw?: number }
+): Promise<Started> => {
+	const made = startedService();
+	const host = new DualConversionHost(
+		made.store,
+		{ feerateMarginPerKw: 250 },
+		() => undefined
+	);
+	host.link({
+		quotes: (innards(made.service).payments as unknown as AssetPayments).quotes,
+		node: () => made.node as never,
+		now: () => made.clock.now
+	});
+	await host.attach(made.wallet);
+	Object.assign(
+		(made.service as unknown as { options: Record<string, unknown> }).options,
+		{ conversions: host }
+	);
+	const fake = made.node as unknown as Record<string, unknown>;
+	fake.listChannels = (): unknown[] => [
+		{
+			channelId,
+			peerPubkey: KEY.toString('hex'),
+			state: native.channel.ChannelState.NORMAL,
+			fundingSatoshis: 1_000_000n,
+			localBalanceMsat: 600_000_000n,
+			remoteBalanceMsat: 400_000_000n,
+			isOpener: true,
+			htlcCount: 0,
+			auxiliary: true,
+			...row
+		}
+	];
+	fake.getAuxiliaryChannelInfo = (): unknown =>
+		profileInfo(Buffer.from(channelId), KEY.toString('hex'));
+	made.store.transaction((tx) => {
+		for (const [key, value] of Object.entries(rows)) tx.put(key, value);
+	});
+	return made;
+};
 
 /** The one issuance of `attempt`'s terms in `rows`. */
 const partsOfAsset = (rows: Rows, attempt: string): Buffer =>
@@ -2817,6 +2924,7 @@ describe('the conversion era rules that read no world (#2151 T5b1)', function ()
 			const hook = createAssetLightningHost({
 				store: lightningStore(fakeBackend(), 'tap/ln/'),
 				hrp: 'taprt',
+				...formatHeight(),
 				dualFunding: {
 					contribution: (): bigint => 50_000n,
 					selectContribution: async (): Promise<{

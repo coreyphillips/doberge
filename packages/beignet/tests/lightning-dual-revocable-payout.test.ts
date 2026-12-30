@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import * as native from 'beignet/lightning';
 import { createHash } from 'node:crypto';
 import * as ecc from '@bitcoinerlab/secp256k1';
-import { payments, Transaction } from 'bitcoinjs-lib';
+import { initEccLib, payments, Transaction } from 'bitcoinjs-lib';
 import {
 	asset,
 	lightning,
@@ -29,6 +29,9 @@ import {
 } from '../src/lightning-engine';
 import { openingFixture } from './lightning-dual-splice-fixture';
 import { fundingInternal } from './lightning-dual-splice-test-keys';
+
+// This bitcoinjs-lib needs its curve when the file runs alone.
+initEccLib(ecc);
 
 function remedyKey(
 	holder: number,
@@ -115,7 +118,8 @@ describe('confirmed revocable asset balance payouts', () => {
 		);
 		const fundingProofs = encodeFundingEvidence(
 			opened.attempt,
-			opened.result.prove().map((r) => r.provenance)
+			opened.result.prove().map((r) => r.provenance),
+			opened.request.splitTree
 		);
 		const channel = opened.attempt;
 		const scope = {

@@ -3,8 +3,9 @@ import * as ecc from '@bitcoinerlab/secp256k1';
 import { createRequire } from 'module';
 import path from 'path';
 import { initEccLib, Transaction } from 'bitcoinjs-lib';
-import { encoding, proof, tapchannelmsg } from 'ts-tap';
+import { encoding, mssmt, proof, tapchannelmsg } from 'ts-tap';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
+import { madeTree } from '../../../tests/unit/joint_format';
 import * as eras from '../src/lightning-asset-era';
 import { originalDualRecoveryLocator } from '../src/lightning-dual-backup';
 import { bytes, hex, unbytes, unhex } from '../src/lightning-dual-funding-data';
@@ -2064,6 +2065,10 @@ describe("SP6: T5b4a's readers over the children of real splices (#2151 T5b4b)",
 					read2.view.fundings.map((x) => x.outpoint),
 					s.name + ' view'
 				).to.deep.equal(live);
+				// Of the proof format that its wallets make.
+				expect(read2.older!(), s.name + ' format').to.equal(
+					madeTree() === mssmt.BranchVersion.V0
+				);
 				const walked = eras.claimEra(
 					eras.storeRows(s.store),
 					eras.storeKeys(s.store),
