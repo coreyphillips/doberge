@@ -50,15 +50,16 @@ export const fileAnchors = (
 };
 
 /**
- * Marks the anchors at least `depth` deep under `tip`. Only for headers
- * checked on the best chain after `tip` was read.
+ * Marks the anchors at least `depth` deep under `tip`, or none without one.
+ * Only for headers checked on the best chain after `tip` was read.
  */
 export const markBuried = (
 	anchors: AnchorBlockRef[],
-	tip: number,
+	tip: number | undefined,
 	depth: number
 ): AnchorBlockRef[] => {
-	for (const a of anchors) if (tip - a.height + 1 >= depth) a.buried = true;
+	if (tip !== undefined)
+		for (const a of anchors) if (tip - a.height + 1 >= depth) a.buried = true;
 	return anchors;
 };
 

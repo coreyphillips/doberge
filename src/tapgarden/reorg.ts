@@ -1,9 +1,11 @@
 import { isTapNetwork, TapHrp, type TapNetwork } from '../address/params';
+import type { NamedBlock } from '../asset/chain';
 import { TapError } from '../errors';
 import type { AnchorBlock } from '../proof/create';
 import {
 	fileLastProof,
 	fileProofAt,
+	fileProofs,
 	replaceProofAt,
 	type File
 } from '../proof/file';
@@ -16,7 +18,7 @@ import type { ChainBridge } from './interface';
 /** What moving a proof to the block that holds its anchor transaction now asks of the chain. */
 export type ReorgChain = Pick<
 	ChainBridge,
-	'waitForConfirmation' | 'verifyHeader' | 'currentHeight'
+	'waitForConfirmation' | 'verifyHeader' | 'currentHeight' | 'provenBlocks'
 >;
 
 /**
@@ -115,6 +117,19 @@ export const blockStanding = async (
 };
 
 /**
+ * Whether a block that the height of the tip puts `depth` deep is so by its
+ * proof too, where the chain proves blocks. Asks nothing of any other chain.
+ */
+export const provenDepth = async (
+	chain: Pick<ChainBridge, 'provenBlocks'>,
+	header: BlockHeader,
+	height: number,
+	depth: number
+): Promise<boolean> =>
+	!chain.provenBlocks ||
+	(await chain.provenBlocks.confirmations(header, height)) >= depth;
+
+/**
  * The best-chain block holding `tx` once it is `depth` deep. The bridge is
  * asked for that depth, and the answer is checked against the tip and the
  * header at its height, so a bridge that resolves early fails here with
@@ -127,7 +142,14 @@ export const buriedBlock = async (
 ): Promise<AnchorBlock> => {
 	const block = await chain.waitForConfirmation(tx, depth);
 	await chain.verifyHeader(block.header, block.height);
-	const confirmations = (await chain.currentHeight()) - block.height + 1;
+	const proven = await chain.provenBlocks?.confirmations(
+		block.header,
+		block.height
+	);
+	const confirmations = Math.min(
+		(await chain.currentHeight()) - block.height + 1,
+		proven ?? Infinity
+	);
 	if (confirmations < depth)
 		throw new TapError(
 			TapgardenErrorCode.NotBuried,
@@ -137,6 +159,13 @@ export const buriedBlock = async (
 		);
 	return block;
 };
+
+/** The blocks of `proofs`, and of the files that their additional inputs carry. */
+const blocksOf = (proofs: readonly Proof[]): NamedBlock[] =>
+	proofs.flatMap((p) => [
+		{ header: p.blockHeader, height: p.blockHeight },
+		...p.additionalInputs.flatMap((f) => blocksOf(fileProofs(f)))
+	]);
 
 /**
  * One pass of the reorg watcher. Finds proofs whose block left the best
@@ -179,11 +208,23 @@ export class ReorgRepair {
 		return block;
 	}
 
+	/** Where blocks are proved, those that this pass checks in `proofs` are asked for together. */
+	private async ahead(proofs: () => Proof[]): Promise<void> {
+		await this.chain.provenBlocks?.ahead(
+			blocksOf(proofs()).filter(({ height }) => this.watched(height))
+		);
+	}
+
 	/**
 	 * Repairs `f` in place, the proofs nested in additional inputs included.
 	 * Returns whether anything changed. The caller verifies the result.
 	 */
 	async file(f: File): Promise<boolean> {
+		await this.ahead(() => fileProofs(f));
+		return this.repairFile(f);
+	}
+
+	private async repairFile(f: File): Promise<boolean> {
 		// Every other proof sits in an ancestor of the last proof's block. If
 		// that block has gone, the window says nothing, because an orphaned
 		// height ages past it while the transaction is still shallow.
@@ -195,7 +236,7 @@ export class ReorgRepair {
 		let changed = false;
 		for (let i = 0; i < f.proofs.length; i++) {
 			const p = fileProofAt(f, i);
-			if (!(await this.proof(p, orphaned))) continue;
+			if (!(await this.repairOne(p, orphaned))) continue;
 			replaceProofAt(f, i, p);
 			changed = true;
 		}
@@ -208,9 +249,14 @@ export class ReorgRepair {
 	 * height. Returns whether anything changed.
 	 */
 	async proof(p: Proof, orphaned = false): Promise<boolean> {
+		await this.ahead(() => [p]);
+		return this.repairOne(p, orphaned);
+	}
+
+	private async repairOne(p: Proof, orphaned: boolean): Promise<boolean> {
 		let moved = false;
 		for (const input of p.additionalInputs)
-			if (await this.file(input)) moved = true;
+			if (await this.repairFile(input)) moved = true;
 		if (
 			(orphaned || this.watched(p.blockHeight)) &&
 			!(await this.onBestChain(p.blockHeader, p.blockHeight))

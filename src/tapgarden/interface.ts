@@ -120,7 +120,8 @@ export interface ChainBridge extends ChainLookup {
 	/**
 	 * Resolves with the best-chain block holding `tx` once `tx` has at least
 	 * `minConfirmations` confirmations, 1 when omitted. The flows check the
-	 * depth against currentHeight() and fail with NotBuried if it falls short.
+	 * depth against currentHeight(), and `provenBlocks` where the bridge has
+	 * it, and fail with NotBuried if it falls short.
 	 * Called again after a reorg, it must answer with the block that holds
 	 * `tx` now.
 	 */

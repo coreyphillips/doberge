@@ -30,7 +30,13 @@ import {
 	type MintResult,
 	type Seedling
 } from '../../src/tapgarden';
-import { hostLock, newEnv, TestKeys, type Env } from './tapgarden_fixtures';
+import {
+	hostLock,
+	newEnv,
+	provenBlocksOf,
+	TestKeys,
+	type Env
+} from './tapgarden_fixtures';
 
 // A host failure outside the code tables, which the flows must pass through.
 const SIGNER_OFFLINE = 'ERR_TEST_SIGNER_OFFLINE' as TapErrorCode;
@@ -815,6 +821,45 @@ describe('tapgarden mint flow', () => {
 		expect(await resumed.repairProofs()).to.deep.equal([{ batchId }]);
 		expect((await batch()).block!.header).to.not.equal(block!.header);
 		await verifyAll(env, TransitionVersion.V1);
+	});
+
+	it('goes by the depth that the proof of its block shows, where blocks are proved', async () => {
+		const env = newEnv();
+		const minter = new Minter({
+			...env.config,
+			stores: {
+				...env.stores,
+				// Write 7 stores the Confirmed batch.
+				batches: new StoppingStore(env.stores.batches, 7)
+			}
+		});
+		for (const s of seedlings) await minter.queue(s);
+		const { batchId } = await minter.finalize({ feeRate: 1 });
+		await minter.waitForConfirmation(batchId).then(
+			() => expect.fail('the store should have stopped the run'),
+			(e: unknown) => expect(e).to.be.instanceOf(StopError)
+		);
+		const { chain } = env;
+		chain.mine(100);
+		let most = 2;
+		chain.provenBlocks = provenBlocksOf(chain, () => most);
+		const resumed = new Minter({ ...env.config, minConfirmations: 3 });
+		const batch = (): Promise<MintBatch> => resumed.getBatch(batchId);
+		const [short] = await resumed.resume();
+		expect((short.error as TapError).code).to.equal(
+			TapgardenErrorCode.NotBuried
+		);
+		expect((await batch()).state).to.equal(BatchState.Confirmed);
+		most = 5;
+		await resumed.resume();
+		expect((await batch()).state).to.equal(BatchState.Finalized);
+
+		// It is looked at until its block is six deep.
+		expect(await resumed.repairProofs()).to.deep.equal([]);
+		expect((await batch()).buried).to.equal(undefined);
+		most = 6;
+		expect(await resumed.repairProofs()).to.deep.equal([]);
+		expect((await batch()).buried).to.equal(true);
 	});
 
 	it('waits for the configured depth before finalizing a resumed confirmed batch', async () => {

@@ -82,6 +82,7 @@ import {
 	DEFAULT_REORG_SAFE_DEPTH,
 	defaultMinConfirmations,
 	isNoAnswer,
+	provenDepth,
 	ReorgRepair
 } from '../tapgarden/reorg';
 import {
@@ -485,6 +486,14 @@ export class Freighter {
 		for (const file of files) snapshots.push(await verifyFile(file, ctx));
 		return { groups: groupFiles, snapshots };
 	}
+	/**
+	 * The tip by which a checked block grows too old to be looked at again.
+	 * None where blocks are proved: whoever proves them remembers each one.
+	 */
+	private async agingTip(): Promise<number | undefined> {
+		const { chain } = this.cfg;
+		return chain.provenBlocks ? undefined : chain.currentHeight();
+	}
 	private cacheKey(bytes: Buffer): string {
 		return VerifiedFiles.key(bytes, this.verifierContext());
 	}
@@ -505,8 +514,9 @@ export class Freighter {
 		const known = this.verified.get(key);
 		if (known) {
 			try {
-				const tip = await this.cfg.chain.currentHeight();
+				const tip = await this.agingTip();
 				const pending = known.anchors.filter((a) => !a.buried);
+				await this.cfg.chain.provenBlocks?.ahead(pending);
 				for (const a of pending)
 					await this.cfg.chain.verifyHeader(a.header, a.height);
 				markBuried(pending, tip, this.safeDepth);
@@ -519,7 +529,7 @@ export class Freighter {
 		if (cachedOnly) return undefined;
 		const refusal = this.refusals.get(key);
 		if (refusal) throw refusal;
-		const tip = await this.cfg.chain.currentHeight();
+		const tip = await this.agingTip();
 		let snapshot: AssetSnapshot;
 		try {
 			[snapshot] = (await this.verifyFiles([file])).snapshots;
@@ -2063,13 +2073,14 @@ export class Freighter {
 	 * may have changed since.
 	 */
 	private async buried(b: NonNullable<SendParcel['block']>): Promise<boolean> {
-		const standing = await blockStanding(
-			this.cfg.chain,
-			decodeBlockHeader(unhex(b.header)),
-			b.height
+		const { chain } = this.cfg;
+		const header = decodeBlockHeader(unhex(b.header));
+		if ((await blockStanding(chain, header, b.height)) !== 'there')
+			return false;
+		return (
+			(await chain.currentHeight()) - b.height + 1 >= this.depth &&
+			(await provenDepth(chain, header, b.height, this.depth))
 		);
-		if (standing !== 'there') return false;
-		return (await this.cfg.chain.currentHeight()) - b.height + 1 >= this.depth;
 	}
 	/**
 	 * Runs under the parcel's send lock. The chain wait and proof
@@ -2413,7 +2424,16 @@ export class Freighter {
 		// A parcel still at TransferProofs has a delivery that failed, so it
 		// falls through and is delivered again on this pass.
 		if (!changed && p.state !== SendState.TransferProofs) {
-			if (p.block && !repair.watched(p.block.height)) {
+			if (
+				p.block &&
+				!repair.watched(p.block.height) &&
+				(await provenDepth(
+					this.cfg.chain,
+					decodeBlockHeader(unhex(p.block.header)),
+					p.block.height,
+					this.safeDepth
+				))
+			) {
 				p.buried = true;
 				compact(p, true);
 				await this.save(p);
@@ -2537,7 +2557,7 @@ export class Freighter {
 		options: ImportProofOptions = {}
 	): Promise<OwnedAssetRecord> {
 		const file = decodeFile(bytes);
-		const tip = await this.cfg.chain.currentHeight();
+		const tip = await this.agingTip();
 		const verify = (
 			under: VerifierContext
 		): ReturnType<Freighter['verifyFiles']> =>
@@ -2587,9 +2607,13 @@ export class Freighter {
 		p: Proof,
 		ownership: Ownership | undefined,
 		unspent: boolean,
-		{ markSpentExternally }: ImportProofOptions,
+		options: ImportProofOptions,
 		refused: ProofRefusal | undefined
 	): Promise<OwnedAssetRecord> {
+		// Where blocks are proved a server's list of coins ends nothing: the
+		// record is on hold until reconcile() finds its anchor listed.
+		const markSpentExternally =
+			options.markSpentExternally || !!this.cfg.chain.provenBlocks;
 		const locator = locatorOf(p);
 		const prior = await this.asset(locator);
 		// Whoever reserved it spends the anchor and marks the record spent.
@@ -2646,6 +2670,18 @@ export class Freighter {
 		if (ownership && !spent && (unspent || !reserved))
 			await this.cfg.wallet.protectAnchor?.(record.anchorOutPoint);
 		return record;
+	}
+	/**
+	 * Where blocks are proved, refuses somebody else's file for whatever is wrong
+	 * in it, before anybody is asked for one of its blocks.
+	 */
+	private async rightInItself(file: File): Promise<void> {
+		if (!this.cfg.chain.provenBlocks) return;
+		const context: VerifierContext = {
+			...this.verifierContext(),
+			groupVerifier: async () => undefined
+		};
+		await verifyFile(file, context, { skipHeaderVerification: true });
 	}
 	/** Starts a new receipt for a reusable V2 address after its previous receipt completed. */
 	async receiveNext(address: TapAddress): Promise<ReceiveRecord> {
@@ -2718,6 +2754,7 @@ export class Freighter {
 					const repair = new ReorgRepair(this.cfg.chain, this.depth);
 					for (const f of files) {
 						const file = decodeFile(unhex(f.file));
+						await this.rightInItself(file);
 						await repair.block(fileLastProof(file).anchorTx);
 						if (await repair.file(file)) f.file = hex(encodeFile(file));
 					}
@@ -2730,6 +2767,7 @@ export class Freighter {
 						fetchGroup &&
 							(async (key): Promise<Buffer> => {
 								const g = decodeFile(await fetchGroup(key));
+								await this.rightInItself(g);
 								await repair.file(g);
 								return encodeFile(g);
 							})

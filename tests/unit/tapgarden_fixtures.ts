@@ -193,8 +193,27 @@ const filler: MsgTx = {
 	lockTime: 0
 };
 
-/** Mines each broadcast transaction into its own block of [filler, tx]. */
+/**
+ * What a chain has that proves its blocks, by its own word for each. A proof
+ * shows no more confirmations than `most` says.
+ */
+export const provenBlocksOf = (
+	chain: Pick<ChainBridge, 'verifyHeader' | 'currentHeight'>,
+	most = (): number => Infinity
+): NonNullable<ChainBridge['provenBlocks']> => ({
+	ahead: async () => undefined,
+	confirmations: async (header, height): Promise<number> => {
+		await chain.verifyHeader(header, height);
+		return Math.min(most(), (await chain.currentHeight()) - height + 1);
+	}
+});
+
+/**
+ * Mines each broadcast transaction into its own block of [filler, tx]. On
+ * mainnet, where an engine proves blocks, its own are proved.
+ */
 export class FakeChain implements ChainBridge {
+	provenBlocks?: ChainBridge['provenBlocks'];
 	private tip = jointNetwork().tip;
 	private readonly heights = new Map<string, number>();
 	private readonly headers = new Map<string, number>();
@@ -209,6 +228,8 @@ export class FakeChain implements ChainBridge {
 
 	constructor(wallet: FakeWallet) {
 		this.wallet = wallet;
+		if (jointNetwork().name === 'mainnet')
+			this.provenBlocks = provenBlocksOf(this);
 	}
 
 	/** Drops every block; each transaction confirms again under a new header. */
@@ -295,6 +316,21 @@ export class FakeChain implements ChainBridge {
 		}
 		if (!this.shallow)
 			this.tip = Math.max(this.tip, height + minConfirmations - 1);
+		return this.blockOf(tx, height);
+	}
+
+	/** The block that holds `tx` once it is that deep. Unlike a wait it mines nothing. */
+	async confirmed(
+		tx: MsgTx,
+		minConfirmations = 1
+	): Promise<AnchorBlock | undefined> {
+		const height = this.heights.get(txid(tx).toString('hex'));
+		return height !== undefined && this.tip - height + 1 >= minConfirmations
+			? this.blockOf(tx, height)
+			: undefined;
+	}
+
+	private blockOf(tx: MsgTx, height: number): AnchorBlock {
 		const d = (b: Buffer): Buffer => sha256(sha256(b));
 		const header: BlockHeader = {
 			version: 0x20000000,
