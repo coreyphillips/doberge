@@ -1923,6 +1923,28 @@ describe('Beignet adapter with an actual Wallet', function () {
 		await anchor.releaseFunding('mint:restart');
 		expect(wallet.listFrozenUtxos()).to.have.length(0);
 	});
+	it('writes what wallets already hold: two labels, and the owner in a PSBT', async () => {
+		// The library's first name, written out: a rename must not reach these.
+		const [coin] = wallet.listUtxos();
+		const at = `${coin.tx_hash}:${coin.tx_pos}`;
+		const labels = (): (string | undefined)[] =>
+			wallet.listFrozenUtxos().map(({ freezeTag }) => freezeTag);
+		const { psbt } = await anchor.fundGenesis({
+			anchorValue: 330n,
+			feeRate: 1,
+			reservationId: 'mint:1'
+		});
+		expect(labels()).to.deep.equal(['ts-tap-fee:mint:1']);
+		const { unknownKeyVals } = Psbt.fromBase64(psbt).data.globalMap;
+		expect(unknownKeyVals!.map(({ key }) => key.toString('hex'))).to.deep.equal(
+			['fc06' + Buffer.from('ts-tap').toString('hex') + '00']
+		);
+		await anchor.releaseFunding('mint:1');
+		await anchor.protectAnchor(at);
+		expect(labels()).to.deep.equal(['ts-tap-anchor']);
+		await anchor.releaseAnchor(at);
+		expect(labels()).to.deep.equal([]);
+	});
 	it('holds the public send lock until fee freezes settle before a queued ordinary send', async () => {
 		let entered!: () => void;
 		let release!: () => void;

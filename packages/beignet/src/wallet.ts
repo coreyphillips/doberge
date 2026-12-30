@@ -51,6 +51,7 @@ const STAGED_SEND_DEFAULTS: Omit<
 	minFee: 1,
 	max: false
 };
+// Wallets have stored these three, so they keep the library's first name.
 const TAG = 'ts-tap-anchor';
 const FEE_TAG = 'ts-tap-fee:';
 const FUNDING_KEY = Buffer.concat([

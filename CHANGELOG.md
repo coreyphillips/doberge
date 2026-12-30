@@ -7,10 +7,14 @@ together under one version.
 
 ## 0.1.0, <day>
 
-The first release on npm. These entries were written while the library was
-built, newest first, so an older one can describe what a newer one has changed
-since. An "earlier version" in them is a build made from this repository before
-0.1.0.
+The first release on npm, under a new name: before it the library was called
+`ts-tap` and its adapter `@ts-tap/beignet`, and neither was on npm. An app that
+used a build of this repository changes the names it imports. The databases of
+its wallets stay as they are.
+
+The entries were written while the library was built, newest first, so an older
+one can describe what a newer one has changed since. An "earlier version" in
+them is a build made from this repository before 0.1.0.
 
 - **Update before you send assets on mainnet, signet or a testnet.** The
   Taproot Assets transition proof format has an upgrade, which takes effect at
