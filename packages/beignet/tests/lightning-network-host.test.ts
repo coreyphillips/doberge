@@ -207,26 +207,35 @@ describe('the network of an asset Lightning host', () => {
 					name
 				).to.equal(needed);
 				over.close();
-				const made = host();
-				const given: unknown[] = [];
+				const store = watchedStore().store!;
+				const made = host({ dualFunding, store });
+				const given: unknown[][] = [];
 				const chain = {
-					proveBlocksWith: (node: unknown): void => {
+					proveBlocksWith: (...of: unknown[]): void => {
 						expect(made.service(), 'before anything runs').to.equal(undefined);
-						given.push(node);
+						given.push(of);
 					}
 				} as unknown as entry.AssetLightningWallet['chain'];
 				const nodes = [fakeNode(), fakeNode()];
 				for (const node of nodes) {
 					made.attachment.bind(node);
+					// A start that is refused for another reason leaves the wallet
+					// to its own sends and receives.
+					expect(
+						refusal(() =>
+							made.start({ ...wallet, chain }, { ...start, forwarding: true })
+						)
+					).to.contain('forwards: true');
 					made.start({ ...wallet, chain }, start);
 					await tick();
 					made.close();
 				}
-				expect(nodes.map((node, i) => given[i] === node)).to.deep.equal([
-					true,
-					true
-				]);
-				expect(given).to.have.length(2);
+				expect(
+					given.map(([node, kept], i) => [
+						node === nodes[Math.floor(i / 2)],
+						kept === store
+					])
+				).to.deep.equal(Array(4).fill([true, true]));
 			});
 	});
 

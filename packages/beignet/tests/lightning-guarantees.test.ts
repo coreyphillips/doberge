@@ -5,6 +5,7 @@ import * as native from 'beignet/lightning';
 import { asset, type lightning, mssmt, proof, TapError } from 'doberge';
 import * as entry from '../src/lightning';
 import { encodeAssetFunding } from '../src/lightning-channel';
+import { PROVEN_BLOCKS } from '../src/proven-blocks';
 import {
 	codeOf,
 	conversionRevert,
@@ -203,6 +204,7 @@ describe('what the host of the Lightning entry can rely on', () => {
 				'funding/' + id,
 				'quote/' + id,
 				'invoice/' + id,
+				PROVEN_BLOCKS + '700/' + id,
 				'anything/else'
 			];
 			for (const key of [...carried, ...left]) put(key);
@@ -226,8 +228,10 @@ describe('what the host of the Lightning entry can rely on', () => {
 			).to.equal('ERR_BEIGNET_LN_INVALID');
 			const fresh = fakeBackend();
 			const target = entry.lightningStore(fresh, 'tap/ln/');
+			const block = { key: PROVEN_BLOCKS + '700/aa', value: '1' };
 			for (const bad of [
 				{ version: 2, rows: [] },
+				{ version: 1, rows: [block] },
 				{ version: 1, rows: [{ key: 'funding/aa', value: '{}' }] },
 				{ version: 1, rows: [{ key: 'tap/channel/v1/last/', value: '{}' }] },
 				{
@@ -240,9 +244,12 @@ describe('what the host of the Lightning entry can rely on', () => {
 					codeOf(() => entry.restoreAssetLightningBackup(target, bad as never))
 				).to.equal('ERR_BEIGNET_LN_INVALID');
 			expect(fresh.list('')).to.deep.equal([]);
+			// Blocks that a node proved say nothing of a wallet, and stay.
+			target.transaction((tx) => tx.put(block.key, block.value));
 			expect(entry.restoreAssetLightningBackup(target, backup)).to.equal(
 				backup.rows.length
 			);
+			expect(target.transaction((tx) => tx.get(block.key))).to.equal('1');
 			expect(
 				entry
 					.assetLightningBackup(target)

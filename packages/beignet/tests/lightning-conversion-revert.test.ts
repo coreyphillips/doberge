@@ -39,6 +39,8 @@ import {
 	type WorldCoin,
 	type WorldSide
 } from './lightning-conversion-world';
+import { proving } from './chain-proofs';
+import { SILENCE } from './chain-silence';
 import { internals } from './lightning-engine-internals';
 import {
 	engineStatesItsOwnContract,
@@ -322,6 +324,21 @@ const watch = (
 			return height;
 		}
 	});
+	// A block that the watch has is proved where blocks are. A port without
+	// `spender` is one that proves none.
+	if (o.spender === false) delete chain.provenBlocks;
+	if (chain.provenBlocks)
+		chain.confirmed = async (
+			tx: proof.MsgTx,
+			depth = 1
+		): Promise<object | undefined> => {
+			const id = display(proof.txid(tx));
+			const height =
+				w.heights.get(id) ??
+				[...w.spent.values()].find((s) => s && display(proof.txid(s.tx)) === id)
+					?.height;
+			return height && w.tip - height + 1 >= depth ? {} : undefined;
+		};
 	if (o.spender === false) delete chain.spender;
 	else
 		chain.spender = async (op: {
@@ -1236,6 +1253,50 @@ describe('revertConversionFunding of the wallet host (#2151 T4b2)', function () 
 			for (const r of preimage) expect(now.get(key(r))).to.deep.equal(r);
 		});
 
+		it('where blocks are proved a parent that only the server has as spent keeps the step open: the joint records come back once it is listed again, and stay out once its spend is in a block', async function () {
+			if (!revocable()) return this.skip();
+			const x = await staged({ toAsset: false, attempt: 0x4a });
+			for (const p of [x.giver, x.taker]) {
+				await confirm(x, p);
+				const { spends } = jsonOf<{ spends: tapgarden.OwnedAssetRecord[] }>(
+					p,
+					digestKey(x.digest)
+				)!;
+				const parent = p.s.ctx.parent.txid + ':' + p.s.ctx.parent.outputIndex;
+				const w = watch(p);
+				const spend = otherSpend(parent);
+				w.spent.set(parent, { tx: spend, height: w.tip - 10 });
+				let depth: number | undefined;
+				proving(p.s.wallet.chain, () => depth);
+				const said = p.s.errors.length;
+				await revert(x, p, { cause: 'stuck' });
+				await settled(p);
+				// In no block by its proof, which is another answer than none.
+				depth = 0;
+				await pass(p, w);
+				w.spent.set(parent, null);
+				await pass(p, w);
+				expect(revertOf(x, p)!.assets).to.equal(undefined);
+				expect(textsSince(p.s.errors, said)).to.deep.equal([SILENCE]);
+
+				if (p === x.giver) w.spent.delete(parent);
+				else {
+					w.spent.set(parent, { tx: spend, height: w.tip });
+					depth = 1;
+				}
+				await pass(p, w);
+				expect(revertOf(x, p)!.assets!.unsuspended).to.deep.equal(
+					p === x.giver ? [parent] : []
+				);
+				const now = new Map(
+					(await p.s.wallet.stores.assets.listAssets()).map((r) => [key(r), r])
+				);
+				for (const r of spends)
+					expect(!!now.get(key(r))!.spentExternally).to.equal(p === x.taker);
+				expect(revertOf(x, p)!.done).not.to.equal(undefined);
+			}
+		});
+
 		it("a record the member could not find or read (N7): to bitcoin the joint records come back from the parent part's own funding output, and to an asset a staged row is taken as the taker's, its present set quarantined", async function () {
 			if (!revocable()) return this.skip();
 			for (const [n, kind] of (['missing', 'unreadable'] as const).entries()) {
@@ -1575,6 +1636,54 @@ describe('revertConversionFunding of the wallet host (#2151 T4b2)', function () 
 				});
 				expect(w.sent).to.deep.equal([]);
 				expect(w.waits).to.equal(0);
+			}
+		});
+
+		it('where blocks are proved both tags stay until a proof puts the cancel, or the spend of another transaction, that deep, whatever height the server gives', async function () {
+			if (!revocable()) return this.skip();
+			for (const [n, foreign] of [true, false].entries()) {
+				const x = await staged({
+					toAsset: true,
+					change: true,
+					attempt: 0x6a + n
+				});
+				const g = x.giver;
+				const D = Math.max(x.depth, 6);
+				const reserved = frozenUnder(x, tagOf(x));
+				const added = addedCoin(x);
+				const cancel = storedCancel(x, [added]);
+				const w = watch(g);
+				const tx = foreign ? otherSpend(added.outpoint) : cancel.msg;
+				for (const op of foreign ? [added.outpoint] : cancel.inputs)
+					w.spent.set(op, { tx, height: 1 });
+				let depth: number | undefined;
+				const asked = new Set<string>();
+				proving(g.s.wallet.chain, (of) => {
+					asked.add(display(proof.txid(of)));
+					return depth;
+				});
+				const said = g.s.errors.length;
+				await revert(x, g);
+				await settled(g);
+				const kept = {
+					conversion: reserved,
+					cancel: [added.outpoint],
+					owed: true,
+					done: undefined
+				};
+				expect(coinsOf(x), 'nobody can prove it').to.deep.equal(kept);
+				depth = D - 1;
+				await pass(g, w);
+				expect(coinsOf(x), 'one short').to.deep.equal(kept);
+				expect(textsSince(g.s.errors, said)).to.deep.equal([SILENCE]);
+				depth = D;
+				await pass(g, w);
+				expect(coinsOf(x)).to.deep.include({
+					conversion: [],
+					cancel: [],
+					owed: false
+				});
+				expect([...asked]).to.deep.equal([display(proof.txid(tx))]);
 			}
 		});
 

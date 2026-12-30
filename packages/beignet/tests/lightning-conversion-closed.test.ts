@@ -38,6 +38,7 @@ import {
 	type Staged
 } from './lightning-conversion-staging';
 import { fakeFunding } from './lightning-conversion-world';
+import { proving } from './chain-proofs';
 import { SILENCE, withoutAnswer } from './chain-silence';
 import {
 	engineStatesItsOwnContract,
@@ -167,16 +168,36 @@ const bury = async (x: Staged, depth = depthOf(x)): Promise<void> => {
 	if (tip - height + 1 < depth) x.env.chain.mine(height + depth - 1 - tip);
 };
 
+/** A close: what spends the candidate's funding output. */
+const closingOf = (x: Staged): proof.MsgTx => ({
+	...x.tx,
+	txIn: [
+		{
+			prevOut: { hash: proof.txid(x.tx), index: x.index },
+			signatureScript: Buffer.alloc(0),
+			witness: [],
+			sequence: 0
+		}
+	]
+});
 /**
  * The channel closed on the candidate's branch: at both sides the
  * candidate's funding output reads spent while `on`, every other output as
- * before. Each read is still counted.
+ * before. Each read is still counted. Where blocks are proved the close is
+ * proved in one.
  */
 const closeOnCandidate = (x: Staged): { on: boolean } => {
 	const close = { on: true };
 	const id = proof.txid(x.tx);
+	const closing = closingOf(x);
 	for (const p of [x.giver, x.taker]) {
 		const chain = p.s.wallet.chain;
+		if (chain.provenBlocks) {
+			const { confirmed } = chain;
+			chain.spender = async () => ({ transaction: closing, height: 1 });
+			chain.confirmed = (tx, depth) =>
+				confirmed!(tx === closing ? x.tx : tx, depth);
+		}
 		const was = chain.isAnchorUnspent.bind(chain);
 		chain.isAnchorUnspent = async (op, script): Promise<boolean> => {
 			const unspent = await was(op, script);
@@ -824,6 +845,40 @@ describe("a released conversion whose channel closes on its candidate before the
 			expect(closedOf(x, g)).to.deep.equal(row);
 			expect(await assetsOf(g)).to.deep.equal(units);
 			expect(g.suspended).to.have.length(suspended);
+		});
+	});
+
+	describe('CL6d: where blocks are proved', () => {
+		it('it settles once a proof puts the candidate at the depth and the spend of its funding output in a block, and not by what the chain server says of either', async function () {
+			if (!revocable()) return this.skip();
+			const x = await staged({ toAsset: true, change: true, attempt: 0x4d });
+			const g = x.giver;
+			closeOnCandidate(x);
+			await bury(x);
+			const { chain } = g.s.wallet;
+			const spend = closingOf(x);
+			chain.spender = async () => ({ transaction: spend, height: 1 });
+			let depth: number | undefined;
+			let most = depthOf(x);
+			proving(
+				chain,
+				(tx) => (tx === spend ? depth : most),
+				() => most
+			);
+			const said = g.s.errors.length;
+			// Nobody can prove the spend, or it is in no block by its proof.
+			await changesNothing(x, g);
+			depth = 0;
+			await changesNothing(x, g);
+			expect(g.s.errors.slice(said).map(textOf)).to.deep.equal([SILENCE]);
+			// The candidate is one block short by its proof.
+			depth = 1;
+			most--;
+			await changesNothing(x, g);
+			most++;
+			const before = g.s.errors.length;
+			await close(x, g);
+			await endedAt(x, g, await blockOf(x), before);
 		});
 	});
 

@@ -3,12 +3,14 @@ import {
 	TapError,
 	asset,
 	encoding,
+	type lightning,
 	proof,
 	tapfreighter,
 	tapgarden
 } from 'doberge';
-import type { BlockAnswer, BlockProver } from './block-prover';
+import type { BlockProver } from './block-prover';
 import { BeignetErrorCode } from './keys';
+import { NodeProvenBlocks } from './proven-blocks';
 
 export type { BlockAnswer, BlockProver } from './block-prover';
 
@@ -65,10 +67,17 @@ async function electrumRead<T>(read: () => Promise<Result<T>>): Promise<T> {
 	}
 }
 
+/** Whether each header is the parent of the one before it. */
+const linked = (headers: readonly proof.BlockHeader[]): boolean =>
+	headers.every(
+		(h, i) => !i || headers[i - 1].prevBlock.equals(proof.blockHash(h))
+	);
+
 /**
  * Electrum is the host's chain trust boundary, and headers and merkle paths
  * are checked. Once a host's engine proves blocks (`proveBlocksWith`), a block
- * counts when that has proved it, and no longer by the server's word.
+ * and its depth count when that has proved them, and no longer by the server's
+ * word.
  */
 export class BeignetChain implements tapfreighter.TransferChain {
 	private readonly pollIntervalMs: number;
@@ -77,7 +86,8 @@ export class BeignetChain implements tapfreighter.TransferChain {
 	/** Header hex by height for median times, kept once `headerCacheDepth` deep when fetched. */
 	private readonly headers = new Map<number, string>();
 	private tip = 0;
-	private prover?: BlockProver;
+	/** The blocks that a host's engine proves, once a host gave its node. */
+	provenBlocks?: asset.ProvenBlocks;
 	constructor(
 		private readonly wallet: Wallet,
 		options: ChainOptions = {}
@@ -202,11 +212,19 @@ export class BeignetChain implements tapfreighter.TransferChain {
 	/**
 	 * From now on `node` says whether a block is real, if it proves blocks on
 	 * its network, and nothing goes back to the server's word: a node that has
-	 * stopped gives no answer. A Lightning host gives its own when it starts.
+	 * stopped gives no answer. A Lightning host gives its own when it starts,
+	 * and its store, where blocks that were proved are kept.
 	 */
-	proveBlocksWith(node: Partial<BlockProver>): void {
+	proveBlocksWith(
+		node: Partial<BlockProver>,
+		store?: lightning.LightningStore
+	): void {
 		if (node.canProveBlocks?.() && node.proveBlocks)
-			this.prover = node as BlockProver;
+			this.provenBlocks = new NodeProvenBlocks(
+				node as BlockProver,
+				async (height) => Buffer.from(await this.readHeader(height), 'hex'),
+				store
+			);
 	}
 	/**
 	 * Whether `header` is a block of the best chain at `height`: the one place
@@ -215,41 +233,19 @@ export class BeignetChain implements tapfreighter.TransferChain {
 	 * cause that has it, where nobody can tell.
 	 */
 	async verifyHeader(header: proof.BlockHeader, height: number): Promise<void> {
-		const bytes = proof.encodeBlockHeader(header);
-		if (this.prover) return this.proved(this.prover, bytes, height);
+		if (this.provenBlocks) {
+			await this.provenBlocks.confirmations(header, height);
+			return;
+		}
 		// Never cached: repairProof() and repairBatch() rely on this to see a
 		// reorg at any depth.
 		const actual = await this.readHeader(height);
-		if (!bytes.equals(Buffer.from(actual, 'hex'))) {
+		if (!proof.encodeBlockHeader(header).equals(Buffer.from(actual, 'hex'))) {
 			throw new TapError(
 				BeignetErrorCode.Chain,
 				'header is not at the expected best-chain height'
 			);
 		}
-	}
-	private async proved(
-		prover: BlockProver,
-		header: Buffer,
-		height: number
-	): Promise<void> {
-		let answer: BlockAnswer | undefined;
-		let cause: unknown;
-		try {
-			[answer] = await prover.proveBlocks([{ header, height }]);
-		} catch (error) {
-			cause = error;
-		}
-		if (answer?.status === 'proved') return;
-		if (answer?.status === 'wrong')
-			throw new TapError(
-				BeignetErrorCode.Chain,
-				`header is of no block at height ${height}: ${answer.reason}`
-			);
-		throw new TapError(
-			ChainNoAnswer,
-			`nobody can tell whether the block at height ${height} is real: ${answer?.reason ?? 'the engine gave no answer'}`,
-			{ cause, details: { height, otherBlock: answer?.otherBlock === true } }
-		);
 	}
 	async meanBlockTimestamp(height: number): Promise<number> {
 		const heights: number[] = [];
@@ -263,15 +259,18 @@ export class BeignetChain implements tapfreighter.TransferChain {
 		// The newest header is always fetched, and cached ones count only if they
 		// chain up to it, so explicit repair sees a reorg here at any depth too.
 		let headers = await fetch((i) => i === 0);
-		if (
-			headers.some(
-				(h, i) =>
-					i + 1 < headers.length &&
-					!h.prevBlock.equals(proof.blockHash(headers[i + 1]))
-			)
-		) {
+		if (!linked(headers)) {
 			this.headers.clear();
 			headers = await fetch(() => true);
+		}
+		if (this.provenBlocks) {
+			// The newest is proved, and with it each that it links to.
+			await this.verifyHeader(headers[0], height);
+			if (!linked(headers))
+				throw noAnswer(
+					BeignetErrorCode.Chain,
+					'the headers before a block do not link to it'
+				);
 		}
 		const times = headers.map((h) => h.timestamp);
 		times.sort((a, b) => a - b);
@@ -316,10 +315,12 @@ export class BeignetChain implements tapfreighter.TransferChain {
 			`transaction ${id} is unconfirmed`
 		);
 	}
+	/** The block at `height` that has `tx`, or none where its proof says that it is less deep. */
 	private async block(
 		tx: proof.MsgTx,
-		height: number
-	): Promise<proof.AnchorBlock> {
+		height: number,
+		minConfirmations = 1
+	): Promise<proof.AnchorBlock | undefined> {
 		const id = Buffer.from(proof.txid(tx)).reverse().toString('hex');
 		const response = await this.wallet.electrum.getTransactionMerkle({
 			tx_hash: id,
@@ -358,8 +359,9 @@ export class BeignetChain implements tapfreighter.TransferChain {
 				BeignetErrorCode.Chain,
 				'invalid transaction merkle proof'
 			);
-		if (this.prover) await this.verifyHeader(header, height);
-		return { header, height, txMerkleProof: merkleProof };
+		return (await tapgarden.provenDepth(this, header, height, minConfirmations))
+			? { header, height, txMerkleProof: merkleProof }
+			: undefined;
 	}
 	/**
 	 * Every Electrum failure and every answer that fails a check surfaces here
@@ -393,23 +395,28 @@ export class BeignetChain implements tapfreighter.TransferChain {
 		throw Object.assign(timeout, { cause: last });
 	}
 	/** Polls until `tx` is `minConfirmations` deep, the block it is in now. */
-	async waitForConfirmation(
+	waitForConfirmation(
 		tx: proof.MsgTx,
 		minConfirmations = 1
 	): Promise<proof.AnchorBlock> {
+		return this.poll(() => this.confirmed(tx, minConfirmations));
+	}
+	/** The block that `tx` is in now if it is `minConfirmations` deep, by one look. */
+	async confirmed(
+		tx: proof.MsgTx,
+		minConfirmations = 1
+	): Promise<proof.AnchorBlock | undefined> {
 		const id = Buffer.from(proof.txid(tx)).reverse().toString('hex');
 		// Any one output's history holds the transaction. An OP_RETURN output
 		// is skipped, since an Electrum server need not index it.
 		const output = tx.txOut.find((o) => o.pkScript[0] !== 0x6a) ?? tx.txOut[0];
-		return this.poll(async () => {
-			const match = (await this.history(output.pkScript)).find(
-				(h) => h.tx_hash === id && h.height > 0
-			);
-			if (!match) return undefined;
-			if ((await this.currentHeight()) - match.height + 1 < minConfirmations)
-				return undefined;
-			return this.block(tx, match.height);
-		});
+		const match = (await this.history(output.pkScript)).find(
+			(h) => h.tx_hash === id && h.height > 0
+		);
+		if (!match) return undefined;
+		if ((await this.currentHeight()) - match.height + 1 < minConfirmations)
+			return undefined;
+		return this.block(tx, match.height, minConfirmations);
 	}
 	/**
 	 * Where a transaction that pays `pkScript` stands, by the history of
@@ -444,7 +451,8 @@ export class BeignetChain implements tapfreighter.TransferChain {
 						BeignetErrorCode.Chain,
 						'history transaction does not pay script'
 					);
-				return { tx, outputIndex, block: await this.block(tx, entry.height) };
+				const block = await this.block(tx, entry.height);
+				return block && { tx, outputIndex, block };
 			}
 			return undefined;
 		});

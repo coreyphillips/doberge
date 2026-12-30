@@ -238,7 +238,9 @@ export const party = (s: WorldSide, env: Chain, tx: proof.MsgTx): Party => {
 			read('height');
 			if (txid.equals(id) && p.height !== undefined) return p.height;
 			return env.chain.txBlockHeight(txid);
-		}
+		},
+		provenBlocks: env.chain.provenBlocks,
+		confirmed: (t: proof.MsgTx, depth?: number) => env.chain.confirmed(t, depth)
 	});
 	const anchor = s.wallet.anchor as unknown as Record<
 		string,

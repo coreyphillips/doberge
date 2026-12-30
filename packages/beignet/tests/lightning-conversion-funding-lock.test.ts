@@ -50,6 +50,7 @@ import {
 	type Staged
 } from './lightning-conversion-staging';
 import { internals } from './lightning-engine-internals';
+import { proving } from './chain-proofs';
 import { NO_ANSWER, SILENCE } from './chain-silence';
 
 /**
@@ -516,6 +517,39 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 					expect(p.s.errors).to.deep.equal([]);
 				}
 			});
+
+		it('where blocks are proved its files are checked once, and their blocks at every look', async function () {
+			if (!revocable()) return this.skip();
+			const x = await staged({ toAsset: true, change: true, attempt: 0x23 });
+			for (const p of [x.giver, x.taker]) {
+				const { chain, freighter } = p.s.wallet;
+				let checked = 0;
+				const context = freighter.verifierContext();
+				freighter.verifierContext = (): proof.VerifierContext => ({
+					...context,
+					merkleVerifier: async (...of): Promise<void> => {
+						checked++;
+						await proof.defaultMerkleVerifier(...of);
+					}
+				});
+				/** How many proofs a look checks, and how many blocks it asks for. */
+				const look = async (): Promise<[number, number]> => {
+					checked = 0;
+					p.log.length = 0;
+					await verify(x, p);
+					return [checked, p.log.filter((read) => read === 'header').length];
+				};
+				delete chain.provenBlocks;
+				const plain = await look();
+				expect(plain[0]).to.be.above(0);
+				expect(await look()).to.deep.equal(plain);
+				proving(chain, () => undefined);
+				expect((await look())[0]).to.equal(plain[0]);
+				const [again, blocks] = await look();
+				expect(again).to.equal(0);
+				expect(blocks).to.be.above(0);
+			}
+		});
 
 		it('to an asset: each refusal, with its text, nothing written', async function () {
 			if (!revocable()) return this.skip();

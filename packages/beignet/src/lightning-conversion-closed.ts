@@ -1,4 +1,5 @@
 import { proof, TapError, tapgarden, type lightning } from 'doberge';
+import { isSpendProven } from './block-prover';
 import {
 	CONVERSION_LOCK_TEXTS,
 	conversionFundingCore,
@@ -239,6 +240,7 @@ const closedRecord = async (
 	if (!(height >= 1 && (await chain.currentHeight()) - height + 1 >= depth))
 		return;
 	if (await chain.isAnchorUnspent(at, script)) return;
+	if (!(await isSpendProven(chain, at))) return;
 	let b: proof.AnchorBlock;
 	try {
 		b = await tapgarden.buriedBlock(chain, s.tx, depth);

@@ -763,6 +763,9 @@ export const createAssetLightningHost = <F = unknown>(
 					BeignetLightningErrorCode.Invalid,
 					`hrp ${options.hrp} is not the address prefix of the wallet's network, ${adapter.network}${own ? `: give ${own.hrp}` : ''}`
 				);
+			// Before anything reads the chain, and where this start is refused
+			// below too: the wallet goes on with its sends and receives.
+			adapter.chain.proveBlocksWith?.(node, options.store);
 			if (adapter.freighter.splitTree !== splitTree)
 				return refuse(
 					BeignetLightningErrorCode.Invalid,
@@ -798,8 +801,6 @@ export const createAssetLightningHost = <F = unknown>(
 			const pricing = policy
 				? primaryNodePrice(payments, policy, conversions)
 				: (startOptions.price ?? userNodePrice(payments, { now }));
-			// Before anything reads the chain for this host.
-			adapter.chain.proveBlocksWith?.(node);
 			const started: AssetLightningService = new AssetLightningService(
 				node,
 				adapter,

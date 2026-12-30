@@ -255,9 +255,16 @@ async function loadConfirmedSpliceFunding(
 		},
 		[packet]
 	);
+	const { blockHeader } = proof.fileLastProof(histories[0]);
 	if (
 		(await wallet.chain.currentHeight()) - head.blockHeight + 1 <
 			final.minimumDepth ||
+		!(await tapgarden.provenDepth(
+			wallet.chain,
+			blockHeader,
+			head.blockHeight,
+			final.minimumDepth
+		)) ||
 		!(await wallet.chain.isAnchorUnspent(
 			ctx.oldOutpoint,
 			tx.txOut[final.fundingIndex].pkScript

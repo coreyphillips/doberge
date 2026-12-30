@@ -15,6 +15,7 @@ import {
 	readConversionAttempt
 } from './lightning-dual-conversion-store';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
+import { PROVEN_BLOCKS } from './proven-blocks';
 
 /**
  * The rows of a Lightning store that a backup may carry, as the store
@@ -304,7 +305,15 @@ export const restoreAssetLightningBackup = (
 		options.now ?? ((): bigint => BigInt(Math.floor(Date.now() / 1000)))
 	)();
 	return store.transaction((tx) => {
-		if (tx.keys('').some((key) => !answeredBeforeStart(tx, key)))
+		// Blocks that were proved say nothing of a wallet, and stay.
+		if (
+			tx
+				.keys('')
+				.some(
+					(key) =>
+						!key.startsWith(PROVEN_BLOCKS) && !answeredBeforeStart(tx, key)
+				)
+		)
 			invalid(
 				'the store already holds Lightning rows: a backup goes into an empty one'
 			);

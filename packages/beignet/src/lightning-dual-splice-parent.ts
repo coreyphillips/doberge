@@ -389,7 +389,13 @@ export async function loadOpeningSpliceParent(
 	await wallet.chain.verifyHeader(confirmed.blockHeader, confirmed.blockHeight);
 	if (
 		(await wallet.chain.currentHeight()) - confirmed.blockHeight + 1 <
-		final.minimumDepth
+			final.minimumDepth ||
+		!(await tapgarden.provenDepth(
+			wallet.chain,
+			confirmed.blockHeader,
+			confirmed.blockHeight,
+			final.minimumDepth
+		))
 	)
 		throw Error('Original funding has insufficient confirmations');
 	if (!(await wallet.chain.isAnchorUnspent(outpoint, prev.pkScript)))
@@ -650,7 +656,13 @@ export async function loadConversionSpliceParent(
 	await wallet.chain.verifyHeader(confirmed.blockHeader, confirmed.blockHeight);
 	if (
 		(await wallet.chain.currentHeight()) - confirmed.blockHeight + 1 <
-		minimumDepth
+			minimumDepth ||
+		!(await tapgarden.provenDepth(
+			wallet.chain,
+			confirmed.blockHeader,
+			confirmed.blockHeight,
+			minimumDepth
+		))
 	)
 		throw Error('Original funding has insufficient confirmations');
 	if (!(await wallet.chain.isAnchorUnspent(outpoint, prev.pkScript)))

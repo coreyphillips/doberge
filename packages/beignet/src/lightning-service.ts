@@ -14,7 +14,7 @@ import {
 	type tapsend,
 	vm
 } from 'doberge';
-import type { BlockProver } from './block-prover';
+import { isProven, type BlockProver } from './block-prover';
 import { BeignetErrorCode } from './keys';
 import {
 	abandonAssetOpen,
@@ -191,9 +191,21 @@ export interface AssetLightningWallet {
 	chain: tapfreighter.TransferChain & {
 		/**
 		 * Has the engine's node say from now on whether a block is real, if it
-		 * proves blocks on its network. A host gives its node at each start.
+		 * proves blocks on its network. A host gives its node at each start,
+		 * and the store where blocks that were proved are kept.
 		 */
-		proveBlocksWith?(node: Partial<BlockProver>): void;
+		proveBlocksWith?(
+			node: Partial<BlockProver>,
+			store?: lightning.LightningStore
+		): void;
+		/**
+		 * The block that a transaction is in now, once it is that deep, by one
+		 * look. Where blocks are proved, nothing ends for good without it.
+		 */
+		confirmed?(
+			transaction: proof.MsgTx,
+			minConfirmations?: number
+		): Promise<proof.AnchorBlock | undefined>;
 		getTransaction?(txid: string): Promise<proof.MsgTx>;
 		/**
 		 * The transaction that spends an outpoint, with the height of its
@@ -3365,11 +3377,13 @@ export class AssetLightningService {
 				!!item && idOf(item) !== fundingTxid
 		);
 		const dead = conflicts.find(buried);
+		const proven = (item: { transaction: proof.MsgTx }): Promise<boolean> =>
+			isProven(chain, item.transaction, this.depth);
 		// Chain data that cannot be: the funding transaction took one anchor
 		// and another transaction took another. Nothing is concluded from it.
 		if (conflicts.length && conflicts.length < spenders.filter(Boolean).length)
 			return kept('its anchors were not all spent by one transaction');
-		if (dead) {
+		if (dead && (await proven(dead))) {
 			const reason = `the funding transaction ${fundingTxid} cannot confirm: an input of it was spent by ${idOf(dead)}`;
 			const released = await release({ reason, fundingTxid });
 			try {
@@ -3391,7 +3405,7 @@ export class AssetLightningService {
 		if (spenders.some((item) => !item))
 			return kept('its anchors were not all spent by one transaction');
 		const height = Math.min(...spenders.map((item) => item!.height));
-		if (!buried({ height }))
+		if (!buried({ height }) || !(await proven(spenders[0]!)))
 			return kept(
 				'the funding transaction is not buried deep enough yet: look again later'
 			);

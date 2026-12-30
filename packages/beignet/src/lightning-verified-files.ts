@@ -1,5 +1,6 @@
 import { asset, encoding, proof, tapgarden } from 'doberge';
 import { hex } from './lightning-dual-funding-data';
+import type { AssetLightningWallet } from './lightning-service';
 
 /** A block a proof of a verified file, or of a file it carries, sits in. */
 export interface FundingAnchor {
@@ -191,6 +192,14 @@ export class VerifiedFundingFiles {
 				this.verified(files[i], keys[i], ctx)
 		};
 	}
+	/** The snapshot of a file whose blocks the caller has just looked at. */
+	snapshot(
+		file: proof.File,
+		context: proof.VerifierContext
+	): Promise<proof.AssetSnapshot> {
+		const key = VerifiedFundingFiles.key(proof.encodeFile(file), context);
+		return this.verified(file, key, context);
+	}
 	/** The snapshot of `file`, from its entry, the verify in flight for its key, or a verify of its own. */
 	private async verified(
 		file: proof.File,
@@ -278,6 +287,19 @@ export class VerifiedFundingFiles {
 		return { snapshot, groups, anchors: [...out.values()] };
 	}
 }
+const ofWallets = new WeakMap<object, VerifiedFundingFiles>();
+/**
+ * The snapshot of a file whose blocks the caller has just looked at. One that
+ * this process verified for the wallet before is not verified again.
+ */
+export const verifiedSnapshot = (
+	{ freighter }: AssetLightningWallet,
+	file: proof.File
+): Promise<proof.AssetSnapshot> => {
+	const files = ofWallets.get(freighter) ?? new VerifiedFundingFiles();
+	ofWallets.set(freighter, files);
+	return files.snapshot(file, freighter.verifierContext());
+};
 /**
  * Whether every distinct block of `entries` is still the best chain's at its
  * height, each read once. Rejects where the chain has no answer.
@@ -288,6 +310,7 @@ async function current(
 ): Promise<boolean> {
 	const anchors = new Map<string, FundingAnchor>();
 	for (const e of entries) for (const a of e.anchors) addAnchor(a, anchors);
+	await chain.provenBlocks?.ahead([...anchors.values()]);
 	for (const a of anchors.values())
 		if ((await tapgarden.blockStanding(chain, a.header, a.height)) !== 'there')
 			return false;

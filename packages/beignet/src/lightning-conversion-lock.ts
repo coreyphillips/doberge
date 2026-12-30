@@ -59,6 +59,7 @@ import type {
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 import type { RevertPass } from './lightning-conversion-revert';
 import type { AssetLightningWallet } from './lightning-service';
+import { verifiedSnapshot } from './lightning-verified-files';
 import { onNetwork, type JointNetwork } from './network';
 
 /*
@@ -527,10 +528,9 @@ export const matchedFiles = async (
 ): Promise<ConversionFundingChecked['imports']> => {
 	const out: ConversionFundingChecked['imports'] = [];
 	for (const file of files) {
-		const snap = await proof.verifyFile(
-			file,
-			wallet.freighter.verifierContext()
-		);
+		const snap = await (wallet.chain.provenBlocks
+			? verifiedSnapshot(wallet, file)
+			: proof.verifyFile(file, wallet.freighter.verifierContext()));
 		const tip = proof.fileLastProof(file),
 			a = snap.asset,
 			id = hex(asset.assetId(a)),

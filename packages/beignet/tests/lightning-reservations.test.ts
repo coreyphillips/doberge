@@ -1,8 +1,9 @@
 import { expect } from 'chai';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { asset, proof, type tapgarden } from 'doberge';
+import { asset, proof, tapgarden } from 'doberge';
 import { assetLightningBackup } from '../src/lightning';
+import { proving } from './chain-proofs';
 import {
 	codeOf,
 	innards,
@@ -657,6 +658,32 @@ describe('a funding that cannot confirm, and a reservation with no flow', () => 
 				localAssetBalance: 5n
 			});
 			expect(await made.service.settleFundingReservations()).to.deep.equal([]);
+		});
+
+		it('where blocks are proved settles nothing by a height that only the chain server gives', async () => {
+			for (const outcome of ['released', 'moved'] as const) {
+				const made = await restored();
+				Object.assign(made.wallet.freighter, {
+					reconcile: async (): Promise<unknown[]> => []
+				});
+				if (outcome === 'released')
+					made.chain.spent.set(point(A), { transaction: OTHER, height: 1 });
+				else both(made, { transaction: FUNDING, height: 1 });
+				let depth: number | undefined;
+				proving(made.wallet.chain, () => depth);
+				expect(
+					await rejection(made.service.settleFundingReservations())
+				).to.equal(tapgarden.TapgardenErrorCode.ChainNoAnswer);
+				depth = 5;
+				const [waiting] = await made.service.settleFundingReservations();
+				expect(waiting.outcome).to.equal('kept');
+				expect(waiting.reason).to.contain('not buried deep enough');
+				expect(await made.reserved()).to.have.length(2);
+				depth = 6;
+				const [report] = await made.service.settleFundingReservations();
+				expect(report.outcome).to.equal(outcome);
+				expect(await made.reserved()).to.deep.equal([]);
+			}
 		});
 
 		it('keeps what it cannot judge, with the reason', async () => {

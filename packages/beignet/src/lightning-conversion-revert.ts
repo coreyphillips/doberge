@@ -1,5 +1,6 @@
 import { Transaction } from 'bitcoinjs-lib';
 import { proof, TapError, tapgarden, type lightning } from 'doberge';
+import { isProven, isSpendProven } from './block-prover';
 import {
 	CONVERSION_CANCEL_TEXTS,
 	readConversionCancelPart,
@@ -390,7 +391,10 @@ export async function revertAssets(
 				const back = d.spends.filter((r) => r.anchorOutPoint === parent.at);
 				for (const record of back) await wallet.stores.assets.putAsset(record);
 				unsuspended.push(...outpointsOf(back));
-			}
+			} else if (!(await isSpendProven(wallet.chain, parent.outPoint)))
+				// Listed as spent, and no block that is proved spends it: the
+				// next pass looks again.
+				return;
 		}
 		if (
 			row.direction === 'to-asset' &&
@@ -563,8 +567,13 @@ const keptCancel = async (
 		...(report && { report })
 	});
 	const now = await tip();
-	const deep = (height: number): boolean =>
-		height >= 1 && now - height + 1 >= depth;
+	const deep = async (
+		height: number,
+		transaction: proof.MsgTx
+	): Promise<boolean> =>
+		height >= 1 &&
+		now - height + 1 >= depth &&
+		(await isProven(chain, transaction, depth));
 	const spender =
 		typeof chain.spender === 'function' ? chain.spender.bind(chain) : undefined;
 	const status =
@@ -599,14 +608,18 @@ const keptCancel = async (
 	const seen =
 		height === undefined && status ? await status(hash, output) : undefined;
 	if (seen === 'confirmed') height = await chain.txBlockHeight(hash);
-	if (height !== undefined && deep(height)) return end();
+	const signed = proof.decodeTx(Buffer.from(part.transaction, 'hex'));
+	if (height !== undefined && (await deep(height, signed))) return end();
 	// 2. An input spent by another transaction: nothing is sent over it. Only
 	// this wallet signs these coins, so that spender is this wallet's own
 	// send, which a winning cancel would evict: the tags stay until it is
 	// buried at the depth, a mempool spend or one at height 0 included.
 	const foreign = reads.filter((r) => !r.unspent && r.spend && !r.cancel);
-	if (foreign.length)
-		return foreign.some((r) => deep(r.spend!.height)) ? end() : undefined;
+	if (foreign.length) {
+		for (const { spend } of foreign)
+			if (await deep(spend!.height, spend!.transaction)) return end();
+		return undefined;
+	}
 	if (reads.some((r) => !r.unspent && !r.spend)) {
 		// Read spent with no spender named: the unspent listing and the
 		// history can disagree for a moment, so nothing is sent and the
@@ -614,7 +627,7 @@ const keptCancel = async (
 		// only where nothing can be read: with the cancel absent, or with no
 		// status read at all; said, since a send in between could meet a
 		// cancel this host cannot see.
-		if (spender) return undefined;
+		if (spender || chain.provenBlocks) return undefined;
 		if (status)
 			return seen === 'absent'
 				? end(said(X.differs, row, { part: 'spender' }))
@@ -627,9 +640,7 @@ const keptCancel = async (
 	// was accepted when it was signed. A known identical transaction counts
 	// as sent; a refusal is said once per process and the marker waits.
 	try {
-		await wallet.anchor.broadcast(
-			proof.decodeTx(Buffer.from(part.transaction, 'hex'))
-		);
+		await wallet.anchor.broadcast(signed);
 	} catch (error) {
 		io.once(row.finalDigest + '/broadcast', error);
 	}

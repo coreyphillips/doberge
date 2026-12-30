@@ -25,7 +25,13 @@ together under one version.
   no longer every 3 seconds.
 - An asset Lightning host gives its node to the wallet's chain when it starts.
   A node that proves blocks (`proveBlocks:v1` among the engine's surfaces) then
-  says whether a block is real, in place of the chain server.
+  says whether a block is real, and **the chain server is no longer taken at its
+  word**. A payout, a send, a switch or a reservation ends for good only by a
+  block that is proved that deep. Blocks that were proved are kept in the host's
+  store, so that a long proof is not checked anew at every start. Without such a
+  node all of this stays as it was ([chain trust](docs/beignet.md#chain-trust)).
+- `ChainLookup`, and so `ChainBridge`, has a new optional member,
+  `provenBlocks`, for a bridge that can prove blocks.
 - `proof.verifyTxMerkleProof` takes no 64 bytes that read as a transaction for
   a pair of hashes.
 - Asset Lightning: `start()` refuses a wallet whose network is not the one of
