@@ -50,7 +50,7 @@ import type { AssetLightningStartOptions } from '../src/lightning-service';
 import { lightningStore } from '../src/lightning-store';
 import { openingFixture } from './lightning-dual-splice-fixture';
 import { fakeBackend, FUNDED, FUNDED_ASSET } from './lightning-fakes';
-import { dualFundingWallet } from './lightning-joint-hosts';
+import { dualFundingWallet, jointRecord } from './lightning-joint-hosts';
 import { profileStore } from './lightning-profile-fixture';
 
 type Fixture = Awaited<ReturnType<typeof openingFixture>>;
@@ -520,7 +520,12 @@ describe('a channel asset era, read through one reader (#2151 T5a)', function ()
 					const d = await device(4, missing, true);
 					const ctx = splice(d);
 					checkCurrent(d.store, ctx);
-					const origin = await loadWalletSpliceParent(d.wallet, d.store, ctx);
+					const origin = await loadWalletSpliceParent(
+						d.wallet,
+						d.store,
+						jointRecord(),
+						ctx
+					);
 					return {
 						owner: origin.localOwner,
 						payouts: origin.participants.map((p) => p.payoutKey)
@@ -543,8 +548,14 @@ describe('a channel asset era, read through one reader (#2151 T5a)', function ()
 			await table(
 				async (missing) => {
 					const d = await device(4, missing, true);
-					return (await loadOpeningSpliceParent(d.wallet, d.store, d.query))
-						.localOwner;
+					return (
+						await loadOpeningSpliceParent(
+							d.wallet,
+							d.store,
+							jointRecord(),
+							d.query
+						)
+					).localOwner;
 				},
 				{
 					full: { value: 'initiator' },
@@ -569,6 +580,7 @@ describe('a channel asset era, read through one reader (#2151 T5a)', function ()
 					return signLiveSpliceExits(
 						d.wallet,
 						d.store,
+						jointRecord(),
 						splice(d),
 						{} as WalletSpliceExitViews
 					);
@@ -586,7 +598,12 @@ describe('a channel asset era, read through one reader (#2151 T5a)', function ()
 			await table(
 				async (missing) => {
 					const d = await device(4, missing);
-					return verifyWalletSpliceFunding(d.wallet, d.store, observation());
+					return verifyWalletSpliceFunding(
+						d.wallet,
+						d.store,
+						jointRecord(),
+						observation()
+					);
 				},
 				{
 					full: { throws: 'No retained splice commitments' },
@@ -783,9 +800,12 @@ describe('a channel asset era, read through one reader (#2151 T5a)', function ()
 			const ctx = splice(d);
 			assert.equal(checkCurrent(d.store, ctx), 'initiator');
 			without(d.store, 'paired', opened.attempt);
-			await assert.rejects(loadWalletSpliceParent(d.wallet, d.store, ctx), {
-				message: MISSING
-			});
+			await assert.rejects(
+				loadWalletSpliceParent(d.wallet, d.store, jointRecord(), ctx),
+				{
+					message: MISSING
+				}
+			);
 		});
 
 		it('site 13: a generation 5 device without local/, final/ or paired/ gives no locator, and its backup throws', async () => {

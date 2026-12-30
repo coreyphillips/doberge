@@ -152,7 +152,11 @@ import {
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
-import { dualConversionHost, dualFundingWallet } from './lightning-joint-hosts';
+import {
+	dualConversionHost,
+	dualFundingWallet,
+	jointRecord
+} from './lightning-joint-hosts';
 import { wholeRead } from './lightning-profile-fixture';
 
 // The views and claims build taproot outputs: this bitcoinjs-lib needs its
@@ -1565,6 +1569,7 @@ describe('payments over a converted channel (#2151 T5b3)', function () {
 							loadConversionParent(
 								d.p.s.wallet,
 								store,
+								jointRecord(),
 								ctxOf(d.p.s),
 								{ assetId: '11'.repeat(32), amount: '1' },
 								undefined
@@ -3258,6 +3263,7 @@ describe('payments over a converted channel (#2151 T5b3)', function () {
 						expect(locator.openingOutpoint, s.name).to.equal(x.outpoint);
 						await verifyPayoutReceipt(
 							s.p.s.wallet,
+							jointRecord(),
 							locator,
 							payout!,
 							readPayoutReceipt(

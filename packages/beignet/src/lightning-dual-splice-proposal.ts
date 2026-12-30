@@ -49,6 +49,7 @@ import {
 	type ConversionEraReceipt
 } from './lightning-asset-era';
 import { historyLengths } from './lightning-unit-coins';
+import type { JointNetwork } from './network';
 
 export interface WalletSpliceParentView {
 	priorDigest?: Buffer;
@@ -542,14 +543,15 @@ export const requireSpliceFormat = (
 export async function proposeWalletSplice(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	select: SelectWalletSplice | undefined,
 	source: WalletSpliceContext,
 	/** Throws for a peer no splice can be begun with now. */
 	requirePeer?: (peer: string) => void
 ): Promise<Buffer> {
 	const ctx = spliceContext(source);
-	if (!select || wallet.network !== 'regtest')
-		throw Error('No private regtest splice policy');
+	if (!select || wallet.network !== network.name)
+		throw Error(`No private ${network.name} splice policy`);
 	checkCurrent(store, ctx);
 	return wallet.lock('wallet', async () => {
 		const owner = spliceOwner(ctx, checkCurrent(store, ctx));
@@ -561,7 +563,7 @@ export async function proposeWalletSplice(
 			return pack(previous.proposal);
 		}
 		requirePeer?.(ctx.peer);
-		const origin = await loadWalletSpliceParent(wallet, store, ctx);
+		const origin = await loadWalletSpliceParent(wallet, store, network, ctx);
 		const policyCtx = spliceContext(ctx);
 		const terms = await select({
 			channelId: ctx.channelId,
@@ -678,7 +680,7 @@ export async function proposeWalletSplice(
 			)
 				throw Error('Owned splice input differs from its history or key');
 			const auth = await lightning.signFundingOwnershipProof(tip, {
-				chainParamsHrp: 'taprt',
+				chainParamsHrp: network.hrp,
 				signer: wallet.keys,
 				scriptKeyDerivation: derivation(r)
 			});

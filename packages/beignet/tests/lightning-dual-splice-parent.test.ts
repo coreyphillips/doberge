@@ -12,6 +12,7 @@ import {
 } from '../src/lightning-dual-funding-data';
 import { loadOpeningSpliceParent } from '../src/lightning-dual-splice-parent';
 import { openingFixture } from './lightning-dual-splice-fixture';
+import { jointRecord } from './lightning-joint-hosts';
 
 describe('confirmed opening as the parent of an asset splice', function () {
 	this.timeout(30000);
@@ -23,7 +24,12 @@ describe('confirmed opening as the parent of an asset splice', function () {
 		it(`reads the funding history and original shares on the ${i === 0 ? 'initiator' : 'acceptor'} device`, async () => {
 			const d = await opened.device(i);
 			await d.importConfirmed();
-			const loaded = await loadOpeningSpliceParent(d.wallet, d.store, d.query);
+			const loaded = await loadOpeningSpliceParent(
+				d.wallet,
+				d.store,
+				jointRecord(),
+				d.query
+			);
 			assert.equal(loaded.localOwner, d.local.owner);
 			assert.deepEqual(loaded.localJointKey, d.local.joint);
 			assert.deepEqual(loaded.groupKey, opened.group);
@@ -64,7 +70,8 @@ describe('confirmed opening as the parent of an asset splice', function () {
 		});
 	it('requires the confirmed proofs and matching watch-only funding records', async () => {
 		const d = await opened.device(0);
-		const read = () => loadOpeningSpliceParent(d.wallet, d.store, d.query);
+		const read = () =>
+			loadOpeningSpliceParent(d.wallet, d.store, jointRecord(), d.query);
 		await assert.rejects(read());
 		await d.importConfirmed();
 		await read();
@@ -92,13 +99,20 @@ describe('confirmed opening as the parent of an asset splice', function () {
 			{ oldOutpoint: { hash: Buffer.alloc(32, 42), index: 0 } }
 		])
 			await assert.rejects(
-				loadOpeningSpliceParent(d.wallet, d.store, { ...d.query, ...change })
+				loadOpeningSpliceParent(d.wallet, d.store, jointRecord(), {
+					...d.query,
+					...change
+				})
 			);
 		d.flags.unspent = false;
-		await assert.rejects(loadOpeningSpliceParent(d.wallet, d.store, d.query));
+		await assert.rejects(
+			loadOpeningSpliceParent(d.wallet, d.store, jointRecord(), d.query)
+		);
 		d.flags.unspent = true;
 		d.wallet.chain.currentHeight = async () => 0;
-		await assert.rejects(loadOpeningSpliceParent(d.wallet, d.store, d.query));
+		await assert.rejects(
+			loadOpeningSpliceParent(d.wallet, d.store, jointRecord(), d.query)
+		);
 	});
 	it('requires the original device to control the retained joint key locator', async () => {
 		const initiator = await opened.device(0);
@@ -108,6 +122,7 @@ describe('confirmed opening as the parent of an asset splice', function () {
 			loadOpeningSpliceParent(
 				{ ...initiator.wallet, keys: acceptor.wallet.keys },
 				initiator.store,
+				jointRecord(),
 				initiator.query
 			)
 		);
@@ -123,7 +138,9 @@ describe('confirmed opening as the parent of an asset splice', function () {
 			proposal: split[0]
 		});
 		save(d.store, 'paired/' + opened.attempt, bytes(pack(split)));
-		await assert.rejects(loadOpeningSpliceParent(d.wallet, d.store, d.query));
+		await assert.rejects(
+			loadOpeningSpliceParent(d.wallet, d.store, jointRecord(), d.query)
+		);
 	});
 	it('checks the local owner, group and original joint descriptor against the retained proposal', async () => {
 		const d = await opened.device(0);
@@ -140,7 +157,9 @@ describe('confirmed opening as the parent of an asset splice', function () {
 			}
 		]) {
 			save(d.store, 'local/' + opened.attempt, { ...d.local, ...change });
-			await assert.rejects(loadOpeningSpliceParent(d.wallet, d.store, d.query));
+			await assert.rejects(
+				loadOpeningSpliceParent(d.wallet, d.store, jointRecord(), d.query)
+			);
 		}
 	});
 
@@ -170,7 +189,7 @@ describe('confirmed opening as the parent of an asset splice', function () {
 				})
 			});
 			change?.(d);
-			return loadOpeningSpliceParent(d.wallet, d.store, d.query);
+			return loadOpeningSpliceParent(d.wallet, d.store, jointRecord(), d.query);
 		};
 		/** Its exits, each said to be of the newer format. */
 		const saidNewer = (d: Device): void => {

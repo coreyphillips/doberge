@@ -339,6 +339,7 @@ export async function toAsset(opts: {
 	const request: lightning.ConversionRequest = {
 		direction: 'to-asset',
 		seller,
+		chainParamsHrp: hrp(),
 		attemptId: secret(71),
 		termsDigest: secret(72),
 		initiatorKey: pub(1).subarray(1),
@@ -488,6 +489,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 		request: {
 			direction: 'to-asset',
 			seller: 'initiator',
+			chainParamsHrp: hrp(),
 			attemptId: secret(71),
 			termsDigest: secret(72),
 			initiatorKey: pub(1).subarray(1),
@@ -579,6 +581,7 @@ export async function toBitcoin(opts: {
 	const request: lightning.ConversionRequest = {
 		direction: 'to-bitcoin',
 		buyer,
+		chainParamsHrp: hrp(),
 		attemptId: secret(61),
 		termsDigest: secret(62),
 		initiatorKey: pub(3).subarray(1),
@@ -736,6 +739,7 @@ export function mirror(
 		sequence: r.parent.sequence
 	};
 	const base = {
+		chainParamsHrp: r.chainParamsHrp,
 		attemptId: copy(r.attemptId),
 		termsDigest: copy(r.termsDigest),
 		initiatorKey: copy(r.initiatorKey),

@@ -52,7 +52,7 @@ import {
 	runRound,
 	type UpdateWorld
 } from './lightning-dual-update-world';
-import { dualCloseHost } from './lightning-joint-hosts';
+import { dualCloseHost, jointRecord } from './lightning-joint-hosts';
 
 /*
  * Two wallet hosts over the parents of a cooperative close (#202 TC2), and
@@ -205,6 +205,7 @@ export class Session {
 		const { parent: funding } = await generation.loadWalletSpliceParent(
 			parent.sides[0].wallet,
 			s.stores[0],
+			jointRecord(),
 			{
 				...ctx,
 				currentParent: () => ({ ...s.state(), walletGeneration: 5 })

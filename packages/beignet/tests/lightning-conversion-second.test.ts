@@ -110,7 +110,7 @@ import {
 	type World
 } from './lightning-conversion-world';
 import { internals } from './lightning-engine-internals';
-import { dualConversionHost } from './lightning-joint-hosts';
+import { dualConversionHost, jointRecord } from './lightning-joint-hosts';
 
 /*
  * The second conversion (#2151 T5b4c, contract v1.2 section 6): a
@@ -585,6 +585,7 @@ const parentAt = (
 		loadConversionParent(
 			s.p.s.wallet,
 			s.store,
+			jointRecord(),
 			ctx,
 			w.terms.units.issuances[0],
 			Buffer.from(w.parent.root!)
@@ -1350,6 +1351,7 @@ describe('the second conversion (#2151 T5b4c)', function () {
 							loadConversionParent(
 								s.p.s.wallet,
 								s.store,
+								jointRecord(),
 								{
 									...ctxOf(x.taker.s.store === s.store ? x.taker.s : x.giver.s)
 								},

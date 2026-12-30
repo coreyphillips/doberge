@@ -23,6 +23,7 @@ import * as send from '../tapsend';
 import { inputSetKey } from '../tapscript/tx';
 import { fundingInputKey, verifyFundingInput } from './funding-verify';
 import { FundingErrorCode } from './funding-types';
+import type { DualFundingNetwork } from './dual-funding-network';
 import { sameAnchor, verifySpliceParent } from './dual-funding-splice';
 import type {
 	DualFundingConsent,
@@ -51,6 +52,8 @@ export interface ConversionFacts {
 	shared: { serialId: bigint; prevOut: OutPoint; sequence: number };
 }
 export interface Prepared {
+	/** The request's network, asked for once: completing a plan keeps to it. */
+	network: DualFundingNetwork;
 	layoutDigest: Buffer;
 	request: DualFundingRequest;
 	packets: Buffer[];

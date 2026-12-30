@@ -30,6 +30,7 @@ import { treeOfCommitment } from './lightning-dual-format';
 import { type DualRecoveryLocator } from './lightning-dual-backup';
 import { type AssetLightningWallet } from './lightning-service';
 import { type PendingPayout } from './lightning-dual-payout';
+import type { JointNetwork } from './network';
 
 type Context = IAssetOpeningHtlcPayout;
 const coreTx = (tx: Transaction): proof.MsgTx => proof.decodeTx(tx.toBuffer());
@@ -278,6 +279,7 @@ function paymentPreimage(
 
 /** Build the virtual transfer to the exact presigned child and validate each peer signature. */
 function secondLevel(
+	network: JointNetwork,
 	ctx: Context,
 	selected: tapchannelmsg.AssetOutput[],
 	tree: tapchannel.ScriptTree,
@@ -296,7 +298,7 @@ function secondLevel(
 			bitcoinValue: BigInt(second.outs[pairedIndex].value),
 			sequence: second.ins[pairedIndex].sequence,
 			lockTime: second.locktime,
-			chainParamsHrp: 'taprt',
+			chainParamsHrp: network.hrp,
 			stxo: true,
 			spender: true,
 			splitTree
@@ -353,6 +355,7 @@ function secondLevel(
 export async function recoverHtlcPayout(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: Context,
 	owner: DualRecoveryLocator,
 	active: () => boolean,
@@ -360,7 +363,7 @@ export async function recoverHtlcPayout(
 ): Promise<Transaction> {
 	const c = coordinates(ctx, owner, conversion);
 	if (
-		wallet.network !== 'regtest' ||
+		wallet.network !== network.name ||
 		!(await wallet.keys.isLocalKey(tapgarden.keyFromRecord(owner.payout)))
 	)
 		throw Error('Unknown original HTLC recovery wallet');
@@ -488,6 +491,7 @@ export async function recoverHtlcPayout(
 	let sources = selected.map((o) => o.proof);
 	if (c.child || c.spendingChild) {
 		const prepared = secondLevel(
+			network,
 			ctx,
 			selected,
 			tree,
@@ -539,7 +543,7 @@ export async function recoverHtlcPayout(
 	const seq = transaction.ins[0].sequence;
 	const sweep = tapchannel.prepareAssetSweep({
 		proofs: sources,
-		chainParamsHrp: 'taprt',
+		chainParamsHrp: network.hrp,
 		internalKey: tapgarden.keyFromRecord(anchor).pubKey,
 		genScriptKey: () => ({ pubKey: ownedScript(script) }),
 		outputIndex: 0,

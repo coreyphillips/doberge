@@ -99,7 +99,7 @@ import {
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
-import { dualConversionHost } from './lightning-joint-hosts';
+import { dualConversionHost, jointRecord } from './lightning-joint-hosts';
 
 // An engine resolved outside the checkout brings its own bitcoinjs-lib.
 initEccLib(ecc);
@@ -271,7 +271,14 @@ const candidateRequests = (
 			? (['local', 'remote'] as const)
 			: (['remote', 'local'] as const)
 	).map((side) =>
-		updateRequest(round, round.members[0], side, inventory, ledger)
+		updateRequest(
+			jointRecord(),
+			round,
+			round.members[0],
+			side,
+			inventory,
+			ledger
+		)
 	);
 };
 
@@ -1588,7 +1595,14 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 								]
 							} as unknown as FundingInventory;
 							for (const side of ['local', 'remote'] as const)
-								updateRequest(round, round.members[0], side, inventory, ledger);
+								updateRequest(
+									jointRecord(),
+									round,
+									round.members[0],
+									side,
+									inventory,
+									ledger
+								);
 						};
 						for (const me of [0, 1]) {
 							expect(() => requests(me), `${row}, host ${me}`).not.to.throw();

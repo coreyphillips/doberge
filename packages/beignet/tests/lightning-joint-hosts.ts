@@ -1,4 +1,5 @@
 import type { lightning } from 'doberge';
+import { hrp } from '../../../tests/unit/joint_network';
 import { DualCloseHost } from '../src/lightning-dual-close';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
 import type { PeerTree } from '../src/lightning-dual-format';
@@ -9,6 +10,7 @@ import type {
 	AssetLightningStartOptions,
 	AssetLightningWallet
 } from '../src/lightning-service';
+import { jointNetwork, type JointNetwork } from '../src/network';
 
 /*
  * The parts of a host that run a jointly funded channel, as the tests make
@@ -32,10 +34,18 @@ export interface Makers {
 	) => DualConversionHost;
 	close: (store: lightning.LightningStore) => DualCloseHost;
 }
+/** The record of the tests' network, which a host hands to all that it makes. */
+export const jointRecord = (): JointNetwork => {
+	const network = jointNetwork(hrp());
+	if (!network) throw Error(`no jointly funded channel runs on ${hrp()}`);
+	return network;
+};
 const ALONE: Makers = {
-	funding: (...args) => new DualFundingWallet(...args),
-	conversion: (...args) => new DualConversionHost(...args),
-	close: (...args) => new DualCloseHost(...args)
+	funding: (wallet, store, ...rest) =>
+		new DualFundingWallet(wallet, store, jointRecord(), ...rest),
+	conversion: (store, ...rest) =>
+		new DualConversionHost(store, jointRecord(), ...rest),
+	close: (store) => new DualCloseHost(store, jointRecord())
 };
 let makers = ALONE;
 
@@ -63,4 +73,4 @@ export const payoutWallet = (
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
 	options: AssetLightningStartOptions
-): PayoutWallet => new PayoutWallet(wallet, store, options);
+): PayoutWallet => new PayoutWallet(wallet, store, jointRecord(), options);

@@ -20,6 +20,7 @@ import {
 import { DualFundingWallet } from '../packages/beignet/src/lightning-dual-funding';
 import { encodeFundingEvidence } from '../packages/beignet/src/lightning-dual-funding-data';
 import type { AssetPayoutScope } from '../packages/beignet/src/lightning-engine';
+import { jointNetwork } from '../packages/beignet/src/network';
 import { bitcoin, makeWallet, mine, waitForElectrum } from './helpers';
 
 interface FixtureOutput {
@@ -181,9 +182,12 @@ export async function observeProtectivePayout(
 	const onError = (err: unknown): void => {
 		failure ??= err;
 	};
+	const network = jointNetwork('taprt');
+	assert(network);
 	const provider = new DualFundingWallet(
 		adapter,
 		store,
+		network,
 		{ contribution: forbidden, selectContribution: forbidden },
 		{ fetchProvenance: forbidden, onError }
 	);

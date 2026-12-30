@@ -26,6 +26,7 @@ import {
 	type ConversionFixture
 } from './dual_conversion_fixture';
 import { itOlder, otherTree } from './joint_format';
+import { hrp } from './joint_network';
 
 type Req = lightning.ConversionRequest;
 type ToAsset = Extract<Req, { direction: 'to-asset' }>;
@@ -471,6 +472,7 @@ describe('a conversion trade: the funding transfer to bitcoin', function () {
 		const back: Req = {
 			direction: 'to-bitcoin',
 			buyer: 'acceptor',
+			chainParamsHrp: hrp(),
 			attemptId: secret(81),
 			termsDigest: secret(82),
 			initiatorKey: pub(3).subarray(1),

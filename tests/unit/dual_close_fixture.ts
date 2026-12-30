@@ -358,6 +358,7 @@ export async function close(
 		context: parent.base.context,
 		parent,
 		request: {
+			chainParamsHrp: hrp(),
 			attemptId: secret(81),
 			termsDigest: secret(82),
 			initiatorKey: xonly(50),
@@ -449,6 +450,7 @@ export function mirrorClose(
 ): lightning.ChannelCloseRequest {
 	const { parent } = r;
 	return {
+		chainParamsHrp: r.chainParamsHrp,
 		attemptId: copy(r.attemptId),
 		termsDigest: copy(r.termsDigest),
 		initiatorKey: copy(r.initiatorKey),

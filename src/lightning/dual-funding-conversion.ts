@@ -30,6 +30,10 @@ import type {
 	DualFundingSpend,
 	DualFundingVerification
 } from './dual-funding';
+import {
+	dualFundingNetwork,
+	type DualFundingNetwork
+} from './dual-funding-network';
 import { verifySpliceParent } from './dual-funding-splice';
 import {
 	addJointCoins,
@@ -91,6 +95,8 @@ export interface AssetConversionParent extends ConversionShared {
 	units: readonly ConversionUnits[];
 }
 interface ConversionBase {
+	/** Of a network on which these channels run: see `dualFundingNetwork`. */
+	chainParamsHrp: DualFundingNetwork['hrp'];
 	/** 32: the engine's attempt. */
 	attemptId: Buffer;
 	/** 32: the engine's layout digest (zeros at describe time). */
@@ -143,6 +149,7 @@ export interface CompletedConversion {
 
 /** A request as the snapshot copies and sorts it. */
 interface Conversion {
+	network: DualFundingNetwork;
 	direction: ConversionDirection;
 	/** The terms' `units.holder`: the seller to an asset, the buyer to bitcoin. */
 	holder: Owner;
@@ -197,7 +204,9 @@ function snapshot(source: ConversionRequest): Conversion {
 	const toAsset = source.direction === 'to-asset';
 	const holder = toAsset ? source.seller : source.buyer;
 	const parent = source.parent;
+	const network = dualFundingNetwork(source.chainParamsHrp);
 	if (
+		!network ||
 		(!toAsset && (source.direction as string) !== 'to-bitcoin') ||
 		!isOwner(holder) ||
 		'histories' in parent === toAsset ||
@@ -212,7 +221,7 @@ function snapshot(source: ConversionRequest): Conversion {
 				source.parent.valueSats <= MAX_MONEY
 			))
 	)
-		fail('unsupported conversion terms');
+		return fail('unsupported conversion terms');
 	const rows = toAsset ? source.units : source.parent.units;
 	if (
 		source.inputs.length > 251 ||
@@ -259,6 +268,7 @@ function snapshot(source: ConversionRequest): Conversion {
 		if (o.role === 'withdrawal' && (!o.amounts.length || o.amounts.length > 3))
 			fail('invalid withdrawal allocation');
 	return {
+		network,
 		direction: source.direction,
 		holder,
 		attemptId: Buffer.from(expectLength(source.attemptId, 32, 'attempt')),
@@ -418,7 +428,7 @@ function checkLayout(c: Conversion): Layout {
 		parentValue: parent.value,
 		movements: movements.sort(engineOrder),
 		view: {
-			chainParamsHrp: 'taprt',
+			chainParamsHrp: c.network.hrp,
 			attemptId: c.attemptId,
 			termsDigest: c.termsDigest,
 			initiatorKey: c.initiatorKey,
@@ -589,7 +599,10 @@ function digestConversion(
 	writeInputsOutputs(w, c.inputs, c.outputs);
 	for (const p of packets) w.writeBytes(sha256(p));
 	writeSplitTree(w, c.splitTree);
-	return taggedHash('TaprootAssets/Conversion/Regtest/Layout/v1', w.toBuffer());
+	return taggedHash(
+		`TaprootAssets/Conversion/${c.network.tag}/Layout/v1`,
+		w.toBuffer()
+	);
 }
 
 /**
@@ -631,6 +644,7 @@ export async function prepareConversionFunding(
 		c.direction === 'to-bitcoin'
 	).map((p) => psbt.encodePacket(p));
 	return registerPlan({
+		network: c.network,
 		layoutDigest: digestConversion(c, layout, packets),
 		request: layout.view,
 		coins,

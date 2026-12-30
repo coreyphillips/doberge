@@ -16,6 +16,7 @@ import {
 	verifyClaim
 } from './lightning-dual-payout-history';
 import type { AssetLightningWallet } from './lightning-service';
+import type { JointNetwork } from './network';
 
 const maxRecoveryReceiptBytes = 32 * 1024 * 1024;
 
@@ -142,6 +143,7 @@ export function readPayoutReceipt(
  */
 export async function verifyPayoutReceipt(
 	wallet: AssetLightningWallet,
+	network: JointNetwork,
 	owner: DualRecoveryLocator,
 	payout: Transaction,
 	p: PendingPayout,
@@ -149,7 +151,7 @@ export async function verifyPayoutReceipt(
 ): Promise<void> {
 	const keys = [owner.payout, p.script, p.anchor].map(tapgarden.keyFromRecord);
 	if (
-		wallet.network !== 'regtest' ||
+		wallet.network !== network.name ||
 		!(await Promise.all(keys.map((k) => wallet.keys.isLocalKey(k)))).every(
 			Boolean
 		)

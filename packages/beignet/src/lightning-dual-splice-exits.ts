@@ -48,6 +48,7 @@ import type {
 	UpdateRound,
 	Device
 } from './lightning-dual-update-types';
+import type { JointNetwork } from './network';
 type Holder = 'local' | 'remote';
 type Branch = 'parent' | 'candidate';
 type Holders<T> = { local: T; remote: T };
@@ -307,6 +308,7 @@ function checkReference(
 async function exitContext(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: WalletSpliceContext,
 	views: WalletSpliceExitViews
 ) {
@@ -316,7 +318,7 @@ async function exitContext(
 	const prefix = spliceKey(ctx.attempt),
 		local = localSplice(store, ctx);
 	if (!local) throw Error('Missing approved splice proposal');
-	const origin = await loadWalletSpliceParent(wallet, store, ctx);
+	const origin = await loadWalletSpliceParent(wallet, store, network, ctx);
 	const opening = origin.participants;
 	const funding = {
 		parent: origin.parentFunding,
@@ -420,15 +422,16 @@ async function exitContext(
 export async function signWalletSpliceExits(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: WalletSpliceContext,
 	views: WalletSpliceExitViews
 ): Promise<Buffer> {
-	const c = await exitContext(wallet, store, ctx, views);
+	const c = await exitContext(wallet, store, network, ctx, views);
 	return wallet.lock('wallet', async () => {
 		checkCurrent(store, c.ctx);
 		const existing = spliceEvidence(store, c.prefix + 'exit-shares');
 		if (existing) return unbytes(existing);
-		const signed = await signViews(c.candidate, c.pair, (sigHash) =>
+		const signed = await signViews(network, c.candidate, c.pair, (sigHash) =>
 			wallet.keys.signVirtualTx({
 				key: tapgarden.keyFromRecord(c.local.joint),
 				sigHash
@@ -445,6 +448,7 @@ export type WalletSpliceExactCommitments = Branches<Holders<Transaction>>;
 export async function verifyWalletSpliceExits(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: WalletSpliceContext,
 	views: WalletSpliceExitViews,
 	shares: AssetOpenPair<Buffer>
@@ -454,7 +458,7 @@ export async function verifyWalletSpliceExits(
 		Buffer.from(shares[0]),
 		Buffer.from(shares[1])
 	];
-	const c = await exitContext(wallet, store, ctx, views);
+	const c = await exitContext(wallet, store, network, ctx, views);
 	if (
 		spliceEvidence(store, c.prefix + 'exit-shares') !==
 		bytes(raw[c.local.proposal.owner === 'initiator' ? 0 : 1])
@@ -462,7 +466,7 @@ export async function verifyWalletSpliceExits(
 		throw Error(
 			'Local candidate commitment shares differ from approved evidence'
 		);
-	const candidate = verifyViews(c.candidate, c.pair, raw);
+	const candidate = verifyViews(network, c.candidate, c.pair, raw);
 	const result = { parent: c.originalExits, candidate };
 	checkCurrent(store, c.ctx);
 	for (const b of branches)
@@ -577,6 +581,7 @@ function checkedCommitment(
 export async function retainWalletSpliceExits(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: WalletSpliceContext,
 	views: WalletSpliceExitViews,
 	exact: WalletSpliceExactCommitments
@@ -586,7 +591,7 @@ export async function retainWalletSpliceExits(
 		remote: Transaction.fromBuffer(exact[b].remote.toBuffer())
 	});
 	const actual = { parent: copy('parent'), candidate: copy('candidate') };
-	const c = await exitContext(wallet, store, ctx, views);
+	const c = await exitContext(wallet, store, network, ctx, views);
 	const branch = (b: Branch): RetainedBranch => {
 		const f = c.funding[b],
 			ref = c.v[b].funding,

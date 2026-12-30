@@ -98,7 +98,7 @@ import {
 import { exerciseUpdate } from './lightning-dual-update-world';
 import { internals } from './lightning-engine-internals';
 import { fakeBackend } from './lightning-fakes';
-import { dualFundingWallet } from './lightning-joint-hosts';
+import { dualFundingWallet, jointRecord } from './lightning-joint-hosts';
 
 // The HTLC world's fixture builds taproot outputs: this bitcoinjs-lib needs
 // its curve when the file runs alone.
@@ -2377,6 +2377,7 @@ describe('claims on a converted channel, by funding (#2151 T5b2)', function () {
 					// first, and a confirmed record skips the restore's verify.
 					await verifyPayoutReceipt(
 						p.s.wallet,
+						jointRecord(),
 						locator,
 						payout!,
 						readPayoutReceipt(

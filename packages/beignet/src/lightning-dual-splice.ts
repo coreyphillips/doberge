@@ -48,6 +48,7 @@ import {
 	type SpliceProposal,
 	type WalletSpliceContext
 } from './lightning-dual-splice-proposal';
+import type { JointNetwork } from './network';
 export {
 	abandonWalletSplice,
 	proposeWalletSplice,
@@ -156,6 +157,7 @@ function checkedPair(
 async function spliceRequest(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: WalletSpliceContext,
 	raws: AssetOpenPair<Buffer>,
 	bitcoin: WalletSpliceBitcoin,
@@ -195,7 +197,7 @@ async function spliceRequest(
 		).internalKey
 	);
 	const { minimumDepth, lockTime } = bitcoin;
-	const origin = await loadWalletSpliceParent(wallet, store, ctx);
+	const origin = await loadWalletSpliceParent(wallet, store, network, ctx);
 	const old = origin.parent;
 	const owner = spliceOwner(ctx, origin.localOwner);
 	if (
@@ -334,7 +336,7 @@ async function spliceRequest(
 			acceptor: b.acceptor + b.acceptorDelta
 		}));
 	const req: lightning.DualFundingRequest = {
-		chainParamsHrp: 'taprt',
+		chainParamsHrp: network.hrp,
 		attemptId: ctx.attempt,
 		termsDigest,
 		version: 2,
@@ -357,6 +359,7 @@ async function spliceRequest(
 export async function describeWalletSplice(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: WalletSpliceContext,
 	raws: AssetOpenPair<Buffer>,
 	bitcoin: WalletSpliceBitcoin
@@ -370,6 +373,7 @@ export async function describeWalletSplice(
 	const { req, pair, origin, local } = await spliceRequest(
 		wallet,
 		store,
+		network,
 		ctx,
 		raws,
 		bitcoin,
@@ -486,6 +490,7 @@ export async function describeWalletSplice(
 export async function prepareWalletSplice(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	options: AssetLightningStartOptions,
 	source: WalletSpliceContext,
 	raws: AssetOpenPair<Buffer>,
@@ -495,6 +500,7 @@ export async function prepareWalletSplice(
 	const { ctx, local, pair, req, origin, minimumDepth } = await spliceRequest(
 		wallet,
 		store,
+		network,
 		source,
 		raws,
 		bitcoin,

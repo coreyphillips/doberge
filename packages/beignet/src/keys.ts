@@ -2,6 +2,7 @@ import type { Wallet, Result } from 'beignet';
 import type { BIP32Interface } from 'bip32';
 import * as ecc from '@bitcoinerlab/secp256k1';
 import { TapError, encoding, keychain, store } from 'doberge';
+import { networksOf } from './network';
 
 export const BeignetErrorCode = {
 	Wallet: 'ERR_BEIGNET_WALLET',
@@ -105,7 +106,14 @@ export class BeignetKeys implements keychain.KeyRing, keychain.AssetSigner {
 		private readonly wallet: Wallet,
 		private readonly indexes: KeyIndexStore
 	) {
-		this.coinType = wallet.network === 'bitcoin' ? 0 : 1;
+		// Networks of one name in the wallet have one coin type.
+		const [network] = networksOf(wallet.network);
+		if (!network)
+			throw new TapError(
+				BeignetErrorCode.Network,
+				`no asset keys for Beignet network "${wallet.network}"`
+			);
+		this.coinType = network.coinType;
 		this.account = wallet.account;
 	}
 	async derive(locator: keychain.KeyLocator): Promise<BIP32Interface> {

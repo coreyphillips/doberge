@@ -43,9 +43,11 @@ import {
 	type ActiveSplice,
 	type SpliceInventory
 } from './lightning-dual-splice-store';
+import type { JointNetwork } from './network';
 async function loadConfirmedSpliceFunding(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: WalletSpliceContext
 ) {
 	// checkCurrent read the era's plan before this, so a row missing here
@@ -71,14 +73,19 @@ async function loadConfirmedSpliceFunding(
 		// its seed's exits at the seed, at every state, and the secured state
 		// above the seed is overlaid on either below.
 		if (era.kind === 'conversion') {
-			const origin = await loadConversionSpliceParent(wallet, store, ctx);
+			const origin = await loadConversionSpliceParent(
+				wallet,
+				store,
+				network,
+				ctx
+			);
 			return {
 				...origin,
 				participants: original,
 				parentExits: opened(era.exits())
 			};
 		}
-		const origin = await loadOpeningSpliceParent(wallet, store, {
+		const origin = await loadOpeningSpliceParent(wallet, store, network, {
 			...ctx,
 			stateNumber: 0n
 		});
@@ -237,7 +244,7 @@ async function loadConfirmedSpliceFunding(
 	}
 	const packet = tappsbt.fromProofs(
 		histories.map(proof.fileLastProof),
-		'taprt',
+		network.hrp,
 		tappsbt.VPacketVersion.V1
 	);
 	tapsend.validateAnchorInputs(
@@ -304,9 +311,10 @@ async function loadConfirmedSpliceFunding(
 export async function loadWalletSpliceParent(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: WalletSpliceContext
 ) {
-	const origin = await loadConfirmedSpliceFunding(wallet, store, ctx);
+	const origin = await loadConfirmedSpliceFunding(wallet, store, network, ctx);
 	const secured = ctx.priorDigest
 		? loadSecuredSpliceInventory(store, ctx)
 		: undefined;

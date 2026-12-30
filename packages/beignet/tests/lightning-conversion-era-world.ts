@@ -83,7 +83,7 @@ import { fundingPrivateKey } from './lightning-dual-splice-test-keys';
 import { base, bp, view } from './lightning-dual-update-fixture';
 import { htlcSigner } from './lightning-dual-update-world';
 import { fakeBackend } from './lightning-fakes';
-import { dualFundingWallet } from './lightning-joint-hosts';
+import { dualFundingWallet, jointRecord } from './lightning-joint-hosts';
 
 // The views and claims build taproot outputs: this bitcoinjs-lib needs its
 // curve when a file runs alone.
@@ -1291,6 +1291,7 @@ export const corruptSeed = async (
 		{ type: 'asset' }
 	>;
 	const requests = seedRequests(
+		jointRecord(),
 		{
 			final: x.final,
 			pair: [paired[0], paired[1]],
@@ -1513,7 +1514,7 @@ export const queryOf = (
 	s: Seat,
 	outpoint: string,
 	state: bigint
-): Parameters<typeof loadConversionSpliceParent>[2] => {
+): Parameters<typeof loadConversionSpliceParent>[3] => {
 	const [txid, index] = outpoint.split(':');
 	return {
 		channelId: s.channelId,

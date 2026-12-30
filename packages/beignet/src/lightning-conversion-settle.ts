@@ -124,7 +124,7 @@ const settleRow = async (
 	digest: string,
 	channels: ReadonlySet<string>
 ): Promise<void> => {
-	const { wallet, store } = io;
+	const { wallet, store, network } = io;
 	const raw = store.transaction((tx) => tx.get(conversionRevertKey(digest)));
 	if (raw === undefined) return;
 	// A row of a channel the listing did not cue costs this one parse; one
@@ -157,7 +157,7 @@ const settleRow = async (
 	if (typeof chain.transactionStatus !== 'function')
 		return skip('transactionStatus');
 	// Confirm's scope rules: it refuses both, so the settle does.
-	if (wallet.network !== 'regtest') return skip('regtest');
+	if (wallet.network !== network.name) return skip(network.name);
 	if (restoredFundingLocator(store, row.channelId)) return skip('restored');
 	// 1. The scope by `readConversionByAttempt` over the row's own context,
 	// never the parts by hand: it ties the row to the record (its channel,

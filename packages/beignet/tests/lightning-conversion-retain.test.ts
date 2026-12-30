@@ -76,7 +76,7 @@ import {
 	point as updatePoint
 } from './lightning-dual-update-fixture';
 import { internals } from './lightning-engine-internals';
-import { dualConversionHost } from './lightning-joint-hosts';
+import { dualConversionHost, jointRecord } from './lightning-joint-hosts';
 
 // An engine resolved outside the checkout brings its own bitcoinjs-lib.
 initEccLib(ecc);
@@ -2137,6 +2137,7 @@ describe('retainConversionExits of the wallet host (#2151 T3b)', function () {
 					holder: 'local' | 'remote'
 				): Promise<IAssetOpenExit> => {
 					const c = updateRequest(
+						jointRecord(),
 						round,
 						round.members[0],
 						holder,

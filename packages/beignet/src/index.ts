@@ -14,6 +14,7 @@ import {
 } from './keys';
 import { BeignetWallet, type FeeLimits } from './wallet';
 import { BeignetChain, type ChainOptions } from './chain';
+import { networksOf } from './network';
 
 export * from './keys';
 export * from './wallet';
@@ -126,14 +127,6 @@ const anchorValue = async (
 	);
 };
 
-/** The Taproot Assets networks a wallet on each Beignet network can be on. */
-const TAP_NETWORKS: Record<string, readonly address.TapNetwork[]> = {
-	bitcoin: ['mainnet'],
-	testnet: ['testnet3', 'testnet4'],
-	signet: ['signet'],
-	regtest: ['regtest']
-};
-
 /**
  * The Taproot Assets network of a wallet on Beignet's `walletNetwork`.
  * Beignet's `testnet` is testnet3 or testnet4 depending on the Electrum
@@ -144,12 +137,9 @@ export const resolveTapNetwork = (
 	walletNetwork: string,
 	tapNetwork?: address.TapNetwork
 ): address.TapNetwork => {
-	const candidates = Object.prototype.hasOwnProperty.call(
-		TAP_NETWORKS,
-		walletNetwork
-	)
-		? TAP_NETWORKS[walletNetwork]
-		: [];
+	const candidates: address.TapNetwork[] = networksOf(walletNetwork).map(
+		(n) => n.name
+	);
 	if (candidates.length === 0)
 		throw new TapError(
 			BeignetErrorCode.Network,

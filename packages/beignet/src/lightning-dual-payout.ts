@@ -41,6 +41,7 @@ import type {
 	AssetLightningStartOptions,
 	AssetLightningWallet
 } from './lightning-service';
+import type { JointNetwork } from './network';
 
 export interface WalletPayoutFunding {
 	fundingTxid: string;
@@ -180,6 +181,7 @@ export class PayoutWallet {
 	constructor(
 		private readonly wallet: AssetLightningWallet,
 		private readonly store: lightning.LightningStore,
+		private readonly network: JointNetwork,
 		private readonly options: AssetLightningStartOptions
 	) {
 		this.timer = setInterval(() => {
@@ -217,6 +219,7 @@ export class PayoutWallet {
 			recoverHtlcPayout(
 				this.wallet,
 				this.store,
+				this.network,
 				ctx,
 				owner,
 				() => !this.closed,
@@ -366,7 +369,14 @@ export class PayoutWallet {
 					return;
 			}
 		}
-		await verifyPayoutReceipt(this.wallet, owner, payout, held, conversion);
+		await verifyPayoutReceipt(
+			this.wallet,
+			this.network,
+			owner,
+			payout,
+			held,
+			conversion
+		);
 		if (this.closed) throw Error('Asset payout wallet stopped');
 		// Read again: a payout kept at the base key meanwhile moves this one
 		// under its txid, and is no conflict.
@@ -573,7 +583,7 @@ export class PayoutWallet {
 		const opening = Transaction.fromHex(ctx.candidate.fundingTxHex);
 		const member = ctx.update ?? ctx.splice;
 		if (
-			this.wallet.network !== 'regtest' ||
+			this.wallet.network !== this.network.name ||
 			(ctx.update && ctx.splice) ||
 			(ctx.holder !== 'local' && ctx.holder !== 'remote') ||
 			!opening.outs[ctx.candidate.fundingOutputIndex] ||
@@ -820,7 +830,7 @@ export class PayoutWallet {
 		);
 		const prepared = tapchannel.prepareAssetSweep({
 			proofs: selected.map((o) => o.proof),
-			chainParamsHrp: 'taprt',
+			chainParamsHrp: this.network.hrp,
 			internalKey: tapgarden.keyFromRecord(destinationAnchor).pubKey,
 			genScriptKey: () => ({ pubKey: ownedScript(destinationScript) }),
 			outputIndex: 0,

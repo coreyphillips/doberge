@@ -14,6 +14,7 @@ import {
 } from '../src/lightning-dual-funding-data';
 import { createProposal, selectAssets } from '../src/lightning-dual-proposal';
 import type { AssetLightningWallet } from '../src/lightning-service';
+import { jointRecord } from './lightning-joint-hosts';
 
 const xonly = (index: number): string =>
 	Buffer.from(ecc.pointFromScalar(Buffer.alloc(32, index), true)!)
@@ -170,6 +171,7 @@ describe('the coins an opening, a splice or a conversion takes its units from', 
 			createProposal(
 				wallet,
 				new lightning.MemoryLightningStore(),
+				jointRecord(),
 				{
 					contribution: () => undefined,
 					selectContribution: async () => ({

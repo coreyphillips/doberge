@@ -335,9 +335,10 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 			module.loadWalletSpliceParent = async (
 				wallet,
 				store,
+				network,
 				ctx
 			): ReturnType<typeof load> => {
-				const read = await load(wallet, store, ctx);
+				const read = await load(wallet, store, network, ctx);
 				if (store !== s.stores[1]) return read;
 				turned++;
 				return {

@@ -118,7 +118,11 @@ import {
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
-import { dualConversionHost, dualFundingWallet } from './lightning-joint-hosts';
+import {
+	dualConversionHost,
+	dualFundingWallet,
+	jointRecord
+} from './lightning-joint-hosts';
 import {
 	agreedDigest,
 	profileInfo,
@@ -827,12 +831,17 @@ const entries = async (
 	return {
 		checkCurrent: syncOutcome(() => checkCurrent(store, spliceAt(d, outpoint))),
 		verified: await outcome(() =>
-			verifyWalletSpliceFunding(wallet, store, observation(d.channelId))
+			verifyWalletSpliceFunding(
+				wallet,
+				store,
+				jointRecord(),
+				observation(d.channelId)
+			)
 		),
 		openingParent: await outcome(
 			async () =>
 				(
-					await loadOpeningSpliceParent(wallet, store, {
+					await loadOpeningSpliceParent(wallet, store, jointRecord(), {
 						channelId: d.channelId,
 						peer: d.p.s.ctx.peer,
 						oldOutpoint: outPointOf(outpoint),
@@ -2288,6 +2297,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 						loadConversionParent(
 							d.p.s.wallet,
 							store,
+							jointRecord(),
 							d.p.s.ctx,
 							{ assetId: 'a5'.repeat(32), amount: '1' },
 							undefined

@@ -28,6 +28,7 @@ import { selectAssets } from './lightning-dual-proposal';
 import type { IAssetConversionTerms } from './lightning-engine';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 import type { AssetLightningWallet } from './lightning-service';
+import type { JointNetwork } from './network';
 import {
 	byHistory,
 	fewestCoins,
@@ -336,6 +337,7 @@ export const bip86Script = (key: Buffer): Buffer =>
 /** What the giver's coin is chosen from, inside the wallet lock. */
 export interface GiverCoinRequest {
 	wallet: AssetLightningWallet;
+	network: JointNetwork;
 	/** The wallet's asset records: the one read selection and the anchor check use. */
 	listAssets(): Promise<tapgarden.OwnedAssetRecord[]>;
 	direction: lightning.ConversionDirection;
@@ -569,7 +571,7 @@ export async function giverCovers(
  * at the candidate's own weight (`giverChange`).
  */
 export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
-	const { wallet, terms, tag, held } = r;
+	const { wallet, network, terms, tag, held } = r;
 	const anchor = wallet.anchor;
 	const assets = wallet.stores.assets;
 	if (
@@ -641,7 +643,7 @@ export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
 			)
 				no(P.history);
 			const ownership = await lightning.signFundingOwnershipProof(tip, {
-				chainParamsHrp: 'taprt',
+				chainParamsHrp: network.hrp,
 				signer: wallet.keys,
 				scriptKeyDerivation: derivation(rec)
 			});
@@ -656,11 +658,11 @@ export async function giverCoin(r: GiverCoinRequest): Promise<GiverCoin> {
 				anchors.set(rec.anchorOutPoint, input);
 				// The template's input, as an opening's: the wallet keeps
 				// it and prices it, and never selects it as a coin.
-				const spend = tappsbt.fromProofs([tip], 'taprt', 1).inputs[0];
+				const spend = tappsbt.fromProofs([tip], network.hrp, 1).inputs[0];
 				const key = tapgarden.keyFromRecord(rec.anchorKeyDescriptor!);
 				const [bip, tr] = tappsbt.bip32DerivationFromKeyDesc(
 					keychain.toPsbtKeyDescriptor(key),
-					tappsbt.hdCoinType('taprt')
+					tappsbt.hdCoinType(network.hrp)
 				);
 				template.inputs.push({
 					prevOut: spend.prevId.outPoint,

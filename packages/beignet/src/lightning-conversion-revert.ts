@@ -34,6 +34,7 @@ import { point, unbytes, unpack } from './lightning-dual-funding-data';
 import type { IAssetConversionRevert } from './lightning-engine';
 import { BeignetLightningErrorCode } from './lightning-errors';
 import type { AssetLightningWallet } from './lightning-service';
+import type { JointNetwork } from './network';
 
 /*
  * The conversion's revert (beignet#2151): what the host gives back when a
@@ -227,6 +228,7 @@ export function tellRevert(
 export interface RevertPass {
 	wallet: AssetLightningWallet;
 	store: lightning.LightningStore;
+	network: JointNetwork;
 	/**
 	 * Says `error` once in this process for `key`: a later pass of the same
 	 * key says nothing.
