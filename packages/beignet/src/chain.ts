@@ -213,19 +213,22 @@ export class BeignetChain implements tapfreighter.TransferChain {
 	 * From now on `node` says whether a block is real, if it proves blocks on
 	 * its network, and nothing goes back to the server's word: a node that has
 	 * stopped gives no answer. A Lightning host gives its own when it starts,
-	 * and its store, where blocks that were proved are kept.
+	 * and its store, where blocks that were proved are kept. Given the same two
+	 * again, it goes on with what it asked for already.
 	 */
 	proveBlocksWith(
 		node: Partial<BlockProver>,
 		store?: lightning.LightningStore
 	): void {
-		if (node.canProveBlocks?.() && node.proveBlocks)
-			this.provenBlocks = new NodeProvenBlocks(
-				node as BlockProver,
-				async (height) => Buffer.from(await this.readHeader(height), 'hex'),
-				() => this.wallet.electrum.getBlockHeader()?.hash,
-				store
-			);
+		if (!node.canProveBlocks?.() || !node.proveBlocks) return;
+		const has = this.provenBlocks;
+		if (has instanceof NodeProvenBlocks && has.isOver(node, store)) return;
+		this.provenBlocks = new NodeProvenBlocks(
+			node as BlockProver,
+			async (height) => Buffer.from(await this.readHeader(height), 'hex'),
+			() => this.wallet.electrum.getBlockHeader()?.hash,
+			store
+		);
 	}
 	/**
 	 * Whether `header` is a block of the best chain at `height`: the one place

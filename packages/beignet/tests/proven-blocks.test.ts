@@ -291,6 +291,29 @@ describe('What a node proved is kept', () => {
 			await provenBlocks!.ahead(both);
 		});
 
+	it('a start that is refused, and comes again with the same node and store, begins no new count', async () => {
+		const silent = node(() => false);
+		const chain = over(silent);
+		for (let starts = 0; starts < 5; starts++) {
+			chain.proveBlocksWith(silent, store);
+			await assert.rejects(chain.provenBlocks!.ahead(far(8)), silence);
+		}
+		assert.equal(silent.calls.length, 1);
+
+		const busy = node(() => true, 1_100_000);
+		chain.proveBlocksWith(busy);
+		await chain.provenBlocks!.ahead(far(990));
+		chain.proveBlocksWith(busy);
+		await assert.rejects(
+			chain.provenBlocks!.ahead(far(20, 1000)),
+			/too many blocks were asked for a while ago/
+		);
+		// Another store has rows of its own.
+		chain.proveBlocksWith(busy, store);
+		await chain.provenBlocks!.ahead(far(20, 1000));
+		assert.equal(rowsOf(store).length, 20);
+	});
+
 	it('what another tip came in the way of goes out again at once, three times at most', async () => {
 		/** How many answers come after a block, and say nothing. */
 		let late = 3;

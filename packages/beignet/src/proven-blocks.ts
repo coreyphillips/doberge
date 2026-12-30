@@ -152,6 +152,11 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 		elsewhereOf.set(node, this.elsewhere);
 	}
 
+	/** Whether it asks this node, and keeps what that proves in this store. */
+	isOver(node: object, store?: object): boolean {
+		return this.node === node && this.store === store;
+	}
+
 	async confirmations(
 		header: proof.BlockHeader,
 		height: number
