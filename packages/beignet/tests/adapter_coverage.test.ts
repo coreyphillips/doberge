@@ -313,20 +313,21 @@ describe('Beignet adapter coverage', function () {
 		asked: string[] = []
 	): string[] => {
 		wallet.electrum.getAddressHistory = async ({
-			scriptHashes
+			scriptHashes,
+			answered
 		}): ReturnType<Wallet['electrum']['getAddressHistory']> => {
 			const hash = scriptHashes?.[0]?.scriptHash ?? '';
 			asked.push(hash);
-			return ok(
-				(table.get(hash) ?? []).map((e) => ({
-					...e,
-					index: 0,
-					path: '',
-					address: '',
-					scriptHash: hash,
-					publicKey: ''
-				}))
-			);
+			const history = (table.get(hash) ?? []).map((e) => ({
+				...e,
+				index: 0,
+				path: '',
+				address: '',
+				scriptHash: hash,
+				publicKey: ''
+			}));
+			answered?.set(hash, history);
+			return ok(history);
 		};
 		return asked;
 	};
@@ -459,6 +460,17 @@ describe('Beignet adapter coverage', function () {
 			expect(
 				await rejection(chain.transactionStatus(funding.getHash(), script))
 			).to.be.instanceOf(Error);
+			// Nor did one that is too slow: Beignet has an empty list for it.
+			wallet.electrum.getAddressHistory = async (): ReturnType<
+				Wallet['electrum']['getAddressHistory']
+			> => ok([]);
+			for (const ask of [
+				(): Promise<unknown> =>
+					chain.transactionStatus(funding.getHash(), script),
+				(): Promise<unknown> =>
+					chain.spender({ hash: funding.getHash(), index: 0 })
+			])
+				expect(isTapError(await rejection(ask()))).to.equal(true);
 		});
 		it('refuses a transaction no output history shows confirmed', async () => {
 			serveHistory(

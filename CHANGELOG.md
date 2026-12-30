@@ -5,6 +5,21 @@ together under one version.
 
 ## Unreleased
 
+- The extension can keep a primary's bitcoin in coins of the right size.
+  `POST /primary/coins { keep: { wallets, sats } }` says for how many wallets,
+  and the module splits the largest coin into those that their switches, their
+  ways back and the claims of payments take. `coins.keep` of `GET /primary` says
+  what that needs, what is missing, for how many wallets there is enough, and
+  why nothing is split. It is off until it is asked for. Then it makes three
+  splits in 24 hours at the most, for 3% of the free bitcoin at the most. It
+  never joins coins and never replaces a split
+  ([its coins](docs/beignet.md#what-a-primary-trades-and-what-that-risks)).
+- Beignet adapter: a chain server that does not answer for a script in time no
+  longer reads as one that has nothing for it. Beignet gives an empty list for
+  both, so `BeignetChain.transactionStatus()` said `absent`, and `spender()`
+  that nothing spends the output. Both throw now, as they do without a
+  connection. One such answer could end an open for good that a peer began and
+  the engine had lost, though its funding was in the mempool or in a block.
 - Asset Lightning: `start()` refuses a wallet whose network is not the one of
   the `hrp` that its host was made with (`ERR_BEIGNET_LN_INVALID`). Before
   this only the proof formats of the two were compared, so a host for mainnet
