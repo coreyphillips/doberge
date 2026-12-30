@@ -33,9 +33,10 @@ import {
  * were when each fixture was made: a digest, a message, a stored row, an
  * address or a key that moves is a channel that two versions no longer
  * agree on. Regtest's was made before the network came from a record, and
- * mainnet's life is held against it but for its bytes. LIFE_FIXTURES=write
- * makes the fixtures anew, and LIFE_CLEAR names a folder for what the
- * digests stand for.
+ * mainnet's life is held against it but for its bytes. What the hosts ask of
+ * their chain is held too, against the requests of the code from before a
+ * block was the engine's to prove. LIFE_FIXTURES=write makes the fixtures
+ * anew, and LIFE_CLEAR names a folder for what the digests stand for.
  */
 const SURFACES = [
 	'dualFunding:v1',
@@ -79,11 +80,11 @@ describe('the whole life of jointly funded channels', function () {
 
 	for (const network of ['regtest', 'mainnet'] as const)
 		it(`${network}: every answer, row, address and key as it was`, async function () {
-			const { told, clear, prefixes } = await lifeOn(network, this);
+			const { told, clear, asked, prefixes } = await lifeOn(network, this);
 			if (process.env.LIFE_CLEAR)
 				writeFileSync(
 					path.join(process.env.LIFE_CLEAR, `${network}.json`),
-					JSON.stringify({ told, clear, prefixes }, null, '\t')
+					JSON.stringify({ told, clear, asked, prefixes }, null, '\t')
 				);
 			const at = path.join(__dirname, `fixtures/network-life-${network}.json`);
 			if (process.env.LIFE_FIXTURES === 'write')
@@ -91,6 +92,24 @@ describe('the whole life of jointly funded channels', function () {
 			expect(told).to.deep.equal(JSON.parse(readFileSync(at, 'utf8')) as Told);
 			expect(Object.keys(prefixes)).to.deep.equal([PREFIX[network]]);
 		});
+
+	it('asks the chain for the same as before, but for finished payouts at a height where they were looked at', async function () {
+		const { asked } = await lifeOn('regtest', this);
+		const at = path.join(__dirname, 'fixtures/network-life-asked.json');
+		if (process.env.LIFE_FIXTURES === 'write')
+			writeFileSync(at, JSON.stringify(asked, null, '\t') + '\n');
+		const before = JSON.parse(readFileSync(at, 'utf8')) as typeof asked;
+		expect(before['look again']).to.have.length(2);
+		expect(asked).to.deep.equal({ ...before, 'look again': [] });
+		// On mainnet the same, of other transactions at other heights.
+		const kinds = (all: typeof asked): string[] =>
+			Object.entries(all).flatMap(([act, lines]) =>
+				lines.map((line) => `${act}: ${line.replace(/[0-9a-f]{16}|\d+/g, '_')}`)
+			);
+		expect(kinds((await lifeOn('mainnet', this)).asked)).to.deep.equal(
+			kinds(asked)
+		);
+	});
 
 	it('is the same on mainnet as on regtest but for its bytes', async function () {
 		const [regtest, mainnet] = [

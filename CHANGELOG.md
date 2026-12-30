@@ -5,6 +5,29 @@ together under one version.
 
 ## Unreleased
 
+- **A chain server that does not answer takes no units out of the balance any
+  more.** A block header that could not be read counted as a block that was
+  replaced. So the payouts of a closed channel, the units that a recovery had
+  brought back, and what a switch had left on chain went out of the balance
+  until the server answered again, and a mint, a send and the files of a splice
+  were checked or built anew. Now nothing changes without an answer, and the
+  next pass asks again ([chain trust](docs/beignet.md#chain-trust)).
+- The error of a call that needs such an answer has the new code
+  `ERR_TAPGARDEN_CHAIN_NO_ANSWER`, itself or as one of its causes, and
+  `tapgarden.isNoAnswer(error)` looks for it. The codes that `BeignetChain`
+  gave before are the same. A `ChainBridge` of your own rejects `verifyHeader`
+  with that code where it could not find out. Any other error still says that
+  the block is not on the best chain.
+- A failed read of a script's history is an error too. Beignet's wallet answers
+  it with an empty list, so a transaction counted as absent, and an output as
+  unspent.
+- The payouts of a closed channel that are home are looked at once a block, and
+  no longer every 3 seconds.
+- An asset Lightning host gives its node to the wallet's chain when it starts.
+  A node that proves blocks (`proveBlocks:v1` among the engine's surfaces) then
+  says whether a block is real, in place of the chain server.
+- `proof.verifyTxMerkleProof` takes no 64 bytes that read as a transaction for
+  a pair of hashes.
 - Asset Lightning: `start()` refuses a wallet whose network is not the one of
   the `hrp` that its host was made with (`ERR_BEIGNET_LN_INVALID`). Before
   this only the proof formats of the two were compared, so a host for mainnet

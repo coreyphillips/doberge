@@ -16,6 +16,7 @@ import {
 	type Staged
 } from './lightning-conversion-staging';
 import { dualConversionHost } from './lightning-joint-hosts';
+import { SILENCE, withoutAnswer } from './chain-silence';
 
 /*
  * A retracted conversion's own outputs (#240), over T4a2's chain staging:
@@ -411,6 +412,41 @@ describe('a retracted conversion whose candidate is mined in another block (#240
 				expect(g.s.conversionRows()).to.deep.equal(rows);
 				expect(await assetsOf(g)).to.deep.equal(assets);
 			}
+		});
+	});
+
+	describe('RA5: a chain without an answer', () => {
+		it('nothing changes while nobody can tell of the new block, which is said once; where only another block is at its height the row alone goes, and the next pass re-anchors with the units never out', async function () {
+			if (!revocable()) return this.skip();
+			const x = await retracted({ toAsset: true, change: true, attempt: 0xe1 });
+			const g = x.giver;
+			const said = g.s.errors.length;
+			await bury(x);
+			await reanchor(g);
+			const row = reanchorOf(x, g)!;
+			const state = async (): Promise<unknown> => [
+				g.s.conversionRows(),
+				await assetsOf(g),
+				g.transitions.length,
+				g.suspended.length
+			];
+			const [before, units] = [await state(), await assetsOf(g)];
+			const suspended = g.suspended.length;
+			const { chain } = x.env;
+			await withoutAnswer(chain, async () => {
+				for (let i = 0; i < 2; i++) await reanchor(g);
+			});
+			await reanchor(g);
+			expect(await state()).to.deep.equal(before);
+			expect(g.s.errors.slice(said).map(textOf)).to.deep.equal([SILENCE]);
+
+			await withoutAnswer(chain, () => reanchor(g), 'other block');
+			expect(reanchorOf(x, g)).to.equal(undefined);
+			expect(await assetsOf(g)).to.deep.equal(units);
+			await reanchor(g);
+			expect(reanchorOf(x, g)).to.deep.equal(row);
+			expect(await assetsOf(g)).to.deep.equal(units);
+			expect(g.suspended).to.have.length(suspended);
 		});
 	});
 

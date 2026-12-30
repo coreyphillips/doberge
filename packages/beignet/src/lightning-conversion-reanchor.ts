@@ -262,11 +262,12 @@ const reanchorWrites = async (
 };
 
 /**
- * A re-anchored row: its block's header checked outside the wallet lock, a
- * throw counting as moved. Moved, then under the lock with the row read
- * again, the outputs quarantined and the row removed, in that order, so a
- * crash between them quarantines again; a later pass re-anchors at the
- * candidate's next block.
+ * A re-anchored row: its block's header checked outside the wallet lock. Off
+ * the best chain, then under the lock with the row read again, the outputs
+ * quarantined and the row removed, in that order, so a crash between them
+ * quarantines again; a later pass re-anchors at the candidate's next block.
+ * Where the chain has no answer nothing changes, and where it only has another
+ * block there, the row alone goes.
  */
 const reanchoredAgain = async (
 	io: RevertPass,
@@ -275,18 +276,15 @@ const reanchoredAgain = async (
 ): Promise<void> => {
 	const { wallet, store } = io;
 	const done = readReanchor(raw);
-	try {
-		await wallet.chain.verifyHeader(
-			proof.decodeBlockHeader(unhex(done.blockHeader)),
-			done.blockHeight
-		);
-		return;
-	} catch {
-		// The block left the active chain, or its header cannot be checked.
-	}
+	const standing = await tapgarden.blockStanding(
+		wallet.chain,
+		proof.decodeBlockHeader(unhex(done.blockHeader)),
+		done.blockHeight
+	);
+	if (standing === 'there') return;
 	await wallet.lock('wallet', async () => {
 		if (store.transaction((tx) => tx.get(doneKey)) !== raw) return;
-		await quarantine(wallet, done.imports);
+		if (standing === 'gone') await quarantine(wallet, done.imports);
 		store.transaction((tx) => {
 			if (tx.get(doneKey) === raw) tx.remove(doneKey);
 		});

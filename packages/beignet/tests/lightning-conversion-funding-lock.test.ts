@@ -1,6 +1,13 @@
 import { expect } from 'chai';
 import * as native from 'beignet/lightning';
-import { proof, tapchannel, tapgarden, type TapError } from 'doberge';
+import {
+	asset,
+	courier,
+	proof,
+	tapchannel,
+	TapError,
+	tapgarden
+} from 'doberge';
 import type { ConversionLocalPlan } from '../src/lightning-conversion-propose';
 import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
 import {
@@ -21,6 +28,7 @@ import {
 	unpack
 } from '../src/lightning-dual-funding-data';
 import type { WalletSpliceLock } from '../src/lightning-dual-splice-adoption';
+import { BeignetErrorCode } from '../src/keys';
 import type {
 	IAssetConversionExitReceipt,
 	IAssetConversionFundingConfirmation
@@ -29,6 +37,7 @@ import {
 	confirm,
 	ctxOf,
 	display,
+	freighterOver,
 	lockIn,
 	partKey,
 	proposalsOf,
@@ -41,6 +50,7 @@ import {
 	type Staged
 } from './lightning-conversion-staging';
 import { internals } from './lightning-engine-internals';
+import { NO_ANSWER, SILENCE } from './chain-silence';
 
 /**
  * From 0.47.6 a reconciled conversion's retract context answers its lock
@@ -1237,6 +1247,89 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 				}
 		});
 
+		it('a confirm whose chain gives no answer after the asset store leaves what it wrote and opens no era, so nobody pays with it: the units of the channel are in no balance, and no send takes the rest; its repeat goes on from there', async function () {
+			if (!revocable()) return this.skip();
+			const silence = new TapError(
+				tapgarden.TapgardenErrorCode.ChainNoAnswer,
+				SILENCE
+			);
+			const waited = Object.assign(
+				new TapError(BeignetErrorCode.Timeout, 'timed out'),
+				{ cause: silence }
+			);
+			for (const [d, toAsset] of [true, false].entries())
+				for (const [n, read, error] of [
+					[0, 'verifyHeader', silence],
+					[1, 'waitForConfirmation', waited]
+				] as const) {
+					const name = `${toAsset ? 'to an asset' : 'to bitcoin'}, ${read}`;
+					const x = await staged({
+						toAsset,
+						change: true,
+						attempt: 0xa8 + 2 * d + n
+					});
+					for (const p of [x.giver, x.taker]) {
+						const before = await snapshot(p);
+						const write =
+							toAsset && p === x.taker ? 'putAsset' : 'commitAssetTransition';
+						let heal: (() => void) | undefined;
+						endOnceQuiet(p, write, () => {
+							heal = failingRead(p, read, error);
+						});
+						const refusal = await confirm(x, p).then(
+							() => undefined,
+							(e: Error) => e
+						);
+						expect(refusal?.cause, name).to.equal(error);
+						expect(heal, name + ': failed after the write').to.not.equal(
+							undefined
+						);
+						expect(p.suspended, name).to.deep.equal([]);
+						const row = digestOf(x, p)!;
+						expect(row.status, name).to.equal('staged');
+						expect(eraOf(x, p), name).to.equal(undefined);
+						const { assets } = await snapshot(p);
+						const now = byKey(assets);
+						for (const r of row.imports)
+							expect(now.get(key(r)), name).to.deep.equal(r);
+
+						// The giver's own units are in its balance, as they are once the
+						// confirm is through, and the channel's in nobody's.
+						const own = row.imports.filter((r) => !r.watchOnly);
+						const freighter = freighterOver(p.s.wallet, {
+							courier: () => new courier.MemoryCourier()
+						});
+						const balances = await freighter.listBalances();
+						expect(
+							balances.reduce((sum, b) => sum + b.balance, 0n),
+							name
+						).to.equal(own.reduce((sum, r) => sum + BigInt(r.amount), 0n));
+						for (const r of own) {
+							const address = await freighter.createAddress({
+								genesis: asset.decodeAsset(Buffer.from(r.asset, 'hex')).genesis,
+								amount: 1n,
+								proofCourierAddr: 'universerpc://localhost:10029'
+							});
+							const send = (): Promise<string> =>
+								outcome(() =>
+									freighter.send({ addresses: [address], feeRate: 1 })
+								);
+							const heals = failingRead(p, 'verifyHeader', silence);
+							expect(await send(), name).to.equal(NO_ANSWER);
+							heals();
+						}
+						expect((await snapshot(p)).assets, name).to.deep.equal(assets);
+
+						heal!();
+						await confirm(x, p);
+						await confirmedAt(x, p, before);
+						expect(await freighter.listBalances(), name).to.deep.equal(
+							balances
+						);
+					}
+				}
+		});
+
 		it("the to-asset taker's import stopped between a file and its record is repaired by the repeat", async function () {
 			if (!revocable()) return this.skip();
 			const x = await staged({ toAsset: true, change: false, attempt: 0x63 });
@@ -2165,16 +2258,16 @@ function endOnceQuiet(p: Party, call: string, then: () => void): void {
 	};
 }
 
-/** `p`'s chain rejects every `read` with `text` until the returned heal runs. */
+/** `p`'s chain rejects every `read` with `text`, or that error, until the returned heal runs. */
 function failingRead(
 	p: Party,
 	read: 'waitForConfirmation' | 'verifyHeader',
-	text: string
+	text: string | Error
 ): () => void {
 	const chain = p.s.wallet.chain as unknown as Record<string, unknown>;
 	const was = chain[read];
 	chain[read] = async (): Promise<never> => {
-		throw Error(text);
+		throw typeof text === 'string' ? Error(text) : text;
 	};
 	return (): void => {
 		chain[read] = was;

@@ -11,6 +11,7 @@ import {
 	fundingTip,
 	VerifiedFundingFiles
 } from '../src/lightning-verified-files';
+import { SILENCE, withoutAnswer } from './chain-silence';
 
 /*
  * The verified-file cache of a splice funding's proofs (#245), over chains
@@ -620,6 +621,18 @@ describe("a splice funding's verified proof files (#245)", function () {
 		expect(await rejection(run(cache, c, 1, counted(c).ctx))).to.match(
 			/a proof names a block that left the best chain/
 		);
+	});
+
+	it('without an answer about a block a check of verified files says so: it looks for no other block and forgets no file', async () => {
+		const cache = new VerifiedFundingFiles();
+		await run(cache, plain, 1, counted(plain).ctx);
+		const w = watched(plain),
+			v = counted(plain);
+		const again = (): Promise<unknown> =>
+			run(cache, plain, 1, v.ctx, { chain: w.chain });
+		expect(await rejection(withoutAnswer(w.chain, again))).to.contain(SILENCE);
+		await again();
+		expect([v.n.proofs, w.n.waits]).to.deep.equal([0, 0]);
 	});
 
 	it('a block named only by a file the last proof carries, replaced at its height, fails the cached anchor check: the files are refreshed and verified in full, also after the last-proof path', async () => {

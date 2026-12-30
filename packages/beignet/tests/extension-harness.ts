@@ -166,24 +166,29 @@ const offlineWallet = async (
 		})
 	);
 	const answers =
-		(answer: (...args: string[]) => unknown) =>
-		async (...args: string[]): Promise<unknown> =>
+		<A extends unknown[]>(answer: (...args: A) => unknown) =>
+		async (...args: A): Promise<unknown> =>
 			chain.down ? err('the chain server does not answer') : answer(...args);
 	Object.assign(wallet.electrum, {
 		subscribeToHeader: answers(() =>
 			ok({ height: chain.height, hash: '', hex: '' })
 		),
-		getAddressHistory: answers(() =>
-			ok(
-				Object.entries(chain.blocks ?? {}).map(([tx_hash, height]) => ({
-					tx_hash,
-					height
-				}))
-			)
+		// With a note, as the wallet has it, of the script that was answered for.
+		getAddressHistory: answers(
+			(asked: {
+				scriptHashes: { scriptHash: string }[];
+				answered?: Map<string, object[]>;
+			}) => {
+				const history = Object.entries(chain.blocks ?? {}).map(
+					([tx_hash, height]) => ({ tx_hash, height })
+				);
+				asked.answered?.set(asked.scriptHashes[0].scriptHash, history);
+				return ok(history);
+			}
 		)
 	});
 	Object.assign(wallet, {
-		fetchTransactionDetails: answers((txid) =>
+		fetchTransactionDetails: answers((txid: string) =>
 			chain.blocks?.[txid] === undefined
 				? err('the chain server has no such transaction')
 				: ok({ hex: SOME_TX })

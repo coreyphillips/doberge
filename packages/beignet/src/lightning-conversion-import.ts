@@ -435,12 +435,13 @@ const writeImport = async (
 
 /**
  * Step 6 for an imported row: its block's header checked outside the
- * wallet lock, a throw counting as moved, as the payout wallet checks a
- * confirmed sweep's. Moved, then under the lock with the row read again,
- * its records quarantined and the row removed, in that order, so a crash
- * between them quarantines again; the next pass imports at the
- * candidate's new block, its writes putting the records back live. A
- * quarantine that fails is said, and the row kept for the next pass.
+ * wallet lock, as the payout wallet checks a confirmed sweep's. Off the best
+ * chain, then under the lock with the row read again, its records
+ * quarantined and the row removed, in that order, so a crash between them
+ * quarantines again; the next pass imports at the candidate's new block, its
+ * writes putting the records back live. A quarantine that fails is said, and
+ * the row kept for the next pass. Where the chain has no answer nothing
+ * changes, and where it only has another block there, the row alone goes.
  */
 const importedAgain = async (
 	io: RevertPass,
@@ -448,15 +449,12 @@ const importedAgain = async (
 	done: Extract<ConversionImportRow, { outcome: 'imported' }>
 ): Promise<void> => {
 	const { wallet, store } = io;
-	try {
-		await wallet.chain.verifyHeader(
-			proof.decodeBlockHeader(unhex(done.blockHeader)),
-			done.blockHeight
-		);
-		return;
-	} catch {
-		// The block left the best chain, or the header cannot be checked.
-	}
+	const standing = await tapgarden.blockStanding(
+		wallet.chain,
+		proof.decodeBlockHeader(unhex(done.blockHeader)),
+		done.blockHeight
+	);
+	if (standing === 'there') return;
 	await wallet.lock('wallet', async () => {
 		const raw = store.transaction((tx) => tx.get(doneKey));
 		if (raw === undefined) return;
@@ -467,7 +465,7 @@ const importedAgain = async (
 			!sameRecords(now.imports, done.imports)
 		)
 			return;
-		await quarantine(wallet, now.imports);
+		if (standing === 'gone') await quarantine(wallet, now.imports);
 		store.transaction((tx) => {
 			if (tx.get(doneKey) === raw) tx.remove(doneKey);
 		});

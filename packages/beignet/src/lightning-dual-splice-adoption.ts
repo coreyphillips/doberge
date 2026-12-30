@@ -586,7 +586,12 @@ export async function confirmWalletSpliceFunding(
 			await verifiedFunding.checkBlock();
 			lock(c, 'adopt');
 		} catch (error) {
-			if (!(await wallet.stores.suspendAssetOutputs(entry.owned)))
+			// Without an answer the units stay as written, as after a crash
+			// here, and the engine's next ask goes on from them.
+			if (
+				!tapgarden.isNoAnswer(error) &&
+				!(await wallet.stores.suspendAssetOutputs(entry.owned))
+			)
 				throw Error('Splice receipt quarantine failed');
 			throw error;
 		}

@@ -14,6 +14,7 @@ import {
 	tapchannel,
 	tapchannelmsg,
 	tapfreighter,
+	tapgarden,
 	tapsend,
 	TapError
 } from 'doberge';
@@ -959,9 +960,12 @@ export class AssetRecoveryService {
 		const refreshed: proof.Proof[] = [];
 		for (let i = 0; i < file.proofs.length; i++) {
 			const p = proof.fileProofAt(file, i);
-			try {
-				await this.options.chain.verifyHeader(p.blockHeader, p.blockHeight);
-			} catch {
+			const standing = await tapgarden.blockStanding(
+				this.options.chain,
+				p.blockHeader,
+				p.blockHeight
+			);
+			if (standing !== 'there') {
 				const block = await this.confirmation(p.anchorTx);
 				p.blockHeader = block.header;
 				p.blockHeight = block.height;
@@ -1125,7 +1129,9 @@ export class AssetRecoveryService {
 						proof.decodeTx(Buffer.from(job.transaction, 'hex'))
 					);
 				return undefined;
-			} catch {
+			} catch (error) {
+				// A chain without an answer says nothing of what was recovered.
+				if (tapgarden.isNoAnswer(error)) throw error;
 				await this.quarantine(job);
 				job.status = 'pending';
 			}
@@ -1434,10 +1440,15 @@ export class AssetRecoveryService {
 							return;
 						}
 						const failure = errorOf(error);
-						job.status = 'pending';
-						job.error = failure.message;
-						this.write(this.jobKey(id, job.txid), job);
-						report.pending.push(job.txid);
+						if (job.status === 'complete' && tapgarden.isNoAnswer(error)) {
+							// Its units stay in the balance: a pending job's do not.
+							report.completed.push(job.txid);
+						} else {
+							job.status = 'pending';
+							job.error = failure.message;
+							this.write(this.jobKey(id, job.txid), job);
+							report.pending.push(job.txid);
+						}
 						report.errors.push(listed(failure, job.txid));
 						this.options.onError?.(channelId, failure);
 					}

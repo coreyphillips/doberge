@@ -222,6 +222,8 @@ export type Clear = Record<string, unknown>;
 export interface NetworkLife {
 	told: Told;
 	clear: Clear;
+	/** By act: what the hosts asked of their chain, in order. */
+	asked: Record<string, string[]>;
 	/** How often the library was given each address prefix. */
 	prefixes: Record<string, number>;
 }
@@ -278,6 +280,47 @@ export const formOf = (value: unknown): unknown => {
 		.map(([, row]) => row);
 };
 
+/** A header, a transaction, an outpoint or a script that the chain is asked about, in short. */
+const named = (value: unknown): string => {
+	if (!value || typeof value !== 'object') return String(value);
+	const { merkleRoot, txIn, hash, index } = value as Record<string, unknown>;
+	if (merkleRoot)
+		return `header ${hex(proof.blockHash(value as proof.BlockHeader)).slice(0, 16)}`;
+	if (txIn)
+		return `transaction ${hex(proof.txid(value as proof.MsgTx)).slice(0, 16)}`;
+	if (hash) return `output ${hex(hash as Buffer).slice(0, 16)}:${index}`;
+	return hex(value as Buffer).slice(0, 16);
+};
+
+/** An interval that a host has set, which runs when the life says so. */
+interface Held {
+	look: () => void;
+	ms: number;
+}
+/** Runs `run`, whose intervals wait in `held` for the life to run them. */
+const holdingIntervals = async <T>(
+	held: Set<Held>,
+	run: () => Promise<T>
+): Promise<T> => {
+	const { setInterval: set, clearInterval: clear } = globalThis;
+	globalThis.setInterval = ((look: () => void, ms: number) => {
+		const timer = { look, ms, unref: (): unknown => timer };
+		held.add(timer);
+		return timer;
+	}) as unknown as typeof setInterval;
+	globalThis.clearInterval = ((timer: Held | undefined): void => {
+		if (timer && !held.delete(timer)) clear(timer as unknown as NodeJS.Timeout);
+	}) as typeof clearInterval;
+	try {
+		return await run();
+	} finally {
+		globalThis.setInterval = set;
+		globalThis.clearInterval = clear;
+	}
+};
+/** How often a host looks at its payouts. */
+const PAYOUT_LOOK_MS = 3000;
+
 /** One wallet's Lightning host over a store that a world made, as an app has it. */
 class WholeHost {
 	private host!: AssetLightningHost;
@@ -310,7 +353,10 @@ class WholeHost {
 			}
 		});
 		const node = fakeNode([], () => NOW);
-		Object.assign(node, { getPeerCustomRecords: peerFormat });
+		Object.assign(node, {
+			getPeerCustomRecords: peerFormat,
+			getCurrentBlockHeight: () => this.life.height
+		});
 		this.host.attachment.bind(node);
 	}
 	private readonly said = (error: unknown): void => {
@@ -329,7 +375,7 @@ class WholeHost {
 	private run(): void {
 		const [wallet, options] = this.over!;
 		// The bitcoin side of a world's wallet may come after its host's start.
-		const whole = Object.create(wallet, {
+		const whole = Object.create(this.life.heard(this.name, wallet), {
 			anchor: { get: () => wallet.anchor ?? {} }
 		}) as AssetLightningWallet;
 		this.host.start(whole, {
@@ -412,6 +458,14 @@ class Life {
 		said: []
 	};
 	readonly clear: Clear = {};
+	readonly asked: NetworkLife['asked'] = {};
+	/** The height that the engine tells its hosts. */
+	height = 100;
+	readonly intervals = new Set<Held>();
+	private readonly chains = new WeakMap<
+		object,
+		AssetLightningWallet['chain']
+	>();
 	private readonly hosts = new Map<Store, WholeHost>();
 	private readonly kept = new Map<WholeHost, string>();
 	private name = '';
@@ -425,6 +479,50 @@ class Life {
 			this.hosts.set(store, whole);
 		}
 		return whole;
+	}
+	/** `wallet`, with a note of all that it asks of its chain. */
+	heard(name: string, wallet: AssetLightningWallet): AssetLightningWallet {
+		const listening = (): AssetLightningWallet['chain'] => {
+			const { chain } = wallet;
+			let heard = this.chains.get(chain);
+			if (!heard) {
+				heard = new Proxy(chain, {
+					get: (_, at): unknown => {
+						if (at === 'proveBlocksWith') return () => undefined;
+						const real = chain[at as keyof typeof chain] as unknown;
+						if (typeof real !== 'function') return real;
+						return (...args: unknown[]): unknown => {
+							this.asked[this.name].push(
+								[name, at, ...args.map(named)].join(' ')
+							);
+							return (real as (...args: unknown[]) => unknown).apply(
+								chain,
+								args
+							);
+						};
+					}
+				});
+				this.chains.set(chain, heard);
+			}
+			return heard;
+		};
+		return Object.create(wallet, {
+			chain: { get: listening }
+		}) as AssetLightningWallet;
+	}
+	/** Every host's look at its payouts, once and to its end, which changes none of their stores. */
+	async lookAtPayouts(name: string): Promise<void> {
+		this.name = name;
+		this.asked[name] = [];
+		const before = this.rows();
+		for (const { look, ms } of [...this.intervals])
+			if (ms === PAYOUT_LOOK_MS) look();
+		for (let turn = 0; turn < 50; turn++)
+			await new Promise((resolve) => setImmediate(resolve));
+		if (this.rows() !== before) throw Error(`${name}: a store changed`);
+	}
+	private rows(): string {
+		return digestOf([...this.hosts.keys()].map(allRows));
 	}
 	/** The parts that the worlds make, each of a whole host. */
 	readonly makers: Makers = {
@@ -516,6 +614,7 @@ class Life {
 		this.counts = new Map();
 		const act: Told['acts'][string] = { answers: {}, stores: {} };
 		this.told.acts[name] = act;
+		this.asked[name] = [];
 		const value = await run();
 		for (const whole of this.hosts.values()) {
 			const rows = allRows(whole.store);
@@ -781,7 +880,9 @@ const switched = async (life: Life): Promise<void> => {
 			const { store, channelId, ...side } = parent.sides[i];
 			// A claim comes home through the wallet's own import.
 			const wallet = Object.create(side.wallet, {
-				freighter: { value: freighterOver(side.wallet) }
+				freighter: {
+					value: freighterOver(life.heard(`side ${i}`, side.wallet))
+				}
 			}) as AssetLightningWallet;
 			const open = (at: Store): DualFundingWallet =>
 				dualFundingWallet(
@@ -821,6 +922,12 @@ const switched = async (life: Life): Promise<void> => {
 			open(restored).close();
 		}
 	});
+
+	// Both claims are home. Their hosts look again every three seconds.
+	await life.lookAtPayouts('look at the payouts');
+	await life.lookAtPayouts('look again');
+	life.height++;
+	await life.lookAtPayouts('look after a block');
 
 	await life.act('switch back to bitcoin', async () => {
 		const x = await staged({
@@ -961,7 +1068,9 @@ export const networkLife = async (
 		);
 	};
 	await inSetting({ network, keys: (seed) => new WalletKeys(seed) }, () =>
-		madeBy(life.makers, () => countingPrefixes(prefixes, whole))
+		madeBy(life.makers, () =>
+			countingPrefixes(prefixes, () => holdingIntervals(life.intervals, whole))
+		)
 	);
-	return { told: life.told, clear: life.clear, prefixes };
+	return { told: life.told, clear: life.clear, asked: life.asked, prefixes };
 };

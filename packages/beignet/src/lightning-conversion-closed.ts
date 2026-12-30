@@ -357,10 +357,11 @@ const closedWrites = async (
 };
 
 /**
- * A settled row: its block's header checked, a throw counting as moved.
- * Moved, then under the lock with the row read again, the imports
- * quarantined and the block dropped, in that order. The row stays, so the
- * record stays ended.
+ * A settled row: its block's header checked. Off the best chain, then under
+ * the lock with the row read again, the imports quarantined and the block
+ * dropped, in that order. The row stays, so the record stays ended. Where the
+ * chain has no answer nothing changes, and where it only has another block
+ * there, the block alone is dropped: the next pass looks for the one it is in.
  */
 const closedAgain = async (
 	io: RevertPass,
@@ -369,18 +370,15 @@ const closedAgain = async (
 	row: ConversionClosedRow
 ): Promise<void> => {
 	const { wallet, store } = io;
-	try {
-		await wallet.chain.verifyHeader(
-			proof.decodeBlockHeader(unhex(row.block!.header)),
-			row.block!.height
-		);
-		return;
-	} catch {
-		// The block left the active chain, or its header cannot be checked.
-	}
+	const standing = await tapgarden.blockStanding(
+		wallet.chain,
+		proof.decodeBlockHeader(unhex(row.block!.header)),
+		row.block!.height
+	);
+	if (standing === 'there') return;
 	await wallet.lock('wallet', async () => {
 		if (store.transaction((tx) => tx.get(key)) !== raw) return;
-		await quarantine(wallet, row.imports);
+		if (standing === 'gone') await quarantine(wallet, row.imports);
 		store.transaction((tx) => {
 			if (tx.get(key) === raw)
 				tx.put(key, conversionJson({ ...row, block: undefined }));

@@ -1,6 +1,16 @@
 import type { Wallet, Result } from 'beignet';
-import { TapError, asset, encoding, proof, tapfreighter } from 'doberge';
-import { BeignetErrorCode, unwrap } from './keys';
+import {
+	TapError,
+	asset,
+	encoding,
+	proof,
+	tapfreighter,
+	tapgarden
+} from 'doberge';
+import type { BlockAnswer, BlockProver } from './block-prover';
+import { BeignetErrorCode } from './keys';
+
+export type { BlockAnswer, BlockProver } from './block-prover';
 
 export interface ChainOptions {
 	pollIntervalMs?: number;
@@ -16,6 +26,33 @@ export interface ChainOptions {
 	headerCacheDepth?: number;
 }
 
+const { ChainNoAnswer } = tapgarden.TapgardenErrorCode;
+/**
+ * The error of a server that did not answer, or whose answer fails its check:
+ * it says nothing of the chain. Whoever asked reads that in its cause.
+ */
+const noAnswer = (code: BeignetErrorCode, message: string): TapError =>
+	new TapError(code, message, {
+		cause: new TapError(ChainNoAnswer, 'the chain server gave no usable answer')
+	});
+/** What the server answered. */
+const answered = <T>(result: Result<T>): T => {
+	if (result.isErr())
+		throw noAnswer(BeignetErrorCode.Wallet, result.error.message);
+	return result.value;
+};
+/** The transaction `id` as the server sent it: `refusal` says why, where its bytes do not hash to that ID. */
+const sent = (id: string, hex: string, refusal: string): proof.MsgTx => {
+	let tx: proof.MsgTx | undefined;
+	try {
+		tx = proof.decodeTx(Buffer.from(hex, 'hex'));
+	} catch {
+		// These bytes are no transaction.
+	}
+	if (!tx || Buffer.from(proof.txid(tx)).reverse().toString('hex') !== id)
+		throw noAnswer(BeignetErrorCode.Chain, refusal);
+	return tx;
+};
 async function electrumRead<T>(read: () => Promise<Result<T>>): Promise<T> {
 	for (let attempt = 1; ; attempt++) {
 		const result = await read();
@@ -24,11 +61,15 @@ async function electrumRead<T>(read: () => Promise<Result<T>>): Promise<T> {
 			!['Timed Out.', '"Timed Out."'].includes(result.error.message) ||
 			attempt === 3
 		)
-			return unwrap(result);
+			return answered(result);
 	}
 }
 
-/** Electrum remains the host's chain trust boundary. Headers and merkle paths are checked. */
+/**
+ * Electrum is the host's chain trust boundary, and headers and merkle paths
+ * are checked. Once a host's engine proves blocks (`proveBlocksWith`), a block
+ * counts when that has proved it, and no longer by the server's word.
+ */
 export class BeignetChain implements tapfreighter.TransferChain {
 	private readonly pollIntervalMs: number;
 	private readonly timeoutMs: number;
@@ -36,6 +77,7 @@ export class BeignetChain implements tapfreighter.TransferChain {
 	/** Header hex by height for median times, kept once `headerCacheDepth` deep when fetched. */
 	private readonly headers = new Map<number, string>();
 	private tip = 0;
+	private prover?: BlockProver;
 	constructor(
 		private readonly wallet: Wallet,
 		options: ChainOptions = {}
@@ -48,17 +90,11 @@ export class BeignetChain implements tapfreighter.TransferChain {
 	async getTransaction(txid: string): Promise<proof.MsgTx> {
 		if (typeof txid !== 'string' || !/^[0-9a-f]{64}$/i.test(txid))
 			throw new TapError(BeignetErrorCode.Chain, 'invalid transaction ID');
-		const details = unwrap(await this.wallet.fetchTransactionDetails(txid));
-		const transaction = proof.decodeTx(Buffer.from(details.hex, 'hex'));
-		if (
-			Buffer.from(proof.txid(transaction)).reverse().toString('hex') !==
-			txid.toLowerCase()
-		)
-			throw new TapError(
-				BeignetErrorCode.Chain,
-				'requested transaction ID differs from returned bytes'
-			);
-		return transaction;
+		return sent(
+			txid.toLowerCase(),
+			answered(await this.wallet.fetchTransactionDetails(txid)).hex,
+			'requested transaction ID differs from returned bytes'
+		);
 	}
 	/**
 	 * The transaction that spends `outPoint`, with the height of its block,
@@ -91,7 +127,7 @@ export class BeignetChain implements tapfreighter.TransferChain {
 	async currentHeight(): Promise<number> {
 		// Beignet 0.36.1 has no tip read that does not subscribe: this registers
 		// the header subscription and reconciles stored headers on first use.
-		const height = unwrap(
+		const height = answered(
 			await this.wallet.electrum.subscribeToHeader()
 		).height;
 		// A lower tip means blocks were replaced, so nothing above it is kept.
@@ -101,8 +137,13 @@ export class BeignetChain implements tapfreighter.TransferChain {
 		this.tip = height;
 		return height;
 	}
-	private readHeader(height: number): Promise<string> {
-		return electrumRead(() => this.wallet.electrum.getBlockHex({ height }));
+	private async readHeader(height: number): Promise<string> {
+		const header = await electrumRead(() =>
+			this.wallet.electrum.getBlockHex({ height })
+		);
+		if (!/^[0-9a-f]{160}$/i.test(header))
+			throw noAnswer(BeignetErrorCode.Chain, 'invalid Electrum header');
+		return header;
 	}
 	private async header(height: number, fresh = false): Promise<string> {
 		const cached = fresh ? undefined : this.headers.get(height);
@@ -155,24 +196,60 @@ export class BeignetChain implements tapfreighter.TransferChain {
 				});
 			return transaction;
 		});
-		const tx = proof.decodeTx(Buffer.from(details.hex, 'hex'));
-		if (!proof.txid(tx).equals(outPoint.hash))
-			throw new TapError(
-				BeignetErrorCode.Chain,
-				'unspent anchor transaction mismatch'
-			);
+		const tx = sent(id, details.hex, 'unspent anchor transaction mismatch');
 		return tx.txOut[outPoint.index]?.pkScript.equals(pkScript) ?? false;
 	}
+	/**
+	 * From now on `node` says whether a block is real, if it proves blocks on
+	 * its network, and nothing goes back to the server's word: a node that has
+	 * stopped gives no answer. A Lightning host gives its own when it starts.
+	 */
+	proveBlocksWith(node: Partial<BlockProver>): void {
+		if (node.canProveBlocks?.() && node.proveBlocks)
+			this.prover = node as BlockProver;
+	}
+	/**
+	 * Whether `header` is a block of the best chain at `height`: the one place
+	 * that every block goes through which a proof or a stored row rests on. It
+	 * rejects with `Chain` for one that is not, and with `ChainNoAnswer`, or a
+	 * cause that has it, where nobody can tell.
+	 */
 	async verifyHeader(header: proof.BlockHeader, height: number): Promise<void> {
+		const bytes = proof.encodeBlockHeader(header);
+		if (this.prover) return this.proved(this.prover, bytes, height);
 		// Never cached: repairProof() and repairBatch() rely on this to see a
 		// reorg at any depth.
 		const actual = await this.readHeader(height);
-		if (!proof.encodeBlockHeader(header).equals(Buffer.from(actual, 'hex'))) {
+		if (!bytes.equals(Buffer.from(actual, 'hex'))) {
 			throw new TapError(
 				BeignetErrorCode.Chain,
 				'header is not at the expected best-chain height'
 			);
 		}
+	}
+	private async proved(
+		prover: BlockProver,
+		header: Buffer,
+		height: number
+	): Promise<void> {
+		let answer: BlockAnswer | undefined;
+		let cause: unknown;
+		try {
+			[answer] = await prover.proveBlocks([{ header, height }]);
+		} catch (error) {
+			cause = error;
+		}
+		if (answer?.status === 'proved') return;
+		if (answer?.status === 'wrong')
+			throw new TapError(
+				BeignetErrorCode.Chain,
+				`header is of no block at height ${height}: ${answer.reason}`
+			);
+		throw new TapError(
+			ChainNoAnswer,
+			`nobody can tell whether the block at height ${height} is real: ${answer?.reason ?? 'the engine gave no answer'}`,
+			{ cause, details: { height, otherBlock: answer?.otherBlock === true } }
+		);
 	}
 	async meanBlockTimestamp(height: number): Promise<number> {
 		const heights: number[] = [];
@@ -206,19 +283,28 @@ export class BeignetChain implements tapfreighter.TransferChain {
 		const scriptHash = Buffer.from(encoding.sha256(pkScript))
 			.reverse()
 			.toString('hex');
+		// The wallet answers a failed request with an empty list. The scripts
+		// that the server did answer for are in this map.
+		const read = new Map<string, { tx_hash: string; height: number }[]>();
 		// Placeholder address fields, as in isAnchorUnspent (Beignet 0.36.1).
-		return unwrap(
+		const entries = answered(
 			await this.wallet.electrum.getAddressHistory({
 				scriptHashes: [
 					{ scriptHash, address: '', publicKey: '', path: '', index: 0 }
-				]
+				],
+				answered: read
 			})
 		);
+		if (!entries.length && !read.has(scriptHash))
+			throw noAnswer(
+				BeignetErrorCode.Wallet,
+				'the chain server gave no history of a script'
+			);
+		return entries;
 	}
 	async txBlockHeight(txid: Buffer): Promise<number> {
 		const id = Buffer.from(txid).reverse().toString('hex');
-		const details = unwrap(await this.wallet.fetchTransactionDetails(id));
-		const tx = proof.decodeTx(Buffer.from(details.hex, 'hex'));
+		const tx = await this.getTransaction(id);
 		for (const output of tx.txOut) {
 			const match = (await this.history(output.pkScript)).find(
 				(h) => h.tx_hash === id && h.height > 0
@@ -246,25 +332,20 @@ export class BeignetChain implements tapfreighter.TransferChain {
 			data?: typeof response;
 		};
 		if (wrapped.error)
-			throw new TapError(
-				BeignetErrorCode.Chain,
-				'Electrum merkle request failed'
-			);
+			throw noAnswer(BeignetErrorCode.Chain, 'Electrum merkle request failed');
 		const branch = wrapped.data ?? response;
 		if (
 			!Array.isArray(branch.merkle) ||
+			!branch.merkle.every((h) => /^[0-9a-f]{64}$/i.test(h)) ||
 			!Number.isInteger(branch.pos) ||
 			branch.pos < 0
 		)
-			throw new TapError(
+			throw noAnswer(
 				BeignetErrorCode.Chain,
 				'invalid Electrum merkle response'
 			);
 		if (branch.block_height !== height)
-			throw new TapError(
-				BeignetErrorCode.Chain,
-				'merkle branch height mismatch'
-			);
+			throw noAnswer(BeignetErrorCode.Chain, 'merkle branch height mismatch');
 		const header = proof.decodeBlockHeader(
 			Buffer.from(await this.readHeader(height), 'hex')
 		);
@@ -273,10 +354,11 @@ export class BeignetChain implements tapfreighter.TransferChain {
 			bits: branch.merkle.map((_, i) => ((branch.pos >>> i) & 1) === 0)
 		};
 		if (!proof.verifyTxMerkleProof(merkleProof, tx, header.merkleRoot))
-			throw new TapError(
+			throw noAnswer(
 				BeignetErrorCode.Chain,
 				'invalid transaction merkle proof'
 			);
+		if (this.prover) await this.verifyHeader(header, height);
 		return { header, height, txMerkleProof: merkleProof };
 	}
 	/**
@@ -292,6 +374,8 @@ export class BeignetChain implements tapfreighter.TransferChain {
 			try {
 				const result = await read();
 				if (result !== undefined) return result;
+				// It answered: an earlier failure says nothing any more.
+				last = undefined;
 			} catch (error) {
 				if (!(error instanceof TapError)) throw error;
 				last = error;
@@ -351,15 +435,12 @@ export class BeignetChain implements tapfreighter.TransferChain {
 		return this.poll(async () => {
 			for (const entry of await this.history(pkScript)) {
 				if (entry.height <= 0) continue;
-				const details = unwrap(
-					await this.wallet.fetchTransactionDetails(entry.tx_hash)
-				);
-				const tx = proof.decodeTx(Buffer.from(details.hex, 'hex'));
+				const tx = await this.getTransaction(entry.tx_hash);
 				const outputIndex = tx.txOut.findIndex((o) =>
 					o.pkScript.equals(pkScript)
 				);
 				if (outputIndex < 0)
-					throw new TapError(
+					throw noAnswer(
 						BeignetErrorCode.Chain,
 						'history transaction does not pay script'
 					);

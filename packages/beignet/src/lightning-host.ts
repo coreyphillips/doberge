@@ -50,7 +50,8 @@ import {
 	JOINT_REFUSAL,
 	jointNetwork,
 	networkNamed,
-	networksWith
+	networksWith,
+	PROOF_REFUSAL
 } from './network';
 
 export interface AssetLightningHostOptions<F = unknown> {
@@ -262,6 +263,11 @@ export const createAssetLightningHost = <F = unknown>(
 		(!engineApi()?.surfaces.includes('dualFunding:v1') || !network)
 	)
 		refuse(BeignetLightningErrorCode.Unsupported, JOINT_REFUSAL);
+	if (
+		network?.provenBlocks &&
+		!engineApi()?.surfaces.includes('proveBlocks:v1')
+	)
+		refuse(BeignetLightningErrorCode.Unsupported, PROOF_REFUSAL);
 	if (
 		dualPolicy?.selectSplice &&
 		!engineApi()?.surfaces.includes('assetSplice:v1')
@@ -709,6 +715,8 @@ export const createAssetLightningHost = <F = unknown>(
 				);
 			}
 			const checked = requireAssetNode(bound);
+			if (network?.provenBlocks && !checked.canProveBlocks?.())
+				refuse(BeignetLightningErrorCode.Unsupported, PROOF_REFUSAL);
 			payments.bind(checked);
 			node = checked;
 			// A new node: the first start after its bind ends the attempts a
@@ -747,6 +755,8 @@ export const createAssetLightningHost = <F = unknown>(
 			// The network before the formats: with another one those differ too.
 			if (network && adapter.network !== network.name)
 				return refuse(BeignetLightningErrorCode.Unsupported, JOINT_REFUSAL);
+			if (network?.provenBlocks && !adapter.chain.proveBlocksWith)
+				return refuse(BeignetLightningErrorCode.Unsupported, PROOF_REFUSAL);
 			const own = networkNamed(adapter.network);
 			if (!own || !networks.includes(own))
 				return refuse(
@@ -788,6 +798,8 @@ export const createAssetLightningHost = <F = unknown>(
 			const pricing = policy
 				? primaryNodePrice(payments, policy, conversions)
 				: (startOptions.price ?? userNodePrice(payments, { now }));
+			// Before anything reads the chain for this host.
+			adapter.chain.proveBlocksWith?.(node);
 			const started: AssetLightningService = new AssetLightningService(
 				node,
 				adapter,
@@ -826,7 +838,8 @@ export const createAssetLightningHost = <F = unknown>(
 					dualPolicy,
 					startOptions,
 					declared,
-					peerTree
+					peerTree,
+					() => node?.getCurrentBlockHeight()
 				);
 			// The releases abandons owed before this start. start() stays
 			// synchronous: the pass says a failure to onError and never

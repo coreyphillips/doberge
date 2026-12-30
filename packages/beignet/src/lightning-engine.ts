@@ -11,6 +11,7 @@
 import * as native from 'beignet/lightning';
 import type * as bitcoin from 'bitcoinjs-lib';
 import { lightning, TapError } from 'doberge';
+import type { BlockProver } from './block-prover';
 import type { WalletSpliceObservation } from './lightning-dual-splice-adoption';
 import { BeignetLightningErrorCode } from './lightning-errors';
 
@@ -1730,9 +1731,10 @@ export interface IAssetPaymentRequest {
 /**
  * The Lightning node, as far as the adapter calls it. A node of an engine
  * without asset channels lacks most of these, which `requireAssetNode`
- * refuses.
+ * refuses. One that names `proveBlocks:v1` among its surfaces has a
+ * {@link BlockProver}'s methods too.
  */
-export interface IAssetNode {
+export interface IAssetNode extends Partial<BlockProver> {
 	registerRawCustomMessageTypes(types: readonly number[]): () => void;
 	sendRawCustomMessage(peerPubkey: string, type: number, payload: Buffer): void;
 	on(event: string, listener: (...args: never[]) => void): unknown;

@@ -34,6 +34,7 @@ import {
 	type AssetRecoveryReport
 } from '../src/lightning-recovery-service';
 import type { AssetLightningWallet } from '../src/lightning-service';
+import { silence } from './chain-silence';
 import { payoutWallet } from './lightning-joint-hosts';
 
 /*
@@ -77,6 +78,7 @@ interface Channel {
 /** A closed channel, up to the import of what it pays this side. */
 interface Closed {
 	server: Server;
+	chain: FakeChain;
 	/** The transaction with this side's units at its output `index`. */
 	coin: { tx: proof.MsgTx; index: number };
 	broadcast(tx: proof.MsgTx): Promise<void>;
@@ -313,6 +315,7 @@ const payout = async (): Promise<Closed> => {
 	let left: string | undefined;
 	return {
 		server: c.server,
+		chain: c.chain,
 		coin: { tx, index: 0 },
 		broadcast: c.broadcast,
 		reorg: (): void => {
@@ -446,6 +449,7 @@ const recovery = async (): Promise<Closed> => {
 	const job = closeJob(c);
 	return {
 		server: c.server,
+		chain: c.chain,
 		coin: {
 			tx: c.close,
 			index: c.commitment.localAssets[0].proof.inclusionProof.outputIndex
@@ -550,6 +554,19 @@ describe('the units of a closed channel and a chain server that is late to list 
 				c.server.late = 0;
 				await freighter.reconcile();
 				expect(await shown(freighter)).to.deep.equal([UNITS]);
+			});
+
+			it('stays while nobody can tell whether its block is real, however often it is looked at', async () => {
+				const c = await closed();
+				await c.run();
+				const answers = silence(c.chain);
+				for (let start = 0; start < 2; start++) {
+					const freighter = await c.fail();
+					expect(c.done()).to.equal(true);
+					expect(await shown(freighter)).to.deep.equal([UNITS]);
+				}
+				answers();
+				expect(await shown(await c.run())).to.deep.equal([UNITS]);
 			});
 
 			for (const [read, late] of [

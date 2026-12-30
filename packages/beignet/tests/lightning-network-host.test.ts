@@ -7,7 +7,11 @@ import * as root from '../src';
 import * as extension from '../src/extension';
 import * as entry from '../src/lightning';
 import * as network from '../src/network';
-import { closePolicy, statesClose } from './lightning-close-service-fixture';
+import {
+	closePolicy,
+	statesApi,
+	statesClose
+} from './lightning-close-service-fixture';
 import { fakeBackend, fakeNode, fakeWallet, tick } from './lightning-fakes';
 import { dualConversionHost } from './lightning-joint-hosts';
 
@@ -19,8 +23,10 @@ import { dualConversionHost } from './lightning-joint-hosts';
 const { V0, V1 } = mssmt.BranchVersion;
 const E = entry.BeignetLightningErrorCode;
 type Options = Partial<entry.AssetLightningHostOptions>;
+type MadeHost = ReturnType<typeof entry.createAssetLightningHost>;
 
 const JOINT = `${E.Unsupported}: Dual funding requires the dualFunding:v1 engine surface on regtest`;
+const PROOF = `${E.Unsupported}: Dual funding on this network requires the proveBlocks:v1 engine surface, and a chain that takes its answers`;
 /** Every opt-in of jointly funded channels. */
 const dualFunding = closePolicy({
 	assetSplicePayments: true,
@@ -150,6 +156,77 @@ describe('the network of an asset Lightning host', () => {
 					if (!runs) expect(used()).to.equal(0);
 					expect(rows.size).to.equal(0);
 				}
+			});
+	});
+
+	it('needs an engine, a node and a chain that prove blocks on mainnet alone, and has its node tell its chain what is real at every start', async () => {
+		for (const [name, needed] of [
+			['mainnet', PROOF],
+			['regtest', undefined]
+		] as const)
+			await inSetting({ network: name }, async () => {
+				const host = (more: Options = { dualFunding }): MadeHost =>
+					entry.createAssetLightningHost({
+						store: watchedStore().store!,
+						hrp: address.TapHrp[name],
+						...askedHeight(),
+						...more
+					});
+				const without = statesApi(({ surfaces, ...said }) => ({
+					...said,
+					surfaces: surfaces.filter((s) => s !== 'proveBlocks:v1')
+				}));
+				try {
+					expect(
+						refusal(() => host()),
+						name
+					).to.equal(needed);
+					// A host without the option runs no such channel.
+					expect(
+						refusal(() => host({})),
+						name
+					).to.equal(undefined);
+				} finally {
+					without();
+				}
+				const wallet = fakeWallet();
+				for (const canProveBlocks of [undefined, (): boolean => false]) {
+					const made = host();
+					const node = Object.assign(fakeNode(), { canProveBlocks });
+					expect(
+						refusal(() => made.attachment.bind(node)),
+						name
+					).to.equal(needed);
+					if (needed) continue;
+					made.start(wallet, start).close();
+				}
+				const over = host();
+				over.attachment.bind(fakeNode());
+				expect(
+					refusal(() => over.start({ ...wallet, chain: {} as never }, start)),
+					name
+				).to.equal(needed);
+				over.close();
+				const made = host();
+				const given: unknown[] = [];
+				const chain = {
+					proveBlocksWith: (node: unknown): void => {
+						expect(made.service(), 'before anything runs').to.equal(undefined);
+						given.push(node);
+					}
+				} as unknown as entry.AssetLightningWallet['chain'];
+				const nodes = [fakeNode(), fakeNode()];
+				for (const node of nodes) {
+					made.attachment.bind(node);
+					made.start({ ...wallet, chain }, start);
+					await tick();
+					made.close();
+				}
+				expect(nodes.map((node, i) => given[i] === node)).to.deep.equal([
+					true,
+					true
+				]);
+				expect(given).to.have.length(2);
 			});
 	});
 

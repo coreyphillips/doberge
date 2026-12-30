@@ -1,0 +1,68 @@
+{
+	"the tip": [
+		"subscribeToHeader"
+	],
+	"a block at its height": [
+		"getHeader 10"
+	],
+	"the time at a height": [
+		"getHeader 25",
+		"getHeader 24",
+		"getHeader 23",
+		"getHeader 22",
+		"getHeader 21",
+		"getHeader 20",
+		"getHeader 19",
+		"getHeader 18",
+		"getHeader 17",
+		"getHeader 16",
+		"getHeader 15"
+	],
+	"the height of a transaction": [
+		"getTransaction paid",
+		"getHistory paid:0"
+	],
+	"a transaction in a block": [
+		"getHistory paid:0"
+	],
+	"a transaction in no block": [
+		"getHistory waiting:0"
+	],
+	"a transaction that is not there": [
+		"getHistory waiting:0"
+	],
+	"a script that nothing paid": [
+		"getHistory 4b4990939ff74c1b1d697e2a2c606f5cfd41765ed49b18a8be269b8042d50e90"
+	],
+	"what spent an output": [
+		"getTransaction paid",
+		"getHistory paid:0",
+		"getTransaction spend"
+	],
+	"an output that nothing spent": [
+		"getTransaction paid",
+		"getHistory paid:1"
+	],
+	"a spent output": [
+		"listUnspent paid:0"
+	],
+	"an unspent output": [
+		"listUnspent paid:1",
+		"getTransaction paid"
+	],
+	"the bytes of a transaction": [
+		"getTransaction paid"
+	],
+	"a confirmation": [
+		"getHistory paid:0",
+		"subscribeToHeader",
+		"getMerkle paid 10",
+		"getHeader 10"
+	],
+	"a payment to a script": [
+		"getHistory spend:0",
+		"getTransaction spend",
+		"getMerkle spend 20",
+		"getHeader 20"
+	]
+}

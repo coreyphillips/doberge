@@ -13,6 +13,7 @@ import type {
 	AssetLightningWallet
 } from '../src/lightning-service';
 import { jointNetwork, type JointNetwork } from '../src/network';
+import { statesApi } from './lightning-close-service-fixture';
 
 /*
  * The parts of a host that run a jointly funded channel, as the tests make
@@ -44,6 +45,24 @@ switchAlso(
 		) as { mainnetDualFunding: typeof mainnetDualFunding }
 	).mainnetDualFunding
 );
+// A host on mainnet needs an engine that proves blocks, which none that is
+// released does: while the tests are there, the engine's statement names it.
+let states: (() => void) | undefined;
+switchAlso({
+	get enabled() {
+		return !!states;
+	},
+	set enabled(on) {
+		if (on === !!states) return;
+		states?.();
+		states = on
+			? statesApi((own) => ({
+					...own,
+					surfaces: [...own.surfaces, 'proveBlocks:v1']
+				}))
+			: undefined;
+	}
+});
 /** The record of the tests' network, which a host hands to all that it makes. */
 export const jointRecord = (): JointNetwork => {
 	const network = jointNetwork(hrp());
@@ -82,5 +101,7 @@ export const dualCloseHost: Makers['close'] = (...args) =>
 export const payoutWallet = (
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
-	options: AssetLightningStartOptions
-): PayoutWallet => new PayoutWallet(wallet, store, jointRecord(), options);
+	options: AssetLightningStartOptions,
+	height?: () => number | undefined
+): PayoutWallet =>
+	new PayoutWallet(wallet, store, jointRecord(), options, height);

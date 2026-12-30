@@ -313,10 +313,12 @@ describe('Beignet adapter coverage', function () {
 		asked: string[] = []
 	): string[] => {
 		wallet.electrum.getAddressHistory = async ({
-			scriptHashes
+			scriptHashes,
+			answered
 		}): ReturnType<Wallet['electrum']['getAddressHistory']> => {
 			const hash = scriptHashes?.[0]?.scriptHash ?? '';
 			asked.push(hash);
+			answered?.set(hash, table.get(hash) ?? []);
 			return ok(
 				(table.get(hash) ?? []).map((e) => ({
 					...e,

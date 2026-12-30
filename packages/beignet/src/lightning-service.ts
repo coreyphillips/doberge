@@ -14,6 +14,7 @@ import {
 	type tapsend,
 	vm
 } from 'doberge';
+import type { BlockProver } from './block-prover';
 import { BeignetErrorCode } from './keys';
 import {
 	abandonAssetOpen,
@@ -188,6 +189,11 @@ export interface AssetLightningWallet {
 		noAssetAllocations?(transaction: proof.MsgTx): tapsend.Allocation[];
 	};
 	chain: tapfreighter.TransferChain & {
+		/**
+		 * Has the engine's node say from now on whether a block is real, if it
+		 * proves blocks on its network. A host gives its node at each start.
+		 */
+		proveBlocksWith?(node: Partial<BlockProver>): void;
 		getTransaction?(txid: string): Promise<proof.MsgTx>;
 		/**
 		 * The transaction that spends an outpoint, with the height of its

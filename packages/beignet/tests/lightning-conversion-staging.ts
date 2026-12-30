@@ -304,7 +304,8 @@ export const party = (s: WorldSide, env: Chain, tx: proof.MsgTx): Party => {
  * chain, with empty parcel and receive stores where the wallet has none.
  */
 export const freighterOver = (
-	wallet: AssetLightningWallet
+	wallet: AssetLightningWallet,
+	more: Partial<tapfreighter.FreighterConfig> = {}
 ): tapfreighter.Freighter => {
 	const { stores } = wallet;
 	const empty = tapfreighter.memoryFreighterStores();
@@ -319,7 +320,8 @@ export const freighterOver = (
 			receives: stores.receives ?? empty.receives
 		},
 		network: jointNetwork().name,
-		...askedHeight()
+		...askedHeight(),
+		...more
 	} as tapfreighter.FreighterConfig);
 };
 export const freighterOf = (p: Party): tapfreighter.Freighter =>

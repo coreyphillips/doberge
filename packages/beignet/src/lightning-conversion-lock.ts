@@ -648,7 +648,8 @@ export async function conversionFundingCore(
  * `'adopt'` only, and checks the lock once more before its stage commit:
  * the turn in which its `await` of this function resumes may run another
  * observation first. Its block check is `buriedBlock` then the core's
- * inclusion check under one `catch`.
+ * inclusion check under one `catch`, which lets a chain without an answer
+ * through as it is.
  */
 export async function conversionFundingChecks(
 	wallet: AssetLightningWallet,
@@ -664,7 +665,8 @@ export async function conversionFundingChecks(
 				c,
 				await tapgarden.buriedBlock(wallet.chain, s.tx, s.binding.minimumDepth)
 			);
-		} catch {
+		} catch (error) {
+			if (tapgarden.isNoAnswer(error)) throw error;
 			buried = false;
 		}
 		if (!buried) no(L.depth);
@@ -897,13 +899,16 @@ export async function confirmConversionLock(
 		// wrote, then refuses with its own text, as the splice's adoption
 		// does: the depth text for the block, the lock text for the lock.
 		// The repeat's records carry `spentExternally` as staged, so they
-		// overwrite the quarantine and come back live. Nothing awaits
+		// overwrite the quarantine and come back live. A chain without an
+		// answer says nothing of the block: what step 4 wrote stays, as after
+		// a crash here, and the repeat goes on from it. Nothing awaits
 		// between this lock check and step 6's commit.
 		try {
 			await checked.block();
 			conversionLock(c, 'adopt');
 		} catch (error) {
-			await quarantine(wallet, staged.imports);
+			if (!tapgarden.isNoAnswer(error))
+				await quarantine(wallet, staged.imports);
 			throw error;
 		}
 		// 6. Confirmed, with the era head, last: an era names only a
