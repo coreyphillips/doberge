@@ -17,7 +17,8 @@ together under one version.
   `tapgarden.isNoAnswer(error)` looks for it. The codes that `BeignetChain`
   gave before are the same. A `ChainBridge` of your own rejects `verifyHeader`
   with that code where it could not find out. Any other error still says that
-  the block is not on the best chain.
+  the block is not on the best chain. The errors in a report of
+  `recovery.resume()` keep their `cause` for it.
 - A failed read of a script's history is an error too. Beignet's wallet answers
   it with an empty list, so a transaction counted as absent, and an output as
   unspent.

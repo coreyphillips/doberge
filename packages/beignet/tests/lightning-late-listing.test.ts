@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
+import { TapError } from 'doberge';
 import {
 	asset,
 	lightning,
@@ -26,6 +27,7 @@ import {
 	ownedScript,
 	type LocalPlan
 } from '../src/lightning-dual-funding-data';
+import { BeignetErrorCode } from '../src/keys';
 import type { PayoutWallet } from '../src/lightning-dual-payout';
 import type { IAssetOpeningPayout } from '../src/lightning-engine';
 import { assetInputKey } from '../src/lightning-recovery';
@@ -34,7 +36,7 @@ import {
 	type AssetRecoveryReport
 } from '../src/lightning-recovery-service';
 import type { AssetLightningWallet } from '../src/lightning-service';
-import { silence } from './chain-silence';
+import { SILENCE, silence } from './chain-silence';
 import { payoutWallet } from './lightning-joint-hosts';
 
 /*
@@ -44,6 +46,7 @@ import { payoutWallet } from './lightning-joint-hosts';
  */
 
 const UNITS = 410n;
+const { ChainNoAnswer } = tapgarden.TapgardenErrorCode;
 
 /** What the chain server answers when it is asked whether a coin is unspent. */
 interface Server {
@@ -86,6 +89,8 @@ interface Closed {
 	reorg(): void;
 	/** Whether the import is on record as done, so that no start repeats it. */
 	done(): boolean;
+	/** The header of the block that the import names. */
+	block(): string | undefined;
 	/** A new process over the same stores, until it has nothing left to import. */
 	run(): Promise<tapfreighter.Freighter>;
 	/** A new process, until it says that its import failed. */
@@ -323,6 +328,7 @@ const payout = async (): Promise<Closed> => {
 			c.chain.reorgOut(tx);
 		},
 		done: (): boolean => block() !== undefined,
+		block,
 		run: async (): Promise<tapfreighter.Freighter> => {
 			const freighter = c.freighter();
 			const started = service(freighter);
@@ -457,6 +463,14 @@ const recovery = async (): Promise<Closed> => {
 		broadcast: c.broadcast,
 		reorg: (): void => c.chain.reorgOut(c.close),
 		done: (): boolean => job.row().status === 'complete',
+		block: (): string => {
+			const key = `${RECOVERY}proof/${c.id}/${job.row().outputs[0]}`;
+			const file = c.store.transaction((rows) => rows.get(key)!);
+			const { blockHeader } = proof.fileLastProof(
+				proof.decodeFile(Buffer.from(file, 'hex'))
+			);
+			return proof.encodeBlockHeader(blockHeader).toString('hex');
+		},
 		run: async (): Promise<tapfreighter.Freighter> => {
 			const freighter = c.freighter();
 			const report = await recover(c, freighter);
@@ -569,6 +583,27 @@ describe('the units of a closed channel and a chain server that is late to list 
 				expect(await shown(await c.run())).to.deep.equal([UNITS]);
 			});
 
+			it('stays while its transaction is in no block, where the engine says only that the server has another one there, and follows it into the next', async () => {
+				const c = await closed();
+				await c.run();
+				const before = c.block();
+				c.reorg();
+				const { verifyHeader, waitForConfirmation } = c.chain;
+				c.chain.verifyHeader = (...block): Promise<void> =>
+					verifyHeader.apply(c.chain, block).catch(() => {
+						throw new TapError(ChainNoAnswer, SILENCE, {
+							details: { otherBlock: true }
+						});
+					});
+				c.chain.waitForConfirmation = (): Promise<never> =>
+					Promise.reject(Error('timed out'));
+				for (let start = 0; start < 2; start++)
+					expect(await shown(await c.fail())).to.deep.equal([UNITS]);
+				c.chain.waitForConfirmation = waitForConfirmation;
+				expect(await shown(await c.run())).to.deep.equal([UNITS]);
+				expect(c.block()).not.to.equal(before);
+			});
+
 			for (const [read, late] of [
 				['first', 0],
 				['second', 1]
@@ -625,6 +660,23 @@ describe('the units of a closed channel and a chain server that is late to list 
 				}
 			});
 		});
+});
+
+describe('what the recovery reports of a chain that fails it', () => {
+	it('has the code and the cause of the failure, either of which may say that there was no answer', async () => {
+		const c = await channel();
+		const { txid } = closeJob(c);
+		// As the chain over an engine's server has it.
+		const failure = Object.assign(
+			new TapError(BeignetErrorCode.Chain, 'the server gave no header'),
+			{ cause: new TapError(ChainNoAnswer, SILENCE) }
+		);
+		c.chain.verifyHeader = (): Promise<never> => Promise.reject(failure);
+		const { errors } = await recover(c, c.freighter());
+		const { code, message, cause } = failure;
+		expect(errors).to.deep.equal([{ txid, code, message, cause }]);
+		expect(errors.every(tapgarden.isNoAnswer)).to.equal(true);
+	});
 });
 
 describe('the units of a channel of the older proof format that is closed once a network requires the newer one', () => {

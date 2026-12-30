@@ -184,8 +184,8 @@ export interface AssetRecoveryReport {
 	completed: string[];
 	pending: string[];
 	superseded: string[];
-	/** `code` is the error's own when it has one. */
-	errors: { txid?: string; code?: string; message: string }[];
+	/** `code` and `cause` are the error's own when it has them, so `tapgarden.isNoAnswer` reads one as the error. */
+	errors: { txid?: string; code?: string; message: string; cause?: unknown }[];
 	/**
 	 * The transactions on record that cannot be in a block before a known
 	 * height, by their own time locks, with that height: a sweep whose
@@ -250,7 +250,8 @@ const listed = (
 ): AssetRecoveryReport['errors'][number] => ({
 	...(hash === undefined ? {} : { txid: hash }),
 	...(failure instanceof TapError ? { code: failure.code } : {}),
-	message: failure.message
+	message: failure.message,
+	...(failure.cause === undefined ? {} : { cause: failure.cause })
 });
 
 /**
@@ -1121,7 +1122,15 @@ export class AssetRecoveryService {
 							BeignetLightningErrorCode.Recovery,
 							'Recovered proof history is missing'
 						);
-					await this.check(file);
+					await this.check(file).catch(async (error: unknown) => {
+						if (!tapgarden.isNoAnswer(error)) throw error;
+						// Where only another block is at a height, the file follows its
+						// transaction. As long as that is in none, all stays as it is.
+						const moved = await this.refreshHistory(file).catch(() => {
+							throw error;
+						});
+						this.saveFile(job.channelId, moved);
+					});
 				}
 				if (job.kind === 'commitment')
 					this.supersedeConflicting(
