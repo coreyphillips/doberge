@@ -268,6 +268,29 @@ describe('What a node proved is kept', () => {
 		assert.deepEqual(silent.calls.slice(2), [[1000, 2000]]);
 	});
 
+	for (const [where, height] of [
+		['deep', 1000],
+		['near the tip', 999_990]
+	] as const)
+		it(`an older call without an answer takes nothing of what a newer one proved, ${where}`, async () => {
+			let give: (yes: boolean) => void;
+			const held = new Promise<boolean>((done) => (give = done));
+			let asked = 0;
+			const engine = node((at) => (at === 500_000 ? held : asked++ > 0));
+			const { provenBlocks } = over(engine);
+			const block = { header: headerOf(1), height };
+			const both = [block, { header: headerOf(2), height: 500_000 }];
+			const older = assert.rejects(provenBlocks!.ahead(both), silence);
+			await idle();
+			const alone = (): Promise<number> =>
+				provenBlocks!.confirmations(block.header, height);
+			const depth = await alone();
+			give!(true);
+			await older;
+			assert.equal(await alone(), depth);
+			await provenBlocks!.ahead(both);
+		});
+
 	it('what another tip came in the way of goes out again at once, three times at most', async () => {
 		/** How many answers come after a block, and say nothing. */
 		let late = 3;
@@ -437,6 +460,13 @@ describe('What a node proved is kept', () => {
 		await provenBlocks!.ahead(far(20, 1000));
 	});
 
+	it('a block near the tip that the node proved before costs nothing, however often it is asked for', async () => {
+		const { provenBlocks } = over(node(() => true));
+		const block = { header: headerOf(1), height: 999_990 };
+		for (let i = 0; i < 1200; i++) await provenBlocks!.ahead([block]);
+		await provenBlocks!.ahead(far(1));
+	});
+
 	describe('a kept block that the server has elsewhere', () => {
 		it('is found by the look at five rows with each new tip, in turn', async () => {
 			const chain = over(new TestNode(server));
@@ -472,6 +502,29 @@ describe('What a node proved is kept', () => {
 			await idle();
 			assert.equal(rowsOf(store).length, 1);
 			assert.equal(await standing(chain, 1), 'there');
+		});
+
+		it('gets no row from a call that was on its way while it was found there', async () => {
+			let give: (yes: boolean) => void;
+			const held = new Promise<boolean>((done) => (give = done));
+			const engine = node((height) => (height === 21 ? held : true), 200);
+			const chain = over(engine);
+			server.off = 1;
+			const older = chain.provenBlocks!.ahead(
+				[10, 20].map((at) => ({ header: server.headers[at], height: at + 1 }))
+			);
+			await idle();
+			assert.equal(await standing(chain, 10, 11), 'there');
+			assert.equal(rowsOf(store).length, 1);
+			server.off = 0;
+			engine.tip++;
+			await standing(chain, 10, 11);
+			await idle();
+			assert.equal(await standing(chain, 10, 11), 'moved');
+			give!(true);
+			await older;
+			assert.equal(await standing(chain, 10, 11), 'moved');
+			assert.deepEqual(rowsOf(store), [rowOf(server.headers[20], 21)]);
 		});
 
 		for (const [name, engine] of PROVERS)

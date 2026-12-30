@@ -113,8 +113,12 @@ const elsewhereOf = new WeakMap<BlockProver, Set<string>>();
 export class NodeProvenBlocks implements asset.ProvenBlocks {
 	/** The rows, the oldest first. */
 	private readonly rows: Set<string>;
-	/** Other blocks that the node proved in this run. It asks nobody for them again. */
-	private readonly shown = new Set<string>();
+	/**
+	 * Other blocks that the node proved in this run, each with the turn of its
+	 * last proof. It asks nobody for them again.
+	 */
+	private readonly shown = new Map<string, number>();
+	private turn = 0;
 	private readonly elsewhere: Set<string>;
 	/** What got no answer is asked for again after the next block or a minute. */
 	private readonly waiting = new Map<
@@ -204,16 +208,17 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 	}
 
 	private known({ key, height }: Asked): BlockAnswer | undefined {
+		// First, since an older call can still note its silence after the row.
+		if (this.rows.has(key))
+			return {
+				status: 'proved',
+				confirmations: (this.tip ?? 0) - height + 1,
+				reachesTip: false
+			};
 		const waits = this.waiting.get(key);
 		// One that goes out again meanwhile has its answer from there.
-		if (waits && Date.now() < waits.until && !this.asking.has(key))
-			return waits.answer;
-		return this.rows.has(key)
-			? {
-					status: 'proved',
-					confirmations: (this.tip ?? 0) - height + 1,
-					reachesTip: false
-				}
+		return waits && Date.now() < waits.until && !this.asking.has(key)
+			? waits.answer
 			: undefined;
 	}
 
@@ -249,6 +254,7 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 		blocks: readonly Asked[],
 		costs: ReadonlySet<string>
 	): Promise<[key: string, answer: BlockAnswer][]> {
+		const began = ++this.turn;
 		const moved = await Promise.all(blocks.map((b) => this.stillElsewhere(b)));
 		const open = blocks.filter((_, i) => !moved[i]);
 		const costly = open.filter(({ key }) => costs.has(key));
@@ -284,12 +290,14 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 			// Another call can have found it elsewhere while this one asked.
 			const answer =
 				moved[i] ?? (this.elsewhere.has(key) ? OTHER_BLOCK : said.get(key)!);
-			if (answer.status === 'unavailable' && answer !== TOO_MANY)
-				this.waiting.set(key, { answer, until });
-			else if (answer.status === 'proved') {
+			if (answer.status === 'unavailable' && answer !== TOO_MANY) {
+				// Not over a proof that came since this call began.
+				if ((this.shown.get(key) ?? 0) <= began)
+					this.waiting.set(key, { answer, until });
+			} else if (answer.status === 'proved') {
 				this.waiting.delete(key);
 				if (answer.reachesTip && answer.confirmations < DEEP)
-					this.shown.add(key);
+					this.shown.set(key, ++this.turn);
 				else deep.push(key);
 			}
 			return [key, answer];
