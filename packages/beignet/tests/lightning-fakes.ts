@@ -611,6 +611,9 @@ export interface FakeNode {
 	invoices: Map<string, FakeInvoice>;
 	listInvoices?: () => unknown[];
 	getAuxiliaryAdvertisement?: () => unknown;
+	getChannelManager?: () => unknown;
+	getLocalFeatures?: () => unknown;
+	getFeeSnapshot?: () => { currentSatPerVbyte: number } | null;
 	abandonAuxiliaryOpen?: (id: Buffer, reason?: string) => void;
 	/**
 	 * An HTLC of the peer reaches this node over `channel`, as the engine

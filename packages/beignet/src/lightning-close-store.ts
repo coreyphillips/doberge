@@ -1,5 +1,10 @@
 import type { lightning, tapgarden } from 'doberge';
-import { bytes, unbytes } from './lightning-dual-funding-data';
+import {
+	bytes,
+	hex,
+	ownedScript,
+	unbytes
+} from './lightning-dual-funding-data';
 
 /**
  * Where a cooperative close's rows live (#202), beside the splice's and
@@ -364,3 +369,38 @@ export function importCloseAttempt(
 	};
 	tx.put(closeImportKey(at.channelId), JSON.stringify(written));
 }
+
+/**
+ * What this device kept of the closes of a channel that both sides may have
+ * signed: of the imported one alone, once there is one.
+ */
+export const keptCloses = (
+	store: lightning.LightningStore,
+	channelId: string
+): CloseFinal[] =>
+	store.transaction((tx) => {
+		const imported = readCloseImport(tx, channelId);
+		const attempts = imported
+			? [imported.attempt]
+			: closeAttempts(tx, channelId).retained;
+		return attempts.flatMap(
+			(attempt) => closeFinal(tx.get(closePartKey(attempt, 'final'))) ?? []
+		);
+	});
+
+/** The outputs with units of its own that this wallet has in those closes. */
+export const closedOutputs = (
+	store: lightning.LightningStore,
+	channelId: string
+): Pick<tapgarden.OwnedAssetRecord, 'anchorOutPoint' | 'scriptKey'>[] => {
+	const closes = keptCloses(store, channelId);
+	const keys = store.transaction((tx) => readCloseKeys(tx, channelId));
+	return !keys
+		? []
+		: closes.flatMap(({ txid, receipts }) =>
+				receipts.map(({ outputIndex }) => ({
+					anchorOutPoint: `${txid}:${outputIndex}`,
+					scriptKey: hex(ownedScript(keys.script))
+				}))
+			);
+};

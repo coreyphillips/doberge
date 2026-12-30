@@ -17,6 +17,7 @@ import type {
 } from './lightning-dual-funding-data';
 import type { IAuxiliaryDualFunding } from './lightning-engine';
 import {
+	declares,
 	engineApi,
 	openingScripts,
 	requireAssetLightningSupport,
@@ -347,13 +348,9 @@ export const createAssetLightningHost = <F = unknown>(
 		);
 	// The engine names the close as declared until its surfaces do: no other
 	// opt-in reads what is only declared.
-	const named = engineApi();
 	if (
 		closing &&
-		(!dualPolicy?.assetSpliceRecovery ||
-			![...(named?.declared ?? []), ...(named?.surfaces ?? [])].includes(
-				'assetClose:v1'
-			))
+		(!dualPolicy?.assetSpliceRecovery || !declares('assetClose:v1'))
 	)
 		refuse(
 			BeignetLightningErrorCode.Unsupported,

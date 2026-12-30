@@ -2,7 +2,7 @@ import * as native from 'beignet/lightning';
 import { readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
-import { lightning, mssmt, type proof } from 'doberge';
+import { lightning, mssmt, proof, type tapgarden } from 'doberge';
 import { madeTree } from '../../../tests/unit/joint_format';
 import {
 	createAssetLightningHost,
@@ -13,8 +13,12 @@ import {
 import { p2trKey } from '../src/lightning-channel';
 import {
 	closeAttemptKey,
+	closeKeysKey,
+	closePartKey,
 	importCloseAttempt,
-	type CloseAttempt
+	type CloseAttempt,
+	type CloseFinal,
+	type CloseKeys
 } from '../src/lightning-close-store';
 import type { DualCloseHost } from '../src/lightning-dual-close';
 import {
@@ -239,24 +243,114 @@ export const retainedCloses = (
 			);
 		}
 	});
+/** A closing transaction that pays these values, in order. `seed` tells it from another. */
+export const closing = (
+	values: readonly bigint[],
+	seed = 1
+): Pick<CloseFinal, 'transaction' | 'txid'> => {
+	const tx: proof.MsgTx = {
+		version: 2,
+		lockTime: 0,
+		txIn: [
+			{
+				prevOut: { hash: Buffer.alloc(32, seed), index: 0 },
+				signatureScript: Buffer.alloc(0),
+				witness: [],
+				sequence: 0xfffffffd
+			}
+		],
+		txOut: values.map((value) => ({
+			value,
+			pkScript: Buffer.concat([Buffer.from('5120', 'hex'), Buffer.alloc(32, 7)])
+		}))
+	};
+	return {
+		transaction: proof.encodeTx(tx).toString('base64'),
+		txid: Buffer.from(proof.txid(tx)).reverse().toString('hex')
+	};
+};
+/** A close that both sides may have signed, as the host keeps it from this side's signature on. */
+export const keptClose = (
+	store: lightning.LightningStore,
+	channelId: string,
+	close: Pick<CloseFinal, 'transaction' | 'txid'>,
+	{
+		seed = 1,
+		units
+	}: {
+		/** Names the attempt. */
+		seed?: number;
+		/** This side's units: their output, and the key they are for. */
+		units?: { index: number; assetId: string; key: tapgarden.KeyRecord };
+	} = {}
+): string => {
+	const attempt = Buffer.alloc(32, seed).toString('hex');
+	const peer = KEY.toString('hex');
+	const row: CloseAttempt = {
+		version: 1,
+		peer,
+		isInitiator: true,
+		outpoint: 'ab'.repeat(32) + ':0',
+		stateNumber: '1',
+		retained: { finalDigest: 'fd'.repeat(32), txid: close.txid }
+	};
+	const final: CloseFinal = {
+		version: 1,
+		...close,
+		proofDigest: 'dd'.repeat(32),
+		layoutDigest: '1d'.repeat(32),
+		receipts: units
+			? [
+					{
+						outputIndex: units.index,
+						assetId: units.assetId,
+						file: Buffer.of(1).toString('base64')
+					}
+				]
+			: []
+	};
+	store.transaction((tx) => {
+		tx.put(closeAttemptKey(channelId, attempt), JSON.stringify(row));
+		tx.put(closePartKey(attempt, 'final'), JSON.stringify(final));
+		if (!units) return;
+		const { key } = units;
+		const keys: CloseKeys = {
+			version: 1,
+			peer,
+			consent: key,
+			anchor: key,
+			script: key
+		};
+		tx.put(closeKeysKey(channelId), JSON.stringify(keys));
+	});
+	return attempt;
+};
+/** Writes that the host has taken a close into the wallet, as it does once that is six blocks deep. */
+export const takenIn = (
+	store: lightning.LightningStore,
+	channelId: string,
+	attempt: string,
+	txid: string
+): void =>
+	store.transaction((tx) =>
+		importCloseAttempt(
+			tx,
+			{ channelId, attempt, peer: KEY.toString('hex') },
+			{
+				finalDigest: '02'.repeat(32),
+				txid,
+				blockHash: '04'.repeat(32),
+				blockHeight: 7
+			}
+		)
+	);
 /** The import row of `channelId`, as the import writes it, and the service told of it with `tell`. */
 export const importedClose = (
 	made: CloseService,
 	channelId: string,
 	tell = true
 ): void => {
-	made.store.transaction((tx) =>
-		importCloseAttempt(
-			tx,
-			{ channelId, attempt: '01'.repeat(32), peer: KEY.toString('hex') },
-			{
-				finalDigest: '02'.repeat(32),
-				txid: '03'.repeat(32),
-				blockHash: '04'.repeat(32),
-				blockHeight: 7
-			}
-		)
-	);
+	takenIn(made.store, channelId, '01'.repeat(32), '03'.repeat(32));
 	if (tell)
 		(
 			made.closes as unknown as { tellImported(channelId: string): void }
