@@ -2623,8 +2623,9 @@ surfaces or as declared, as Beignet 0.47.1 and later do; the host refuses it
 on any other engine, and without `assetSpliceRecovery`. It needs
 `assetSplicePayments` too: the host takes the option without it, but the
 service then neither lists these channels nor closes them, by force either.
-It is regtest only, and not for apps yet. Left out or `false`, nothing
-changes. The option needs these from the engine:
+It is regtest only. The extension turns it on by itself (see [Closing the
+channel](#closing-the-channel)). Left out or `false`, nothing changes. The
+option needs these from the engine:
 
 | Option | Needs | The engine names |
 | --- | --- | --- |
@@ -2688,6 +2689,10 @@ the engine, and the channel stays open:
   `state`.
 - `ERR_BEIGNET_LN_RECOVERY`: the wallet was restored from a backup.
 - `ERR_BEIGNET_KEY`: the Bitcoin wallet does not watch taproot addresses.
+
+`checkClose(channelId)` refuses in the same way, asks nobody and changes
+nothing. It leaves out the wallet's own address, so `own-shutdown` and
+`ERR_BEIGNET_KEY` come from `closeChannel` alone.
 
 `closeChannel({ channelId, force: true })` makes none of these checks. It is
 the way out when a cooperative close cannot finish.
@@ -3584,8 +3589,9 @@ channel. An app writes a small loader, names it to the daemon
 (`--extension`, see `docs/EXTENSIONS.md` in Beignet), and calls the routes.
 The module makes the adapter and the Lightning host above, carries on
 after a restart with what was under way, and looks after both at each
-block. It is new and incomplete: a wallet receives and sends units with it and
-switches its channel, and a primary sells units, buys them back and forwards.
+block. It is new and incomplete: a wallet receives and sends units with it, and
+switches and closes its channel, and a primary sells units, buys them back and
+forwards.
 
 The host runs on regtest only. The daemon has to run the Beignet installed
 beside the module, so start it from the loader's own folder. Another version
@@ -3596,9 +3602,8 @@ on regtest"). With any other wallet the module runs, and `/info` says
 
 A wallet holds its units in one channel with its primary, the node that
 converts for it. A channel gets units by a switch alone: an asset opening or
-an asset splice that a peer asks for is refused. A channel that holds an
-asset is not closed cooperatively from here: it is switched back to bitcoin
-first, or force closed. This is the smallest loader of a wallet:
+an asset splice that a peer asks for is refused. How such a channel ends is
+under "Closing the channel" below. This is the smallest loader of a wallet:
 
 ```js
 const { createAssetExtension } = require('@doberge/beignet/extension');
@@ -3646,7 +3651,7 @@ wallet, and put the cause right at once.
 |---|---|---|
 |`role`|both|the daemon does not start|
 |`primaryPeer()`|wallet|`/assets` refuses with `NO_PRIMARY`, and `/state` cannot say which bitcoin channel it is about: `unit` is null, with the same reason. A channel that holds an asset runs all the same|
-|`reconnect(peer)`|wallet|the daemon has to dial its peers by itself, since the connection to the primary ends at each switch. `beignet` and `BeignetNode` do, unless `autoReconnect` is off. An app that connects its node itself, as on a phone, gives it: it is asked while a switch needs the primary, and for ten minutes after|
+|`reconnect(peer)`|wallet|the daemon has to dial its peers by itself, since the connection to the primary ends at each switch. `beignet` and `BeignetNode` do, unless `autoReconnect` is off. An app that connects its node itself, as on a phone, gives it: it is asked while a switch needs the primary, for ten minutes after, and while a close waits for it|
 |`price(assetId)`|primary|no asset has a price, so nothing is quoted (see "What a primary trades" below)|
 |`forwardingTerms`|primary|1,000 msat, 1 millionth and 40 blocks, the engine's defaults. A daemon with other routing options has to give them here too: wallets name these terms in their invoices. While they are known to be below what the daemon charges, nothing is quoted|
 |`now()`|both|the system clock, in milliseconds|
@@ -3683,8 +3688,9 @@ day ago.
   cannot be told: `send.maxUnits` is then null too, and the wallet may well
   hold an asset. `channel.state` is `opening`, `open`, `waiting`, `closing`
   or `failed`. `assetBalance` has the units in the channel, `onChain` those
-  outside it, `send` and `receive` what one payment can carry now, and
-  `conversion` the switch while one is under way.
+  outside it, `send` and `receive` what one payment can carry now,
+  `conversion` the switch while one is under way, and `close` how the channel
+  closes.
 - `GET /assets`: the assets the primary offers, at most 100, each with its
   name and its price. `bid` is what the primary gives for one bitcoin and
   `ask` what it takes for one, in base units, as exact decimal numbers, and
@@ -3704,7 +3710,8 @@ and once it no longer offers the asset. Anyone can use the name of another, so
 show the `shortId` beside it: the first and the last six characters of the ID.
 
 The units of a channel that closes stay in `assetBalance` until all of them
-are back on chain, so the two are not to be added up. While one channel
+are back on chain, so the two are not to be added up. A channel without units
+closes until its bitcoin is out of it. While one channel
 that holds an asset is open, another that closes is not shown. Nor is one
 that closed before its switch was done, or while it was held for one, beside
 any open channel.
@@ -3833,7 +3840,7 @@ them.
 |---|---|
 |`INVALID_PARAMS`|mend the field the message names|
 |`SWITCH_NOTHING`|nothing: the wallet holds that already, or has too little to trade|
-|`SWITCH_FEE_SHORT`|name a lower `satPerVbyte`, or be paid over the channel first: neither the units nor the wallet's bitcoin in the channel pay the fee of the switch back. `needs` says what is missing|
+|`SWITCH_FEE_SHORT`|name a lower `satPerVbyte`, or be paid over the channel first: neither the units nor the wallet's bitcoin in the channel pay the fee of the switch back. `needs` says what is missing. A person who wants to end the channel closes it together with the primary (below), and not by force|
 |`SWITCH_BELOW_RESERVE`|one side of the channel has too little bitcoin. Pay over the channel first when it is the primary's, and be paid when it is the wallet's|
 |`SWITCH_BUSY`|try again at `retryAt`. Where there is none, in a moment, or in some minutes: the primary may have quotes out to other wallets for all that it trades at a time|
 |`PRIMARY_DAILY_LIMIT`|try again at `retryAt`, 00:00 UTC. A primary gives a channel 24 quotes a day, and trades no more in a day than its operator allows|
@@ -3851,6 +3858,84 @@ them.
 |`CHANNEL_HELD`|force close the channel, after a reorganization once a few blocks have passed. Only beside a switch that is `confirming` or `cancelling` can the hold end by itself|
 |`SWITCH_RECORDS`|ask again, and force close the channel when it stays so|
 |`SWITCH_FAILED`|ask for a new quote. A step failed, which the daemon's log names, or the transaction was taken back, by either side, or never confirmed|
+|`RECORDS_UNREADABLE`, `WALLET_ERROR`|the daemon's log says more|
+
+### Closing the channel
+
+A channel that holds an asset ends in one of three ways. An app offers them in
+this order:
+
+1. **Switch it back to bitcoin** and close it as any bitcoin channel. No unit
+   is left on chain then.
+2. **Close it together** with the other side, with the two routes here. It is
+   for a wallet that has spent its units and cannot pay the switch back
+   (`SWITCH_FEE_SHORT`), and for one whose primary trades nothing now. It asks
+   for no price, and a primary that was stopped takes part. Units that the
+   wallet still has lie on chain afterwards, where this module cannot send them
+   yet.
+3. **Force close it** with the daemon's `POST /channel/forceclose`. That costs
+   more, and locks the bitcoin of the side that closes for the channel's delay,
+   144 blocks as a rule. It is the person's choice: the module never does it by
+   itself.
+
+- `GET /close?channelId=` says whether the two sides can close the channel now:
+  `can`, and the `reason` when they cannot. `gets` is what comes back:
+  `{ sats, assetId, units, withUnitsSats }`, where `withUnitsSats` lies with the
+  units and is not in `sats`. `feeSats` is what this side pays. The side that
+  opened the channel pays all of it, by its node's own estimate: about that
+  much for it, and 0 for the other side.
+- `POST /close { channelId }` asks for the close, once for a channel. From then
+  on the channel takes no new payment, and nothing takes the close back.
+  Payments that are under way end first. Refused with `details.started: false`,
+  nothing has changed, and the channel pays on.
+
+`warnings` stand in the way of nothing. `UNITS_ON_CHAIN`: the wallet still has
+units, so show the switch back first. `UNPAID_INVOICES` counts the invoices in
+units that nobody can pay after this, and `PAYMENTS_UNDER_WAY` the payments that
+the close waits for. `CLOSE_FEE_SHORT`: the side that opened the channel cannot
+pay today's fee. The close can then wait until fees are lower.
+
+A close is `{ channelId, phase, assetId, units, sats, feeSats, txid,
+confirmations, needed, reason, at, now }`, the same in both answers, in the
+`close` of `/state` and in the history.
+
+|`phase`|What it says|
+|---|---|
+|`waiting`|asked for, and not signed by both sides. `reason` says what for: `PEER_UNREACHABLE`, `PAYMENTS_UNDER_WAY`, `CLOSE_FEE_SHORT` or `CLOSE_NOT_OFFERED`, and null while the two agree on it|
+|`confirming`|both have signed. `sats` and `feeSats` are exact from here on, `txid` is the transaction, and it has `confirmations` of the `needed` 6 blocks. The other side is not needed any more|
+|`forced`|one side closed the channel alone. What the wallet had there is on its way back. `sats` is all its bitcoin in the channel, before the fees of the closing transaction and of the claim|
+|`done`|all that comes back is the wallet's: units once they are 6 blocks deep, bitcoin once it is in a block. Final|
+
+- The other side can begin a close too, or the daemon, and either side can force
+  one. The wallet shows it all the same, from the moment it sees it.
+- While the other side is away, a `waiting` close goes on by itself once both
+  are connected, after a restart of either too. It costs nothing to wait. Offer
+  the force close when that has lasted a day, and at once for `CLOSE_FEE_SHORT`
+  and `CLOSE_NOT_OFFERED`. It stays possible until the close is in a block.
+- Nobody can raise the fee once both have signed.
+- An app that lost an answer asks again: the channel closes once, and the
+  answer says how it stands.
+- A channel that closes before its switch is done, or while it is held for one,
+  has no `close`. Its switch says what is known.
+- The daemon's own `POST /channel/close` closes such a channel too, and makes
+  none of these checks: a side that cannot pay, or a wallet that was restored
+  from a backup, then stays in `waiting` with the reason. So an app asks here.
+- Do not go back to an earlier version of this module while a close is
+  `waiting` or `confirming`. Units that come back meanwhile are taken in once
+  this version runs again.
+
+`GET /close` names these as its `reason`, and `POST /close` refuses with them.
+
+|Code|What an app can do|
+|---|---|
+|`PEER_UNREACHABLE`, `CHANNEL_SETTLING`, `ASSETS_STARTING`|try again once the other side is back, or in a moment|
+|`SWITCH_IN_PROGRESS`|show the switch that is under way, and close after it|
+|`CHANNEL_CLOSING`|show the `close` beside it|
+|`CLOSE_NOT_OFFERED`|force close the channel. Either the other side's node does not do this before it is updated, or this wallet was restored from a backup|
+|`CLOSE_FEE_SHORT`|force close the channel, or pay over it first: the side that opened it has too little bitcoin in it for even the lowest fee|
+|`CHANNEL_HELD`, `CHANNEL_FAILED`|force close the channel|
+|`NO_CHANNEL`|nothing here: the channel holds no asset, and the daemon closes it, or nothing of it is left|
+|`INVALID_PARAMS`|name the `channelId` that `/state` shows|
 |`RECORDS_UNREADABLE`, `WALLET_ERROR`|the daemon's log says more|
 
 ### Receiving units
@@ -3947,21 +4032,22 @@ quote with its own code.
 ### The history
 
 `GET /history?before=&limit=` answers `{ rows, next, now }`: what the wallet
-sent, received and switched, the one that began last first, at most 100 rows,
-and 100 when `limit` is left out. Pass `next` as `before` for the rows after
-them. It is null at the end.
+sent, received, switched and closed, the one that began last first, at most 100
+rows, and 100 when `limit` is left out. Pass `next` as `before` for the rows
+after them. It is null at the end.
 
-A row has `id`, `kind` (`send`, `receive` or `switch`), `phase`, `at`,
+A row has `id`, `kind` (`send`, `receive`, `switch` or `close`), `phase`, `at`,
 `updatedAt`, `assetId`, `unit`, `units`, `sats` and `txid`. A payment has a
 `paymentHash`, `feeUnits` and a `description` too, and its `txid` is null. A
 send has its `quoteId`. `units` is without the fee, and of a receive what came
 and stayed once it is `paid`, else what was asked for. A switch has what its
 status says beside them, and its `units` and `sats` are the two sides of the
-trade, null until both nodes have agreed. A row is there from the start of what
-it is about, and is changed in place, also after that ended. It keeps its
+trade, null until both nodes have agreed. The `id` of a close is its channel's,
+and the row has what `GET /close` says of it. A row is there from the start of
+what it is about, and is changed in place, also after that ended. It keeps its
 place, so a page is the rows that began before `before`, as they stand now: new
 ones are on the first page alone, and none is missed or comes twice. The newest
-2,000 are kept, each one that is still open, and every switch.
+2,000 are kept, each one that is still open, and every switch and close.
 
 ### What a primary trades, and what that risks
 
@@ -4032,7 +4118,8 @@ left, and so what others trade.
 - The use of its units. What `room` brings to a wallet stays in that channel
   until the wallet switches back or the channel closes, and nothing bounds
   the room of all channels together but the units there are.
-- The fees of switches, and of claims after a force close.
+- The fees of switches, of closing the channels that it opened, and of claims
+  after a force close.
 
 **What the day counts.** A payment counts when it settles, and a switch when
 this node signs it, in the same write, so no restart loses or repeats one. A
@@ -4058,8 +4145,13 @@ once and after a restart, also on quotes and invoices that are out, and a
 switch that is agreed and not signed. It does not end a payment that this
 node has taken or a switch it has signed: `underWay` has their units and
 sats. A stop, an offer that is removed or an old price shuts the way back
-too: a wallet that holds the asset then has a force close and nothing else.
-So does, until 00:00 UTC, a cap that is full on the buying side.
+too: a wallet that holds the asset can then only close its channel, together
+with this node or by force, and its units come to lie on chain. So does, until
+00:00 UTC, a cap that is full on the buying side.
+
+A primary takes part in every close that a wallet asks for, also while it is
+stopped: nothing is traded then, and each side gets what is its own. It begins
+none by itself. Its operator can, with the same two routes.
 
 `POST /primary/resume` lifts the stop. It may have been for a wrong price, so
 no price from before counts: the app is asked for each one anew, and the

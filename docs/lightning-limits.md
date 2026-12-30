@@ -519,7 +519,7 @@ may offer it on regtest
   close it through the node (`forceCloseChannel(channelId)` on
   `BeignetNode`). The service's `closeChannel` closes a channel of the
   profile, by force too, only with `dualFunding.assetClose`, the
-  cooperative close, which is not for apps yet.
+  cooperative close.
 - **The primary's coins.** A primary funds each conversion from its own
   confirmed native SegWit coins and holds them until the conversion ends.
   It gives no quote for one that its units or its coins do not cover then
@@ -928,12 +928,14 @@ Every output of a cooperative close of an asset channel is taproot.
 ## A close of the private splice profile
 
 `dualFunding.assetClose` closes channels of the private splice profile
-cooperatively, on regtest only, and is not for apps yet
-([how it works](./beignet.md#a-cooperative-close-on-regtest)). It does not
-cover these:
+cooperatively, on regtest only
+([how it works](./beignet.md#a-cooperative-close-on-regtest)). The extension
+turns it on for every app ([its routes](./beignet.md#closing-the-channel)). It
+does not cover these:
 
 - **A close `closeChannel` did not start.** One the peer starts, or one asked
-  of the engine directly, is not checked first. An opener that cannot pay, or
+  of the engine directly, as the daemon's `POST /channel/close` does, is not
+  checked first. An opener that cannot pay, or
   a taproot address this wallet has no key for, then leaves the channel
   closing, and only a force close ends it.
 - **The fee.** It is fixed when the close is signed, and is not raised after.
