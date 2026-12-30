@@ -186,7 +186,7 @@ export class ActHistory {
 		return act;
 	}
 
-	/** Writes down what changed of an act, if anything did. */
+	/** Writes down what changed of an act. False where nothing did. */
 	change<Row extends AssetAct, Own>(
 		act: KeptAct<Row, Own>,
 		{
@@ -198,14 +198,15 @@ export class ActHistory {
 			own?: Partial<Own>;
 			open?: boolean;
 		}
-	): void {
+	): boolean {
 		const next = { ...act, open, own: { ...act.own, ...own } };
 		next.row = { ...act.row, ...row };
-		if (JSON.stringify(next) === JSON.stringify(act)) return;
+		if (JSON.stringify(next) === JSON.stringify(act)) return false;
 		if (JSON.stringify(next.row) !== JSON.stringify(act.row))
 			next.row.updatedAt = this.now();
 		this.write(next);
 		Object.assign(act, next);
+		return true;
 	}
 
 	page(

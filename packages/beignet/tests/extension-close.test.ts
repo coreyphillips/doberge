@@ -21,6 +21,7 @@ import {
 	PRIMARY,
 	unnamed,
 	viewOf,
+	watchFlows,
 	type Booted
 } from './extension-harness';
 import {
@@ -191,10 +192,13 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			.filter(({ level }) => level === 'warn')
 			.map(({ message }) => message);
 	/** A new block, and whatever the module does by it. */
+	/** Long enough for a pass to run. */
+	const settle = (): Promise<void> =>
+		new Promise((resolve) => setTimeout(resolve, 60));
 	const block = async (booted: Booted, height: number): Promise<void> => {
 		booted.chain.height = height;
 		booted.node.emit('block:processed', height);
-		await new Promise((resolve) => setTimeout(resolve, 60));
+		await settle();
 	};
 	const waiting = (
 		channelId: string,
@@ -840,6 +844,50 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			begun = Date.now();
 			await booted.until(() => kept(booted).phase === 'done', 'its end');
 			expect(Date.now() - begun).to.be.lessThan(3_000);
+		});
+
+		it('counts its blocks soon, too, where a route is the first to see it', async () => {
+			const booted = await up({ role: 'primary', primaryPeer: undefined });
+			const channelId = asset(booted, 2);
+			booted.chain.blocks = {};
+			await block(booted, 121);
+			const first = async (
+				phase: string,
+				counted: number | null
+			): Promise<void> => {
+				expect((await check(booted, channelId)).close).to.deep.include({
+					phase,
+					confirmations: null
+				});
+				const begun = Date.now();
+				await booted.until(
+					() => kept(booted).confirmations === counted,
+					'its blocks'
+				);
+				expect(Date.now() - begun).to.be.lessThan(3_000);
+			};
+			// The other side begins it, and nobody tells of that.
+			says(booted, channelId, 'SHUTTING_DOWN');
+			await first('waiting', null);
+			// It has waited for so long that the next pass is a minute away.
+			clock.ms += 120_000;
+			await block(booted, 122);
+			bothSign(booted, channelId);
+			await first('confirming', 0);
+			// What it knows already asks for nothing.
+			await settle();
+			const { calls, undo } = watchFlows();
+			try {
+				for (let i = 0; i < 3; i++) await check(booted, channelId);
+				await settle();
+				expect(calls).to.deep.equal([]);
+				says(booted, channelId, 'FORCE_CLOSED');
+				await check(booted, channelId);
+				await settle();
+				expect(calls).to.include('lightning');
+			} finally {
+				undo();
+			}
 		});
 
 		it('sees it at once where the host says that something of the channel has changed', async () => {

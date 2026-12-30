@@ -3902,7 +3902,7 @@ confirmations, needed, reason, at, now }`, the same in both answers, in the
 |`phase`|What it says|
 |---|---|
 |`waiting`|asked for, and not signed by both sides. `reason` says what for: `PEER_UNREACHABLE`, `PAYMENTS_UNDER_WAY`, `CLOSE_FEE_SHORT` or `CLOSE_NOT_OFFERED`, or `RECORDS_UNREADABLE` where a record of the channel does not read. Null while the two agree on it|
-|`confirming`|both have signed. `sats` and `feeSats` are exact from here on, `txid` is the transaction, and it has `confirmations` of the `needed` 6 blocks. The other side is not needed any more|
+|`confirming`|both have signed. `sats` and `feeSats` are exact from here on, `txid` is the transaction, and it has `confirmations` of the `needed` 6 blocks. Null: not read yet. The other side is not needed any more|
 |`forced`|one side closed the channel alone. What the wallet had there is on its way back. `sats` is all its bitcoin in the channel, before the fees of the closing transaction and of the claim|
 |`done`|all that comes back is the wallet's: units once they are 6 blocks deep, bitcoin once it is in a block. Final|
 

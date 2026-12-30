@@ -97,11 +97,15 @@ class Closes {
 		return start;
 	}
 
-	/** Writes down how each close stands: the engine's own record says which channels close, whoever asked for it. */
-	look(): void {
+	/**
+	 * Writes down how each close stands: the engine's own record says which
+	 * channels close, whoever asked for it. True where any of it is new.
+	 */
+	look(): boolean {
 		const live = this.live();
-		if (!live) return;
+		if (!live) return false;
 		const { core } = this;
+		let news = false;
 		const acts = new Map(closesOf(core).map((act) => [act.row.id, act]));
 		for (const channel of everyChannel(core, live.node, live.service)) {
 			const id = hex(channel.row.channelId);
@@ -113,14 +117,18 @@ class Closes {
 			// still: the chain can take another close, or none.
 			const open =
 				row.phase !== 'done' || (channel.left && !isSettled(core, act));
-			if (act) core.history.change(act, { row, open });
-			else
-				core.history.add<CloseAct, CloseOwn>(
-					{ kind: 'close', id, ...row },
-					{ peer: channel.row.peerPubkey },
-					open
-				);
+			if (act) {
+				if (core.history.change(act, { row, open })) news = true;
+				continue;
+			}
+			core.history.add<CloseAct, CloseOwn>(
+				{ kind: 'close', id, ...row },
+				{ peer: channel.row.peerPubkey },
+				open
+			);
+			news = true;
 		}
+		return news;
 	}
 
 	/** What a pass does for them. True while one waits for the other side or for its blocks. */
@@ -250,7 +258,6 @@ class Closes {
 		}
 		// Whatever it answered, the engine's record says whether it has begun.
 		this.noted();
-		core.ask();
 		const begun = this.find(this.running(), id).close;
 		if (begun) return begun;
 		const code = closeCodeFor(refused);
@@ -258,10 +265,13 @@ class Closes {
 		throw new AssetRefusal(code, undefined, { started: false });
 	}
 
-	/** `look()` for a route, which answers by the engine's record where no row can be written. */
+	/**
+	 * `look()` for a route, which answers by the engine's record where no row
+	 * can be written. Of what the route saw first, a pass does the rest.
+	 */
 	noted(): void {
 		try {
-			this.look();
+			if (this.look()) this.core.ask();
 		} catch (error) {
 			this.core.fault(error);
 		}
