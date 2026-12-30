@@ -22,6 +22,8 @@ const MOST_ROWS = 10_000;
 const PIECE = 50;
 /** The engine reads blocks close to each other by one list of up to this many headers. */
 const HEADERS_IN_A_LIST = 576;
+/** It gives up on a server after so many lists that came back with nothing. */
+const LISTS_TO_A_SILENT_SERVER = 8;
 /**
  * How many headers go out at once at most, those of 1,000 blocks far apart, and
  * how long it takes until as many may again: a server closes the connection of
@@ -203,7 +205,9 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 
 	private known({ key, height }: Asked): BlockAnswer | undefined {
 		const waits = this.waiting.get(key);
-		if (waits && Date.now() < waits.until) return waits.answer;
+		// One that goes out again meanwhile has its answer from there.
+		if (waits && Date.now() < waits.until && !this.asking.has(key))
+			return waits.answer;
 		return this.rows.has(key)
 			? {
 					status: 'proved',
@@ -228,7 +232,10 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 			const first = blocks.filter(({ key }) => !this.asking.has(key));
 			for (const { key } of first) this.asking.set(key, this.walletTip());
 			const tips = new Set(blocks.map(({ key }) => this.asking.get(key)));
-			for (const [key, answer] of await this.proveOnce(blocks, fresh))
+			const costs = new Set(
+				first.map(({ key }) => key).filter((key) => fresh.has(key))
+			);
+			for (const [key, answer] of await this.proveOnce(blocks, costs))
 				answers.set(key, answer);
 			for (const { key } of first) this.asking.delete(key);
 			blocks = blocks.filter(({ key }) => isSilence(answers.get(key)!));
@@ -237,14 +244,15 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 		}
 	}
 
+	/** `costs`: those that nobody asks for yet, and that the node has not proved in this run. */
 	private async proveOnce(
 		blocks: readonly Asked[],
-		fresh: ReadonlySet<string>
+		costs: ReadonlySet<string>
 	): Promise<[key: string, answer: BlockAnswer][]> {
 		const moved = await Promise.all(blocks.map((b) => this.stillElsewhere(b)));
 		const open = blocks.filter((_, i) => !moved[i]);
-		const costs = open.filter(({ key }) => fresh.has(key));
-		const headers = headersFor(costs);
+		const costly = open.filter(({ key }) => costs.has(key));
+		const headers = headersFor(costly);
 		let answers: readonly (BlockAnswer | undefined)[] = [];
 		let silence = unavailable('the engine gave no answer');
 		if (!this.affords(headers)) silence = TOO_MANY;
@@ -259,13 +267,17 @@ export class NodeProvenBlocks implements asset.ProvenBlocks {
 		const said = new Map(
 			open.map(({ key }, i) => [key, answers[i] ?? silence])
 		);
-		// The engine asks nobody for a block that is wrong in itself.
-		if (silence !== TOO_MANY)
-			this.headers -=
-				headers -
-				headersFor(
-					costs.filter(({ key }) => said.get(key)!.status !== 'wrong')
-				);
+		if (silence !== TOO_MANY) {
+			// The engine asks nobody for a block that is wrong in itself.
+			const asked = costly.filter(
+				({ key }) => said.get(key)!.status !== 'wrong'
+			);
+			const silent = asked.filter(({ key }) => isSilence(said.get(key)!));
+			const spent =
+				headersFor(asked.filter((block) => !silent.includes(block))) +
+				Math.min(headersFor(silent), LISTS_TO_A_SILENT_SERVER * DEEP);
+			this.headers -= Math.max(0, headers - spent);
+		}
 		const deep: string[] = [];
 		const until = Date.now() + MINUTE;
 		const out = blocks.map(({ key }, i): [string, BlockAnswer] => {

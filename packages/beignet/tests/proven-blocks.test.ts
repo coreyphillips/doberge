@@ -279,31 +279,42 @@ describe('What a node proved is kept', () => {
 		]);
 	});
 
-	/** Two calls for the block at 199, with other blocks from the server in between. */
-	const twoCalls = async (
+	/**
+	 * Three calls for the block at 199: the second comes after other blocks, and
+	 * the third while it goes out again. `answer` lets go what is on its way.
+	 */
+	const threeCalls = async (
 		chain: BeignetChain,
 		answer: () => void
 	): Promise<string[]> => {
-		const one = standing(chain, 199);
+		const calls = [standing(chain, 199)];
 		await idle();
 		for (let i = 0; i < 2; i++) server.mine();
-		const two = standing(chain, 199);
+		calls.push(standing(chain, 199));
 		await idle();
 		answer();
-		return Promise.all([one, two]);
+		await idle();
+		calls.push(standing(chain, 199));
+		await idle();
+		answer();
+		return Promise.all(calls);
 	};
+	const THERE = ['there', 'there', 'there'];
 
-	it('another tip is as little in the way of a second call for the same block, which gets the answer of the first', async () => {
-		let answer = (): void => undefined;
-		let onItsWay: Promise<boolean> | undefined = new Promise((done) => {
-			answer = (): void => {
-				onItsWay = undefined;
-				done(false);
-			};
-		});
-		const engine = node(() => onItsWay ?? true);
-		assert.deepEqual(await twoCalls(over(engine), answer), ['there', 'there']);
-		assert.deepEqual(engine.calls, [[199], [199], [199], [199]]);
+	it('another tip is as little in the way of other calls for the same block, which get the answer of the one on its way', async () => {
+		let onItsWay: Promise<boolean> | undefined;
+		let say: (yes: boolean) => void;
+		let answers = 0;
+		const engine = node(
+			() => (onItsWay ??= new Promise((done) => (say = done)))
+		);
+		const answer = (): void => {
+			onItsWay = undefined;
+			say(answers++ > 0);
+		};
+		assert.deepEqual(await threeCalls(over(engine), answer), THERE);
+		assert.equal(answers, 2);
+		assert.equal(engine.calls.length, 5);
 		// A server that says nothing under one tip is not asked again at once,
 		// under the next one neither.
 		const silent = node(() => false);
@@ -318,19 +329,33 @@ describe('What a node proved is kept', () => {
 		}
 	});
 
-	it("nor has the engine's own prover a second call go without", async function () {
-		let answer = (): void => undefined;
-		const answered = new Promise<void>((done) => (answer = done));
-		const prover = engineOver(server, async (headers) => {
-			await answered;
-			return headers;
-		});
+	it("nor have they to do without the answer of the engine's own prover", async function () {
+		const held: (() => void)[] = [];
+		const prover = engineOver(
+			server,
+			(headers) => new Promise((done) => held.push(() => done(headers)))
+		);
 		if (!prover) return this.skip();
-		assert.deepEqual(await twoCalls(over(prover), answer), ['there', 'there']);
+		const answer = (): void => held.splice(0).forEach((give) => give());
+		assert.deepEqual(await threeCalls(over(prover), answer), THERE);
 		assert.deepEqual(prover.lists, [
 			[199, 2],
 			[199, 4]
 		]);
+	});
+
+	it('an hour without an answer leaves enough to ask for a long file as soon as there is one', async () => {
+		let silent = true;
+		const engine = node(() => !silent);
+		const { provenBlocks } = over(engine);
+		for (let minutes = 0; minutes < 60; minutes++) {
+			await assert.rejects(provenBlocks!.ahead(far(300)), silence);
+			later += MINUTE;
+		}
+		assert.equal(engine.calls.length, 60);
+		silent = false;
+		await provenBlocks!.ahead(far(300));
+		assert.equal(rowsOf(store).length, 300);
 	});
 
 	it('no more headers go out than a server gives, and neighbours share theirs', async () => {
@@ -342,7 +367,8 @@ describe('What a node proved is kept', () => {
 			blocks.map(() => ({ status: 'wrong', reason: 'no work' }));
 		await provenBlocks!.ahead(far(990, 5000));
 		engine.proveBlocks = proveBlocks;
-		await provenBlocks!.ahead(far(990));
+		// Two calls at once share theirs too.
+		await Promise.all([990, 990].map((n) => provenBlocks!.ahead(far(n))));
 		engine.calls.length = 0;
 		// Ten more are left, of 145 headers each.
 		await assert.rejects(
