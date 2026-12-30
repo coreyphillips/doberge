@@ -149,8 +149,16 @@ export interface FakeChain {
 
 const MNEMONIC =
 	'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-/** Any transaction: only who asks for it by its ID reads what it is. */
-const SOME_TX = proof.encodeTx(FUNDED.anchorTx).toString('hex');
+/** The transactions that such a server can hand out, by their IDs as they are shown. */
+const transactions = new Map<string, string>();
+/** Has every one of them know `tx`, whose ID it returns. */
+export const knownTx = (tx: proof.MsgTx): string => {
+	const id = Buffer.from(proof.txid(tx)).reverse().toString('hex');
+	transactions.set(id, proof.encodeTx(tx).toString('hex'));
+	return id;
+};
+/** The ID of a transaction that nobody looks into. */
+export const SOME_TXID = knownTx(FUNDED.anchorTx);
 /** A wallet of Beignet's that has no server; what is on chain is the test's. */
 const offlineWallet = async (
 	chain: FakeChain,
@@ -168,30 +176,32 @@ const offlineWallet = async (
 		})
 	);
 	const answers =
-		(answer: (...args: string[]) => unknown) =>
-		async (...args: string[]): Promise<unknown> =>
+		<A extends unknown[]>(answer: (...args: A) => unknown) =>
+		async (...args: A): Promise<unknown> =>
 			chain.down ? err('the chain server does not answer') : answer(...args);
 	Object.assign(wallet.electrum, {
 		subscribeToHeader: answers(() =>
 			ok({ height: chain.height, hash: '', hex: '' })
 		),
-		getAddressHistory: answers((asked) => {
-			const { scriptHashes, answered } = asked as unknown as {
+		// With a note, as the wallet has it, of the script that was answered for.
+		getAddressHistory: answers(
+			(asked: {
 				scriptHashes: { scriptHash: string }[];
-				answered?: Map<string, unknown>;
-			};
-			const history = Object.entries(chain.blocks ?? {}).map(
-				([tx_hash, height]) => ({ tx_hash, height })
-			);
-			answered?.set(scriptHashes[0].scriptHash, history);
-			return ok(history);
-		})
+				answered?: Map<string, object[]>;
+			}) => {
+				const history = Object.entries(chain.blocks ?? {}).map(
+					([tx_hash, height]) => ({ tx_hash, height })
+				);
+				asked.answered?.set(asked.scriptHashes[0].scriptHash, history);
+				return ok(history);
+			}
+		)
 	});
 	Object.assign(wallet, {
-		fetchTransactionDetails: answers((txid) =>
+		fetchTransactionDetails: answers((txid: string) =>
 			chain.blocks?.[txid] === undefined
 				? err('the chain server has no such transaction')
-				: ok({ hex: SOME_TX })
+				: ok({ hex: transactions.get(txid)! })
 		)
 	});
 	return wallet;

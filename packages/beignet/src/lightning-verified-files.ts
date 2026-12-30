@@ -278,18 +278,18 @@ export class VerifiedFundingFiles {
 		return { snapshot, groups, anchors: [...out.values()] };
 	}
 }
-/** Whether every distinct block of `entries` is still the best chain's at its height, each read once. */
+/**
+ * Whether every distinct block of `entries` is still the best chain's at its
+ * height, each read once. Rejects where the chain has no answer.
+ */
 async function current(
 	chain: tapgarden.ReorgChain,
 	entries: readonly VerifiedFundingFile[]
 ): Promise<boolean> {
 	const anchors = new Map<string, FundingAnchor>();
 	for (const e of entries) for (const a of e.anchors) addAnchor(a, anchors);
-	try {
-		for (const a of anchors.values())
-			await chain.verifyHeader(a.header, a.height);
-		return true;
-	} catch {
-		return false;
-	}
+	for (const a of anchors.values())
+		if ((await tapgarden.blockStanding(chain, a.header, a.height)) !== 'there')
+			return false;
+	return true;
 }

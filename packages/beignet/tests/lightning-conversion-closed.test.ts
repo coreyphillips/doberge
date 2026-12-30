@@ -38,6 +38,7 @@ import {
 	type Staged
 } from './lightning-conversion-staging';
 import { fakeFunding } from './lightning-conversion-world';
+import { SILENCE, withoutAnswer } from './chain-silence';
 import {
 	engineStatesItsOwnContract,
 	fakeBackend,
@@ -790,6 +791,40 @@ describe("a released conversion whose channel closes on its candidate before the
 				await endedAt(x, g, second, said);
 				expect(g.transitions).to.have.length(base + 2);
 			});
+	});
+
+	describe('CL6c: a chain without an answer after the end', () => {
+		it('nothing changes while nobody can tell of its block, which is said once; where only another block is at its height the row waits without one, its units stay, and it settles at the block it is in', async function () {
+			if (!revocable()) return this.skip();
+			const x = await staged({ toAsset: true, change: true, attempt: 0x4c });
+			const g = x.giver;
+			closeOnCandidate(x);
+			await bury(x);
+			const at = await blockOf(x);
+			let said = g.s.errors.length;
+			await close(x, g);
+			const row = await endedAt(x, g, at, said);
+			said = g.s.errors.length;
+			const units = await assetsOf(g);
+			const suspended = g.suspended.length;
+			const { chain } = x.env;
+			await withoutAnswer(chain, async () => {
+				for (let i = 0; i < 2; i++) await changesNothing(x, g);
+			});
+			await changesNothing(x, g);
+			expect(g.s.errors.slice(said).map(textOf)).to.deep.equal([SILENCE]);
+
+			await withoutAnswer(chain, () => close(x, g), 'other block');
+			const { block, ...waiting } = row;
+			expect(block).not.to.equal(undefined);
+			expect(closedOf(x, g)).to.deep.equal(waiting);
+			expect(await assetsOf(g)).to.deep.equal(units);
+			expect(await outcome(() => confirm(x, g))).to.equal(refused(T.closed));
+			await close(x, g);
+			expect(closedOf(x, g)).to.deep.equal(row);
+			expect(await assetsOf(g)).to.deep.equal(units);
+			expect(g.suspended).to.have.length(suspended);
+		});
 	});
 
 	describe('CL6b: a row that differs', () => {

@@ -53,6 +53,7 @@ import {
 	withAssetEngine
 } from './lightning-fakes';
 import { dualConversionHost } from './lightning-joint-hosts';
+import { NO_ANSWER, withoutAnswer } from './chain-silence';
 
 // The proofs verify taproot outputs: this bitcoinjs-lib needs its curve
 // when the file runs alone.
@@ -2266,6 +2267,40 @@ describe('a restored primary brings home the outputs a conversion gave it (#2151
 				expect(p.calls.slice(0, first), p.name).to.deep.equal(
 					anchors.map((a) => 'protectAnchor ' + a)
 				);
+			}
+		});
+	});
+
+	describe('RO4b: a chain without an answer after the import', () => {
+		it('nothing changes while nobody can tell of its block, which is said once; where only another block is at its height the row alone goes, and the next pass imports again with the units never out', async () => {
+			for (const s of [await toBitcoinOf(1, '4'), await toAssetOf('4')]) {
+				await bury(s);
+				const r = await restoredOf(s, storesOf(s, 'after'));
+				await pass(r);
+				const state = async (): Promise<unknown> => [
+					allRows(r.store),
+					await outcomeOf(s, r.stores)
+				];
+				const before = await state();
+				expect(importsOf(r)[importKey(s)], r.name).to.deep.include({
+					outcome: 'imported'
+				});
+				const { chain } = s.x.env;
+				await withoutAnswer(chain, async () => {
+					for (let i = 0; i < 2; i++) await pass(r);
+				});
+				await pass(r);
+				expect(await state(), r.name).to.deep.equal(before);
+				expect(said(r), r.name).to.deep.equal([NO_ANSWER]);
+
+				const suspended = r.suspended.length;
+				const units = await outcomeOf(s, r.stores);
+				await withoutAnswer(chain, () => pass(r), 'other block');
+				expect(importsOf(r), r.name).to.deep.equal({});
+				expect(await outcomeOf(s, r.stores), r.name).to.deep.equal(units);
+				await pass(r);
+				expect(await state(), r.name).to.deep.equal(before);
+				expect(r.suspended, r.name).to.have.length(suspended);
 			}
 		});
 	});

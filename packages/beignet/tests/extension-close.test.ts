@@ -1,5 +1,6 @@
 import { EAddressType } from 'beignet';
 import { expect } from 'chai';
+import { proof } from 'doberge';
 import type {
 	AssetExtensionClose,
 	AssetExtensionCloseCheck,
@@ -17,6 +18,7 @@ import {
 	engineFits,
 	features,
 	hostStore,
+	knownTx,
 	plain,
 	PRIMARY,
 	unnamed,
@@ -230,7 +232,8 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			seed
 		});
 		says(booted, channelId, 'CLOSED');
-		return { txid: close.txid, attempt };
+		const tx = proof.decodeTx(Buffer.from(close.transaction, 'base64'));
+		return { txid: knownTx(tx), attempt };
 	};
 
 	describe('GET /close', () => {

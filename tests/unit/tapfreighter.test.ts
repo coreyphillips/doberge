@@ -29,7 +29,11 @@ import { VmErrorCode } from '../../src/vm';
 import { assetId } from '../../src/asset/commitment';
 import { ScriptKeyType } from '../../src/asset/script-key';
 import { queryAssets } from '../../src/tapgarden/query';
-import { refreshChainInclusion } from '../../src/tapgarden/reorg';
+import {
+	blockStanding,
+	isNoAnswer,
+	refreshChainInclusion
+} from '../../src/tapgarden/reorg';
 import { toPsbtKeyDescriptor, type AssetSigner } from '../../src/keychain';
 import { ownershipProofPacket } from '../../src/tappsbt';
 import {
@@ -54,6 +58,7 @@ import {
 	decodeTx,
 	txid,
 	txVsize,
+	type BlockHeader,
 	type MsgTx
 } from '../../src/proof/tx';
 import {
@@ -1590,6 +1595,19 @@ describe('tapfreighter flows', () => {
 				moved.anchorOutPoint
 			))!
 		);
+		// Without an answer about a block it says so, and moves nothing.
+		const { verifyHeader, waitForConfirmation } = chain;
+		for (const silent of ['verifyHeader', 'waitForConfirmation'] as const) {
+			const error = new TapError(TapgardenErrorCode.ChainNoAnswer, 'away');
+			chain[silent] = (): Promise<never> => Promise.reject(error);
+			const before = encodeFile(file);
+			await refreshChainInclusion(chain, { files: [file] }).then(
+				() => expect.fail('answered'),
+				(x: unknown) => expect(x).equal(error)
+			);
+			expect(encodeFile(file).equals(before)).equal(true);
+			Object.assign(chain, { verifyHeader, waitForConfirmation });
+		}
 		expect(await refreshChainInclusion(chain, { files: [file] })).equal(true);
 		await e.cfg.stores.proofs.putProofFile(
 			moved.assetId,
@@ -4998,6 +5016,173 @@ describe('tapfreighter reorg safety', () => {
 		expect((await e.receiver.listBalances())[0].balance).equal(900n);
 	});
 
+	/** What a bridge says when it cannot find out: on the error itself, or on a cause of it. */
+	const silence = (details?: Record<string, unknown>): Error[] => {
+		const error = new TapError(
+			TapgardenErrorCode.ChainNoAnswer,
+			'the server is away',
+			{ details }
+		);
+		return [
+			error,
+			Object.assign(new Error('read failed'), {
+				cause: Object.assign(new Error('timed out'), { cause: error })
+			})
+		];
+	};
+
+	it('tells a block that is not on the best chain from one that nobody can tell of', async () => {
+		const header = {} as BlockHeader;
+		const said = (error?: unknown): ReturnType<typeof blockStanding> =>
+			blockStanding(
+				{
+					verifyHeader: async () => {
+						if (error) throw error;
+					}
+				},
+				header,
+				1
+			);
+		expect(await said()).equal('there');
+		// Any other rejection means what it always did, the host's own too.
+		for (const other of [
+			new Error('header not on the best chain'),
+			new TapError(TapgardenErrorCode.NotBuried, 'x'),
+			'no',
+			Object.assign(new Error('x'), { details: { otherBlock: true } })
+		]) {
+			expect(isNoAnswer(other)).equal(false);
+			expect(await said(other)).equal('gone');
+		}
+		for (const error of silence()) {
+			expect(isNoAnswer(error)).equal(true);
+			await said(error).then(
+				() => expect.fail('answered'),
+				(e: unknown) => expect(e).equal(error)
+			);
+		}
+		for (const error of silence({ otherBlock: true }))
+			expect(await said(error)).equal('moved');
+		// A bridge built on its own copy of this library says it all the same.
+		const code = TapgardenErrorCode.ChainNoAnswer;
+		expect(isNoAnswer({ code })).equal(true);
+		const loop: { cause?: unknown } = {};
+		loop.cause = loop;
+		for (const odd of [undefined, null, 7, loop])
+			expect(isNoAnswer(odd)).equal(false);
+	});
+
+	it('changes nothing while the chain has no answer about a block, and repairs what was replaced after it', async () => {
+		const e = await env(1, true);
+		const chain = e.cfg.chain as Chain;
+		const p = await e.freighter.waitForConfirmation(
+			(
+				await e.freighter.send({
+					addresses: [await address(e, 400n)],
+					feeRate: 1
+				})
+			).id
+		);
+		const state = async (): Promise<unknown> => {
+			const assets = await e.freighter.listAssets();
+			return {
+				assets,
+				balances: await e.freighter.listBalances(),
+				parcel: await e.freighter.getParcel(p.id),
+				files: await Promise.all(
+					assets.map((a) =>
+						e.cfg.stores!.proofs.getProofFile(
+							a.assetId,
+							a.scriptKey,
+							a.anchorOutPoint
+						)
+					)
+				)
+			};
+		};
+		const [verify, unspent] = [chain.verifyHeader, chain.isAnchorUnspent];
+		// The block of the send is replaced, which nobody can say yet.
+		chain.reorgOut(sentTx(p));
+		const before = await state();
+		const waits = chain.depths.length;
+		for (const error of silence()) {
+			chain.verifyHeader = chain.isAnchorUnspent = (): Promise<never> =>
+				Promise.reject(error);
+			const silent = await e.freighter.repairProofs();
+			expect(silent.some((r) => r.parcel)).equal(true);
+			for (const r of silent) expect(r.error).equal(error);
+			const [change] = (await e.freighter.listAssets()).filter((a) => !a.spent);
+			for (const r of await e.freighter.repairProof(change))
+				expect(r.error).equal(error);
+			await e.freighter.reconcile().then(
+				() => expect.fail('answered'),
+				(x: unknown) => expect(x).equal(error)
+			);
+			expect(await state()).deep.equal(before);
+		}
+		// Nor did it look for another block that holds the transaction.
+		expect(chain.depths.length).equal(waits);
+		Object.assign(chain, { verifyHeader: verify, isAnchorUnspent: unspent });
+		const repaired = await e.freighter.repairProofs();
+		expect(repaired.filter((r) => r.error)).deep.equal([]);
+		expect((await e.freighter.getParcel(p.id)).block!.height).to.be.greaterThan(
+			p.block!.height
+		);
+		await verifyStored(e.freighter, await spendable(e.freighter));
+	});
+
+	it('looks for the block that holds a transaction now where the chain only has another at its height', async () => {
+		const e = await env(1);
+		const chain = e.cfg.chain as Chain;
+		const p = await e.freighter.waitForConfirmation(
+			(
+				await e.freighter.send({
+					addresses: [await address(e, 400n)],
+					feeRate: 1
+				})
+			).id
+		);
+		chain.reorgOut(sentTx(p));
+		const verify = chain.verifyHeader.bind(chain);
+		const [error] = silence({ otherBlock: true });
+		chain.verifyHeader = (header, height): Promise<void> =>
+			verify(header, height).catch(() => Promise.reject(error));
+		const repaired = await e.freighter.repairProofs();
+		expect(repaired.filter((r) => r.error)).deep.equal([]);
+		expect((await e.freighter.getParcel(p.id)).block!.height).to.be.greaterThan(
+			p.block!.height
+		);
+		await verifyStored(e.freighter, await spendable(e.freighter));
+	});
+
+	it('keeps a send at its proofs, and the block it has, while the chain has no answer about that block', async () => {
+		const e = await env(1);
+		const chain = e.cfg.chain as Chain;
+		const p = await e.freighter.send({
+			addresses: [await address(e, 400n)],
+			feeRate: 1
+		});
+		const stopped = await e.freighter.advance(
+			p.id,
+			SendState.StorePostAnchorTxConf
+		);
+		expect(stopped.state).equal(SendState.StorePostAnchorTxConf);
+		const verify = chain.verifyHeader.bind(chain);
+		const waits = chain.depths.length;
+		for (const error of silence()) {
+			chain.verifyHeader = (): Promise<never> => Promise.reject(error);
+			const [resumed] = await e.freighter.resume();
+			expect(resumed.error).equal(error);
+			expect(await e.freighter.getParcel(p.id)).deep.equal(stopped);
+		}
+		expect(chain.depths.length).equal(waits);
+		chain.verifyHeader = verify;
+		expect((await e.freighter.resume()).filter((r) => r.error)).deep.equal([]);
+		const done = await e.freighter.getParcel(p.id);
+		expect(done.state).equal(SendState.Complete);
+		expect(done.block).deep.equal(stopped.block);
+	});
+
 	for (const cleanup of ['burial', 'pruning']) {
 		it(`keeps a repaired burn proof after ${cleanup}`, async () => {
 			const e = await env(1);
@@ -6128,6 +6313,26 @@ describe('tapfreighter verification cost', function () {
 		expect(long.headers).lessThan(2 * hops + 3);
 		// A Freighter that has verified nothing replays the input's history once.
 		expect(cold.headers).within(2 * hops + 4, 2 * hops + 4 + long.headers);
+	});
+
+	it('keeps the files it checked while the chain has no answer', async () => {
+		const e = await env();
+		const counts = countChain(e.cfg.chain);
+		await grow(e, e.freighter, hops);
+		const usual = await measure(e, e.freighter, counts);
+		const { chain } = e.cfg;
+		const { verifyHeader } = chain;
+		const error = new TapError(TapgardenErrorCode.ChainNoAnswer, 'away');
+		const to = await address(e, 1n);
+		chain.verifyHeader = (): Promise<never> => Promise.reject(error);
+		await e.freighter.send({ addresses: [to], feeRate: 1 }).then(
+			() => expect.fail('sent'),
+			(x: unknown) => expect(x).equal(error)
+		);
+		chain.verifyHeader = verifyHeader;
+		expect((await measure(e, e.freighter, counts)).headers).equal(
+			usual.headers
+		);
 	});
 
 	it('lets a receive finish while a send verifies proofs', async () => {

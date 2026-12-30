@@ -318,16 +318,17 @@ describe('Beignet adapter coverage', function () {
 		}): ReturnType<Wallet['electrum']['getAddressHistory']> => {
 			const hash = scriptHashes?.[0]?.scriptHash ?? '';
 			asked.push(hash);
-			const history = (table.get(hash) ?? []).map((e) => ({
-				...e,
-				index: 0,
-				path: '',
-				address: '',
-				scriptHash: hash,
-				publicKey: ''
-			}));
-			answered?.set(hash, history);
-			return ok(history);
+			answered?.set(hash, table.get(hash) ?? []);
+			return ok(
+				(table.get(hash) ?? []).map((e) => ({
+					...e,
+					index: 0,
+					path: '',
+					address: '',
+					scriptHash: hash,
+					publicKey: ''
+				}))
+			);
 		};
 		return asked;
 	};

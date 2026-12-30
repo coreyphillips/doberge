@@ -62,6 +62,58 @@ export const anchorMerkleProof = (b: AnchorBlock): TxMerkleProof => {
 	return newTxMerkleProof(b.transactions, b.txIndex);
 };
 
+interface Said {
+	code?: unknown;
+	details?: { otherBlock?: unknown };
+	cause?: Said;
+}
+/** What `error` and its causes say, by the fields that they carry: a bridge may have its own copy of this library. */
+const saidBy = (error: unknown): Said[] => {
+	const all: Said[] = [];
+	for (
+		let at = error as Said | undefined;
+		at && typeof at === 'object' && all.length < 10;
+		at = at.cause
+	)
+		all.push(at);
+	return all;
+};
+/**
+ * Whether `error` says that the chain bridge got no answer: it, or one of its
+ * causes, has the code `ChainNoAnswer`. Nothing that rests on the block it was
+ * asked about may change then.
+ */
+export const isNoAnswer = (error: unknown): boolean =>
+	saidBy(error).some(({ code }) => code === TapgardenErrorCode.ChainNoAnswer);
+
+/**
+ * What the chain says of a block that a proof or a record names: `there`, on
+ * the best chain at its height; `gone`, not on it; or `moved`, when nobody
+ * knows and the chain server has another block at that height, so that its
+ * transactions may be in a different one by now. A bridge says the last by a
+ * `ChainNoAnswer` whose `details` have `otherBlock: true`.
+ */
+export type BlockStanding = 'there' | 'moved' | 'gone';
+/**
+ * Asks the chain for a block that a proof or a record names. Rejects where the
+ * bridge got no answer: whatever rests on the block then stays as it is.
+ */
+export const blockStanding = async (
+	chain: Pick<ChainBridge, 'verifyHeader'>,
+	header: BlockHeader,
+	height: number
+): Promise<BlockStanding> => {
+	try {
+		await chain.verifyHeader(header, height);
+		return 'there';
+	} catch (error) {
+		if (!isNoAnswer(error)) return 'gone';
+		if (saidBy(error).some(({ details }) => details?.otherBlock === true))
+			return 'moved';
+		throw error;
+	}
+};
+
 /**
  * The best-chain block holding `tx` once it is `depth` deep. The bridge is
  * asked for that depth, and the answer is checked against the tip and the
@@ -102,13 +154,13 @@ export class ReorgRepair {
 		readonly watched: (height: number) => boolean = () => true
 	) {}
 
+	/** Rejects where the chain bridge got no answer, and so moves nothing. */
 	onBestChain(header: BlockHeader, height: number): Promise<boolean> {
 		const key = `${blockHash(header).toString('hex')}:${height}`;
 		let known = this.headers.get(key);
 		if (!known) {
-			known = this.chain.verifyHeader(header, height).then(
-				() => true,
-				() => false
+			known = blockStanding(this.chain, header, height).then(
+				(standing) => standing === 'there'
 			);
 			this.headers.set(key, known);
 		}
@@ -192,6 +244,7 @@ export class ReorgRepair {
 class InclusionRefresh extends ReorgRepair {
 	override block(tx: MsgTx): Promise<AnchorBlock> {
 		return super.block(tx).catch((error: unknown) => {
+			if (isNoAnswer(error)) throw error;
 			const id = Buffer.from(txid(tx)).reverse().toString('hex');
 			const why = error instanceof Error ? error.message : String(error);
 			throw new TapError(
@@ -215,8 +268,9 @@ class InclusionRefresh extends ReorgRepair {
  * stores it where it came from.
  *
  * Rejects with AnchorLeftChain when the anchor transaction of such a proof
- * is in no block of the best chain. The files and proofs may then be part
- * moved, and the caller drops them.
+ * is in no block of the best chain, and as the chain bridge did when that got
+ * no answer. The files and proofs may then be part moved, and the caller
+ * drops them.
  */
 export const refreshChainInclusion = async (
 	chain: ReorgChain,

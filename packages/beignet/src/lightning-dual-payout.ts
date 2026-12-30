@@ -177,12 +177,16 @@ export class PayoutWallet {
 	private running = false;
 	private closed = false;
 	private readonly confirmations = new Map<string, Promise<void>>();
+	/** The height of the chain and the block at the last answered look at each finished payout. */
+	private readonly looked = new Map<string, string>();
 	private readonly signing = new Map<string, Promise<Transaction | null>>();
 	constructor(
 		private readonly wallet: AssetLightningWallet,
 		private readonly store: lightning.LightningStore,
 		private readonly network: JointNetwork,
-		private readonly options: AssetLightningStartOptions
+		private readonly options: AssetLightningStartOptions,
+		/** The node's height, read with no request. Without it every pass looks at every payout. */
+		private readonly height?: () => number | undefined
 	) {
 		this.timer = setInterval(() => {
 			void this.check();
@@ -452,7 +456,15 @@ export class PayoutWallet {
 			for (const key of keys) {
 				if (this.closed) return;
 				try {
+					// The block of a finished payout can change only with the
+					// chain: one answered look at each height is enough.
+					const height = this.height?.();
+					const block = this.finishedIn(key);
+					if (block && this.looked.get(key) === `${height}/${block}`) continue;
 					await this.confirm(key);
+					const now = this.finishedIn(key);
+					if (now && height !== undefined)
+						this.looked.set(key, `${height}/${now}`);
 				} catch (error) {
 					if (!this.closed) this.options.onError?.(error);
 				}
@@ -462,6 +474,11 @@ export class PayoutWallet {
 		} finally {
 			this.running = false;
 		}
+	}
+	/** The header of the block that a payout was imported from, while it is finished. */
+	private finishedIn(key: string): string | undefined {
+		const raw = this.store.transaction((tx) => tx.get(key));
+		return raw && decode(raw).confirmed?.header;
 	}
 	private async markReceipt(
 		p: proof.Proof,
@@ -500,20 +517,21 @@ export class PayoutWallet {
 			proof.decodeFile(Buffer.from(buf, 'base64'))
 		);
 		if (held.confirmed) {
-			const header = proof.decodeBlockHeader(
-				Buffer.from(held.confirmed.header, 'hex')
+			const standing = await tapgarden.blockStanding(
+				this.wallet.chain,
+				proof.decodeBlockHeader(Buffer.from(held.confirmed.header, 'hex')),
+				held.confirmed.height
 			);
-			try {
-				await this.wallet.chain.verifyHeader(header, held.confirmed.height);
-				return;
-			} catch {
-				// A replacement proof can restore ownership once its actual anchor verifies.
+			if (standing === 'there') return;
+			// A replacement proof can restore ownership once its actual anchor
+			// verifies. Units leave the balance only for a block that is off
+			// the best chain: not where another may be there.
+			if (standing === 'gone')
 				for (const f of files)
 					await this.markReceipt(proof.fileLastProof(f), true);
-				if (this.closed) return;
-				delete held.confirmed;
-				this.store.transaction((tx) => tx.put(key, JSON.stringify(held)));
-			}
+			if (this.closed) return;
+			delete held.confirmed;
+			this.store.transaction((tx) => tx.put(key, JSON.stringify(held)));
 		}
 		const sweep = proof.decodeTx(Buffer.from(held.transaction, 'hex'));
 		const state = await this.wallet.chain.transactionStatus?.(

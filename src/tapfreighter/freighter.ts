@@ -75,11 +75,13 @@ import { anchorFee, maxFeeRecord, type AnchorFee } from '../tapgarden/fee';
 import { storesLock, type FlowLock } from '../tapgarden/lock';
 import {
 	anchorMerkleProof,
+	blockStanding,
 	buriedBlock,
 	checkDepth,
 	checkNetwork,
 	DEFAULT_REORG_SAFE_DEPTH,
 	defaultMinConfirmations,
+	isNoAnswer,
 	ReorgRepair
 } from '../tapgarden/reorg';
 import {
@@ -490,8 +492,9 @@ export class Freighter {
 	 * Verifies a file the wallet stored or built. One this Freighter verified
 	 * in full before is checked again only where the chain can still change:
 	 * the headers of its blocks not yet seen on the best chain at the
-	 * reorg-safe depth. With `cachedOnly`, a file not verified before
-	 * resolves to undefined.
+	 * reorg-safe depth. One that the chain has no answer for says nothing of
+	 * the file, which stays checked. With `cachedOnly`, a file not verified
+	 * before resolves to undefined.
 	 */
 	private async verifyOwned(
 		bytes: Buffer,
@@ -508,7 +511,7 @@ export class Freighter {
 					await this.cfg.chain.verifyHeader(a.header, a.height);
 				markBuried(pending, tip, this.safeDepth);
 			} catch (error) {
-				this.verified.delete(key);
+				if (!isNoAnswer(error)) this.verified.delete(key);
 				throw error;
 			}
 			return known;
@@ -2060,14 +2063,12 @@ export class Freighter {
 	 * may have changed since.
 	 */
 	private async buried(b: NonNullable<SendParcel['block']>): Promise<boolean> {
-		try {
-			await this.cfg.chain.verifyHeader(
-				decodeBlockHeader(unhex(b.header)),
-				b.height
-			);
-		} catch {
-			return false;
-		}
+		const standing = await blockStanding(
+			this.cfg.chain,
+			decodeBlockHeader(unhex(b.header)),
+			b.height
+		);
+		if (standing !== 'there') return false;
 		return (await this.cfg.chain.currentHeight()) - b.height + 1 >= this.depth;
 	}
 	/**

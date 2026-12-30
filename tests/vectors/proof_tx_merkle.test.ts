@@ -14,6 +14,10 @@ import {
 	txMerkleProofTxIndex,
 	verifyTxMerkleProof
 } from '../../src/proof/merkle';
+import {
+	hashMerkleBranches,
+	merkleBranchRoot
+} from '../../src/proof/merkle-branch';
 import { readTestdata } from '../helpers';
 
 // chaincfg.MainNetParams.GenesisBlock, serialized.
@@ -91,5 +95,50 @@ describe('transaction merkle proofs', () => {
 		expect(
 			verifyTxMerkleProof(proof, block.transactions[3], block.header.merkleRoot)
 		).to.be.false;
+	});
+
+	it('takes no transaction of 64 bytes for two hashes', () => {
+		const other = Buffer.alloc(32, 7);
+		/** Whether `bytes`, taken for two hashes, are refused below the second of them. */
+		const refused = (bytes: Buffer): boolean => {
+			expect(bytes).to.have.length(64);
+			const [left, right] = [bytes.subarray(0, 32), bytes.subarray(32)];
+			// The first of the two stands, with any hash behind it.
+			const top = hashMerkleBranches(left, right);
+			expect(
+				merkleBranchRoot(left, { nodes: [right], bits: [true] })
+			).to.deep.equal(top);
+			const root = merkleBranchRoot(right, {
+				nodes: [left, other],
+				bits: [false, true]
+			});
+			if (root) expect(root).to.deep.equal(hashMerkleBranches(top, other));
+			return !root;
+		};
+		/** One input and one output, with `script` bytes in the first of them. */
+		const small = (script: number, value = 1000n): Buffer => {
+			const amount = Buffer.alloc(8);
+			amount.writeBigUInt64LE(value);
+			return Buffer.concat([
+				Buffer.from('02000000' + '01' + '77'.repeat(36), 'hex'),
+				Buffer.from([script, ...Array<number>(script).fill(0x51)]),
+				Buffer.from('ffffffff' + '01', 'hex'),
+				amount,
+				Buffer.from([4 - script, ...Array<number>(4 - script).fill(0x51)]),
+				Buffer.alloc(4)
+			]);
+		};
+		const supply = 2_100_000_000_000_000n;
+		for (const script of [0, 1, 2, 3, 4]) {
+			for (const value of [0n, 1000n, supply])
+				expect(refused(small(script, value)), `${script} ${value}`).to.be.true;
+			expect(refused(small(script, supply + 1n))).to.be.false;
+			// The number of inputs, of outputs, and the length of either script.
+			for (const at of [4, 41, 46 + script, 55 + script]) {
+				const bytes = small(script);
+				bytes[at] += 5;
+				expect(refused(bytes), `${script} ${at}`).to.be.false;
+			}
+		}
 	});
 });

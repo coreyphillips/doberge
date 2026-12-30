@@ -25,6 +25,7 @@ import {
 	hostStore,
 	plain,
 	PRIMARY,
+	SOME_TXID,
 	unnamed,
 	type Booted,
 	type ChannelRow
@@ -50,7 +51,7 @@ import { quotingPeer, type Started } from './lightning-fakes';
 
 const ATTEMPT = 'a1'.repeat(32);
 /** The transaction of the switch, as it is shown. */
-const NEXT = '7d'.repeat(32);
+const NEXT = SOME_TXID;
 /** The fee at 6 sats a vbyte, one and a half times the fast estimate. */
 const FEE = 4_500;
 /** The channel: 600,000 sats of the wallet's, 400,000 of its primary's. */

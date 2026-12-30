@@ -1,4 +1,5 @@
 import { expect } from 'chai';
+import { TapError } from '../../src/errors';
 import { decodeAsset, parseOutPoint } from '../../src/asset';
 import { MemoryCourier } from '../../src/courier';
 import { BranchVersion } from '../../src/mssmt';
@@ -18,6 +19,7 @@ import {
 import {
 	keyFromRecord,
 	storesLock,
+	TapgardenErrorCode,
 	type OwnedAssetRecord
 } from '../../src/tapgarden';
 import { Freighter, type FreighterStores } from '../../src/tapfreighter';
@@ -1033,6 +1035,24 @@ describe('a funding whose input proof names a block that left the best chain', (
 			)
 		).to.equal(true);
 		expect(env.wallet.transferSigns).to.equal(0);
+	});
+
+	it('is no such proof while the chain has no answer about its block: the open fails with that, and takes nothing', async () => {
+		const env = await setup();
+		const chain = chainOf(env);
+		const { verifyHeader } = chain;
+		const code = TapgardenErrorCode.ChainNoAnswer;
+		chain.verifyHeader = async (): Promise<never> => {
+			throw new TapError(code, 'away');
+		};
+		await reject(new FundingWallet(env.cfg).prepare(env.request), code);
+		expect(
+			(await env.cfg.stores.assets.listAssets()).every(
+				(record) => !record.reservedBy
+			)
+		).to.equal(true);
+		chain.verifyHeader = verifyHeader;
+		await new FundingWallet(env.cfg).prepare(env.request);
 	});
 
 	it('still fails the open on a proof that fails for another reason, whose blocks are all on the best chain', async () => {

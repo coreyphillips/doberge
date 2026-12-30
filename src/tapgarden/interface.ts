@@ -128,7 +128,13 @@ export interface ChainBridge extends ChainLookup {
 		tx: MsgTx,
 		minConfirmations?: number
 	): Promise<AnchorBlock>;
-	/** Rejects unless `header` is on the best chain at `height`. */
+	/**
+	 * Rejects unless `header` is on the best chain at `height`. A bridge that
+	 * cannot find out rejects with an error that has the code `ChainNoAnswer`,
+	 * or a cause that has it: then nothing that rests on the block changes.
+	 * Any other rejection says that the block is not on the best chain, and
+	 * the flows look for the one that holds its transactions now.
+	 */
 	verifyHeader(header: BlockHeader, height: number): Promise<void>;
 }
 

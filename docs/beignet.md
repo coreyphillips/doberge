@@ -475,6 +475,18 @@ together with a sender, make the wallet accept a proof anchored in a
 fabricated header. Connect to a server you run or trust. Header checks are
 tracked in [#61](https://github.com/coreyphillips/doberge/issues/61).
 
+A server that does not answer, or whose answer fails its check, says nothing
+of a block. Whatever rests on that block stays as it is, units in the balance
+included, and the next pass asks again. A call that needs the answer rejects,
+and its error or one of its causes has the code
+`ERR_TAPGARDEN_CHAIN_NO_ANSWER`, which `tapgarden.isNoAnswer(error)` looks
+for. A `ChainBridge` of your own says it the same way: any other error of its
+`verifyHeader` means that the block is not on the best chain.
+
+An asset Lightning host gives its node to the wallet's chain when it starts.
+Where that node proves blocks (`proveBlocks:v1` among the engine's surfaces),
+it says from then on whether a block is real, in place of the server.
+
 A flow waits for `minConfirmations` (1 on regtest, 6 elsewhere) before
 proofs are built, stored, published and delivered, and a receive waits for
 the same depth before it imports. Call `minter.repairProofs()` and
@@ -2095,7 +2107,8 @@ splice's `verifySpliceFunding` and `confirmSpliceFunding` as well, then
 refuse at the lock check with a message that ends "Original device lock
 disagrees with the candidate or chain". What a refused confirm wrote to the
 asset store is quarantined, and the next ask at the same block writes it
-again live. A conversion's verify and confirm say the refusal to `onError`
+again live. Where the chain only had no answer it stays as written, and the
+next ask goes on from there. A conversion's verify and confirm say the refusal to `onError`
 too, as they say every refusal (`ERR_BEIGNET_LN_CONVERSION_REFUSED`); a
 splice's say nothing there. The newer observation asks a refused verify
 again at once. From Beignet 0.47.8 the engine asks a refused confirm again
@@ -2131,9 +2144,8 @@ removed, and they come back at the candidate's next block. The pass runs
 from `resume()` after the restored import, on regtest, never for a channel
 restored from a backup. A crash between its write and its row repeats the
 same write at the next pass. Each later pass reads the row's block header,
-for good, since nothing prunes the row; a header read that fails counts as
-moved, so the outputs leave the balance until the next pass brings them
-back. A host that runs `freighter.repairProofs()` at each block moves their
+for good, since nothing prunes the row; one that gets no answer changes
+nothing ([chain trust](#chain-trust)). A host that runs `freighter.repairProofs()` at each block moves their
 files once the candidate has the freighter's `minConfirmations`, and a
 `reconcile()` then lifts their marks before this pass does; the funding's
 watch-only records keep theirs. Outputs that the confirm never wrote,
@@ -2291,7 +2303,7 @@ says nothing. If the candidate's block leaves
 the chain, the giver's imports are quarantined again and the row keeps the
 end without a block; they come back once the candidate is buried in its
 next block. As with the re-anchor, each later pass reads the row's block
-header, and a header read that fails counts as moved. The pass runs on
+header, and one that gets no answer changes nothing. The pass runs on
 regtest only and never for a channel restored from a backup, and a process
 that ends at any step is finished by the next pass from the row. A channel
 the engine lists `ERRORED`, as a hold or a data loss does, is not cued. The

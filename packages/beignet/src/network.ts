@@ -19,6 +19,8 @@ export interface NetworkRecord {
 	readonly coinType: 0 | 1;
 	/** From which block each of its proof rules applies: regtest names none. */
 	readonly heights: Readonly<proof.ActivationHeights>;
+	/** Whether a host on it needs an engine that proves blocks: elsewhere one that does not will do. */
+	readonly provenBlocks?: true;
 }
 const record = (row: Omit<NetworkRecord, 'heights'>): NetworkRecord =>
 	Object.freeze({
@@ -31,7 +33,8 @@ const NETWORKS: readonly NetworkRecord[] = Object.freeze([
 		engine: 'mainnet',
 		wallet: 'bitcoin',
 		hrp: 'tapbc',
-		coinType: 0
+		coinType: 0,
+		provenBlocks: true
 	}),
 	record({
 		name: 'testnet3',
@@ -98,6 +101,9 @@ export const jointNetwork = (hrp: string): JointNetwork | undefined => {
 /** Why a host is refused `dualFunding`, where it is made and where it starts. */
 export const JOINT_REFUSAL =
 	'Dual funding requires the dualFunding:v1 engine surface on regtest';
+/** The same on a network whose blocks the engine has to prove, for an engine, a node or a chain that cannot. */
+export const PROOF_REFUSAL =
+	'Dual funding on this network requires the proveBlocks:v1 engine surface, and a chain that takes its answers';
 /**
  * Whether the wallet is on the network of its host's channels. A `step` that
  * does nothing for a wallet of another says so, once for its kind: such a

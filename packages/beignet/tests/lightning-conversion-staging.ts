@@ -304,7 +304,8 @@ export const party = (s: WorldSide, env: Chain, tx: proof.MsgTx): Party => {
  * chain, with empty parcel and receive stores where the wallet has none.
  */
 export const freighterOver = (
-	wallet: AssetLightningWallet
+	wallet: AssetLightningWallet,
+	more: Partial<tapfreighter.FreighterConfig> = {}
 ): tapfreighter.Freighter => {
 	const { stores } = wallet;
 	const empty = tapfreighter.memoryFreighterStores();
@@ -319,11 +320,30 @@ export const freighterOver = (
 			receives: stores.receives ?? empty.receives
 		},
 		network: jointNetwork().name,
-		...askedHeight()
+		...askedHeight(),
+		...more
 	} as tapfreighter.FreighterConfig);
 };
 export const freighterOf = (p: Party): tapfreighter.Freighter =>
 	freighterOver(p.s.wallet);
+/** `units` sent whole to somebody else, as `p`'s stores tell it: held, then spent. */
+export const sentWhole = async (
+	p: Party,
+	units: readonly tapgarden.OwnedAssetRecord[]
+): Promise<void> => {
+	const { stores } = p.s.wallet;
+	const reservationId = 'sent whole';
+	expect(await stores.assets.reserveAssets!(reservationId, units)).to.equal(
+		true
+	);
+	expect(
+		await stores.commitAssetTransition!({
+			reservationId,
+			inputs: units,
+			outputs: []
+		})
+	).to.equal(true);
+};
 
 /**
  * To an asset, the taker the opener, the balances that buy exactly the

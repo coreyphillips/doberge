@@ -1,7 +1,8 @@
 import { TapError } from '../errors';
-import { ByteReader, ByteWriter, sha256 } from '../encoding';
+import { ByteReader, ByteWriter } from '../encoding';
 import { packBits, unpackBits } from '../mssmt/proof';
 import { ProofErrorCode } from './errors';
+import { hashMerkleBranches, merkleBranchRoot } from './merkle-branch';
 import { txid, type MsgTx } from './tx';
 
 /** The most nodes a transaction merkle proof may carry. */
@@ -15,9 +16,6 @@ export interface TxMerkleProof {
 	nodes: Buffer[];
 	bits: boolean[];
 }
-
-const hashMerkleBranches = (left: Buffer, right: Buffer): Buffer =>
-	sha256(sha256(left, right));
 
 const nextPowerOfTwo = (n: number): number => {
 	let p = 1;
@@ -97,21 +95,17 @@ export const txMerkleProofTxIndex = (p: TxMerkleProof): number => {
 	return idx >>> 0;
 };
 
-/** Whether `p` proves `tx` under `merkleRoot` (wire byte order). */
+/**
+ * Whether `p` proves `tx` under `merkleRoot` (wire byte order). A step that
+ * reads as a transaction is no pair of hashes, and proves nothing.
+ */
 export const verifyTxMerkleProof = (
 	p: TxMerkleProof,
 	tx: MsgTx,
 	merkleRoot: Buffer
-): boolean => {
-	if (p.bits.length < p.nodes.length) return false;
-	let current = txid(tx);
-	p.nodes.forEach((node, i) => {
-		current = p.bits[i]
-			? hashMerkleBranches(current, node)
-			: hashMerkleBranches(node, current);
-	});
-	return current.equals(merkleRoot);
-};
+): boolean =>
+	p.bits.length >= p.nodes.length &&
+	!!merkleBranchRoot(txid(tx), p)?.equals(merkleRoot);
 
 export const encodeTxMerkleProof = (p: TxMerkleProof): Buffer => {
 	const w = new ByteWriter().writeBigSize(p.nodes.length);

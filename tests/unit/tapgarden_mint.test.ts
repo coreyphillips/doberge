@@ -757,6 +757,66 @@ describe('tapgarden mint flow', () => {
 		await verifyAll(env, TransitionVersion.V1);
 	});
 
+	it('leaves a batch and its proofs as they are while the chain has no answer about its block', async () => {
+		const env = newEnv();
+		const minter = new Minter({
+			...env.config,
+			stores: {
+				...env.stores,
+				// Write 7 stores the Confirmed batch.
+				batches: new StoppingStore(env.stores.batches, 7)
+			}
+		});
+		for (const s of seedlings) await minter.queue(s);
+		const { batchId } = await minter.finalize({ feeRate: 1 });
+		await minter.waitForConfirmation(batchId).then(
+			() => expect.fail('the store should have stopped the run'),
+			(e: unknown) => expect(e).to.be.instanceOf(StopError)
+		);
+		const { chain } = env;
+		const verify = chain.verifyHeader.bind(chain);
+		const waits = chain.depths.length;
+		const silence = (details?: Record<string, unknown>): TapError =>
+			new TapError(TapgardenErrorCode.ChainNoAnswer, 'away', { details });
+		const resumed = new Minter(env.config);
+		/** Asks for the batch's block while nobody answers, and compares what is on record. */
+		const unchanged = async (ask: () => Promise<unknown>): Promise<void> => {
+			const before = [
+				await env.stores.batches.listBatches(),
+				await env.stores.assets.listAssets()
+			];
+			const error = silence();
+			chain.verifyHeader = (): Promise<never> => Promise.reject(error);
+			const [outcome] = (await ask()) as { error?: unknown }[];
+			expect(outcome.error).to.equal(error);
+			expect([
+				await env.stores.batches.listBatches(),
+				await env.stores.assets.listAssets()
+			]).to.deep.equal(before);
+			chain.verifyHeader = verify;
+		};
+		const batch = async (): Promise<MintBatch> => resumed.getBatch(batchId);
+		const { block } = await batch();
+		await unchanged(() => resumed.resume());
+		expect((await batch()).state).to.equal(BatchState.Confirmed);
+		await resumed.resume();
+		expect((await batch()).state).to.equal(BatchState.Finalized);
+		expect((await batch()).block).to.deep.equal(block);
+		await unchanged(() => resumed.repairProofs());
+		// No other block was asked for, all this time.
+		expect(chain.depths.length).to.equal(waits);
+
+		// Another block at its height sends it to look, as a replaced one does.
+		chain.reorg();
+		chain.verifyHeader = (header, height): Promise<void> =>
+			verify(header, height).catch(() =>
+				Promise.reject(silence({ otherBlock: true }))
+			);
+		expect(await resumed.repairProofs()).to.deep.equal([{ batchId }]);
+		expect((await batch()).block!.header).to.not.equal(block!.header);
+		await verifyAll(env, TransitionVersion.V1);
+	});
+
 	it('waits for the configured depth before finalizing a resumed confirmed batch', async () => {
 		const env = newEnv();
 		const stopping = new Minter({

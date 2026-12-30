@@ -57,6 +57,7 @@ import { maxFeeRecord } from './fee';
 import { storesLock, type FlowLock } from './lock';
 import {
 	anchorMerkleProof,
+	blockStanding,
 	buriedBlock,
 	checkDepth,
 	checkNetwork,
@@ -1062,13 +1063,12 @@ export class Minter {
 		// same, so wait for the block that holds it now.
 		const buried =
 			(await this.cfg.chain.currentHeight()) - b.block.height + 1 >= this.depth;
-		const onChain = await this.cfg.chain
-			.verifyHeader(decodeBlockHeader(unhex(b.block.header)), b.block.height)
-			.then(
-				() => true,
-				() => false
-			);
-		if (!buried || !onChain) await this.confirm(b);
+		const standing = await blockStanding(
+			this.cfg.chain,
+			decodeBlockHeader(unhex(b.block.header)),
+			b.block.height
+		);
+		if (!buried || standing !== 'there') await this.confirm(b);
 		const stored = b.block;
 		const anchorTx = this.signedTx(b);
 		const minted = await this.mintingProofs(b, anchorTx, {
@@ -1186,13 +1186,12 @@ export class Minter {
 			if (b.state !== BatchState.Finalized || !b.block)
 				fail(TapgardenErrorCode.InvalidBatchState, `state ${b.state}`);
 			const stored = b.block!;
-			const onChain = await this.cfg.chain
-				.verifyHeader(decodeBlockHeader(unhex(stored.header)), stored.height)
-				.then(
-					() => true,
-					() => false
-				);
-			if (onChain) {
+			const standing = await blockStanding(
+				this.cfg.chain,
+				decodeBlockHeader(unhex(stored.header)),
+				stored.height
+			);
+			if (standing === 'there') {
 				// Never retired by age alone: an orphaned block's old height
 				// says nothing about how deep the transaction is now.
 				if (tip !== undefined && tip - stored.height + 1 >= this.safeDepth) {

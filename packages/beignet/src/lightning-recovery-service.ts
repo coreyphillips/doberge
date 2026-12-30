@@ -14,6 +14,7 @@ import {
 	tapchannel,
 	tapchannelmsg,
 	tapfreighter,
+	tapgarden,
 	tapsend,
 	TapError
 } from 'doberge';
@@ -183,8 +184,8 @@ export interface AssetRecoveryReport {
 	completed: string[];
 	pending: string[];
 	superseded: string[];
-	/** `code` is the error's own when it has one. */
-	errors: { txid?: string; code?: string; message: string }[];
+	/** `code` and `cause` are the error's own when it has them, so `tapgarden.isNoAnswer` reads one as the error. */
+	errors: { txid?: string; code?: string; message: string; cause?: unknown }[];
 	/**
 	 * The transactions on record that cannot be in a block before a known
 	 * height, by their own time locks, with that height: a sweep whose
@@ -249,7 +250,8 @@ const listed = (
 ): AssetRecoveryReport['errors'][number] => ({
 	...(hash === undefined ? {} : { txid: hash }),
 	...(failure instanceof TapError ? { code: failure.code } : {}),
-	message: failure.message
+	message: failure.message,
+	...(failure.cause === undefined ? {} : { cause: failure.cause })
 });
 
 /**
@@ -959,9 +961,12 @@ export class AssetRecoveryService {
 		const refreshed: proof.Proof[] = [];
 		for (let i = 0; i < file.proofs.length; i++) {
 			const p = proof.fileProofAt(file, i);
-			try {
-				await this.options.chain.verifyHeader(p.blockHeader, p.blockHeight);
-			} catch {
+			const standing = await tapgarden.blockStanding(
+				this.options.chain,
+				p.blockHeader,
+				p.blockHeight
+			);
+			if (standing !== 'there') {
 				const block = await this.confirmation(p.anchorTx);
 				p.blockHeader = block.header;
 				p.blockHeight = block.height;
@@ -1117,7 +1122,15 @@ export class AssetRecoveryService {
 							BeignetLightningErrorCode.Recovery,
 							'Recovered proof history is missing'
 						);
-					await this.check(file);
+					await this.check(file).catch(async (error: unknown) => {
+						if (!tapgarden.isNoAnswer(error)) throw error;
+						// Where only another block is at a height, the file follows its
+						// transaction. As long as that is in none, all stays as it is.
+						const moved = await this.refreshHistory(file).catch(() => {
+							throw error;
+						});
+						this.saveFile(job.channelId, moved);
+					});
 				}
 				if (job.kind === 'commitment')
 					this.supersedeConflicting(
@@ -1125,7 +1138,9 @@ export class AssetRecoveryService {
 						proof.decodeTx(Buffer.from(job.transaction, 'hex'))
 					);
 				return undefined;
-			} catch {
+			} catch (error) {
+				// A chain without an answer says nothing of what was recovered.
+				if (tapgarden.isNoAnswer(error)) throw error;
 				await this.quarantine(job);
 				job.status = 'pending';
 			}
@@ -1434,10 +1449,15 @@ export class AssetRecoveryService {
 							return;
 						}
 						const failure = errorOf(error);
-						job.status = 'pending';
-						job.error = failure.message;
-						this.write(this.jobKey(id, job.txid), job);
-						report.pending.push(job.txid);
+						if (job.status === 'complete' && tapgarden.isNoAnswer(error)) {
+							// Its units stay in the balance: a pending job's do not.
+							report.completed.push(job.txid);
+						} else {
+							job.status = 'pending';
+							job.error = failure.message;
+							this.write(this.jobKey(id, job.txid), job);
+							report.pending.push(job.txid);
+						}
 						report.errors.push(listed(failure, job.txid));
 						this.options.onError?.(channelId, failure);
 					}

@@ -191,9 +191,11 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		private readonly options: AssetLightningStartOptions,
 		declared?: boolean,
 		/** Without it only the two sides' proposals tell a difference of format. */
-		private readonly peerTree?: PeerTree
+		private readonly peerTree?: PeerTree,
+		/** The node's height, for its payouts. */
+		height?: () => number | undefined
 	) {
-		this.payouts = new PayoutWallet(wallet, store, network, options);
+		this.payouts = new PayoutWallet(wallet, store, network, options, height);
 		this.sponsored = declared ?? policy.assetSplicePayments === true;
 	}
 	/**

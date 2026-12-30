@@ -31,6 +31,7 @@ import {
 	newRows,
 	plain,
 	PRIMARY,
+	SOME_TXID,
 	viewOf,
 	type Booted,
 	type ChannelRow,
@@ -43,7 +44,7 @@ export const ASSET = FUNDED_ASSET.toString('hex');
 /** Another one. */
 export const OTHER = 'c3'.repeat(32);
 /** The transaction of every switch here. */
-export const TXID = '7d'.repeat(32);
+export const TXID = SOME_TXID;
 /** What a peer wrote. No app is ever told it. */
 export const PEER_TEXT = 'what the peer wrote';
 /** The clock of every wallet here, in milliseconds. */

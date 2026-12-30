@@ -38,7 +38,7 @@ import {
 } from '../src/lightning-engine';
 import { readProfileChannel } from '../src/lightning-profile-view';
 import { openedChannel } from './lightning-conversion-world';
-import { freighterOf } from './lightning-conversion-staging';
+import { freighterOf, sentWhole } from './lightning-conversion-staging';
 import { htlcSigner } from './lightning-dual-update-world';
 import { internals } from './lightning-engine-internals';
 import {
@@ -114,6 +114,7 @@ import {
 	world
 } from './lightning-conversion-era-world';
 import { jointRecord } from './lightning-joint-hosts';
+import { NO_ANSWER, silence } from './chain-silence';
 
 // The views and claims build taproot outputs: this bitcoinjs-lib needs its
 // curve when the file runs alone.
@@ -522,6 +523,72 @@ describe('SP2: splices at a seed of 0 (#2151 T5b4b)', function () {
 			}
 		}
 		expect(owned, "the taker's own output among them").to.be.above(0);
+	});
+
+	it("an adoption whose chain gives no answer after the wallet wrote it leaves what it wrote and names no new funding: the channel's units are in no balance, and a withdrawal can be sent once the chain answers; the next ask goes on from there", async () => {
+		const era = await world(1, '0');
+		const done = await spliceOf(era, {
+			tag: nextTag(),
+			initiator: 0,
+			select: spliceOut(era),
+			stateNumber: 0n,
+			parents: seedParents(era),
+			until: 'mined'
+		});
+		let withdrawals = 0;
+		for (const [i, s] of era.seats.entries()) {
+			const confirm = (): Promise<Outcome> =>
+				outcome(() =>
+					s.wallet.confirmSpliceFunding(observed(done.observations[i], 'adopt'))
+				);
+			const { stores } = s.p.s.wallet;
+			const balance = async (): Promise<bigint> =>
+				(await freighterOf(s.p).listBalances()).reduce(
+					(sum, b) => sum + b.balance,
+					0n
+				);
+			const parent = conversionOf(s).liveFunding();
+			const suspended = s.p.suspended.length;
+			let answers: (() => void) | undefined;
+			s.p.hook = (name, phase): void => {
+				if (name !== 'commitAssetTransition' || phase !== 'after') return;
+				s.p.hook = undefined;
+				answers = silence(era.x.env.chain);
+			};
+			expect(await confirm(), s.name).to.deep.equal(throws(NO_ANSWER));
+			expect(answers, s.name + ' wrote first').not.to.equal(undefined);
+			expect(s.p.suspended, s.name).to.have.length(suspended);
+			const written = (await stores.assets.listAssets()).filter((r) =>
+				r.anchorOutPoint.startsWith(done.candidate.getId() + ':')
+			);
+			expect(written.length, s.name).to.be.above(0);
+			for (const r of written)
+				expect(r.spentExternally, s.name).to.equal(false);
+			// The era's funding is its parent still. A withdrawal is in the
+			// balance, as it is once adopted, and the channel's units in none.
+			expect(conversionOf(s).liveFunding(), s.name).to.equal(parent);
+			const unspent = async (): Promise<bigint> =>
+				(await stores.assets.listAssets())
+					.filter((r) => !r.watchOnly && !r.spent && !r.spentExternally)
+					.reduce((sum, r) => sum + BigInt(r.amount), 0n);
+			const before = await balance();
+			expect(before, s.name).to.equal(await unspent());
+
+			answers!();
+			const own = written.filter((r) => !r.watchOnly);
+			if (own.length) {
+				await sentWhole(s.p, own);
+				expect((await unspent()) < before, s.name).to.equal(true);
+				withdrawals++;
+			}
+			const left = await unspent();
+			expect(await confirm(), s.name).to.deep.equal({ value: undefined });
+			expect(conversionOf(s).liveFunding(), s.name).to.equal(
+				done.candidate.getId() + ':' + done.observations[i].fundingOutputIndex
+			);
+			expect(await balance(), s.name).to.equal(left);
+		}
+		expect(withdrawals).to.equal(1);
 	});
 
 	it("loadConversionSpliceParent's nine checks, each with a store or wallet that fails it, and its answer in the channel opener's frame", async () => {

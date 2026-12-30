@@ -1217,7 +1217,11 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 	});
 
 	describe('are let go again', () => {
-		/** Has something happen once the module has claimed the coin, as it asks whether that is still there. */
+		/**
+		 * Has something happen once the module has claimed the coin, as it asks
+		 * whether that is still there. A function that comes back is called when
+		 * the server has answered.
+		 */
 		const onceClaimed = (p: CoinsPrimary, then: () => unknown): void => {
 			const { electrum } = p.wallet;
 			const { listUnspentAddressScriptHashes: list } = electrum;
@@ -1225,11 +1229,14 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			electrum.listUnspentAddressScriptHashes = async (
 				...args: Parameters<typeof list>
 			): ReturnType<typeof list> => {
+				let after: unknown;
 				if (!done && frozen(p).some((tag) => String(tag).includes('coins/'))) {
 					done = true;
-					await then();
+					after = await then();
 				}
-				return list.apply(electrum, args);
+				const answer = list.apply(electrum, args);
+				if (typeof after === 'function') after();
+				return answer;
 			};
 		};
 		const isFree = async (p: CoinsPrimary, what?: string): Promise<void> => {
@@ -1279,6 +1286,13 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 				[
 					'a server that does not answer',
 					(p: CoinsPrimary): unknown => (p.chain.down = true)
+				],
+				[
+					'a server that does not answer this once',
+					(p: CoinsPrimary): unknown => {
+						p.chain.down = true;
+						return (): unknown => (p.chain.down = false);
+					}
 				]
 			] as const) {
 				const p = await up({ units: [await coinOf(1, 9_000_000n)] });
@@ -1287,8 +1301,9 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 				await p.receives(STAND);
 				let done = false;
 				onceClaimed(p, async () => {
-					await then(p);
+					const after = await then(p);
 					done = true;
+					return after;
 				});
 				await p.keep(WISH);
 				expect(done, what).to.be.true;
@@ -1361,6 +1376,68 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			expect(p.coinRows()).to.not.have.property('split');
 			expect(frozen(p)).to.deep.equal([]);
 			expect((await p.kept()).lastDay!.splits).to.equal(0);
+		});
+
+		/** A look at which the server answers so many questions, and then no more, or all but one. Answers how many there were. */
+		const lookWith = async (
+			p: CoinsPrimary,
+			answers: number,
+			then: 'none' | 'all but one'
+		): Promise<number> => {
+			const { wallet } = p;
+			const { getAddressHistory } = wallet.electrum;
+			const { fetchTransactionDetails } = wallet;
+			let asked = 0;
+			const counted =
+				<A extends unknown[], R>(ask: (...args: A) => R) =>
+				(...args: A): R => {
+					asked++;
+					p.chain.down =
+						then === 'none' ? asked > answers : asked === answers + 1;
+					return ask(...args);
+				};
+			Object.assign(wallet.electrum, {
+				getAddressHistory: counted(getAddressHistory)
+			});
+			Object.assign(wallet, {
+				fetchTransactionDetails: counted(fetchTransactionDetails)
+			});
+			await p.pass();
+			Object.assign(wallet.electrum, { getAddressHistory });
+			Object.assign(wallet, { fetchTransactionDetails });
+			p.chain.down = false;
+			return asked;
+		};
+		it('by no look in which the server falls silent, or has no answer once, whatever it said before', async () => {
+			for (const [what, happens] of [
+				['is six blocks deep', async (p): Promise<void> => p.mine(5)],
+				[
+					'is on no chain, and its coin neither',
+					async (p, { txid, coin }): Promise<void> =>
+						void p.server.lacks(txid, coin.slice(0, 64))
+				],
+				[
+					'lost its coin six blocks ago',
+					async (p, { coin }): Promise<void> => {
+						p.server.spend(coin);
+						await p.mine(5);
+					}
+				]
+			] as [string, (p: CoinsPrimary, split: Sent) => Promise<void>][]) {
+				const p = await paid(NEEDS);
+				await happens(p, p.splits()[0]);
+				p.server.mine();
+				const before = p.coinRows();
+				let answers = 0;
+				while ((await lookWith(p, answers, 'none')) > answers) {
+					expect(p.coinRows(), `${what}, ${answers}`).to.deep.equal(before);
+					await lookWith(p, answers, 'all but one');
+					expect(p.coinRows(), `${what}, not ${answers}`).to.deep.equal(before);
+					answers++;
+				}
+				expect(answers, what).to.be.above(1);
+				expect(p.coinRows(), what).to.not.deep.equal(before);
+			}
 		});
 	});
 

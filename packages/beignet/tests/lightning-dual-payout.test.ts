@@ -3,6 +3,7 @@ import {
 	proof,
 	tapchannel,
 	tapchannelmsg,
+	TapError,
 	tapgarden,
 	tapsend
 } from '../../../src';
@@ -73,7 +74,7 @@ describe('confirmed dual-funded channel payout', () => {
 });
 
 describe('recovering the agreed issuance from commitment zero', () => {
-	it('signs and persists the exact sweep, imports confirmed history on restart, and repairs a receipt after reorg', async function () {
+	it('signs and persists the exact sweep, imports confirmed history on restart, repairs a receipt after reorg, and keeps it while nobody can tell of its block', async function () {
 		this.timeout(30000);
 		const { env, owners, keys, request, verification } = await fixture();
 		const plan = await lightning.prepareDualFunding(request, verification);
@@ -419,6 +420,83 @@ describe('recovering the agreed issuance from commitment zero', () => {
 			assert(
 				proof.txid(terminal(kept[1]).anchorTx).equals(proof.txid(coreSweep))
 			);
+
+			// A host's payouts: one answered look at each height is enough.
+			service.close();
+			let height = 100;
+			const said: unknown[] = [];
+			service = payoutWallet(
+				wallet,
+				store,
+				{ ...options, onError: (error) => said.push(error) },
+				() => height
+			);
+			const pass = service as unknown as {
+				running: boolean;
+				timer: NodeJS.Timeout;
+				check(): Promise<void>;
+			};
+			clearInterval(pass.timer);
+			const verifyHeader = env.chain.verifyHeader.bind(env.chain);
+			let refuses: Error | undefined;
+			let asked = 0;
+			env.chain.verifyHeader = async (header, at): Promise<void> => {
+				asked++;
+				if (refuses) throw refuses;
+				await verifyHeader(header, at);
+			};
+			/** How often a look asks for a block. */
+			const look = async (): Promise<number> => {
+				while (pass.running) await new Promise((r) => setTimeout(r, 1));
+				asked = 0;
+				await pass.check();
+				return asked;
+			};
+			await look();
+			assert.equal(await look(), 0);
+			height++;
+			assert.equal(await look(), 1);
+			assert.equal(await look(), 0);
+
+			// Nothing changes while nobody can tell whether the block is real,
+			// and the payout asks again at each look until there is an answer.
+			const [rowKey] = store.transaction((tx) =>
+				tx.keys('').filter((key) => tx.get(key)!.includes('"confirmed":{'))
+			);
+			const held = async (): Promise<[row: string, units: unknown]> => [
+				store.transaction((tx) => tx.get(rowKey))!,
+				await env.stores.assets.listAssets()
+			];
+			const before = await held();
+			const silence = (details?: Record<string, unknown>): TapError =>
+				new TapError(
+					tapgarden.TapgardenErrorCode.ChainNoAnswer,
+					'the server is away',
+					{ details }
+				);
+			height++;
+			refuses = silence();
+			assert.deepEqual([await look(), await look()], [1, 1]);
+			assert.deepEqual(said, [refuses, refuses]);
+			assert.deepEqual(await held(), before);
+			refuses = undefined;
+			assert.deepEqual([await look(), await look()], [1, 0]);
+
+			// Where only another block is at its height it looks for the one it is
+			// in now, and its units do not leave the balance for that.
+			height++;
+			state = 'absent';
+			refuses = silence({ otherBlock: true });
+			await look();
+			const [row, units] = await held();
+			assert(!row.includes('"confirmed":{'));
+			assert.deepEqual(units, before[1]);
+			refuses = undefined;
+			state = 'confirmed';
+			await look();
+			assert.equal(kept.length, 3);
+			assert.deepEqual(await held(), before);
+			assert.equal(said.length, 2);
 		} finally {
 			service.close();
 		}

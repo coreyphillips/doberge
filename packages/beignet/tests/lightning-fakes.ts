@@ -1568,6 +1568,7 @@ export const fakeNode = (
 			network: native.invoice.Network.REGTEST
 		}),
 		getCurrentBlockHeight: (): number => 100,
+		canProveBlocks: (): boolean => jointNetwork().name === 'mainnet',
 		// As the engine lists them: each channel with its peer.
 		listChannels: (): { channelId: Buffer; peerPubkey: string }[] =>
 			node.channels.map((channel) => ({
@@ -1904,7 +1905,7 @@ export const fakeWallet = (
 			taprootInternalKey: async () => KEY,
 			broadcast: async () => undefined
 		},
-		chain: {},
+		chain: { proveBlocksWith: () => undefined },
 		stores,
 		freighter: {
 			splitTree,
