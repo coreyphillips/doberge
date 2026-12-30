@@ -72,7 +72,7 @@ export interface AssetExtensionSwitchQuote {
 	/** 0 sats where the units are worth less than the fee, or there are none. */
 	getsAbout: NonNullable<SwitchAct['gets']>;
 	feeSats: number;
-	/** What of the fee the units do not cover: it leaves the wallet's bitcoin in the channel. */
+	/** What of the fee the units do not cover: the wallet's bitcoin in the channel pays it. */
 	feeFromBalanceSats: number;
 	/** The wallet's bitcoin in the channel that is no part of the trade. */
 	keepsSats: number;

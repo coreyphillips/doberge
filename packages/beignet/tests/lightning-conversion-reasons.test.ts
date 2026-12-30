@@ -973,9 +973,12 @@ describe('the reasons of a conversion', () => {
 			}
 		];
 		/** What the states above that are refused say, by name. */
-		/** To bitcoin, what this side holds above the 10,948 sats that it keeps then. */
+		/**
+		 * To bitcoin, what this side holds above the 10,948 sats that it keeps
+		 * then, and with units above the 355 that the payment of the last ones takes.
+		 */
 		const SPARE: Readonly<Record<string, bigint>> = {
-			'an asset channel': 589_052n,
+			'an asset channel': 588_697n,
 			'no units on this side': 589_052n,
 			'no units on this side, and just the fee in bitcoin': 759n,
 			'this side at its reserve': 0n
@@ -1088,6 +1091,39 @@ describe('the reasons of a conversion', () => {
 				);
 				return undefined;
 			});
+
+		it("says of the wallet's bitcoin what the payment of its last units leaves for the fee", async () => {
+			const can = async (
+				sats: bigint,
+				units: bigint
+			): Promise<AssetConversionCheck> => {
+				const c = track(await converting({ toAsset: false, ledger: false }));
+				ledger(c, [{ assetId: ASSET, local: units, peer: 600_000n - units }]);
+				balances(1000n * sats, 1_000_000_000n - 1000n * sats)(c);
+				return c.made.service.canConvert(CHANNEL_ID, 'to-bitcoin');
+			};
+			// 10,948 sats stay, and a fee at the least feerate is 759.
+			for (const [sats, spareSats] of [
+				[600_000n, 588_697n],
+				[12_062n, 759n],
+				[12_061n, 758n]
+			] as const) {
+				expect(await can(sats, 1n), `${sats} sats`).to.deep.equal({
+					ok: true,
+					spareSats
+				});
+				// It spends the last one, and 355 sats go with it.
+				expect(await can(sats - 355n, 0n), `${sats} sats, spent`).to.deep.equal(
+					spareSats < 759n
+						? {
+								ok: false,
+								reason: 'fee-short',
+								needs: { side: 'local', satoshis: 759n - spareSats }
+							}
+						: { ok: true, spareSats }
+				);
+			}
+		});
 
 		it('of the asset the channel holds says there is nothing to convert, and of another that this channel does not fit', async () => {
 			const asset = track(await converting({ toAsset: false }));
@@ -1849,7 +1885,7 @@ describe('the reasons of a conversion', () => {
 			closes('asset');
 		});
 
-		it('to bitcoin, either side of one that can never confirm waits for its own units, and for none where it had none', async () => {
+		it('to bitcoin, either side of a channel that closed as it was before waits for its own units, and for none where it had none', async () => {
 			for (const [role, takerUnits, close] of [
 				['giver', '500000', 'open'],
 				// Every unit of the channel was the taker's.
@@ -1865,10 +1901,26 @@ describe('the reasons of a conversion', () => {
 					quoteId: keptQuote(c)
 				});
 				recorded(c, ATTEMPT_HEX, { role, takerUnits });
+				for (const [status, reasonCode] of [
+					[{ state: 'stuck', held: true }, 'failed'],
+					[{ state: 'parent-closed' }, 'unfit']
+				] as [IConversionStatus, string][])
+					expect(
+						became(c, status, 'FORCE_CLOSED'),
+						`${role} ${takerUnits} ${status.state}`
+					).to.deep.equal({ traded: 'nothing', close, reasonCode });
+				// What it claims of a close that broke the rules is still to come.
+				payoutRow(c);
 				expect(
-					became(c, { state: 'stuck', held: true }, 'FORCE_CLOSED'),
-					`${role} ${takerUnits}`
-				).to.deep.equal({ traded: 'nothing', close, reasonCode: 'failed' });
+					became(c, { state: 'parent-closed' }, 'FORCE_CLOSED').close,
+					`${role} ${takerUnits}, a claim`
+				).to.equal('open');
+				// Home, it is no word that all of its own units are.
+				payoutRow(c, true);
+				expect(
+					became(c, { state: 'parent-closed' }, 'FORCE_CLOSED').close,
+					`${role} ${takerUnits}, a claim that is home`
+				).to.equal(close);
 			}
 		});
 

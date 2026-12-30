@@ -2549,10 +2549,11 @@ describe('a channel conversion era, read by the profile view through one reader 
 			const [giver, taker] = b().w1.devices;
 			const [giverRows, takerRows] = b().w1.confirmed;
 			for (const [feerate, opened, joined] of [
-				// The reserve, the two anchors, and the fee with room for one HTLC.
-				[253, 589_052n, 590_000n],
-				[1_000, 588_200n, 590_000n],
-				[2_500, 586_490n, 590_000n]
+				// Off 600,000 sats: the reserve, the payment of the last units, and
+				// the opener's two anchors and fee with room for one HTLC.
+				[253, 588_697n, 589_645n],
+				[1_000, 587_845n, 589_645n],
+				[2_500, 586_135n, 589_645n]
 			] as const) {
 				const id = Buffer.from(taker.channelId, 'hex');
 				const rows = committingAt(takerRows, taker.attempt, feerate);
@@ -2572,7 +2573,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 				expect(
 					await named.service.canConvert(id, 'to-bitcoin'),
 					String(feerate)
-				).to.deep.equal({ ok: true, spareSats: 583_640n });
+				).to.deep.equal({ ok: true, spareSats: 583_285n });
 				// The primary, whose peer opened the channel.
 				const side = await conversionSide();
 				side.rows = [

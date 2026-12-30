@@ -697,6 +697,55 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			expect(await p.ask(p.toBePaid(121, assetId))).not.to.equal(undefined);
 		});
 
+		it('a switch back whose units do not pay its fee has no bitcoin under way, and takes none off what else is', async () => {
+			const clock = { now: Number(NOW) * 1000 };
+			const p = await up({ clock, prices: new Map() });
+			const trades = new Trades(viewOf(p.rows), () => clock.now, 600);
+			// 410 units worth 10 sats, and a fee of 3,000.
+			const x = await retained(
+				{
+					toAsset: false,
+					rate: { coefficient: 4_100_000_000n, scale: 0 },
+					giverStore: (made) => {
+						made.transaction((tx) => {
+							for (const key of tx.keys(''))
+								viewOf(p.rows).set(`ln/${key}`, tx.get(key)!);
+						});
+						return trades.counted();
+					}
+				},
+				COINS
+			);
+			await sign(x.giver);
+			const [{ assetId }] = x.w.terms.units.issuances;
+			const channel = asset(p, ++seed, {
+				assetId: Buffer.from(assetId, 'hex'),
+				units: [5_000n, 5_000n],
+				row: MILLION
+			});
+			clock.now += 120_000;
+			p.prices.set(assetId, { rate: RATE, time: clock.now });
+			await p.offer(capped(10_000, { assetId }));
+			p.channels.push({
+				...MILLION,
+				channelId: Buffer.from(ctxOf(x.w.giver).channelId, 'hex'),
+				peerPubkey: WALLET,
+				state: 'NORMAL',
+				auxiliary: true,
+				conversion: {
+					state: 'released',
+					attempt: x.w.attempt.toString('hex'),
+					direction: 'to-plain'
+				}
+			} as ChannelRow);
+			const under = async (): Promise<unknown> =>
+				(await p.view()).assets[0].underWay!.in;
+			expect(await under()).to.deep.equal({ units: '410', sats: 0 });
+			const quote = await p.ask(p.toPay(1_000, assetId));
+			p.pays(quote!, 1_000, channel, assetId);
+			expect(await under()).to.deep.equal({ units: '1410', sats: 1_000 });
+		});
+
 		it('is a new one at 00:00 UTC, which holds the quotes and payments that go on', async () => {
 			const p = await up();
 			await p.offer(capped(10_000));

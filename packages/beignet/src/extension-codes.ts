@@ -282,7 +282,7 @@ export const ASSET_EXTENSION_CODES = {
 	BITCOIN_SHORT: {
 		status: 409,
 		message:
-			'The free coins do not buy back what the wallets hold: add bitcoin, or join small coins, as a switch takes only eight.'
+			'The free coins do not pay for the way back of every wallet: add bitcoin, or join small coins, as one takes only eight.'
 	},
 	NO_FREE_COIN: {
 		status: 409,

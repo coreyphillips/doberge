@@ -1,5 +1,6 @@
 import { lightning, rfq, TapError } from 'ts-tap';
 import { HELD } from './lightning-asset-era';
+import { carrierMsat } from './lightning-carrier';
 import { importedChannels } from './lightning-close-store';
 import { listedClosed } from './lightning-conversion-closed';
 import {
@@ -150,9 +151,11 @@ export type AssetConversionCheck =
 			ok: true;
 			/**
 			 * To bitcoin: how much of the fee this wallet's own bitcoin can pay, in
-			 * sats, since it is not needed on the channel. The units pay what it does
-			 * not. A wallet about to spend its last units can go back only at a fee
-			 * up to this, until it is paid again: `ceil(feeratePerKw * 3)` sats.
+			 * sats, since it is not needed on the channel. While the wallet holds
+			 * units, what the payment of the last ones takes with it is off already.
+			 * The units pay what it does not. A wallet about to spend its last units
+			 * can go back only at a fee up to this, until it is paid again:
+			 * `ceil(feeratePerKw * 3)` sats.
 			 */
 			spareSats?: bigint;
 	  }
@@ -494,6 +497,14 @@ const spareMsat = (row: ConversionChannelInfo): bigint =>
 		listingFacts(row)
 	);
 
+/** The units this side holds in the channel it converts to bitcoin. */
+const ownUnits = ({
+	ledger,
+	assetId
+}: NonNullable<ReturnType<typeof preconditions>>): bigint =>
+	ledger.view?.fundings[0].balances.find((b) => b.assetId.equals(assetId))
+		?.local ?? 0n;
+
 /**
  * Refuses a trade the channel's balances leave no room for, whatever the
  * rate. Both sides must be at their reserve, as both engines ask of a start.
@@ -533,11 +544,8 @@ const tradeable = (
 			1000n * conversionFeeSats(feeratePerKw) -
 			BigInt(row.localBalanceMsat);
 	if (bitcoin && !under) {
-		const held = bitcoin.ledger.view?.fundings[0].balances.find((b) =>
-			b.assetId.equals(bitcoin.assetId)
-		);
 		const short = 1000n * conversionFeeSats(feeratePerKw) - spareMsat(row);
-		if (!held?.local && short > 0n)
+		if (!ownUnits(bitcoin) && short > 0n)
 			refuseFor('fee-short', code, X.feeShort, {
 				side: 'local',
 				satoshis: (short + 999n) / 1000n
@@ -567,10 +575,11 @@ const startChecks = async (
 	row: ConversionChannelInfo,
 	toAsset: boolean,
 	assetId?: Buffer
-): Promise<void> => {
+): Promise<ReturnType<typeof preconditions>> => {
 	const bitcoin = preconditions(c, row, toAsset, assetId);
 	if (bitcoin) await proofsFit(c, row);
 	tradeable(row, bitcoin, CONVERSION_FEERATE_MIN_PER_KW, 'start');
+	return bitcoin;
 };
 
 /**
@@ -1008,10 +1017,12 @@ export async function canConvert(
 				view.issuances.some((held) => held.equals(asset)) ? 'nothing' : 'unfit'
 			);
 		}
-		await startChecks(c, row, toAsset);
+		const bitcoin = await startChecks(c, row, toAsset);
 		if (listed) return no(listed);
-		if (toAsset) return { ok: true };
-		const spare = spareMsat(row) / 1000n;
+		if (!bitcoin) return { ok: true };
+		// The payment that spends the last units takes a carrier with them.
+		const last = ownUnits(bitcoin) ? carrierMsat(BigInt(ESTIMATE_DUST)) : 0n;
+		const spare = (spareMsat(row) - last) / 1000n;
 		return { ok: true, spareSats: spare > 0n ? spare : 0n };
 	} catch (error) {
 		if (!(error instanceof TapError)) throw error;

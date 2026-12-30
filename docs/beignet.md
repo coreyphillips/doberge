@@ -2541,14 +2541,16 @@ the checks of the start itself, asks the primary nothing, and writes and
 reserves nothing. `ok: true` means that nothing this wallet can see stands in
 the way. What the primary asks, and whether it can pay, only its quote says.
 To bitcoin it adds `spareSats`, what of the fee this wallet's bitcoin in the
-channel can pay without any units. Where that is less than the fee
-(`ceil(feerate * 3000 / 1000)` sats at the feerate you would name), tell the
-person before the last units are spent: without units the wallet can go back to
-bitcoin only once it was paid again. On a channel that this wallet opened with
-units it can say too much, since the commitment feerate is not known there. Two
-things only a start says, and then each time: `unfit` for a plain channel
-opened before Beignet 0.47.9, whose parameters do not fit the asset type, and
-`not-offered` for a peer whose node converts no channels.
+channel can pay without any units. While the wallet holds units, what the
+payment of the last ones takes with it is off already. Where that is less than
+the fee (`ceil(feerate * 3000 / 1000)` sats at the feerate you would name),
+tell the person before the last units are spent: without units the wallet can
+go back to bitcoin only once it was paid again, or at a lower feerate. On a
+channel that this wallet opened with units it can say too much, since the
+commitment feerate is not known there. Two things only a start says, and then
+each time: `unfit` for a plain channel opened before Beignet 0.47.9, whose
+parameters do not fit the asset type, and `not-offered` for a peer whose node
+converts no channels.
 
 `conversionStatus` says what became of the channel's newest attempt, the
 same after a restart but for one hold and a peer's close, below:
@@ -2584,8 +2586,8 @@ same after a restart but for one hold and a peer's close, below:
   `channels()` still lists an asset channel as held.
 - `close`, only where the channel closed before its conversion was done, or
   while it was held for it: `open` until it is certain which side of the
-  conversion came back and, for `asset`, this wallet's units are in the
-  wallet; then that side, `asset` or `bitcoin`. `bitcoin` does not say that
+  conversion came back and, for `asset`, this wallet's units, if it held any,
+  are in the wallet; then that side, `asset` or `bitcoin`. Neither says that
   the bitcoin is back: the closing transaction can still be unconfirmed, and
   after a force close the node sweeps the bitcoin only after the channel's
   delay. After a `reorganization` it is certain once the conversion is six
@@ -3271,8 +3273,9 @@ if (selectedId) {
   carrier adjustment, and each counts against `maxUnitsOut` or
   `maxUnitsIn` but never against what a peer's channels hold for payments.
   To a wallet without a unit the quote back to bitcoin is given whatever is
-  left of `maxUnitsIn`, since nothing is bought on it: it fills 1 msat, and
-  one unit that comes before the start ends it.
+  left of `maxUnitsIn`, since nothing is bought on it: it fills 1 msat, so units
+  that come before the start end it, unless all of them together are worth no
+  more than that.
   A conversion quote a start used is spent: it no longer counts among the live
   quotes its peer may hold (`maxIssuedQuotesPerPeer`), and it still counts
   against `maxUnitsOut` or `maxUnitsIn` until it expires or its conversion is
@@ -3740,8 +3743,9 @@ A switch to an asset leaves the wallet some bitcoin in the channel: its
 reserve, what ten payments take, and the fee of one switch back, at most a
 tenth of what it trades. That stays the person's and comes home with the switch
 back, or when the channel is closed. So a wallet that has spent every unit can
-still switch back to bitcoin. Its bitcoin in the channel pays the fee then, or
-the part of it that the last units do not cover.
+as a rule still switch back to bitcoin. Its bitcoin in the channel pays the fee
+then, or the part of it that the last units do not cover. Where payments have
+used that bitcoin or the fee has risen, it cannot: `SWITCH_FEE_SHORT` says so.
 
 - `GET /switch?to=` says whether the channel can switch now: `can`, and the
   `reason` when it cannot. `needs` is the bitcoin that is missing at least,
@@ -3751,8 +3755,8 @@ the part of it that the last units do not cover.
 - `POST /switch/quote { to, satPerVbyte? }` says what the switch `gives` and
   `getsAbout`, with `feeSats` counted in. On the way back to bitcoin with
   units worth less than the fee, or none, `getsAbout` is 0 sats and
-  `feeFromBalanceSats` what of the fee they do not cover. It leaves the
-  wallet's bitcoin in the channel, and is 0 for any other switch. `keepsSats`
+  `feeFromBalanceSats` what of the fee they do not cover. The wallet's bitcoin
+  in the channel pays that part, and it is 0 for any other switch. `keepsSats`
   is the wallet's bitcoin that stays in the channel, and `receiveUnits` about
   what it can be paid right after a switch to an asset. `expiresAt` is two
   minutes away at most. A switch gives what its quote said, to the sat or the
@@ -4124,7 +4128,7 @@ one address for each coin. The asset need not be offered yet.
 |`HISTORY_LONG`|each coin that holds what the largest bitcoin channel buys has a history of 50 percent or more, so before long no wallet can switch to the asset: put newly issued units beside them|
 |`LIMIT_LOW`|a limit or the cap is below what the largest channel needs, in or out. In is its way back, with the units that `room` brings|
 |`CAP_NEAR`|four fifths of the cap are used, or less is left than the largest channel needs|
-|`BITCOIN_SHORT`|the free coins do not buy back what the wallets hold: add bitcoin. Or the eight largest, which is what one switch can take, do not buy back what one wallet holds: put small coins together|
+|`BITCOIN_SHORT`|the free coins do not pay for the way back of every wallet, which takes a coin also where it holds no units: add bitcoin. Or the eight largest, which is what one switch can take, do not pay for that of one wallet: put small coins together|
 |`NO_FREE_COIN`|no coin pays for a switch|
 |`SPARE_COINS_LOW`|fewer than four spare coins beyond those that claims need, so payments may be refused|
 |`ROUTING_TERMS_LOW`|`forwardingTerms` are below what the daemon charges: nothing is quoted|
