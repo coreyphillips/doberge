@@ -578,13 +578,13 @@ describe('proof integrity verification', function () {
 					[from, 1, true],
 					[{ ...from, timestamp: from.timestamp - 1 }, rule - 1, false]
 				] as const) {
-					const at = { ...p, blockHeader, blockHeight };
+					const moved = { ...p, blockHeader, blockHeight };
 					for (const key of [
 						'activationHeight',
 						'splitTreeActivationHeight'
 					] as const)
-						expect(activationApplies(at, { [key]: rule })).to.equal(applies);
-					const checked = verifyProofIntegrity(at, {
+						expect(activationApplies(moved, { [key]: rule })).to.equal(applies);
+					const checked = verifyProofIntegrity(moved, {
 						...acceptAll,
 						activationHeight: rule
 					});

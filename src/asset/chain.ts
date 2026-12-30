@@ -1,4 +1,4 @@
-import type { BlockHeader } from '../proof/tx';
+import type { BlockHeader } from '../tx';
 
 /** A block as a proof names it. */
 export interface NamedBlock {

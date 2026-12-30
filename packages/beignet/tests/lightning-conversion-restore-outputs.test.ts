@@ -508,7 +508,7 @@ const restoredOf = async (
 			depth = 1
 		): Promise<object | undefined> => {
 			const spend = [...answers.spends.values()].find(
-				(s) => s !== 'throw' && s.transaction === tx
+				(answer) => answer !== 'throw' && answer.transaction === tx
 			) as { height: number } | undefined;
 			if (!spend) return env.chain.confirmed(tx, depth);
 			const tip = answers.tip ?? (await env.chain.currentHeight());

@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { mock } from 'node:test';
 import { lightning, proof, tapgarden, type asset } from 'doberge';
-import { BeignetChain, type BlockProver } from '../src/chain';
+import { BeignetChain, type BlockAnswer, type BlockProver } from '../src/chain';
 import { PROVEN_BLOCKS } from '../src/proven-blocks';
 import {
 	display,
@@ -90,7 +90,7 @@ describe('What a node proved is kept', () => {
 		getCurrentBlockHeight(): number {
 			return this.tip;
 		},
-		async proveBlocks(blocks) {
+		async proveBlocks(blocks): Promise<BlockAnswer[]> {
 			this.calls.push(blocks.map(({ height }) => height));
 			return Promise.all(
 				blocks.map(async ({ height }) =>
@@ -232,7 +232,7 @@ describe('What a node proved is kept', () => {
 		const { provenBlocks } = over(engine, undefined);
 		// Nobody is asked for what is wrong in itself.
 		const { proveBlocks } = engine;
-		engine.proveBlocks = async (blocks) =>
+		engine.proveBlocks = async (blocks): Promise<BlockAnswer[]> =>
 			blocks.map(() => ({ status: 'wrong', reason: 'no work' }));
 		await provenBlocks!.ahead(far(990, 5000));
 		engine.proveBlocks = proveBlocks;
@@ -515,7 +515,7 @@ describe('What a node proved is kept', () => {
 			chain as unknown as { wallet: ReturnType<TestServer['wallet']> }
 		).wallet;
 		const real = electrum.subscribeToHeader;
-		electrum.subscribeToHeader = async () => {
+		electrum.subscribeToHeader = async (): ReturnType<typeof real> => {
 			const tip = await real();
 			if (tip.isOk()) tip.value.height += 100;
 			return tip;

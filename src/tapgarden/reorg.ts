@@ -209,9 +209,9 @@ export class ReorgRepair {
 	}
 
 	/** Where blocks are proved, those that this pass checks in `proofs` are asked for together. */
-	private async ahead(proofs: () => Proof[]): Promise<void> {
+	private async ahead(proofs: readonly Proof[]): Promise<void> {
 		await this.chain.provenBlocks?.ahead(
-			blocksOf(proofs()).filter(({ height }) => this.watched(height))
+			blocksOf(proofs).filter(({ height }) => this.watched(height))
 		);
 	}
 
@@ -220,11 +220,12 @@ export class ReorgRepair {
 	 * Returns whether anything changed. The caller verifies the result.
 	 */
 	async file(f: File): Promise<boolean> {
-		await this.ahead(() => fileProofs(f));
-		return this.repairFile(f);
+		const proofs = fileProofs(f);
+		await this.ahead(proofs);
+		return this.repairFile(f, proofs);
 	}
 
-	private async repairFile(f: File): Promise<boolean> {
+	private async repairFile(f: File, proofs = fileProofs(f)): Promise<boolean> {
 		// Every other proof sits in an ancestor of the last proof's block. If
 		// that block has gone, the window says nothing, because an orphaned
 		// height ages past it while the transaction is still shallow.
@@ -234,8 +235,7 @@ export class ReorgRepair {
 			last.blockHeight
 		));
 		let changed = false;
-		for (let i = 0; i < f.proofs.length; i++) {
-			const p = fileProofAt(f, i);
+		for (const [i, p] of proofs.entries()) {
 			if (!(await this.repairOne(p, orphaned))) continue;
 			replaceProofAt(f, i, p);
 			changed = true;
@@ -249,7 +249,7 @@ export class ReorgRepair {
 	 * height. Returns whether anything changed.
 	 */
 	async proof(p: Proof, orphaned = false): Promise<boolean> {
-		await this.ahead(() => [p]);
+		await this.ahead([p]);
 		return this.repairOne(p, orphaned);
 	}
 

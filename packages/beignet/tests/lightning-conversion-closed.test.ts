@@ -168,6 +168,7 @@ const bury = async (x: Staged, depth = depthOf(x)): Promise<void> => {
 	if (tip - height + 1 < depth) x.env.chain.mine(height + depth - 1 - tip);
 };
 
+type Spend = { transaction: proof.MsgTx; height: number };
 /** A close: what spends the candidate's funding output. */
 const closingOf = (x: Staged): proof.MsgTx => ({
 	...x.tx,
@@ -194,8 +195,14 @@ const closeOnCandidate = (x: Staged): { on: boolean } => {
 		const chain = p.s.wallet.chain;
 		if (chain.provenBlocks) {
 			const { confirmed } = chain;
-			chain.spender = async () => ({ transaction: closing, height: 1 });
-			chain.confirmed = (tx, depth) =>
+			chain.spender = async (): Promise<Spend> => ({
+				transaction: closing,
+				height: 1
+			});
+			chain.confirmed = (
+				tx,
+				depth
+			): ReturnType<NonNullable<typeof confirmed>> =>
 				confirmed!(tx === closing ? x.tx : tx, depth);
 		}
 		const was = chain.isAnchorUnspent.bind(chain);
@@ -857,7 +864,10 @@ describe("a released conversion whose channel closes on its candidate before the
 			await bury(x);
 			const { chain } = g.s.wallet;
 			const spend = closingOf(x);
-			chain.spender = async () => ({ transaction: spend, height: 1 });
+			chain.spender = async (): Promise<Spend> => ({
+				transaction: spend,
+				height: 1
+			});
 			let depth: number | undefined;
 			let most = depthOf(x);
 			proving(
