@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { Transaction } from 'bitcoinjs-lib';
 import { proof, tapfreighter, tapgarden, type rfq } from 'doberge';
+import { askedHeight, jointNetwork } from '../../../tests/unit/joint_network';
 import {
 	conversionOutcome,
 	type ConversionOutcome
@@ -23,6 +24,7 @@ import type {
 	IAssetConversionFundingConfirmation,
 	IConversionStatus
 } from '../src/lightning-engine';
+import type { AssetLightningWallet } from '../src/lightning-service';
 import type { KeptIn } from './lightning-conversion-fixture';
 import {
 	conversionWorld,
@@ -298,25 +300,30 @@ export const party = (s: WorldSide, env: Chain, tx: proof.MsgTx): Party => {
 };
 
 /**
- * A freighter over `p`'s wallet (#240): its asset and proof stores, keys
- * and chain, with empty parcel and receive stores where the wallet has none.
+ * A freighter over `wallet` (#240): its asset and proof stores, keys and
+ * chain, with empty parcel and receive stores where the wallet has none.
  */
-export const freighterOf = (p: Party): tapfreighter.Freighter => {
-	const stores = p.s.wallet.stores;
+export const freighterOver = (
+	wallet: AssetLightningWallet
+): tapfreighter.Freighter => {
+	const { stores } = wallet;
 	const empty = tapfreighter.memoryFreighterStores();
 	return new tapfreighter.Freighter({
-		keyRing: p.s.wallet.keys,
-		signer: p.s.wallet.keys,
-		wallet: p.s.wallet.anchor,
-		chain: p.s.wallet.chain,
+		keyRing: wallet.keys,
+		signer: wallet.keys,
+		wallet: wallet.anchor,
+		chain: wallet.chain,
 		stores: {
 			...stores,
 			parcels: stores.parcels ?? empty.parcels,
 			receives: stores.receives ?? empty.receives
 		},
-		network: 'regtest'
+		network: jointNetwork().name,
+		...askedHeight()
 	} as tapfreighter.FreighterConfig);
 };
+export const freighterOf = (p: Party): tapfreighter.Freighter =>
+	freighterOver(p.s.wallet);
 
 /**
  * To an asset, the taker the opener, the balances that buy exactly the
@@ -348,6 +355,8 @@ export const staged = async (o: {
 	parentState?: string;
 	/** The giver's own store, as a world takes it. */
 	giverStore?: KeptIn;
+	/** The giver signs its inputs through its own member: `at` gave it a wallet that can. */
+	signs?: true;
 	/** To bitcoin: over the opened channel's one round at state 1, which the world runs (#247). */
 	secured?: boolean;
 	/**
@@ -423,20 +432,34 @@ export const staged = async (o: {
 		)
 	).to.deep.equal([]);
 	const g = fundingArgs(w, f, w.giver);
-	w.giver.store.transaction((tx) => {
-		const at = conversionAttemptKey(hex(w.attempt));
-		tx.put(at, JSON.stringify({ ...JSON.parse(tx.get(at)!), state: 'signed' }));
-		tx.put(
-			partKey(w, 'funding'),
-			JSON.stringify({
-				version: 1,
-				finalDigest: hex(digest),
-				txid: g.unsigned.getId(),
-				indices: g.indices,
-				stacks: g.indices.map(() => ['00'.repeat(64)])
-			})
-		);
-	});
+	if (o.signs)
+		expect(
+			await w.giver.host.signConversionFunding(
+				ctxOf(w.giver),
+				Buffer.from(digest),
+				g.unsigned,
+				g.indices,
+				g.prevouts
+			)
+		).to.have.length(g.indices.length);
+	else
+		w.giver.store.transaction((tx) => {
+			const at = conversionAttemptKey(hex(w.attempt));
+			tx.put(
+				at,
+				JSON.stringify({ ...JSON.parse(tx.get(at)!), state: 'signed' })
+			);
+			tx.put(
+				partKey(w, 'funding'),
+				JSON.stringify({
+					version: 1,
+					finalDigest: hex(digest),
+					txid: g.unsigned.getId(),
+					indices: g.indices,
+					stacks: g.indices.map(() => ['00'.repeat(64)])
+				})
+			);
+		});
 	for (const s of [w.giver, w.taker])
 		expect(
 			JSON.parse(s.conversionRows()[conversionAttemptKey(hex(w.attempt))])

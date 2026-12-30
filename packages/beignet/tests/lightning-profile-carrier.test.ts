@@ -5,7 +5,7 @@ import { initEccLib, Transaction } from 'bitcoinjs-lib';
 import { encoding, type lightning } from 'doberge';
 // As the HC recovery tests: the world's proofs are the source tree's.
 import { asset, proof, tapgarden } from '../../../src';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
+import type { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	hex,
 	type DualFundingPolicy
@@ -36,6 +36,7 @@ import {
 	type UpdateWorld,
 	type UpdateWorldState
 } from './lightning-dual-update-world';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 // Run alone on an engine resolved outside the checkout, nothing else would
 // give this bitcoinjs-lib its curve for the generation 5 world.
@@ -90,7 +91,7 @@ const walletOf = (
 	i: number,
 	optIn: Partial<DualFundingPolicy>
 ): DualFundingWallet =>
-	new DualFundingWallet(
+	dualFundingWallet(
 		world.devices[i].wallet,
 		world.devices[i].store,
 		{
@@ -415,7 +416,7 @@ describe("a profile HTLC at the engine's carrier (H1b v1.2)", function () {
 					}
 				} as DualFundingPolicy;
 				return [
-					new DualFundingWallet(
+					dualFundingWallet(
 						world!.devices[i].wallet,
 						world!.devices[i].store,
 						policy,

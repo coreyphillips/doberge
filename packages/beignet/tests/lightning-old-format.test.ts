@@ -242,18 +242,20 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 
 	it('is made with the activation height of its wallet, which a network of its own gives, jointly funded channels included', async () => {
 		const same = 'must be made with the same splitTreeActivationHeight';
-		for (const [made, tree] of [
-			[host(), V0],
-			[host(NEWER), V1],
-			[host({ hrp: 'tapbc' }), V1],
-			[host({ hrp: 'taptb' }), V1]
+		for (const [made, tree, network] of [
+			[host(), V0, 'regtest'],
+			[host(NEWER), V1, 'regtest'],
+			[host({ hrp: 'tapbc' }), V1, 'mainnet'],
+			[host({ hrp: 'taptb' }), V1, 'signet']
 		] as const) {
 			made.attachment.bind(fakeNode([peer()]));
-			const other = await refused(() => start(made, tree === V1 ? V0 : V1));
+			const other = await refused(() =>
+				start(made, tree === V1 ? V0 : V1, network)
+			);
 			expect(other?.code).to.equal(E.Invalid);
 			expect(other?.text).to.contain(same);
 			expect(made.service()).to.equal(undefined);
-			start(made, tree).close();
+			start(made, tree, network).close();
 		}
 		// The engine that the package is pinned to has no such channels.
 		const undo = statesClose();

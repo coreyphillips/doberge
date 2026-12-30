@@ -5,6 +5,22 @@ together under one version.
 
 ## Unreleased
 
+- Asset Lightning: `start()` refuses a wallet whose network is not the one of
+  the `hrp` that its host was made with (`ERR_BEIGNET_LN_INVALID`). Before
+  this only the proof formats of the two were compared, so a host for mainnet
+  started with a wallet on signet, for one. A host that takes `hrp` from the
+  network of its wallet has nothing to change. Any other gives the prefix of
+  its wallet's network; its open channels stay as they are, since the prefix is
+  in nothing that is signed or sent ([networks](docs/beignet.md#networks)).
+- `lightning.prepareConversionFunding()` and `lightning.prepareChannelClose()`
+  of `doberge` need `chainParamsHrp` in their request, the address prefix of
+  the channel's network, as `lightning.prepareDualFunding()` does. They take
+  regtest's `taprt` alone, and what they make there is the same byte for byte.
+  `lightning.dualFundingNetwork(hrp)` says whether these channels run on the
+  network of a prefix.
+- `BeignetKeys` refuses a wallet of a network that it does not know with
+  `ERR_BEIGNET_NETWORK`, where it derived the keys of a test network before.
+
 ## 0.1.0, 30 December 2026
 
 The first release on npm, under a new name: before it the library was called

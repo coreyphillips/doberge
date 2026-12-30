@@ -1,7 +1,7 @@
 import * as native from 'beignet/lightning';
 import { rfq, type lightning } from 'doberge';
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
+import type { DualConversionHost } from '../src/lightning-dual-conversion';
 import type {
 	ConversionChannelInfo,
 	IAssetConversionParentFacts,
@@ -28,6 +28,7 @@ import {
 	startedService,
 	type Started
 } from './lightning-fakes';
+import { dualConversionHost } from './lightning-joint-hosts';
 import { profileInfo, profileStore } from './lightning-profile-fixture';
 
 /*
@@ -106,7 +107,7 @@ export const converting = async (
 	const made = startedService();
 	const payments = innards(made.service).payments as unknown as AssetPayments;
 	const said: unknown[] = [];
-	const host = new DualConversionHost(
+	const host = dualConversionHost(
 		made.store,
 		{ feerateMarginPerKw: 250 },
 		(error) => said.push(error)

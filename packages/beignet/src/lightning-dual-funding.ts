@@ -19,6 +19,7 @@ import type {
 	AssetLightningWallet,
 	AssetLightningStartOptions
 } from './lightning-service';
+import type { JointNetwork } from './network';
 import {
 	hex,
 	unhex,
@@ -185,13 +186,14 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 	constructor(
 		private readonly wallet: AssetLightningWallet,
 		private readonly store: lightning.LightningStore,
+		private readonly network: JointNetwork,
 		private readonly policy: DualFundingPolicy,
 		private readonly options: AssetLightningStartOptions,
 		declared?: boolean,
 		/** Without it only the two sides' proposals tell a difference of format. */
 		private readonly peerTree?: PeerTree
 	) {
-		this.payouts = new PayoutWallet(wallet, store, options);
+		this.payouts = new PayoutWallet(wallet, store, network, options);
 		this.sponsored = declared ?? policy.assetSplicePayments === true;
 	}
 	/**
@@ -208,12 +210,19 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 	 * members read them. Synchronous; a throw refuses it.
 	 */
 	checkAssetUpdate(round: UpdateRound): void {
-		checkWalletUpdate(this.store, round, this.options.onError, this.sponsored);
+		checkWalletUpdate(
+			this.store,
+			this.network,
+			round,
+			this.options.onError,
+			this.sponsored
+		);
 	}
 	signAssetUpdateViews(round: UpdateRound): Promise<Buffer> {
 		return signWalletUpdate(
 			this.wallet,
 			this.store,
+			this.network,
 			round,
 			undefined,
 			this.sponsored,
@@ -228,6 +237,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		return signWalletUpdateHtlcs(
 			this.wallet,
 			this.store,
+			this.network,
 			round,
 			joints,
 			signer,
@@ -243,6 +253,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 	): Promise<MemberEvidence[]> {
 		return verifyWalletUpdate(
 			this.store,
+			this.network,
 			round,
 			joints,
 			htlcs,
@@ -257,6 +268,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 	): Promise<void> {
 		return retainWalletUpdate(
 			this.store,
+			this.network,
 			round,
 			members,
 			undefined,
@@ -270,6 +282,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 	): Promise<void> {
 		return retainWalletPeerUpdate(
 			this.store,
+			this.network,
 			round,
 			members,
 			undefined,
@@ -310,17 +323,24 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 				BeignetLightningErrorCode.Recovery,
 				'A restored payout wallet cannot open a channel'
 			);
-		return createProposal(this.wallet, this.store, this.policy, ctx);
+		return createProposal(
+			this.wallet,
+			this.store,
+			this.network,
+			this.policy,
+			ctx
+		);
 	}
 	signSpliceExits(
 		ctx: WalletSpliceContext,
 		views: WalletSpliceExitViews
 	): Promise<Buffer> {
 		return ctx.stateNumber === 0n
-			? signWalletSpliceExits(this.wallet, this.store, ctx, views)
+			? signWalletSpliceExits(this.wallet, this.store, this.network, ctx, views)
 			: signLiveSpliceExits(
 					this.wallet,
 					this.store,
+					this.network,
 					ctx,
 					views,
 					this.sponsored
@@ -335,6 +355,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		return signLiveSpliceHtlcs(
 			this.wallet,
 			this.store,
+			this.network,
 			ctx,
 			views,
 			joints,
@@ -349,9 +370,17 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		children?: AssetOpenPair<Buffer>
 	): Promise<WalletSpliceAuxiliaryExits> {
 		return ctx.stateNumber === 0n
-			? verifyWalletSpliceExits(this.wallet, this.store, ctx, views, shares)
+			? verifyWalletSpliceExits(
+					this.wallet,
+					this.store,
+					this.network,
+					ctx,
+					views,
+					shares
+				)
 			: verifyLiveSpliceExits(
 					this.store,
+					this.network,
 					ctx,
 					views,
 					shares,
@@ -365,8 +394,22 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		exact: WalletSpliceExactCommitments
 	): Promise<WalletSpliceExitReceipt> {
 		return ctx.stateNumber === 0n
-			? retainWalletSpliceExits(this.wallet, this.store, ctx, views, exact)
-			: retainLiveSpliceExits(this.store, ctx, views, exact, this.sponsored);
+			? retainWalletSpliceExits(
+					this.wallet,
+					this.store,
+					this.network,
+					ctx,
+					views,
+					exact
+				)
+			: retainLiveSpliceExits(
+					this.store,
+					this.network,
+					ctx,
+					views,
+					exact,
+					this.sponsored
+				);
 	}
 	signSpliceFunding(
 		ctx: WalletSpliceContext,
@@ -378,6 +421,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		return signWalletSpliceFunding(
 			this.wallet,
 			this.store,
+			this.network,
 			ctx,
 			finalDigest,
 			tx,
@@ -394,6 +438,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		return verifyWalletSpliceFunding(
 			this.wallet,
 			this.store,
+			this.network,
 			ctx,
 			this.spliceFiles
 		);
@@ -403,6 +448,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		return confirmWalletSpliceFunding(
 			this.wallet,
 			this.store,
+			this.network,
 			ctx,
 			this.spliceFiles
 		);
@@ -425,6 +471,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		return proposeWalletSplice(
 			this.wallet,
 			this.store,
+			this.network,
 			this.policy.selectSplice,
 			ctx,
 			(peer) => this.requirePeer(peer, 'no splice with the peer')
@@ -435,7 +482,14 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		pair: AssetOpenPair<Buffer>,
 		bitcoin: WalletSpliceBitcoin
 	): ReturnType<typeof describeWalletSplice> {
-		return describeWalletSplice(this.wallet, this.store, ctx, pair, bitcoin);
+		return describeWalletSplice(
+			this.wallet,
+			this.store,
+			this.network,
+			ctx,
+			pair,
+			bitcoin
+		);
 	}
 	prepareSplice(
 		ctx: WalletSpliceContext,
@@ -444,10 +498,11 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		digest: Buffer
 	): Promise<WalletSplicePlan> {
 		if (!this.policy.selectSplice)
-			throw Error('No private regtest splice policy');
+			throw Error(`No private ${this.network.name} splice policy`);
 		return prepareWalletSplice(
 			this.wallet,
 			this.store,
+			this.network,
 			this.options,
 			ctx,
 			pair,
@@ -496,7 +551,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 				Buffer.alloc(32)
 			).internalKey
 		);
-		const req = publicRequest(ctx, pair, key, digest);
+		const req = publicRequest(this.network, ctx, pair, key, digest);
 		const amount = (ctx.isInitiator ? ctx.open : ctx.accept).fundingSatoshis;
 		const ownIn = req.inputs
 			.filter((i) => i.owner === local.owner)
@@ -683,7 +738,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 	async signExits(ctx: IAssetOpenExitContext): Promise<Buffer> {
 		const { id, pair, local } = this.exitInfo(ctx);
 		return this.reuse('exitshares/' + id, () =>
-			signViews(ctx, pair, (sigHash) =>
+			signViews(this.network, ctx, pair, (sigHash) =>
 				this.wallet.keys.signVirtualTx({
 					key: tapgarden.keyFromRecord(local.joint),
 					sigHash
@@ -696,7 +751,7 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		sigs: AssetOpenPair<Buffer>
 	): Promise<{ local: IAssetOpenExit; remote: IAssetOpenExit }> {
 		const { id, pair } = this.exitInfo(ctx);
-		const result = verifyViews(ctx, pair, sigs);
+		const result = verifyViews(this.network, ctx, pair, sigs);
 		keep(this.store, 'exits/' + id, pack(result));
 		keep(this.store, 'channel/' + ctx.candidate.channelId, unhex(id, 32));
 		return openingExitEvidence(result);

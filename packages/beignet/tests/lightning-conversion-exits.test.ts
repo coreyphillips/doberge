@@ -25,7 +25,6 @@ import {
 	CONVERSION_TERMS_TEXTS,
 	mostUnitsWithin
 } from '../src/lightning-conversion-terms';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
 import {
 	conversionAttemptKey,
 	conversionJson,
@@ -100,6 +99,7 @@ import {
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
+import { dualConversionHost, jointRecord } from './lightning-joint-hosts';
 
 // An engine resolved outside the checkout brings its own bitcoinjs-lib.
 initEccLib(ecc);
@@ -271,7 +271,14 @@ const candidateRequests = (
 			? (['local', 'remote'] as const)
 			: (['remote', 'local'] as const)
 	).map((side) =>
-		updateRequest(round, round.members[0], side, inventory, ledger)
+		updateRequest(
+			jointRecord(),
+			round,
+			round.members[0],
+			side,
+			inventory,
+			ledger
+		)
 	);
 };
 
@@ -1588,7 +1595,14 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 								]
 							} as unknown as FundingInventory;
 							for (const side of ['local', 'remote'] as const)
-								updateRequest(round, round.members[0], side, inventory, ledger);
+								updateRequest(
+									jointRecord(),
+									round,
+									round.members[0],
+									side,
+									inventory,
+									ledger
+								);
 						};
 						for (const me of [0, 1]) {
 							expect(() => requests(me), `${row}, host ${me}`).not.to.throw();
@@ -1700,7 +1714,7 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 					started.push(made);
 					const payments = innards(made.service)
 						.payments as unknown as AssetPayments;
-					const host = new DualConversionHost(made.store, {
+					const host = dualConversionHost(made.store, {
 						feerateMarginPerKw: 250
 					});
 					host.link({

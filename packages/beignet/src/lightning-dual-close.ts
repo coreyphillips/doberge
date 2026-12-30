@@ -82,6 +82,7 @@ import type {
 } from './lightning-engine';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 import type { AssetLightningWallet } from './lightning-service';
+import type { JointNetwork } from './network';
 
 /** One call's own copy of the engine's context. */
 interface CloseCall {
@@ -283,7 +284,10 @@ export class DualCloseHost {
 	>();
 	private onImported: ((channelId: string) => void) | undefined;
 
-	constructor(private readonly store: lightning.LightningStore) {}
+	constructor(
+		private readonly store: lightning.LightningStore,
+		private readonly network: JointNetwork
+	) {}
 
 	attach(
 		wallet: AssetLightningWallet,
@@ -415,6 +419,7 @@ export class DualCloseHost {
 		const { groupProofResolver } = verification;
 		const plan = await lightning.prepareChannelClose(
 			{
+				chainParamsHrp: this.network.hrp,
 				attemptId: call.ctx.attempt,
 				termsDigest,
 				splitTree: prepared.splitTree,
@@ -531,7 +536,7 @@ export class DualCloseHost {
 		this.store.transaction((tx) => abandonCloseAttempt(tx, at));
 	}
 
-	/** The started wallet, on regtest. */
+	/** The started wallet, on this host's network. */
 	private started(): Attached {
 		const { attached } = this;
 		if (!attached)
@@ -539,8 +544,9 @@ export class DualCloseHost {
 				BeignetLightningErrorCode.NotReady,
 				'asset channels have not started on this wallet'
 			);
-		if (attached.wallet.network !== 'regtest')
-			throw Error('An asset channel closes cooperatively on regtest only');
+		const { name } = this.network;
+		if (attached.wallet.network !== name)
+			throw Error(`An asset channel closes cooperatively on ${name} only`);
 		return attached;
 	}
 	/** The started wallet, of a store that is no restored one. */
@@ -600,7 +606,7 @@ export class DualCloseHost {
 			keys
 		);
 		const parent = closeParent(
-			await loadWalletSpliceParent(wallet, this.store, call.ctx),
+			await loadWalletSpliceParent(wallet, this.store, this.network, call.ctx),
 			call.owner
 		);
 		checkCloseFacts(parent, bitcoin);

@@ -40,12 +40,9 @@ import type {
 	ConversionProposal
 } from '../src/lightning-conversion-propose';
 import { originalDualRecoveryLocator } from '../src/lightning-dual-backup';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
+import type { DualConversionHost } from '../src/lightning-dual-conversion';
 import { readConversionEra } from '../src/lightning-dual-conversion-store';
-import {
-	DualFundingWallet,
-	type FinalOpeningFunding
-} from '../src/lightning-dual-funding';
+import type { FinalOpeningFunding } from '../src/lightning-dual-funding';
 import {
 	bytes,
 	hex,
@@ -121,6 +118,11 @@ import {
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
+import {
+	dualConversionHost,
+	dualFundingWallet,
+	jointRecord
+} from './lightning-joint-hosts';
 import {
 	agreedDigest,
 	profileInfo,
@@ -829,12 +831,17 @@ const entries = async (
 	return {
 		checkCurrent: syncOutcome(() => checkCurrent(store, spliceAt(d, outpoint))),
 		verified: await outcome(() =>
-			verifyWalletSpliceFunding(wallet, store, observation(d.channelId))
+			verifyWalletSpliceFunding(
+				wallet,
+				store,
+				jointRecord(),
+				observation(d.channelId)
+			)
 		),
 		openingParent: await outcome(
 			async () =>
 				(
-					await loadOpeningSpliceParent(wallet, store, {
+					await loadOpeningSpliceParent(wallet, store, jointRecord(), {
 						channelId: d.channelId,
 						peer: d.p.s.ctx.peer,
 						oldOutpoint: outPointOf(outpoint),
@@ -908,7 +915,7 @@ const claims = async (
 	rows: Rows
 ): Promise<Record<string, Outcome>> => {
 	const { store } = storeOf(rows);
-	const wallet = new DualFundingWallet(
+	const wallet = dualFundingWallet(
 		d.p.s.wallet,
 		store,
 		{} as DualFundingPolicy,
@@ -2290,6 +2297,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 						loadConversionParent(
 							d.p.s.wallet,
 							store,
+							jointRecord(),
 							d.p.s.ctx,
 							{ assetId: 'a5'.repeat(32), amount: '1' },
 							undefined
@@ -2332,7 +2340,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 				rows: Rows,
 				channelId: string
 			): ReturnType<DualConversionHost['conversionLedger']> => {
-				const host = new DualConversionHost(
+				const host = dualConversionHost(
 					storeOf(rows).store,
 					{ feerateMarginPerKw: 250 },
 					() => undefined
@@ -2397,7 +2405,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 						},
 						store,
 						payments: { quotes: { get: (): undefined => undefined } },
-						conversions: new DualConversionHost(
+						conversions: dualConversionHost(
 							store,
 							{ feerateMarginPerKw: 250 },
 							() => undefined
@@ -2690,7 +2698,7 @@ const walletOver = async (
 	row: { isOpener?: boolean; feeratePerKw?: number }
 ): Promise<Started> => {
 	const made = startedService();
-	const host = new DualConversionHost(
+	const host = dualConversionHost(
 		made.store,
 		{ feerateMarginPerKw: 250 },
 		() => undefined

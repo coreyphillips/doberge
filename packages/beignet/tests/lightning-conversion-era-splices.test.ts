@@ -113,6 +113,7 @@ import {
 	without,
 	world
 } from './lightning-conversion-era-world';
+import { jointRecord } from './lightning-joint-hosts';
 
 // The views and claims build taproot outputs: this bitcoinjs-lib needs its
 // curve when the file runs alone.
@@ -164,6 +165,7 @@ describe('splices on a converted era (#2151 T5b4b)', function () {
 			const loaded = await loadWalletSpliceParent(
 				device.wallet,
 				device.store,
+				jointRecord(),
 				ctx
 			);
 			expect(loaded.localOwner).to.equal('initiator');
@@ -536,7 +538,9 @@ describe('SP2: splices at a seed of 0 (#2151 T5b4b)', function () {
 					q = queryOf(s, record, era.N),
 					w = wallet
 				): Promise<Outcome> =>
-					outcome(() => loadConversionSpliceParent(w, storeOf(r), q));
+					outcome(() =>
+						loadConversionSpliceParent(w, storeOf(r), jointRecord(), q)
+					);
 				const name = s.name;
 				const era2 = conversionOf(s);
 				const pair2 = era2.participants()!;
@@ -544,6 +548,7 @@ describe('SP2: splices at a seed of 0 (#2151 T5b4b)', function () {
 				const good = await loadConversionSpliceParent(
 					wallet,
 					s.store,
+					jointRecord(),
 					queryOf(s, record, era.N)
 				);
 				expect(hex(good.parent.initiatorKey), name).to.equal(pair2[0].jointKey);
@@ -789,6 +794,7 @@ describe('SP2: splices at a seed of 0 (#2151 T5b4b)', function () {
 					loadConversionSpliceParent(
 						bad.p.s.wallet,
 						bad.store,
+						jointRecord(),
 						queryOf(bad, recordAt(bad), era.N)
 					)
 				),
@@ -1463,6 +1469,7 @@ describe("the engine's seed member and seed context (#2151 T5b4b, E17 and E18, 0
 					const origin = await loadWalletSpliceParent(
 						s.p.s.wallet,
 						s.store,
+						jointRecord(),
 						ctx
 					);
 					const p = origin.parent;

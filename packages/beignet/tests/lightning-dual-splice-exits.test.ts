@@ -74,6 +74,7 @@ import {
 	spliceNamespace,
 	spliceReceiptBytes
 } from '../src/lightning-dual-splice-store';
+import { dualFundingWallet } from './lightning-joint-hosts';
 import {
 	engineChannel,
 	spliceRecoveryEngine,
@@ -345,58 +346,56 @@ describe('splice commitment proof retention', function () {
 					walletGeneration: 4 as const,
 					currentParent: () => ({ ...d.query, walletGeneration: 4 as const })
 				}));
-				const wallet = devices.map(
-					(d, i) =>
-						new DualFundingWallet(
-							d.wallet,
-							d.store,
-							{
-								contribution: () => undefined,
-								selectContribution: async () => {
-									throw Error('unexpected opening');
-								},
-								selectSplice: async (request) => {
-									if (request.attempt.equals(Buffer.alloc(32, 91)))
-										return {
-											assets: [],
-											relativeSatoshis:
-												request.role === 'initiator' ? -50n : 0n,
-											maximumFeeSats: 50n
-										};
-									const contributes = i === 0 && mode !== 'bitcoin';
-									return {
-										assets: contributes
-											? [
-													{
-														assetId: opened.idA,
-														delta: mode === 'deposit' ? 70n : -50n
-													}
-												]
-											: [],
-										relativeSatoshis: i === 0 ? -50n : 0n,
-										maximumFeeSats: 50n,
-										bitcoinInputs: contributes
-											? [{ prevTx: extra, outputIndex: 0 }]
-											: [],
-										bitcoinOutputs: contributes
-											? [
-													{
-														value: mode === 'deposit' ? 2350n : 2000n,
-														script: extra.txOut[0].pkScript
-													}
-												]
-											: []
-									};
-								}
+				const wallet = devices.map((d, i) =>
+					dualFundingWallet(
+						d.wallet,
+						d.store,
+						{
+							contribution: () => undefined,
+							selectContribution: async () => {
+								throw Error('unexpected opening');
 							},
-							{
-								fetchProvenance: async () => {
-									throw Error('missing group history');
-								},
-								groupProofResolver: async () =>
-									proof.encodeFile(opened.verification.groupProofs![0])
+							selectSplice: async (request) => {
+								if (request.attempt.equals(Buffer.alloc(32, 91)))
+									return {
+										assets: [],
+										relativeSatoshis: request.role === 'initiator' ? -50n : 0n,
+										maximumFeeSats: 50n
+									};
+								const contributes = i === 0 && mode !== 'bitcoin';
+								return {
+									assets: contributes
+										? [
+												{
+													assetId: opened.idA,
+													delta: mode === 'deposit' ? 70n : -50n
+												}
+											]
+										: [],
+									relativeSatoshis: i === 0 ? -50n : 0n,
+									maximumFeeSats: 50n,
+									bitcoinInputs: contributes
+										? [{ prevTx: extra, outputIndex: 0 }]
+										: [],
+									bitcoinOutputs: contributes
+										? [
+												{
+													value: mode === 'deposit' ? 2350n : 2000n,
+													script: extra.txOut[0].pkScript
+												}
+											]
+										: []
+								};
 							}
-						)
+						},
+						{
+							fetchProvenance: async () => {
+								throw Error('missing group history');
+							},
+							groupProofResolver: async () =>
+								proof.encodeFile(opened.verification.groupProofs![0])
+						}
+					)
 				);
 				// The channel is of the older format while one of its fundings is.
 				const older = (i: number): boolean | undefined =>
@@ -1389,31 +1388,30 @@ async function emptySideSplice(
 			currentParent: (): typeof parent => ({ ...parent })
 		};
 	});
-	const wallet = devices.map(
-		(d, i) =>
-			new DualFundingWallet(
-				d.wallet,
-				d.store,
-				{
-					contribution: (): undefined => undefined,
-					selectContribution: async (): Promise<never> => {
-						throw Error('unexpected opening');
-					},
-					selectSplice: async (): ReturnType<SelectWalletSplice> =>
-						i === empty
-							? {
-									assets: [{ assetId: ids[i], delta: -units[i] }],
-									relativeSatoshis: -1250n,
-									maximumFeeSats: 250n
-								}
-							: { assets: [], relativeSatoshis: 0n, maximumFeeSats: 250n }
+	const wallet = devices.map((d, i) =>
+		dualFundingWallet(
+			d.wallet,
+			d.store,
+			{
+				contribution: (): undefined => undefined,
+				selectContribution: async (): Promise<never> => {
+					throw Error('unexpected opening');
 				},
-				{
-					fetchProvenance: async (): Promise<never> => {
-						throw Error('Unexpected external history');
-					}
+				selectSplice: async (): ReturnType<SelectWalletSplice> =>
+					i === empty
+						? {
+								assets: [{ assetId: ids[i], delta: -units[i] }],
+								relativeSatoshis: -1250n,
+								maximumFeeSats: 250n
+							}
+						: { assets: [], relativeSatoshis: 0n, maximumFeeSats: 250n }
+			},
+			{
+				fetchProvenance: async (): Promise<never> => {
+					throw Error('Unexpected external history');
 				}
-			)
+			}
+		)
 	);
 	const raw = tuple(
 		await Promise.all(wallet.map((w, i) => w.proposeSplice(ctx[i])))

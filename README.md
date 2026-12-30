@@ -392,11 +392,12 @@ holds any file but those of a build.
 
 Before it reports success it installs both tarballs with Beignet into an
 empty CommonJS project, as a host does, and checks that every entry point
-loads, that `npm ls` is clean, and that npm resolved one copy of each package
-whose objects, classes or state cross between them: Beignet, `doberge`, the
-adapter, `bitcoinjs-lib`, `bip32` and `@bitcoinerlab/secp256k1`. A library
-that only turns bytes into bytes, such as `@noble/hashes`, may come in
-several copies and does no harm.
+loads and that none of the other files can be required, that `npm ls` is
+clean, and that npm resolved one copy of each package whose objects, classes
+or state cross between them: Beignet, `doberge`, the adapter,
+`bitcoinjs-lib`, `bip32` and `@bitcoinerlab/secp256k1`. A library that only
+turns bytes into bytes, such as `@noble/hashes`, may come in several copies
+and does no harm.
 `--beignet <version>` selects the engine for the smoke test. The default is
 the one the adapter is tested on, its minimum supported version.
 The adapter's peer range is `beignet >=0.47.11 <0.48.0`, and it

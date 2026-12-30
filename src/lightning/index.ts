@@ -11,3 +11,7 @@ export * from './funding-wallet';
 export * from './dual-funding';
 export * from './dual-funding-conversion';
 export * from './dual-funding-close';
+export {
+	dualFundingNetwork,
+	type DualFundingNetwork
+} from './dual-funding-network';

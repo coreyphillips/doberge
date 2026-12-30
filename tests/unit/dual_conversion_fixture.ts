@@ -16,7 +16,8 @@ import {
 	sign
 } from './dual_funding_fixtures';
 import { fund, groupedFundingFixture } from './dual_grouped_funding_fixture';
-import { formatHeight, fromTree, madeTree } from './joint_format';
+import { fromTree, madeTree } from './joint_format';
+import { hrp, knownHeights } from './joint_network';
 import { newEnv, type Env, type TestKeys } from './tapgarden_fixtures';
 import { keyFromRecord, type KeyDescriptor } from '../../src/tapgarden';
 
@@ -182,7 +183,7 @@ async function oneCoin(
 					})
 				}
 			],
-			'taprt',
+			hrp(),
 			true,
 			tappsbt.VPacketVersion.V1
 		);
@@ -219,7 +220,7 @@ async function oneCoin(
 			);
 			proof.appendProof(provenance, suffix);
 			const ownership = await lightning.signFundingOwnershipProof(suffix, {
-				chainParamsHrp: 'taprt',
+				chainParamsHrp: hrp(),
 				signer: env.keys,
 				scriptKeyDerivation: derivation(key)
 			});
@@ -338,6 +339,7 @@ export async function toAsset(opts: {
 	const request: lightning.ConversionRequest = {
 		direction: 'to-asset',
 		seller,
+		chainParamsHrp: hrp(),
 		attemptId: secret(71),
 		termsDigest: secret(72),
 		initiatorKey: pub(1).subarray(1),
@@ -378,7 +380,7 @@ export async function toAsset(opts: {
  * return as change.
  */
 export async function threeCoins(): Promise<ConversionFixture> {
-	const env = newEnv({ activationHeight: 1, ...formatHeight() });
+	const env = newEnv(knownHeights());
 	await env.minter.queue({
 		name: 'three coins',
 		type: asset.AssetType.Normal,
@@ -415,7 +417,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 				tweakedScriptKey: derivation(keys[i])
 			})
 		})),
-		'taprt',
+		hrp(),
 		true,
 		tappsbt.VPacketVersion.V1
 	);
@@ -437,8 +439,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 	await env.wallet.broadcast(template.tx);
 	const block = await env.chain.waitForConfirmation(template.tx);
 	const context: proof.VerifierContext = {
-		activationHeight: 1,
-		...formatHeight(),
+		...knownHeights(),
 		chainLookup: env.chain,
 		headerVerifier: env.chain.verifyHeader.bind(env.chain),
 		groupVerifier: async () => {
@@ -464,7 +465,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 		const provenance = proof.decodeFile(proof.encodeFile(history));
 		proof.appendProof(provenance, suffix);
 		const ownership = await lightning.signFundingOwnershipProof(suffix, {
-			chainParamsHrp: 'taprt',
+			chainParamsHrp: hrp(),
 			signer: env.keys,
 			scriptKeyDerivation: derivation(keys[i])
 		});
@@ -487,6 +488,7 @@ export async function threeCoins(): Promise<ConversionFixture> {
 		request: {
 			direction: 'to-asset',
 			seller: 'initiator',
+			chainParamsHrp: hrp(),
 			attemptId: secret(71),
 			termsDigest: secret(72),
 			initiatorKey: pub(1).subarray(1),
@@ -578,6 +580,7 @@ export async function toBitcoin(opts: {
 	const request: lightning.ConversionRequest = {
 		direction: 'to-bitcoin',
 		buyer,
+		chainParamsHrp: hrp(),
 		attemptId: secret(61),
 		termsDigest: secret(62),
 		initiatorKey: pub(3).subarray(1),
@@ -735,6 +738,7 @@ export function mirror(
 		sequence: r.parent.sequence
 	};
 	const base = {
+		chainParamsHrp: r.chainParamsHrp,
 		attemptId: copy(r.attemptId),
 		termsDigest: copy(r.termsDigest),
 		initiatorKey: copy(r.initiatorKey),
@@ -809,7 +813,7 @@ export async function spendWithdrawal(
 ) {
 	const sweep = tapchannel.prepareAssetSweep({
 		proofs: [receipt.proof],
-		chainParamsHrp: 'taprt',
+		chainParamsHrp: hrp(),
 		internalKey: pub(41),
 		genScriptKey: () => ({ pubKey: pub(42) }),
 		outputIndex: 0,

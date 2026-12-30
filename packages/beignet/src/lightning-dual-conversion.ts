@@ -55,7 +55,10 @@ import {
 	type RevertPass
 } from './lightning-conversion-revert';
 import { reanchorConversions } from './lightning-conversion-reanchor';
-import { settleClosedConversions } from './lightning-conversion-closed';
+import {
+	CLOSED_SETTLE,
+	settleClosedConversions
+} from './lightning-conversion-closed';
 import { settleConversions } from './lightning-conversion-settle';
 import { restoredStore } from './lightning-dual-backup';
 import {
@@ -173,6 +176,7 @@ import type {
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 import { convertedFeerate, profileRead } from './lightning-profile-view';
 import type { AssetLightningWallet } from './lightning-service';
+import { onNetwork, type JointNetwork } from './network';
 
 /**
  * The margin a host declares when its policy names none, in sat/kw: 1
@@ -511,6 +515,8 @@ export class DualConversionHost {
 	private closing: Promise<void> | undefined;
 	/** What the closed pass said in this process, by row. */
 	private readonly closedSaid = new Set<string>();
+	/** What a retraction said in this process that it did not do. */
+	private readonly retractSaid = new Set<string>();
 	/**
 	 * The registry: by attempt, and by the use key a verify's quote has, the
 	 * calls in flight of the eight members that run before a release, from
@@ -525,6 +531,7 @@ export class DualConversionHost {
 
 	constructor(
 		private readonly store: lightning.LightningStore,
+		private readonly network: JointNetwork,
 		readonly policy: { readonly feerateMarginPerKw: number },
 		private readonly onError?: (error: unknown) => void
 	) {}
@@ -1090,6 +1097,7 @@ export class DualConversionHost {
 				try {
 					const coin = await giverCoin({
 						wallet,
+						network: this.network,
 						listAssets: () => this.readAssets(wallet),
 						direction,
 						owner,
@@ -1317,7 +1325,7 @@ export class DualConversionHost {
 				const key = conversionPartKey(scope.attempt, 'exit-share');
 				const kept = this.store.transaction((tx) => tx.get(key));
 				if (kept !== undefined) return unbytes(kept);
-				const share = await exitShare(scope, ctx, (sigHash) =>
+				const share = await exitShare(this.network, scope, ctx, (sigHash) =>
 					wallet.keys.signVirtualTx({
 						key: tapgarden.keyFromRecord(scope.local.joint),
 						sigHash
@@ -1391,7 +1399,7 @@ export class DualConversionHost {
 			const raw = base64(
 				pack({
 					shares: digests,
-					evidence: exitEvidence(scope, ctx, pair, own!)
+					evidence: exitEvidence(this.network, scope, ctx, pair, own!)
 				} satisfies ExitEvidencePart)
 			);
 			const first = this.store.transaction((tx) => {
@@ -1549,8 +1557,8 @@ export class DualConversionHost {
 
 	/**
 	 * The released candidate at the lock depth, asked before this side's own
-	 * lock and again after every restart: the lock before the adoption,
-	 * regtest, not restored, the attempt `signed` and the context its, the
+	 * lock and again after every restart: the lock before the adoption, the
+	 * network, not restored, the attempt `signed` and the context its, the
 	 * candidate buried in the context's block, then its proofs. To an asset,
 	 * at both sides, the funding bundle against the funding output and the
 	 * giver's change; to bitcoin the parent's joint records, and at the
@@ -1563,7 +1571,7 @@ export class DualConversionHost {
 	): Promise<void> {
 		const { wallet } = this.ready();
 		try {
-			await verifyConversionLock(wallet, this.store, ctx);
+			await verifyConversionLock(wallet, this.store, this.network, ctx);
 		} catch (error) {
 			return this.refused(error);
 		}
@@ -1586,8 +1594,12 @@ export class DualConversionHost {
 	): Promise<void> {
 		const { wallet } = this.ready();
 		try {
-			await confirmConversionLock(wallet, this.store, ctx, (error) =>
-				this.say(error)
+			await confirmConversionLock(
+				wallet,
+				this.store,
+				this.network,
+				ctx,
+				(error) => this.say(error)
 			);
 		} catch (error) {
 			return this.refused(error);
@@ -1607,7 +1619,7 @@ export class DualConversionHost {
 	): Promise<void> {
 		const { wallet } = this.ready();
 		try {
-			await retractConversionLock(wallet, this.store, ctx);
+			await retractConversionLock(this.passIo(wallet, this.retractSaid), ctx);
 		} catch (error) {
 			return this.refused(error);
 		}
@@ -1731,17 +1743,19 @@ export class DualConversionHost {
 	 * confirm again for a conversion it recorded confirmed before the loss,
 	 * so nothing else brings those outputs home. One pass at a time in the
 	 * process: a call while one runs starts none and returns that one. Never
-	 * rejects, and does nothing with no wallet attached, or off regtest,
-	 * where no conversion runs. A detach stops it between rows. Only a
+	 * rejects, and does nothing with no wallet attached, or for one of
+	 * another network, which it says. A detach stops it between rows. Only a
 	 * restored store holds such rows: the original device projects them at
 	 * each backup and writes none.
 	 */
 	importPass(): Promise<void> {
 		if (this.importing) return this.importing;
 		const wallet = this.wallet;
-		if (!wallet || wallet.network !== 'regtest') return Promise.resolve();
+		if (!wallet) return Promise.resolve();
 		const session = this.session;
 		const io = this.passIo(wallet, this.importSaid);
+		if (!onNetwork(io, 'The restored import of conversion outputs'))
+			return Promise.resolve();
 		const run = importConversionOutputs(io, () => this.session === session)
 			.catch((error: unknown) => io.once('import', error))
 			.finally(() => {
@@ -1758,14 +1772,17 @@ export class DualConversionHost {
 	 * candidate's new block once it is buried there, by this host's own chain
 	 * reads, and quarantined again if that block leaves the chain. One pass
 	 * at a time in the process. Never rejects, and does nothing with no
-	 * wallet attached, or off regtest. A detach stops it between rows.
+	 * wallet attached, or for one of another network, which it says. A
+	 * detach stops it between rows.
 	 */
 	reanchorPass(): Promise<void> {
 		if (this.reanchoring) return this.reanchoring;
 		const wallet = this.wallet;
-		if (!wallet || wallet.network !== 'regtest') return Promise.resolve();
+		if (!wallet) return Promise.resolve();
 		const session = this.session;
 		const io = this.passIo(wallet, this.reanchorSaid);
+		if (!onNetwork(io, 'The re-anchor of retracted conversions'))
+			return Promise.resolve();
 		const run = reanchorConversions(io, () => this.session === session)
 			.catch((error: unknown) => io.once('reanchor', error))
 			.finally(() => {
@@ -1780,14 +1797,16 @@ export class DualConversionHost {
 	 * candidate before the lock, as `resume()` asks it after the re-anchor,
 	 * for the attempts `cued` and every `closed/` row. One pass at a time in
 	 * the process. Never rejects, and does nothing with no wallet attached,
-	 * or off regtest. A detach stops it between records.
+	 * or for one of another network, which it says. A detach stops it between
+	 * records.
 	 */
 	closedPass(cued: readonly string[]): Promise<void> {
 		if (this.closing) return this.closing;
 		const wallet = this.wallet;
-		if (!wallet || wallet.network !== 'regtest') return Promise.resolve();
+		if (!wallet) return Promise.resolve();
 		const session = this.session;
 		const io = this.passIo(wallet, this.closedSaid);
+		if (!onNetwork(io, CLOSED_SETTLE)) return Promise.resolve();
 		const run = settleClosedConversions(
 			io,
 			cued,
@@ -2180,6 +2199,7 @@ export class DualConversionHost {
 		return {
 			wallet,
 			store: this.store,
+			network: this.network,
 			once: (key, error): void => {
 				if (said.has(key)) return;
 				said.add(key);
@@ -2368,6 +2388,7 @@ export class DualConversionHost {
 		const { record, local, terms } = read;
 		const issuance = terms.units.issuances[0];
 		const layout = await conversionLayout({
+			network: this.network,
 			ctx,
 			raws,
 			bitcoin,
@@ -2380,6 +2401,7 @@ export class DualConversionHost {
 				loadConversionParent(
 					wallet,
 					this.store,
+					this.network,
 					ctx,
 					issuance,
 					bitcoin.parent.root

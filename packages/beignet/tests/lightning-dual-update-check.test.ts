@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import * as ecc from '@bitcoinerlab/secp256k1';
 import { initEccLib } from 'bitcoinjs-lib';
 import type { lightning } from 'doberge';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	pack,
 	unbytes,
@@ -20,6 +19,7 @@ import {
 	exerciseUpdate,
 	type UpdateWorldState
 } from './lightning-dual-update-world';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 // Run alone on an engine resolved outside the checkout, nothing else would
 // give this bitcoinjs-lib its curve for the generation 5 world's claims.
@@ -177,20 +177,15 @@ async function first(world: UpdateWorldState): Promise<void> {
 		if (broken) throw new Error('disk I/O error at /secret/path');
 		return real.transaction(fn as never);
 	}) as typeof faulty.transaction;
-	const reading = new DualFundingWallet(
-		world.devices[0].wallet,
-		faulty,
-		policy,
-		{
-			fetchProvenance: async (): Promise<never> => {
-				throw Error('Unexpected external history');
-			},
-			onError: (error): never => {
-				errors.push(error);
-				throw error;
-			}
+	const reading = dualFundingWallet(world.devices[0].wallet, faulty, policy, {
+		fetchProvenance: async (): Promise<never> => {
+			throw Error('Unexpected external history');
+		},
+		onError: (error): never => {
+			errors.push(error);
+			throw error;
 		}
-	);
+	});
 	try {
 		broken = true;
 		assert.throws(

@@ -4,7 +4,6 @@ import {
 	fixture,
 	acknowledge
 } from '../../../tests/unit/dual_funding_fixtures';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	bytes,
 	encodeFundingEvidence,
@@ -16,6 +15,7 @@ import {
 	type LocalPlan
 } from '../src/lightning-dual-funding-data';
 import type { AssetLightningWallet } from '../src/lightning-service';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 describe('replaying a dual-funded opening confirmation', () => {
 	it('keeps verified change out of wallet balances while its Bitcoin output is spent', async () => {
@@ -93,7 +93,7 @@ describe('replaying a dual-funded opening confirmation', () => {
 			},
 			freighter: { verifierContext: () => verification.context }
 		} as unknown as AssetLightningWallet;
-		const service = new DualFundingWallet(
+		const service = dualFundingWallet(
 			wallet,
 			store,
 			{

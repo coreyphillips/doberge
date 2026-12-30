@@ -26,6 +26,7 @@ import type {
 	UpdateRound,
 	HolderEvidence
 } from './lightning-dual-update-types';
+import type { JointNetwork } from './network';
 type Side = 'local' | 'remote';
 type Tree = { output: Buffer };
 type HtlcTree = Tree & {
@@ -77,6 +78,7 @@ function stableHtlcs(h: UpdateHolder['htlcs']) {
  * dust limit, which no claim of its own could pay.
  */
 export function updateRequest(
+	network: JointNetwork,
 	r: UpdateRound,
 	m: UpdateMember,
 	s: Side,
@@ -388,7 +390,7 @@ export function updateRequest(
 	const req: tapchannel.JointCommitmentRequest = {
 		firstKey: unhex(f.keys[0], 32),
 		secondKey: unhex(f.keys[1], 32),
-		chainParamsHrp: 'taprt',
+		chainParamsHrp: network.hrp,
 		stxo: true,
 		spender: true,
 		splitTree,
@@ -486,7 +488,7 @@ export function updateOutputs(
 			bitcoinValue: BigInt(d.child.outs[0].value),
 			sequence: d.child.ins[0].sequence,
 			lockTime: d.child.locktime,
-			chainParamsHrp: 'taprt',
+			chainParamsHrp: c.req.chainParamsHrp,
 			stxo: true,
 			spender: true,
 			splitTree: c.req.splitTree

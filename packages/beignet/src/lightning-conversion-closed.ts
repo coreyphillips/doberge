@@ -29,6 +29,7 @@ import {
 import { hex, unhex } from './lightning-dual-funding-data';
 import type { ConversionChannelInfo } from './lightning-engine';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
+import { onNetwork } from './network';
 
 /*
  * A released conversion whose channel closed on its candidate's own branch
@@ -48,6 +49,8 @@ const L = CONVERSION_LOCK_TEXTS;
 const C = CONVERSION_CLOSED_TEXTS;
 const CODE = BeignetLightningErrorCode.ConversionRefused;
 const CLOSED = conversionClosedKey('');
+/** What the pass below is called where it says that it did nothing. */
+export const CLOSED_SETTLE = 'The settle of closed conversions';
 const no = (text: string, cause?: unknown): never => refuse(CODE, text, cause);
 const display = (hash: Buffer): string => hex(Buffer.from(hash).reverse());
 const blockOf = (b: proof.AnchorBlock): ConversionClosedRow['block'] => ({
@@ -218,11 +221,8 @@ const closedRecord = async (
 	if (row?.block) return closedAgain(io, key, first.raw!, row);
 	if (!c) return;
 	// Confirm's scope rules: it refuses both, so this pass does.
-	if (
-		wallet.network !== 'regtest' ||
-		restoredFundingLocator(store, c.channelId)
-	)
-		return;
+	if (restoredFundingLocator(store, c.channelId)) return;
+	if (!onNetwork(io, CLOSED_SETTLE)) return;
 	const chain = wallet.chain;
 	// The depth read below must answer now: a port without it waits on nothing.
 	if (typeof chain.transactionStatus !== 'function') return;

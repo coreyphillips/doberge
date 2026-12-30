@@ -767,7 +767,9 @@ Beignet subpath (`beignet/lightning`, from one module).
   `{ attachment, fixedOutputFeeStatus, start, service, close }`.
   `attachment` is `{ auxiliaryChannels, fixedOutputFees, bind(node) }`, what
   the engine is handed when the extension attaches; `fixedOutputFees` is the
-  value given, untouched. The channel provider in it works from the moment
+  value given, untouched. `hrp` is the address prefix of the wallet's
+  [network](#networks), and `start` refuses a wallet on a network of another.
+  The channel provider in the attachment works from the moment
   the node is bound, so a channel stays enforceable whether or not the
   wallet's service runs. The hooks that need the wallet refuse until `start`
   has run: a peer's channel is turned down and its quote request refused.

@@ -16,7 +16,6 @@ import {
 	assetLightningBackup,
 	restoreAssetLightningBackup
 } from '../src/lightning-backup';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	encodeFundingEvidence,
 	normalized,
@@ -29,6 +28,7 @@ import {
 } from '../src/lightning-engine';
 import { openingFixture } from './lightning-dual-splice-fixture';
 import { fundingInternal } from './lightning-dual-splice-test-keys';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 // This bitcoinjs-lib needs its curve when the file runs alone.
 initEccLib(ecc);
@@ -151,7 +151,7 @@ describe('confirmed revocable asset balance payouts', () => {
 						transactionStatus: async () => 'absent'
 					})
 				};
-				const provider = new DualFundingWallet(
+				const provider = dualFundingWallet(
 					wallet,
 					store,
 					{ contribution: unexpected, selectContribution: unexpected },
@@ -331,7 +331,7 @@ describe('confirmed revocable asset balance payouts', () => {
 									}
 								})
 							};
-							const recovery = new DualFundingWallet(
+							const recovery = dualFundingWallet(
 								online,
 								recoveredStore,
 								{ contribution: unexpected, selectContribution: unexpected },

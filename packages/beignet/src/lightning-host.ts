@@ -45,11 +45,20 @@ import {
 	type AssetLightningStartOptions,
 	type AssetLightningWallet
 } from './lightning-service';
+import {
+	JOINT_REFUSAL,
+	jointNetwork,
+	networkNamed,
+	networksWith
+} from './network';
 
 export interface AssetLightningHostOptions<F = unknown> {
 	/** Where everything is kept: `lightningStore(backend, prefix)`. */
 	store: lightning.LightningStore;
-	/** The Taproot Asset address prefix of the network: `tapbc`, `taptb` or `taprt`. */
+	/**
+	 * The Taproot Asset address prefix of the wallet's network: `tapbc`,
+	 * `taptb` or `taprt`. `start` refuses an adapter on a network of another.
+	 */
 	hrp: string;
 	/**
 	 * What the engine may spend on the fees of a channel's fixed outputs.
@@ -235,22 +244,23 @@ export const createAssetLightningHost = <F = unknown>(
 				'this Beignet forwards no payment with an asset leg: its AUXILIARY_CHANNELS_API names no prepareForward'
 			);
 	}
+	const networks = networksWith(options.hrp);
 	// Where the wallet's own transfers have V1 split trees: on every network
-	// but regtest, and there as asked.
-	const splitTree =
-		options.hrp === 'taprt'
-			? proof.splitTreeToMake(options.splitTreeActivationHeight)
-			: mssmt.BranchVersion.V1;
+	// that names a height for them, and on regtest as asked.
+	const splitTree = networks.every(
+		(n) => n.heights.splitTreeActivationHeight !== undefined
+	)
+		? mssmt.BranchVersion.V1
+		: proof.splitTreeToMake(options.splitTreeActivationHeight);
 	const dualPolicy = options.dualFunding;
+	// The one time that the network of the channels is looked up. All that
+	// this host makes gets it from here.
+	const network = dualPolicy && jointNetwork(options.hrp);
 	if (
 		dualPolicy &&
-		(!engineApi()?.surfaces.includes('dualFunding:v1') ||
-			options.hrp !== 'taprt')
+		(!engineApi()?.surfaces.includes('dualFunding:v1') || !network)
 	)
-		refuse(
-			BeignetLightningErrorCode.Unsupported,
-			'Dual funding requires the dualFunding:v1 engine surface on regtest'
-		);
+		refuse(BeignetLightningErrorCode.Unsupported, JOINT_REFUSAL);
 	if (
 		dualPolicy?.selectSplice &&
 		!engineApi()?.surfaces.includes('assetSplice:v1')
@@ -326,8 +336,9 @@ export const createAssetLightningHost = <F = unknown>(
 		feerateMarginPerKw: margin ?? DEFAULT_CONVERSION_MARGIN_PER_KW
 	};
 	const conversions =
+		network &&
 		conversion &&
-		new DualConversionHost(options.store, conversion, options.onError);
+		new DualConversionHost(options.store, network, conversion, options.onError);
 	const closing = dualPolicy?.assetClose;
 	if (closing !== undefined && typeof closing !== 'boolean')
 		refuse(
@@ -348,7 +359,8 @@ export const createAssetLightningHost = <F = unknown>(
 			BeignetLightningErrorCode.Unsupported,
 			'The cooperative close of an asset channel requires assetSpliceRecovery and an engine that names assetClose:v1'
 		);
-	const closes = closing ? new DualCloseHost(options.store) : undefined;
+	const closes =
+		network && closing ? new DualCloseHost(options.store, network) : undefined;
 	if (dualPolicy) openingScripts();
 	if (
 		dualPolicy &&
@@ -735,15 +747,19 @@ export const createAssetLightningHost = <F = unknown>(
 					BeignetLightningErrorCode.Invalid,
 					'fetchProvenance is required'
 				);
+			// The network before the formats: with another one those differ too.
+			if (network && adapter.network !== network.name)
+				return refuse(BeignetLightningErrorCode.Unsupported, JOINT_REFUSAL);
+			const own = networkNamed(adapter.network);
+			if (!own || !networks.includes(own))
+				return refuse(
+					BeignetLightningErrorCode.Invalid,
+					`hrp ${options.hrp} is not the address prefix of the wallet's network, ${adapter.network}${own ? `: give ${own.hrp}` : ''}`
+				);
 			if (adapter.freighter.splitTree !== splitTree)
 				return refuse(
 					BeignetLightningErrorCode.Invalid,
 					'the wallet and its Lightning host must be made with the same splitTreeActivationHeight'
-				);
-			if (dualPolicy && adapter.network !== 'regtest')
-				return refuse(
-					BeignetLightningErrorCode.Unsupported,
-					'Dual funding requires the dualFunding:v1 engine surface on regtest'
 				);
 			if (startOptions.forwarding || startOptions.primary !== undefined) {
 				if (!forwards)
@@ -805,10 +821,11 @@ export const createAssetLightningHost = <F = unknown>(
 				}
 			);
 			service = started;
-			if (dualPolicy)
+			if (dualPolicy && network)
 				dual = new DualFundingWallet(
 					adapter,
 					options.store,
+					network,
 					dualPolicy,
 					startOptions,
 					declared,

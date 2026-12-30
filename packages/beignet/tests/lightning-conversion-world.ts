@@ -18,19 +18,18 @@ import {
 	fixture as fundingFixture,
 	pub
 } from '../../../tests/unit/dual_funding_fixtures';
-import { TestKeys } from '../../../tests/unit/tapgarden_fixtures';
+import {
+	testKeys,
+	type TestKeys
+} from '../../../tests/unit/tapgarden_fixtures';
 import {
 	jointFormat,
-	type JointFormat,
 	madeTree,
 	peerFormat
 } from '../../../tests/unit/joint_format';
+import { settingName } from '../../../tests/unit/joint_network';
 import { conversionTermsDigest } from '../src/lightning-conversion-terms';
-import {
-	conversionDirection,
-	DualConversionHost
-} from '../src/lightning-dual-conversion';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
+import { conversionDirection } from '../src/lightning-dual-conversion';
 import {
 	conversionAttemptKey,
 	conversionReservation,
@@ -86,6 +85,7 @@ import {
 	view
 } from './lightning-dual-update-fixture';
 import { runRound } from './lightning-dual-update-world';
+import { dualConversionHost, dualFundingWallet } from './lightning-joint-hosts';
 
 /*
  * Two hosts of one conversion over two stores (#2151 T2), as the engine
@@ -427,10 +427,12 @@ export interface MintedCoin {
 	>;
 }
 
-const minted: Partial<Record<JointFormat, Promise<MintedCoin>>> = {};
-/** Minted once per process and format: every world of one reads the same bytes. */
+/** What a world is made in: worlds of one format and one setting share their coin and their channel. */
+const madeIn = (): string => `${jointFormat()}, ${settingName()}`;
+const minted: Record<string, Promise<MintedCoin>> = {};
+/** Minted once per process and `madeIn`: every world of one reads the same bytes. */
 export const mintedCoin = (): Promise<MintedCoin> =>
-	(minted[jointFormat()] ??= (async (): Promise<MintedCoin> => {
+	(minted[madeIn()] ??= (async (): Promise<MintedCoin> => {
 		const fx = await fundingFixture();
 		const input = fx.request.inputs[0];
 		const file = proof.encodeFile(input.assets![0].provenance as never);
@@ -453,7 +455,7 @@ export const mintedCoin = (): Promise<MintedCoin> =>
 			asset: hex(asset.encodeAsset(tip.asset))
 		};
 		const seed = Buffer.alloc(32, 7);
-		const ring = new TestKeys(seed);
+		const ring = testKeys(seed);
 		if (
 			!(await ring.isLocalKey(
 				tapgarden.keyFromRecord(record.anchorKeyDescriptor!) as never
@@ -684,11 +686,10 @@ export const openChannel = (): ReturnType<typeof openingFixture> =>
 		},
 		true
 	);
-const opened: Partial<Record<JointFormat, ReturnType<typeof openingFixture>>> =
-	{};
-/** `openChannel()` made once per process and format, each world taking two fresh devices of it. */
+const opened: Record<string, ReturnType<typeof openingFixture>> = {};
+/** `openChannel()` made once per process and `madeIn`, each world taking two fresh devices of it. */
 export const openedChannel = (): ReturnType<typeof openingFixture> =>
-	(opened[jointFormat()] ??= openChannel());
+	(opened[madeIn()] ??= openChannel());
 type OpenedDevice = Awaited<
 	ReturnType<Awaited<ReturnType<typeof openingFixture>>['device']>
 >;
@@ -704,10 +705,8 @@ const openedSide = (
 	const book = new lightning.QuoteBook(store, {
 		now: (): bigint => clock.now
 	});
-	const host = new DualConversionHost(
-		store,
-		{ feerateMarginPerKw: 250 },
-		(error) => errors.push(error)
+	const host = dualConversionHost(store, { feerateMarginPerKw: 250 }, (error) =>
+		errors.push(error)
 	);
 	const node = {
 		listChannels: (): unknown[] => [],
@@ -1007,8 +1006,8 @@ export const conversionWorld = async (o: WorldOptions): Promise<World> => {
 		});
 		return world;
 	};
-	const taker = await make('taker', new TestKeys(Buffer.alloc(32, 21)));
-	const giver = await make('giver', new TestKeys(Buffer.from(coin.seed)));
+	const taker = await make('taker', testKeys(Buffer.alloc(32, 21)));
+	const giver = await make('giver', testKeys(Buffer.from(coin.seed)));
 	const rounds =
 		channel && o.secured ? await securedRound(channel, devices) : undefined;
 	taker.book.put(conversionAccepted(nodeKey('giver'), quote), 'peer');
@@ -1119,23 +1118,22 @@ const securedRound = async (
 	channel: Awaited<ReturnType<typeof openingFixture>>,
 	ds: OpenedDevice[]
 ): Promise<ByOpeningRole<UpdateRound>> => {
-	const wallets = ds.map(
-		(d) =>
-			new DualFundingWallet(
-				d.wallet,
-				d.store,
-				{
-					contribution: (): undefined => undefined,
-					selectContribution: async (): Promise<never> => {
-						throw Error('Unexpected opening');
-					}
-				},
-				{
-					fetchProvenance: async (): Promise<never> => {
-						throw Error('Unexpected external history');
-					}
+	const wallets = ds.map((d) =>
+		dualFundingWallet(
+			d.wallet,
+			d.store,
+			{
+				contribution: (): undefined => undefined,
+				selectContribution: async (): Promise<never> => {
+					throw Error('Unexpected opening');
 				}
-			)
+			},
+			{
+				fetchProvenance: async (): Promise<never> => {
+					throw Error('Unexpected external history');
+				}
+			}
+		)
 	);
 	const tx = Transaction.fromBuffer(proof.encodeTx(channel.result.transaction));
 	const rounds = await runRound(
@@ -1227,33 +1225,32 @@ export const adoptedSplice = async (
 			walletGeneration: 5 as const
 		})
 	}));
-	const wallets = devices.map(
-		(d, i) =>
-			new DualFundingWallet(
-				d.wallet,
-				d.store,
-				{
-					assetSpliceRecovery: true,
-					contribution: (): undefined => undefined,
-					selectContribution: async (): Promise<never> => {
-						throw Error('Unexpected opening');
-					},
-					selectSplice: async (): Promise<{
-						assets: [];
-						relativeSatoshis: bigint;
-						maximumFeeSats: bigint;
-					}> => ({
-						assets: [],
-						relativeSatoshis: i === initiator ? -50n : 0n,
-						maximumFeeSats: 50n
-					})
+	const wallets = devices.map((d, i) =>
+		dualFundingWallet(
+			d.wallet,
+			d.store,
+			{
+				assetSpliceRecovery: true,
+				contribution: (): undefined => undefined,
+				selectContribution: async (): Promise<never> => {
+					throw Error('Unexpected opening');
 				},
-				{
-					fetchProvenance: async (): Promise<never> => {
-						throw Error('Unexpected external history');
-					}
+				selectSplice: async (): Promise<{
+					assets: [];
+					relativeSatoshis: bigint;
+					maximumFeeSats: bigint;
+				}> => ({
+					assets: [],
+					relativeSatoshis: i === initiator ? -50n : 0n,
+					maximumFeeSats: 50n
+				})
+			},
+			{
+				fetchProvenance: async (): Promise<never> => {
+					throw Error('Unexpected external history');
 				}
-			)
+			}
+		)
 	);
 	const pair = <T>(v: T[]): [T, T] => [v[initiator], v[1 - initiator]];
 	const raw = pair(

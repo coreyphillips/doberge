@@ -13,6 +13,10 @@ import * as proof from '../proof';
 import * as psbt from '../tappsbt';
 import { FundingErrorCode, type FundingVerification } from './funding-types';
 import {
+	dualFundingNetwork,
+	type DualFundingNetwork
+} from './dual-funding-network';
+import {
 	checkSpliceBalances,
 	sameAnchor,
 	snapshotSplice,
@@ -36,7 +40,8 @@ import {
 	verifyCoins,
 	writeInputsOutputs,
 	writeSplitTree,
-	type Owner
+	type Owner,
+	type Prepared
 } from './dual-funding-plan';
 export type { DualFundingSplice, SpliceBalance } from './dual-funding-splice';
 
@@ -67,7 +72,8 @@ export type DualFundingOutput = { serialId: bigint; value: bigint } & (
 	  }
 );
 export interface DualFundingRequest {
-	chainParamsHrp: 'taprt';
+	/** Of a network on which these channels run: see `dualFundingNetwork`. */
+	chainParamsHrp: DualFundingNetwork['hrp'];
 	attemptId: Buffer;
 	/** Digest of the exact opening, acceptance and Bitcoin layout agreed by the peers. */
 	termsDigest: Buffer;
@@ -120,16 +126,19 @@ const fail = (message: string): never => {
 const hex = (b: Buffer): string => b.toString('hex');
 
 /** Copy peer-controlled data before the first asynchronous verification. */
-function snapshot(source: DualFundingRequest): DualFundingRequest {
+function snapshot(
+	source: DualFundingRequest
+): Pick<Prepared, 'network' | 'request'> {
+	const network = dualFundingNetwork(source.chainParamsHrp);
 	if (
-		source.chainParamsHrp !== 'taprt' ||
+		!network ||
 		source.version !== 2 ||
 		typeof source.stxo !== 'boolean' ||
 		typeof source.spender !== 'boolean' ||
 		(source.spender && !source.stxo) ||
 		!isSplitTree(source.splitTree)
 	)
-		fail('unsupported dual funding terms');
+		return fail('unsupported dual funding terms');
 	if (
 		!source.inputs.length ||
 		source.inputs.length > 252 ||
@@ -164,8 +173,9 @@ function snapshot(source: DualFundingRequest): DualFundingRequest {
 		splice &&
 			((id): boolean => splice.balances.some((b) => b.assetId.equals(id)))
 	);
-	return {
+	const request = {
 		...source,
+		chainParamsHrp: network.hrp,
 		balances,
 		inputs,
 		outputs,
@@ -176,6 +186,7 @@ function snapshot(source: DualFundingRequest): DualFundingRequest {
 		acceptorKey: Buffer.from(source.acceptorKey),
 		groupKey: source.groupKey && parseCompressedPubKey(source.groupKey)
 	};
+	return { network, request };
 }
 
 function checkLayout(r: DualFundingRequest): void {
@@ -267,7 +278,11 @@ function checkLayout(r: DualFundingRequest): void {
 		fail('multiple funding issuances require an authenticated group');
 }
 
-function digestLayout(r: DualFundingRequest, packets: Buffer[]): Buffer {
+function digestLayout(
+	{ tag }: DualFundingNetwork,
+	r: DualFundingRequest,
+	packets: Buffer[]
+): Buffer {
 	const w = new ByteWriter()
 		.writeBytes(r.termsDigest)
 		.writeBytes(r.attemptId)
@@ -286,8 +301,8 @@ function digestLayout(r: DualFundingRequest, packets: Buffer[]): Buffer {
 	writeSplitTree(w, r.splitTree);
 	return taggedHash(
 		r.splice
-			? 'TaprootAssets/Splice/Regtest/Layout/v1'
-			: 'TaprootAssets/DualFunding/Regtest/Layout/v1',
+			? `TaprootAssets/Splice/${tag}/Layout/v1`
+			: `TaprootAssets/DualFunding/${tag}/Layout/v1`,
 		w.toBuffer()
 	);
 }
@@ -296,12 +311,12 @@ export async function prepareDualFunding(
 	source: DualFundingRequest,
 	verification: DualFundingVerification
 ): Promise<DualFundingPlan> {
-	const request = snapshot(source);
+	const { network, request } = snapshot(source);
 	checkLayout(request);
 	const coins = await verifyCoins(request, verification);
 	const packets = buildPackets(request, coins).map((p) => psbt.encodePacket(p));
-	const layoutDigest = digestLayout(request, packets);
-	return registerPlan({ request, coins, packets, layoutDigest });
+	const layoutDigest = digestLayout(network, request, packets);
+	return registerPlan({ network, request, coins, packets, layoutDigest });
 }
 
 export function authorizeDualFunding(
@@ -325,10 +340,11 @@ export function completeDualFunding(
 	if (record.close)
 		fail('a channel close plan completes through completeChannelClose');
 	const { tx, packets, fundingRoot, prove } = assemble(record, witnesses);
+	const { tag } = record.network;
 	const finalDigest = taggedHash(
 		record.request.splice
-			? 'TaprootAssets/Splice/Regtest/Final/v1'
-			: 'TaprootAssets/DualFunding/Regtest/Final/v1',
+			? `TaprootAssets/Splice/${tag}/Final/v1`
+			: `TaprootAssets/DualFunding/${tag}/Final/v1`,
 		record.layoutDigest,
 		proof.txid(tx),
 		fundingRoot!,

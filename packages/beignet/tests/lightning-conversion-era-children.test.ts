@@ -31,7 +31,7 @@ import {
 	originalDualRecoveryLocator,
 	type DualRecoveryLocator
 } from '../src/lightning-dual-backup';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
+import type { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	bytes,
 	hex,
@@ -112,6 +112,7 @@ import {
 import { htlcSigner } from './lightning-dual-update-world';
 import { internals } from './lightning-engine-internals';
 import { fakeBackend } from './lightning-fakes';
+import { dualFundingWallet } from './lightning-joint-hosts';
 import { wholeRead } from './lightning-profile-fixture';
 
 // The views and claims build taproot outputs: this bitcoinjs-lib needs its
@@ -396,7 +397,7 @@ const seated = (d: Device, rows: Rows): Seat => {
 		...d,
 		store: counted.store,
 		counted,
-		wallet: new DualFundingWallet(
+		wallet: dualFundingWallet(
 			d.p.s.wallet,
 			counted.store,
 			{} as DualFundingPolicy,
@@ -3290,7 +3291,7 @@ describe('an HTLC claim on a child whose units its splice brought in (#2151 T5b4
 					? 'confirmed'
 					: 'absent'
 		}) as AssetLightningWallet['chain'];
-		const service = new DualFundingWallet(
+		const service = dualFundingWallet(
 			{ ...own, chain },
 			relabel,
 			{} as DualFundingPolicy,

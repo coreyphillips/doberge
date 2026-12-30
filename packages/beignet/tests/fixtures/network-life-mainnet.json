@@ -1,0 +1,454 @@
+{
+	"acts": {
+		"open with the asset": {
+			"answers": {
+				"host 1 propose": "b33c0c7d88bc8880e462477f828cca857ea060a9e52ac0bb2e5c232a04e2aac5",
+				"host 2 propose": "a6cb0e53424b0bc1e7a39ff97290eeb8599935886f68272e589a3c6d63acb3aa",
+				"host 1 describe": "9a49f31006707e05168725c447128da513978526e3a8814ed65af08435809a06",
+				"host 2 describe": "9a49f31006707e05168725c447128da513978526e3a8814ed65af08435809a06",
+				"host 1 prepare": "ffe8874db340f818d273e6d7e461cb6bd1d5ab2da432cce54418738d27031d5d",
+				"host 2 prepare": "ffe8874db340f818d273e6d7e461cb6bd1d5ab2da432cce54418738d27031d5d",
+				"host 1 prepare consent": "4f25ccaf61e5f7ab4a24c6d874c15217a874dc4e4c3ad377c94b8fcdbd20d4e6",
+				"host 2 prepare consent": "77b3963abeb29089ced1310b785d167c3dd69fc9cf0c1daf9054b319eff8053c",
+				"host 1 prepare authorize": "3b039678fb043c130d912a1394c5528e33b201ce20a4162e46cec32a9983aa8b",
+				"host 2 prepare authorize": "52980a62cf04ad8ab3ac1891ee1bb4ce524f358d59d23a4949e6ca7d2bd9ace5",
+				"host 1 prepare 2": "ffe8874db340f818d273e6d7e461cb6bd1d5ab2da432cce54418738d27031d5d",
+				"host 2 prepare 2": "ffe8874db340f818d273e6d7e461cb6bd1d5ab2da432cce54418738d27031d5d",
+				"host 1 prepare 2 finalize": "93c757ed864d8f62698543b35ff4e8a31364cb70b082a424abb0090a9006aeea",
+				"host 2 prepare 2 finalize": "93c757ed864d8f62698543b35ff4e8a31364cb70b082a424abb0090a9006aeea",
+				"host 1 signExits": "69c08af008a703072fb56de86e96473826c3928c6d7fd3bcbf6800974a9be9e7",
+				"host 2 signExits": "6571f69dd39c79d382799c0022dab4cf3197afbc4ab42edf5793ef694bede7ea",
+				"host 1 verifyExits": "fd6a02f5c0f36a0aa5d05064c606c7a96be8c076aa9802ae9c2fdfefcff2c24c",
+				"host 2 verifyExits": "b4acdf946de4023be48e15c9b92ac3e6d3e48a6d341004a17fb1e90f9382ad48",
+				"host 1 signFunding": "8a2d3c474a20f46f4f7ec91a44a8162f91ed0811a73b88bb3bc31cae1f02b1ad",
+				"host 2 signFunding": "8a2d3c474a20f46f4f7ec91a44a8162f91ed0811a73b88bb3bc31cae1f02b1ad",
+				"host 1 confirmFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 2 confirmFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"side 0": "e37db849d7824b5a1f44b539778631ffa1324ca9995c60d425283a84eae7ea5c",
+				"side 1": "a8d90fe687138e9af964db2de9e0a743afb81ba6e62a3b39dae5b3bdbf452c73"
+			},
+			"stores": {
+				"host 1": "10 b76152d8977438844ef2a0c12be6bdefca33620a986ff051df191769dc5b9998",
+				"host 2": "10 7e7a85423ae91424c9e7682a941fa430b8c35343812a27f873d530e90a2481b9"
+			}
+		},
+		"splice an opened channel": {
+			"answers": {
+				"host 3 proposeSplice": "621fc5c36cd3049b02b6f3901df2841c44f138de7236880003607e0fef10f905",
+				"host 4 proposeSplice": "a4647eb52785ca60b55f8eca950d7a07a80de1a53b82eb7d3312ba4b507363d2",
+				"host 3 prepareSplice": "a7b397c6c3438733da65c8fad7a49e5cacb2c93a5d5e0b25477f01b0d36bd842",
+				"host 4 prepareSplice": "a7b397c6c3438733da65c8fad7a49e5cacb2c93a5d5e0b25477f01b0d36bd842",
+				"host 3 prepareSplice consent": "da838d0e45a8fe274a024962493b69e346acd5ed7c3fd5a9f0ba0f94afc33220",
+				"host 4 prepareSplice consent": "852ffa2343cfcbb961bb4cbeb5e2bc5002d71a6b27ca194756fdad0d2236f317",
+				"host 3 prepareSplice authorize": "903e6ed0197f879239d6582dd93cad379f02bc773d0d2682fd2bddd6d2e0a40d",
+				"host 4 prepareSplice authorize": "e148529c2e03d964e305b7bd3723637359c52c2b0babf21910857a476503ba6d",
+				"host 3 prepareSplice finalize": "9af0c69d2fde6c708dcea1405e3a152fc5a6c22b226831b228b6eb19cf7d02bd",
+				"host 4 prepareSplice finalize": "9af0c69d2fde6c708dcea1405e3a152fc5a6c22b226831b228b6eb19cf7d02bd",
+				"host 3 signSpliceExits": "88510db9a91e9158bffd58da87e42806b368cfd261697aa91399b3a532b2b261",
+				"host 4 signSpliceExits": "b2fb53f112a179ef77ac4e003d0f83a012b7674e7f2c888ac9055ff0d1e45926",
+				"host 3 verifySpliceExits": "1de5ecef5ceb12bc3a7640c544620e010f9472ec6cba55813f50013a4e680a4f",
+				"host 4 verifySpliceExits": "9612bfc8f50eba4db37759a7b39e21295c6b31aa31f6d7b376431ccec511648f",
+				"host 3 retainSpliceExits": "f8e2fcf43c00bcfa238254b0f242dfaf42c0ec3f55fe9e4c01cb818fede7740a",
+				"host 4 retainSpliceExits": "d0ce70b33808de07c043678860495456a60ab73e460850bcbea96ae066219ca6",
+				"host 3 verifySpliceFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 3 confirmSpliceFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 4 verifySpliceFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 4 confirmSpliceFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+			},
+			"stores": {
+				"host 3": "27 2d7f770e5475c784c68375319c06cd894b5cd2124500d244277393b1485a31a0",
+				"host 4": "27 09b79c7473fe77d85b5f7c5b30082cd32d94583c30c2fa15b9cb3d4c9a73c11b"
+			}
+		},
+		"switch to the asset": {
+			"answers": {
+				"host 5 conversionTerms": "c8260b73f9b423009c634143552148c8cc4c2fe9f46dce8f0aba0ba428e76f6c",
+				"host 5 verifyConversionTerms": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+				"host 6 verifyConversionTerms": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+				"host 5 proposeConversion": "f7855c015a15c404f9beffba5690ec893732362227e894d96d5c6e3e608ec15f",
+				"host 6 proposeConversion": "53e16a50cb242302709fe2a3ec5c97b3828695004a9a00cd959609d1b9a85583",
+				"host 5 describeConversion": "3a14fca2a264d466d5927f5a74d9d57b2dcc999a14ac8f5f552f95c43e56bd58",
+				"host 5 prepareConversion": "338534c99e4ed51c16552f90e2545f0747b5279c95f834f91ec89ed4e5d27dee",
+				"host 6 prepareConversion": "338534c99e4ed51c16552f90e2545f0747b5279c95f834f91ec89ed4e5d27dee",
+				"host 5 prepareConversion consent": "951065765672647afdb42a95e006f2cc3b671f2063cc05d6d9a4bdb221eef501",
+				"host 6 prepareConversion consent": "96f7cdefeec95484d87aade68775f8b263d3f09ff4665b9c328f4ae0e9ae5f9f",
+				"host 5 prepareConversion authorize": "22b3b6f61a9d138336440d3bd465af7be55f6970fc93e22d566dd0304ac6d01a",
+				"host 6 prepareConversion authorize": "e29aa68cfe0929221935274da157b0e4409ca3558e7fb7db1ce1983f92b32aeb",
+				"host 5 prepareConversion finalize": "5823d8f4d5a0ef72fb77e187372e80b1fb94dc078642b08b18696474ebbe7e17",
+				"host 6 prepareConversion finalize": "5823d8f4d5a0ef72fb77e187372e80b1fb94dc078642b08b18696474ebbe7e17",
+				"host 5 signConversionExits": "5b48a0b6aba417698a00b782ef9202ff31de6a0cad9a7bb6d7d173786d9a59d8",
+				"host 6 signConversionExits": "155928ac0436461a2bba6d50b92339e2d12ffc1328f29ae39b42903135fd8db2",
+				"host 5 verifyConversionExits": "bfa73582d36ca68c8d161b37bc912638dceae21f450465e6f6d8e00bc0094d96",
+				"host 5 retainConversionExits": "cee4c0a556b2d2ded514d84a48e355d7fc82e09ac7df5885e739052846b8bb13",
+				"host 6 verifyConversionExits": "b174ab278e0e47327a08358c0285a8b149da6cafdd5da25fe892893240595181",
+				"host 6 retainConversionExits": "de2516907595d939e7212c123e514e4de7799e68a6135a9866cb6e9ddce8112b",
+				"host 5 signConversionFunding": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+				"host 6 signConversionFunding": "3457438416a075d58fa911fa0bf3f023aa8de60695b4de134bf4d00b2e992f07",
+				"host 6 verifyConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 confirmConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 verifyConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 confirmConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+			},
+			"stores": {
+				"host 5": "17 a8f94036d111113a21cfaf6b67a98c859a7824e35e56498fcb056ff57c54f469",
+				"host 6": "17 1852c2c7a2ba8567f95d2aec952523a5d15d78d2ac591be3a91d73eee69577a4"
+			}
+		},
+		"pay one way": {
+			"answers": {
+				"host 6 checkAssetUpdate": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 checkAssetUpdate": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 signAssetUpdateViews": "70a0ad6f19596da3ca21dbdb2c31e7e6b235fe7cee69e46fa62bcb38b8fea123",
+				"host 6 signAssetUpdateViews": "769085973e379f418fadeeba88c92498ff7cbc1633d61dd24f10f4ad97b47c91",
+				"host 6 signAssetUpdateHtlcs": "012feaf4882c5aefc1bf0c0f8f9c9cb5373b5420e169da134dbb9da1b009ddc9",
+				"host 5 signAssetUpdateHtlcs": "a7842a678c57763e31e0803a34be85e648184457688fc7df7a80bb292eb7d090",
+				"host 6 verifyAssetUpdateViews": "4b72a937492c494e352b13ea0c0765d58fe39db67e8828f72a7e1c5721817612",
+				"host 5 verifyAssetUpdateViews": "98ffb57fbe2600cb698da71affdb456409434f05dc1f228f6d6fa89e1b13b36a",
+				"host 6 retainAssetUpdatePeerViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 retainAssetUpdateViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdatePeerViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdateViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 checkAssetUpdate 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 checkAssetUpdate 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 signAssetUpdateViews 2": "06c548f1ea93621e5513a0b12b68570f53a0ca963dccc11c0323aecfd291d244",
+				"host 6 signAssetUpdateViews 2": "243e518858be2d908465506d13ded6729885c2dcf09189c14edb6f225d5cc060",
+				"host 6 signAssetUpdateHtlcs 2": "cefdda9217245e6108b950ed42fd70162744f50c594b9d5ac1e19b0a914919c7",
+				"host 5 signAssetUpdateHtlcs 2": "cefdda9217245e6108b950ed42fd70162744f50c594b9d5ac1e19b0a914919c7",
+				"host 6 verifyAssetUpdateViews 2": "a9ecd868310359698b3167beb642d84f99ce66f0ca48f1907fec0a936d7f2185",
+				"host 5 verifyAssetUpdateViews 2": "9e43c6c0580e2558bff945ea176ab7c597f93c32352141fad4a4cc660dee7349",
+				"host 6 retainAssetUpdatePeerViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 retainAssetUpdateViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdatePeerViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdateViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+			},
+			"stores": {
+				"host 5": "34 4bd159196a67f3fbeb43b33fede494b7971ac375f7e85952ce742cf84f1c4748",
+				"host 6": "34 9c2345fc5378bd38fe32c177b3ff6c91fd8672a9b179ce042df4c6ba41f5a9b8"
+			}
+		},
+		"pay the other way": {
+			"answers": {
+				"host 6 checkAssetUpdate": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 checkAssetUpdate": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 signAssetUpdateViews": "30736a78720e838b9cf5d58825481f9abde306db1f4aa4cd1645ed954f1fc752",
+				"host 6 signAssetUpdateViews": "f822a4f36a190be2794d4d252f995fc0f15417258317287e7475e995b5173b16",
+				"host 6 signAssetUpdateHtlcs": "640d18fab5fbfe7f1867d1957ef269c6b76df71e07c31b7cfed65f710460f2b3",
+				"host 5 signAssetUpdateHtlcs": "6bdd28e4302700a0e25b93045ff69729ba83bc5c84948588595fde337dbd0ce4",
+				"host 6 verifyAssetUpdateViews": "2519dd6a3df5476e2f3e380e322c4798fa35491d0255a405ef13104e64c3169f",
+				"host 5 verifyAssetUpdateViews": "281d5b5ad4b80403767ffffa8e5cb7c04821a70a5d650660c278a6efb6784ad0",
+				"host 6 retainAssetUpdatePeerViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 retainAssetUpdateViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdatePeerViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdateViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 checkAssetUpdate 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 checkAssetUpdate 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 signAssetUpdateViews 2": "c4ba515b3e1e1f8bfef32710db06413b65cee71b24798749207bf5c9a889bae4",
+				"host 6 signAssetUpdateViews 2": "e302c7d598f39ece129efee1401aed958747d088664e01a8cb7ae651fcc6e774",
+				"host 6 signAssetUpdateHtlcs 2": "61d6ba84c439b4be6d7c828761906fb9c4d4353d9a172c858d3d59639f3fde98",
+				"host 5 signAssetUpdateHtlcs 2": "61d6ba84c439b4be6d7c828761906fb9c4d4353d9a172c858d3d59639f3fde98",
+				"host 6 verifyAssetUpdateViews 2": "1cb0ba7280c6f99d7f08b62579f4832b302f054eca04ed926b40172fdf758c93",
+				"host 5 verifyAssetUpdateViews 2": "99bb3491c1b1986fafc1134da8f380b9ca41362c66ace7acbb913f041cf18fc7",
+				"host 6 retainAssetUpdatePeerViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 retainAssetUpdateViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdatePeerViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdateViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+			},
+			"stores": {
+				"host 5": "50 165bae3c9525eecabfa85d77866131e9a00d1fb5deeede3c8d897f029634c00d",
+				"host 6": "50 6220cbd68509a798eaf23644ef9d834d15563e8b9f6c2ab104e301f36e7096ce"
+			}
+		},
+		"splice units out and in": {
+			"answers": {
+				"host 5 proposeSplice": "d20d70ae7ffe6405160c9c919ea4bf67d5cd2a9d5f89ed0109f1288d301b7088",
+				"host 6 proposeSplice": "7c20d29de80e637f4f0879790bf932cb5e0487bd8b22dacabc40154519a4138f",
+				"host 6 describeSplice": "f0e2ac5c57bf06e9953130e8f848b33fa51a25a8f09b11c5c2580c4fcdec0fbb",
+				"host 5 describeSplice": "f0e2ac5c57bf06e9953130e8f848b33fa51a25a8f09b11c5c2580c4fcdec0fbb",
+				"host 6 prepareSplice": "f9058e43ffbb469feb3756f6e3e4043b21075f32233a32984c88fee08433e964",
+				"host 5 prepareSplice": "f9058e43ffbb469feb3756f6e3e4043b21075f32233a32984c88fee08433e964",
+				"host 5 prepareSplice consent": "6abc114e9e5aaf6ca9c02d210c033873e698aacf5048fd2bfee1d1aacc0cd79d",
+				"host 6 prepareSplice consent": "b87b2592d2a90002f64d9c639bb251aa0a64abee55df49cabca104956979ac77",
+				"host 5 prepareSplice authorize": "acd7ad056f5f4cf7934417e628494d7f69e5e77bc22a5d1ebcddb942fd710035",
+				"host 6 prepareSplice authorize": "da792f3bb4773ebb78b5290d99b024d4c28ccec72be413a9ff8b17a788039899",
+				"host 5 prepareSplice finalize": "cb56668e9428ab30ddeb59c09edae78a0b65328ceed3e362a5b0eda68284277d",
+				"host 6 prepareSplice finalize": "cb56668e9428ab30ddeb59c09edae78a0b65328ceed3e362a5b0eda68284277d",
+				"host 6 spliceContribution": "dd222a8c82f07d4c94782e0d6b391cfe349d6b17e5d2710d2f73b618eab81559",
+				"host 5 spliceContribution": "1e2d286e44ca617e1cc11c135513576582f2735631fa48fba85477970ca59ab3",
+				"host 5 signSpliceExits": "b2cb71a74f1b23a8e1e2e42651eb5ef8e5f48064c044ba019e7a84012729b87a",
+				"host 6 signSpliceExits": "591f6cc7ecc24e71a17e19b6ee2e59a9cba83e4b0793134a3fd6a463bfa1f70e",
+				"host 6 signSpliceExitHtlcs": "7217b9bb7966f4fa7aac4d80818db974512b3f2368ff676852aa4bf8a8da5043",
+				"host 5 signSpliceExitHtlcs": "7217b9bb7966f4fa7aac4d80818db974512b3f2368ff676852aa4bf8a8da5043",
+				"host 6 verifySpliceExits": "49378dc15ede85749fdca8d264289aab6a6a098901065fbc15d19eae381ae29e",
+				"host 5 verifySpliceExits": "d2dead1e56b65808d804d50f4b6a23c5ca4cab21d11273bf00f133d5ca72bd8e",
+				"host 6 retainSpliceExits": "0fb346d53b9ce5278f1817d0dbf96f9accf590e4fc992664180f9e9de4ec87ec",
+				"host 5 retainSpliceExits": "8821b3fc494108d5a1a1f85b04f7c3b962eb69bc9ff37785a1c42455963f9a62",
+				"host 5 signSpliceFunding": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+				"host 6 signSpliceFunding": "770c8d0b0e3a82564860c4c5b3fb6e1d5b4cb2be7a4ff4d02088414c114761c6",
+				"host 6 verifySpliceFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 confirmSpliceFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 verifySpliceFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 confirmSpliceFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+			},
+			"stores": {
+				"host 5": "81 9c474b21c947c90bb15ccf49f3bd5b7053ba8a00126ae0e915d2b65606122e52",
+				"host 6": "80 0540ce4740b8e6f35a63a9c60868b19895ac813f9419b5e5b5961a513a67666d"
+			}
+		},
+		"pay after the splice": {
+			"answers": {
+				"host 6 checkAssetUpdate": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 checkAssetUpdate": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 signAssetUpdateViews": "4d437c1600271b774f612402fb15af287360ebac08c4f15c2f64f3eb35983807",
+				"host 6 signAssetUpdateViews": "7b24d64ba4a6a3d58dbbd97201027316fcc22a798d2a917a5c0425f694d31cd0",
+				"host 6 signAssetUpdateHtlcs": "ada30c2ab5ce67b834c1717a41ef01e0b706d71f31a7824abefb6996301fcf69",
+				"host 5 signAssetUpdateHtlcs": "36e866771e79e5a4591d827d621bd3b933a6592ff2236c4cacf635896ff97149",
+				"host 6 verifyAssetUpdateViews": "866b542c8e4d81ec669aa5381f9c0341f4685b8e5be8e8c652b19522753088bc",
+				"host 5 verifyAssetUpdateViews": "e3639f44eebb46ce95d0f438c7b6c5c50d85228ef3fc15ad8d6a59b6cc3c71b8",
+				"host 6 retainAssetUpdatePeerViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 retainAssetUpdateViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdatePeerViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdateViews": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 checkAssetUpdate 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 checkAssetUpdate 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 signAssetUpdateViews 2": "519f21f9f0f5833f9f8ec19e2c3cc008b8aced946824fcf78af0f9298058ffbb",
+				"host 6 signAssetUpdateViews 2": "16c82c7a2e7b15161074796493625c88ebb954824ac88a0fceff6ac75a23465d",
+				"host 6 signAssetUpdateHtlcs 2": "69652dc9ef40f70d7267f652de21397691f42aba020529fc71ca16cb76f1805e",
+				"host 5 signAssetUpdateHtlcs 2": "69652dc9ef40f70d7267f652de21397691f42aba020529fc71ca16cb76f1805e",
+				"host 6 verifyAssetUpdateViews 2": "61279d85e202f706b5713b33eb748bb0cb61b61f69c48f7006bb7de0cc7de2cf",
+				"host 5 verifyAssetUpdateViews 2": "1c0e7a23b1be3b4bba5e76faf82d74669316225776b592f7b1299b965a0f2b07",
+				"host 6 retainAssetUpdatePeerViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 retainAssetUpdateViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdatePeerViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retainAssetUpdateViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+			},
+			"stores": {
+				"host 5": "98 375224ac6f353fd1da24061b19d6b1c439a307ab85fb97fdbe4244d3b6998799",
+				"host 6": "97 526d5e9b39a7341bae4e7a82661720d4fc09f98247e95b1c5159213215606a0d"
+			}
+		},
+		"close together": {
+			"answers": {
+				"host 8 proposeClose": "fdaba7ffbab7785c688f9974e0f40ab3cc38319dc99e5f0cc5fc1e47db8c519d",
+				"host 7 proposeClose": "cd812eb8ff02bea5caf348aab13cf8f61f5ada96ab95a225c37402a73539c356",
+				"host 7 describeClose": "5b97d72ecf6f1e296345aa5d42cd59cea02cb723fda23a71b209fff09c896d97",
+				"host 8 describeClose": "5b97d72ecf6f1e296345aa5d42cd59cea02cb723fda23a71b209fff09c896d97",
+				"host 7 prepareClose": "673adbe48e0a1b46ac4d007b3cde147d4f869ae81c32ec10268625a85cd39334",
+				"host 8 prepareClose": "673adbe48e0a1b46ac4d007b3cde147d4f869ae81c32ec10268625a85cd39334",
+				"host 8 prepareClose consent": "eff642773bad1628e9b411db6d45eeb5097b4abb377c835134f854b6142633cb",
+				"host 7 prepareClose consent": "2fa7c6fd86d262a8716cdd31b7b1568d197e5daa58e1d0acebcc479b2280c480",
+				"host 8 prepareClose authorize": "b8ce7a02942cbe4c6914e5cde410e73cc2b259862e1232b2be40b3bde4b2f85b",
+				"host 7 prepareClose authorize": "2fae6528b052c16cdee9d551d34a7241d82426ee3cf1045b9a2a30d28cd01717",
+				"host 8 prepareClose finalize": "7e1d7b69601ee0a0cb785147e3e43d517cbf12c0ec36c2b1d294becf6cf2b5ee",
+				"host 7 prepareClose finalize": "7e1d7b69601ee0a0cb785147e3e43d517cbf12c0ec36c2b1d294becf6cf2b5ee",
+				"host 7 retainClose": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 8 retainClose": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 7 confirmClose": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 8 confirmClose": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"side 0": "d958973d9af303ca52ccc7759cba984c35e866b91976817d4c57708afe35726f",
+				"side 1": "8899b6edf3fcdf5308ff14da36371ce40d31188cdd0abf3b627c1d899dd46af6"
+			},
+			"stores": {
+				"host 7": "103 62ae041a84643015fad231ff0edcb0528492a1206f813aa9d25e8220f01a5b20",
+				"host 8": "104 925c1d32734c38ad31cd194291a92b045f5e4f0d1a14206c53709d226dc16646"
+			}
+		},
+		"close by force": {
+			"answers": {
+				"side 1 backup": "4c47674cbca78a0de6ca71b224eb38419aa577675015e0420542ebd59842368b",
+				"host 9 recoverOutput": "ac18ecd1c264421d3c55692b1bbe1ae38dd0d75b54ab99caf8a8ad86b645dc92",
+				"host 9 outputRecoveryReceipt": "cf108532cc3d5e4501076a86ae0176da54ad30252a5ff90d71011ea42be75956",
+				"host 9 restoreOutputReceipt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"side 1": "1d573bd8fa62d7f2da315b22848e6aa5d60bfdeb334df62cde257f917a707f05",
+				"host 10 recoverOutput": "5e2f7f968b6ad9847e692743b9f713ca1d6a11c0f7afb92c753fd0df02517950",
+				"side 1 restored": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+				"side 0 backup": "362b9cf33e130a0dbac6726611054e10549ab9f1798e9c57df9db010223e9835",
+				"host 11 recoverOutput": "1fe733b31dd62542a355e60b9c004ee31a55a64a543ae92c8f5abc04ff36be64",
+				"host 11 outputRecoveryReceipt": "840a25d70aa6e516c6ce8837cc2613c72fe501a12a737bdd2dbb34b2f5d6407f",
+				"host 11 restoreOutputReceipt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"side 0": "1133767502a53fcb96e93be27dbf93d3e87e08caefb5c1b09928cd8813a7ad0b",
+				"host 12 recoverOutput": "c6b97de455fca2da9d3202bcaa8863821885b3c5411fc5e6b310ec34cc203e54",
+				"side 0 restored": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+			},
+			"stores": {
+				"host 9": "99 364fc85521c17ca3f4d7cc30b9279da6733d7790ec954192b1980467d9eba829",
+				"host 10": "3 d1aa70f51ba2db5b409eff3a4ae463258e3dc7d0439eb4e98d6f9dbd679ffa50",
+				"host 11": "98 be4575f08048221185bd81817227a072feb8158a67e6230204f83a54de7ff68c",
+				"host 12": "4 9ca6da6da76a256717491a16c4f4c945fc847aa94c87e8de9d2c2adbe3ea4aa6"
+			}
+		},
+		"switch back to bitcoin": {
+			"answers": {
+				"host 5 conversionTerms": "07a7fd05f82d08edfb802843c15edb936da7bb85d54df5f150196562e81cea6d",
+				"host 5 verifyConversionTerms": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+				"host 6 verifyConversionTerms": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+				"host 5 proposeConversion": "3346122d99a7b2cecbfc3aa6ef7b456ab90b18f7af746f86f539badb18de8e9b",
+				"host 6 proposeConversion": "028e6097d6cf824151e9eff85f394fbc7b8ec0fe2d6d5e61c37858e60f7901f6",
+				"host 5 describeConversion": "61f945de0e67d0f9107ca0a6362f2f058a5a8ff80c51d7e2d0eedfec7f92d832",
+				"host 5 prepareConversion": "77d53e3f3abc47ae36f4d9f260fb1c8bcd9cb0f9bf5d5a3228f820f430ba186b",
+				"host 6 prepareConversion": "77d53e3f3abc47ae36f4d9f260fb1c8bcd9cb0f9bf5d5a3228f820f430ba186b",
+				"host 5 prepareConversion consent": "ed57796954330ca8cd9df8cd21e34bd666a48948fef976d68973485b0db5d145",
+				"host 6 prepareConversion consent": "e6f1945a908e8d018dcbbd438274ea90b0878cf91978d04c48a76a475fbbd065",
+				"host 5 prepareConversion authorize": "a35f53789ea66810ea9fae8c0c782db75494d28016205776ba4519aa4e16d72f",
+				"host 6 prepareConversion authorize": "df710c1051642ae104ac88fd1197202f5abe3923bffcc038134dd3e0710edb71",
+				"host 5 prepareConversion finalize": "3e2bd7b77d8d633f531ae8f70fee77e0bbf578b03f30069543fe99182978d39e",
+				"host 6 prepareConversion finalize": "3e2bd7b77d8d633f531ae8f70fee77e0bbf578b03f30069543fe99182978d39e",
+				"host 5 signConversionExits": "e92c3c672e42b80bdd617ad33b4d7138eb374720a10c6dcf2492b21245976ba5",
+				"host 6 signConversionExits": "e92c3c672e42b80bdd617ad33b4d7138eb374720a10c6dcf2492b21245976ba5",
+				"host 5 verifyConversionExits": "3945736e29d7330d1207cdf02aef8875b8883b891cc0b7bdf1224516ff2ea1ef",
+				"host 5 retainConversionExits": "631ebcdfe13c41a791d4ff0114b80cb18f5b3f3a1407fe203b02b9b9ea43645c",
+				"host 6 verifyConversionExits": "4484f5bd71163ae4e9fd532c1d699ae3725e486027703480299a7b7b3b701d43",
+				"host 6 retainConversionExits": "8e0c301e1f00bb4d719a66f115a7bed1e76d8d3437cf39aaaffa04e0caf98926",
+				"host 5 signConversionFunding": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+				"host 6 signConversionFunding": "8fb0fe52545b8b9b399ca1c847f794e70abdca5fa11fcd4a2ff1b5bb8e5148fe",
+				"host 6 verifyConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 confirmConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 verifyConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 confirmConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 6 retractConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 5 retractConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"giver": "d15bea02228498973badb60c2319e7c7cd08377e64dd21cd84d48adf2f4228f4",
+				"taker": "05c03f00472ea627b9ca9b558170643f577458b91a2e899023a43d0fb7f41059"
+			},
+			"stores": {
+				"host 5": "114 b98699d29989ac8965cac9b59e6377ec31df10c0cc50d193405b1ae1bc552bf5",
+				"host 6": "114 eb805059215d251f914d26d4c0fa38b2f2ddcf32e83c7c532cc80fdd58ac48e1"
+			}
+		},
+		"addresses and keys": {
+			"answers": {},
+			"stores": {}
+		},
+		"close before the lock": {
+			"answers": {
+				"host 13 conversionTerms": "72e3137a99ef3705b2fd271a123be9ac36947af9807fcb4c847a542c8fe7c04c",
+				"host 13 verifyConversionTerms": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+				"host 14 verifyConversionTerms": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+				"host 13 proposeConversion": "d1c177dce55f19755d3e3e672aa9bf8ec3156f7857f33e551099b0ec89555359",
+				"host 14 proposeConversion": "d18a0dc13ee324132c67d7c159761edcf2ec4c6258f1c4eae134075a72468913",
+				"host 13 describeConversion": "e5366dfd60bf3140e01efdbbdf6153d8c8ae0e1ad42e40e0fab930d3d59afa49",
+				"host 13 prepareConversion": "7449e8890d26d1677350fd847e43d3b8eafe1b70c1dd2bd008185899b62c98b9",
+				"host 14 prepareConversion": "7449e8890d26d1677350fd847e43d3b8eafe1b70c1dd2bd008185899b62c98b9",
+				"host 13 prepareConversion consent": "ee7b06d179f76e420fb911142fbd9c959a642c1e45afba54ab4455b58e3b8a77",
+				"host 14 prepareConversion consent": "5bca40ba1c2824824ba6310af4d8d417396a39db9a970848d677bc03902ef32f",
+				"host 13 prepareConversion authorize": "22b3b6f61a9d138336440d3bd465af7be55f6970fc93e22d566dd0304ac6d01a",
+				"host 14 prepareConversion authorize": "d0d8cee8caed1d810b881e5c4ab2f3ffca2877ca7c80611c43b8f344363a5b16",
+				"host 13 prepareConversion finalize": "f2c1e94c45b333839c0a3066b408bb2b885ca17b0e73c0d7989bce0563e39f73",
+				"host 14 prepareConversion finalize": "f2c1e94c45b333839c0a3066b408bb2b885ca17b0e73c0d7989bce0563e39f73",
+				"host 13 signConversionExits": "ff1af8e2079ed1d1b55e03cdc32280ce6f84f112bc5e27d21125818ad8740680",
+				"host 14 signConversionExits": "15257cabc9cc7ebbee8b3a607e1b68696be6833776d949369c3a9e83330da295",
+				"host 13 verifyConversionExits": "c3a03c7afcf53f11a340afa05f08d8cf3c974f076c84e9b89754e43bea2674b4",
+				"host 13 retainConversionExits": "bc3a49acd44f18ca70bfc39bfa9c4ab7e9ea6ba9daecc57b7247b0e871ef836d",
+				"host 14 verifyConversionExits": "fbfeb478872ea8b0b4553d4f4553f5af298631d5c45503a9699471595dabd115",
+				"host 14 retainConversionExits": "564656ee95028d99c72547d727ecdd0a2fea992ad7faaee0d0d24d3b6b575ad1",
+				"host 13 signConversionFunding": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+				"host 14 signConversionFunding": "c4d94c9a2bb5d921c5c1f2b12f4004407f86d7591c07a660655f4b3b83036a93"
+			},
+			"stores": {
+				"host 13": "16 1f9704af238db400167169717eddbb3dc46c6b7ff328550ed5dead79a36bb231",
+				"host 14": "16 b72cfb97f960dd8c0c879c369ac581a49152a2ea437b980b67eb8326e468927f"
+			}
+		},
+		"mined after it was undone": {
+			"answers": {
+				"host 15 conversionTerms": "72e3137a99ef3705b2fd271a123be9ac36947af9807fcb4c847a542c8fe7c04c",
+				"host 15 verifyConversionTerms": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+				"host 16 verifyConversionTerms": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+				"host 15 proposeConversion": "a0fc060b869f7579ce020bf3a725e0da1480a0b7432ffdf470f2474ac8e06776",
+				"host 16 proposeConversion": "c17cfacb47afaea7a0eab91736bb11b37fb7e24e460915026f3b62d22f36d1ad",
+				"host 15 describeConversion": "e5366dfd60bf3140e01efdbbdf6153d8c8ae0e1ad42e40e0fab930d3d59afa49",
+				"host 15 prepareConversion": "843dfb61bd51cd65a3bd7128a2f2b32a2b42569034a08d6878dccc38a543a049",
+				"host 16 prepareConversion": "843dfb61bd51cd65a3bd7128a2f2b32a2b42569034a08d6878dccc38a543a049",
+				"host 15 prepareConversion consent": "c84cb09779535a18c8970317127ad1751f17d7ec0307d79fa3070160b14d1448",
+				"host 16 prepareConversion consent": "b8fc291932fca4a8814d759bbe8a763f7e1270f3faa61adb6df1af98d00abe9d",
+				"host 15 prepareConversion authorize": "22b3b6f61a9d138336440d3bd465af7be55f6970fc93e22d566dd0304ac6d01a",
+				"host 16 prepareConversion authorize": "d0d8cee8caed1d810b881e5c4ab2f3ffca2877ca7c80611c43b8f344363a5b16",
+				"host 15 prepareConversion finalize": "532d4c9c78879ff1a79176996ea86137a76dc7209afd0992dcd83fdff916beb4",
+				"host 16 prepareConversion finalize": "532d4c9c78879ff1a79176996ea86137a76dc7209afd0992dcd83fdff916beb4",
+				"host 15 signConversionExits": "ca1a15d454515467e3155406efb52882b84f6805af8ba593b34db41040589eb8",
+				"host 16 signConversionExits": "2f6c8656d808946ebb622aa5487d78d0acd67e5b8ead813a5ea7e15b4bc6dc72",
+				"host 15 verifyConversionExits": "c3a03c7afcf53f11a340afa05f08d8cf3c974f076c84e9b89754e43bea2674b4",
+				"host 15 retainConversionExits": "2f4d20eb91068b344eb2917cc1c2bbd3593fe8558f491d7f00dcac8ae7096412",
+				"host 16 verifyConversionExits": "fbfeb478872ea8b0b4553d4f4553f5af298631d5c45503a9699471595dabd115",
+				"host 16 retainConversionExits": "6fe480bfd056eecaa44e97a1c9a88b8d4764e91f4af2b73d76c17cc81804c44e",
+				"host 15 signConversionFunding": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+				"host 16 signConversionFunding": "c4d94c9a2bb5d921c5c1f2b12f4004407f86d7591c07a660655f4b3b83036a93",
+				"host 16 revertConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 15 revertConversionFunding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+			},
+			"stores": {
+				"host 15": "16 ea403e20c9b7e084de54ca20056555ae951cd8ee08856111b3f0c75131388741",
+				"host 16": "16 44208fd29f4c2f99e1219b19637a0c634636c35492eb8fba84cc1a59025cec99"
+			}
+		},
+		"claim a payment under way": {
+			"answers": {
+				"host 17 signAssetUpdateViews": "dacb317a3a2a8cdd67d87ad834303ea54d4decd22af9cf630870a124037d37ff",
+				"host 18 signAssetUpdateViews": "edb026a27fbf5e805ca87335a72a06887a4de4aaac0ac57136235f02035bcc9b",
+				"host 17 signAssetUpdateHtlcs": "0373ef3871a95cf16272a347dd135654152bc9560fc2d5144c6e2c37e94daa88",
+				"host 18 signAssetUpdateHtlcs": "056e37857579896a23c66da7a84a82c287f3714ba63419626e8e874ecc548d2b",
+				"host 17 verifyAssetUpdateViews": "ba9655e10a42816856f2cf3e5f0a62650b3f9dcb060f3bad598c9e17a31259d7",
+				"host 17 verifyAssetUpdateViews 2": "21987997f281a93e048562043a0479308c92a0a616288d78352722264a2a0294",
+				"host 18 verifyAssetUpdateViews": "14023e866b707e76451caa4510cbf5d4efeb230629b8690a262da4a180dbc0aa",
+				"host 17 retainAssetUpdatePeerViews": "fd74b527a1aa9ac61d798f8ae3f73485bb612268ef751fdc756c0155a5a430f5",
+				"host 17 retainAssetUpdatePeerViews 2": "fd74b527a1aa9ac61d798f8ae3f73485bb612268ef751fdc756c0155a5a430f5",
+				"host 17 retainAssetUpdatePeerViews 3": "27c208ac6385080b9959ba6650b132ed0e9c78c803e58b815fdf039ab54fd12f",
+				"host 17 retainAssetUpdatePeerViews 4": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 17 retainAssetUpdateViews": "c007b548ac2e3697eaec9306ba8aad90087e86c4841a0d3aa41d084d5e5fa506",
+				"host 17 retainAssetUpdateViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 17 recoverHtlc": "ba267870382947b18ec203ed1dae8be47f7c4304ff98999147af1c763b9205c1",
+				"host 17 recoverHtlc 2": "a1c5457de52b895e3809328a4c0f9a3da9e613f5a85056d13ba0a9deb926865d",
+				"host 17 recoverHtlc 3": "f5d9a9b7211d4ebc4dc091d98750f39ee92913107f48cbb49efdf5063cfa7336",
+				"host 17 recoverHtlc 4": "db05f04561b8cb0fbd92a5b89d36a92dc9dc6046c9a3871c9a512275d3ce7316",
+				"host 17 recoverHtlc 5": "226fc3c384d959f90c81aa3c0766761d436f639404bf96a67d74828714f775e2",
+				"host 17 recoverHtlc 6": "226fc3c384d959f90c81aa3c0766761d436f639404bf96a67d74828714f775e2",
+				"host 17 recoverHtlc 7": "226fc3c384d959f90c81aa3c0766761d436f639404bf96a67d74828714f775e2",
+				"host 19 recoverHtlc": "a1c5457de52b895e3809328a4c0f9a3da9e613f5a85056d13ba0a9deb926865d",
+				"host 19 recoverHtlc 2": "f5d9a9b7211d4ebc4dc091d98750f39ee92913107f48cbb49efdf5063cfa7336",
+				"host 19 recoverHtlc 3": "a1c5457de52b895e3809328a4c0f9a3da9e613f5a85056d13ba0a9deb926865d",
+				"host 19 recoverHtlc 4": "a419619fe4aa8a54df518bccf7c767dff30dfe987455d66f24b52774355a51d3",
+				"host 19 recoverHtlc 5": "a419619fe4aa8a54df518bccf7c767dff30dfe987455d66f24b52774355a51d3",
+				"host 19 recoverHtlc 6": "a419619fe4aa8a54df518bccf7c767dff30dfe987455d66f24b52774355a51d3",
+				"host 18 retainAssetUpdatePeerViews": "fd74b527a1aa9ac61d798f8ae3f73485bb612268ef751fdc756c0155a5a430f5",
+				"host 18 retainAssetUpdatePeerViews 2": "fd74b527a1aa9ac61d798f8ae3f73485bb612268ef751fdc756c0155a5a430f5",
+				"host 18 retainAssetUpdatePeerViews 3": "27c208ac6385080b9959ba6650b132ed0e9c78c803e58b815fdf039ab54fd12f",
+				"host 18 retainAssetUpdatePeerViews 4": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+				"host 18 retainAssetUpdateViews": "c007b548ac2e3697eaec9306ba8aad90087e86c4841a0d3aa41d084d5e5fa506",
+				"host 18 retainAssetUpdateViews 2": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+			},
+			"stores": {
+				"host 17": "18 30e031741f054c1b106e7f2bd43e7059df8270dbd756a4fb682f23a7715793f6",
+				"host 18": "16 a757191a8fa84fe37a93019a2414b4543c195680a8c2fcc35798120c98816cd5",
+				"host 19": "3 abae259562a882fbcb57d9d95ae7bb021794a0dade168670f6d2e084ff62d0ca"
+			}
+		}
+	},
+	"tags": {
+		"open with the asset: opening layout": "6d98ffea637df38eae3f50d9a0e9c5a27e9fdf6a007976f8d2934ea2b9428c73",
+		"open with the asset: opening proofs": "fc40226a89485213e72c16f95ec8fdeafbeac3f68a9dcc1cc212819300cda412",
+		"splice an opened channel: splice layout": "dd2c1d2572a8ec4addbaf204fe154e2a2f272491cc23a62e778d515c25049a19",
+		"splice an opened channel: splice proofs": "0d9e0befec9c2c9921297f49537ae413b06ad4ddcf52705baf8945c88bcb6827",
+		"switch to the asset: conversion layout": "2c9eb1b2bf3ad45bf683602bf7fd39d50cc537bda634e2be407144c2aff85575",
+		"switch to the asset: conversion proofs": "26800df80be645bd88b218a693709235a1dc87b2d2dcee127db98fb43bfecac3",
+		"splice units out and in: splice layout": "8a44d783bdd3c6315aa933afa7d2ca579e1cc889693b74e0b550bb512291b918",
+		"splice units out and in: splice proofs": "23039052a2240c79b71e1a4974853eece8eee1fe15c7286c2d06f0ca600bed0d",
+		"close together: close layout": "3cc80160671b9944c62f2c8a820f9120269f19cde5af50bb2bb4320a87d08fa7",
+		"close together: close proofs": "aeb1f1362ec882220f3fb0fbe7ecff72fb7e851101f5657b1639ccd44c545929",
+		"switch back to bitcoin: conversion layout": "78c4cf454b992875e3aa80032f4c8af9d40fcd588d88e0c77145f83d63288e12",
+		"switch back to bitcoin: conversion proofs": "6e3b9904cda0da8fff27b47b8a049059a3900dbe83f463bde7582f4e5d110af2",
+		"close before the lock: conversion layout": "a1571524ca6a343280204c5070e85fc043803eb727f19bf4f1e5febbc61eea3e",
+		"close before the lock: conversion proofs": "55c727733e5ead74879c6c5435b839fba0b03eb9ac8413d2d45809909188f613",
+		"mined after it was undone: conversion layout": "64951e1d04361cdb8940490cd6542c9bcf3c0c7c02e7d964bc26ba7c7b34bff7",
+		"mined after it was undone: conversion proofs": "ae891f6bfe86b417f4b5b50d51cd20ef8fff46700d11011220cb24c376f90838"
+	},
+	"address": "tapbc1qqqszqspqqzzqxj309d95w7vupwpdfzjtrcwjjknhxs2v39p5nqyetk9s9wun3vyqcss9ccqmlgawt7k2du8qxwuym69xdpncn7h8yeyswnugesyylm4fc3spqssxp7kkey4z4c8fn696rqjx3hulmknp0re5wu56gapmmrvae9c47x7pgqszrqaw4hxjan9wfek2unsvvaz7tmvda3kzmrgdaehgw33xqcrywg7mqu5k",
+	"keys": [
+		"03e47e9d43a43b93c291e1011da90c776c240f08facacba24cccf8893accf3c0e8",
+		"02484942870303136cef2725e0b3f6f60e877e8aa0bf91f9dc3a85114b65bbd901"
+	],
+	"said": [
+		"host 14: ERR_BEIGNET_LN_CONVERSION_REFUSED Asset conversion attempt ended by a close of its candidate",
+		"host 13: ERR_BEIGNET_LN_CONVERSION_REFUSED Asset conversion attempt ended by a close of its candidate",
+		"host 16: ERR_BEIGNET_LN_CONVERSION_REFUSED Asset conversion candidate confirmed after its revert, and its outcome is imported",
+		"host 15: ERR_BEIGNET_LN_CONVERSION_REFUSED Asset conversion candidate confirmed after its revert, and its outcome is imported"
+	]
+}

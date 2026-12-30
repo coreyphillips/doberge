@@ -11,6 +11,7 @@ import {
 } from 'doberge';
 import { treeOfVersion, type FormatVersion } from './lightning-dual-format';
 import type { AssetOpenPair, IAssetOpenContext } from './lightning-engine';
+import type { JointNetwork } from './network';
 
 const { V0, V1 } = mssmt.BranchVersion;
 // Both holders use one input and a single new P2TR wallet output. The longer
@@ -301,6 +302,7 @@ export function checkedPair(
 	return [pair[0], pair[1]];
 }
 export function publicRequest(
+	network: JointNetwork,
 	ctx: IAssetOpenContext,
 	pair: AssetOpenPair<Proposal>,
 	fundingKey: Buffer,
@@ -367,7 +369,7 @@ export function publicRequest(
 		}
 	}
 	return {
-		chainParamsHrp: 'taprt',
+		chainParamsHrp: network.hrp,
 		version: 2,
 		lockTime: ctx.open.locktime,
 		attemptId: ctx.attempt,

@@ -19,6 +19,7 @@ import {
 	type ITaprootAuxLeaf
 } from './lightning-engine';
 import { BeignetLightningErrorCode } from './lightning-errors';
+import { networksWith } from './network';
 import {
 	asset,
 	encoding,
@@ -232,7 +233,7 @@ export class AssetChannelProvider implements AuxiliaryProvider {
 		readonly chainParamsHrp: string,
 		private readonly options: AssetChannelProviderOptions = {}
 	) {
-		if (!['tapbc', 'taptb', 'taprt'].includes(chainParamsHrp))
+		if (!networksWith(chainParamsHrp).length)
 			throw new TapError(
 				BeignetLightningErrorCode.Channel,
 				'Unsupported asset channel network'

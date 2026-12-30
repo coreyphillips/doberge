@@ -15,7 +15,6 @@ import {
 	spliceBundle
 } from '../../../tests/unit/joint_format';
 import { FORMAT_CHANGED, versionOfTree } from '../src/lightning-dual-format';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
 import type { WalletSplicePlan } from '../src/lightning-dual-splice';
 import {
 	bytes,
@@ -35,6 +34,7 @@ import {
 	ownSpliceRows,
 	planAsVersion1
 } from './lightning-dual-splice-fixture';
+import { dualFundingWallet } from './lightning-joint-hosts';
 import {
 	readSpliceRecord,
 	spliceKey,
@@ -165,8 +165,8 @@ async function fixture(
 		}
 	};
 	const providers = () =>
-		devices.map(
-			(d, i) => new DualFundingWallet(d.wallet, d.store, policies[i], options)
+		devices.map((d, i) =>
+			dualFundingWallet(d.wallet, d.store, policies[i], options)
 		);
 	const pair = providers();
 	const propose = async (p = pair) =>

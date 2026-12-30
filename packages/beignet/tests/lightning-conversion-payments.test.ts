@@ -35,8 +35,7 @@ import {
 	originalDualRecoveryLocator,
 	type DualRecoveryLocator
 } from '../src/lightning-dual-backup';
-import { DualConversionHost } from '../src/lightning-dual-conversion';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
+import type { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	hex,
 	pack,
@@ -153,6 +152,11 @@ import {
 	withAssetEngine,
 	type Started
 } from './lightning-fakes';
+import {
+	dualConversionHost,
+	dualFundingWallet,
+	jointRecord
+} from './lightning-joint-hosts';
 import { wholeRead } from './lightning-profile-fixture';
 
 // The views and claims build taproot outputs: this bitcoinjs-lib needs its
@@ -465,7 +469,7 @@ const seated = (d: Device, rows: Rows, channelId = d.channelId): Seat => {
 		store: counted.store,
 		counted,
 		errors,
-		wallet: new DualFundingWallet(
+		wallet: dualFundingWallet(
 			d.p.s.wallet,
 			counted.store,
 			{} as DualFundingPolicy,
@@ -1565,6 +1569,7 @@ describe('payments over a converted channel (#2151 T5b3)', function () {
 							loadConversionParent(
 								d.p.s.wallet,
 								store,
+								jointRecord(),
 								ctxOf(d.p.s),
 								{ assetId: '11'.repeat(32), amount: '1' },
 								undefined
@@ -2716,7 +2721,7 @@ describe('payments over a converted channel (#2151 T5b3)', function () {
 					at: Outcome;
 				}[] =>
 					c.pair.map((s) => {
-						const host = new DualConversionHost(
+						const host = dualConversionHost(
 							s.store,
 							{ feerateMarginPerKw: 250 },
 							() => undefined
@@ -3258,6 +3263,7 @@ describe('payments over a converted channel (#2151 T5b3)', function () {
 						expect(locator.openingOutpoint, s.name).to.equal(x.outpoint);
 						await verifyPayoutReceipt(
 							s.p.s.wallet,
+							jointRecord(),
 							locator,
 							payout!,
 							readPayoutReceipt(
@@ -3359,7 +3365,7 @@ describe('payments over a converted channel (#2151 T5b3)', function () {
 						? 'confirmed'
 						: 'absent'
 			}) as AssetLightningWallet['chain'];
-			const service = new DualFundingWallet(
+			const service = dualFundingWallet(
 				{ ...own, chain },
 				s.store,
 				{} as DualFundingPolicy,

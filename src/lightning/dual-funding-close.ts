@@ -34,6 +34,10 @@ import type {
 } from './dual-funding';
 import type { ConversionUnits } from './dual-funding-conversion';
 import {
+	dualFundingNetwork,
+	type DualFundingNetwork
+} from './dual-funding-network';
+import {
 	sameAnchor,
 	verifySpliceParent,
 	type DualFundingSplice
@@ -73,6 +77,8 @@ export type ChannelCloseOutput =
 			script: Buffer;
 	  };
 export interface ChannelCloseRequest {
+	/** Of a network on which these channels run: see `dualFundingNetwork`. */
+	chainParamsHrp: DualFundingNetwork['hrp'];
 	/** 32: the engine's attempt. */
 	attemptId: Buffer;
 	/** 32: the engine's layout digest. */
@@ -120,6 +126,7 @@ export interface CompletedChannelClose {
 
 /** A request as the snapshot copies and sorts it. */
 interface Close {
+	network: DualFundingNetwork;
 	attemptId: Buffer;
 	termsDigest: Buffer;
 	initiatorKey: Buffer;
@@ -157,7 +164,9 @@ const paid = (o: DualFundingOutput, id: Buffer): bigint =>
 /** Copy peer-controlled data before the first asynchronous verification. */
 function snapshot(source: ChannelCloseRequest): Close {
 	const { parent } = source;
-	if (!isSplitTree(source.splitTree)) fail('unsupported close terms');
+	const network = dualFundingNetwork(source.chainParamsHrp);
+	if (!network || !isSplitTree(source.splitTree))
+		return fail('unsupported close terms');
 	if (
 		!source.outputs.length ||
 		source.outputs.length > 32 ||
@@ -173,6 +182,7 @@ function snapshot(source: ChannelCloseRequest): Close {
 		if (o.role === 'withdrawal' && (!o.amounts.length || o.amounts.length > 3))
 			fail('invalid withdrawal allocation');
 	return {
+		network,
 		attemptId: Buffer.from(expectLength(source.attemptId, 32, 'attempt')),
 		termsDigest: Buffer.from(expectLength(source.termsDigest, 32, 'terms')),
 		initiatorKey: parseXOnlyPubKey(source.initiatorKey),
@@ -279,7 +289,7 @@ function checkLayout(c: Close): Layout {
 	return {
 		parent,
 		view: {
-			chainParamsHrp: 'taprt',
+			chainParamsHrp: c.network.hrp,
 			attemptId: c.attemptId,
 			termsDigest: c.termsDigest,
 			initiatorKey: c.initiatorKey,
@@ -369,7 +379,7 @@ function digestClose(c: Close, value: bigint, packets: Buffer[]): Buffer {
 	for (const packet of packets) w.writeBytes(sha256(packet));
 	writeSplitTree(w, c.splitTree);
 	return taggedHash(
-		'TaprootAssets/ChannelClose/Regtest/Layout/v1',
+		`TaprootAssets/ChannelClose/${c.network.tag}/Layout/v1`,
 		w.toBuffer()
 	);
 }
@@ -404,6 +414,7 @@ export async function prepareChannelClose(
 		psbt.encodePacket(p)
 	);
 	return registerPlan({
+		network: c.network,
 		layoutDigest: digestClose(c, parent.value, packets),
 		request: view,
 		coins,
@@ -462,7 +473,7 @@ export function completeChannelClose(
 	const { tx, prove } = assemble({ ...record, request }, witnesses);
 	return {
 		transaction: proof.decodeTx(proof.encodeTx(tx, false)),
-		proofDigest: digestProofs(request.attemptId, prove()),
+		proofDigest: digestProofs(record.network, request.attemptId, prove()),
 		prove
 	};
 }
@@ -472,6 +483,7 @@ export function completeChannelClose(
  * can hold each history twice, once per holder.
  */
 function digestProofs(
+	{ tag }: DualFundingNetwork,
 	attemptId: Buffer,
 	receipts: readonly DualFundingReceipt[]
 ): Buffer {
@@ -484,7 +496,7 @@ function digestProofs(
 			.writeBytes(r.assetId)
 			.writeBytes(sha256(proof.encodeFile(r.provenance)));
 	return taggedHash(
-		'TaprootAssets/ChannelClose/Regtest/Proofs/v1',
+		`TaprootAssets/ChannelClose/${tag}/Proofs/v1`,
 		w.toBuffer()
 	);
 }

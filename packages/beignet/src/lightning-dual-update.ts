@@ -49,6 +49,7 @@ import type {
 	SignedMember
 } from './lightning-dual-update-types';
 import type { AssetOpenPair } from './lightning-engine';
+import type { JointNetwork } from './network';
 
 type Side = 'local' | 'remote';
 const holders: Side[] = ['local', 'remote'];
@@ -336,6 +337,7 @@ function checkSeedSplices(
  */
 function contexts(
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	r: UpdateRound,
 	scope?: SpliceUpdateScope,
 	sponsored = false,
@@ -354,8 +356,8 @@ function contexts(
 				m,
 				ledger,
 				views: {
-					local: updateRequest(r, m, 'local', f, ledger, sponsored),
-					remote: updateRequest(r, m, 'remote', f, ledger, sponsored)
+					local: updateRequest(network, r, m, 'local', f, ledger, sponsored),
+					remote: updateRequest(network, r, m, 'remote', f, ledger, sponsored)
 				}
 			}
 		];
@@ -415,8 +417,8 @@ function contexts(
 		const ledger = advanceLedger(r, f, prior);
 		if (era.kind === 'conversion') checkSeed(store, era, ledger, report);
 		const views = {
-			local: updateRequest(r, m, 'local', f, ledger, sponsored),
-			remote: updateRequest(r, m, 'remote', f, ledger, sponsored)
+			local: updateRequest(network, r, m, 'local', f, ledger, sponsored),
+			remote: updateRequest(network, r, m, 'remote', f, ledger, sponsored)
 		};
 		return { f, m, ledger, views };
 	});
@@ -487,6 +489,7 @@ export const CHECK_TEXTS: ReadonlySet<string> = new Set([
  */
 export function checkWalletUpdate(
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: UpdateRound,
 	onError?: (error: unknown) => void,
 	sponsored = false
@@ -498,7 +501,7 @@ export function checkWalletUpdate(
 		const agreed = spliceEvidence(store, agreementKey(r));
 		if (agreed !== undefined && agreed !== bytes(r.digest))
 			throw Error('Asset update height was agreed with another round');
-		contexts(store, r, undefined, sponsored, onError);
+		contexts(store, network, r, undefined, sponsored, onError);
 	} catch (error) {
 		if (error instanceof Error && CHECK_TEXTS.has(error.message)) throw error;
 		// The engine sends the refusal's text to the peer, so a report that
@@ -534,6 +537,7 @@ function checkBinding(
 export async function signWalletUpdate(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: UpdateRound,
 	scope?: SpliceUpdateScope,
 	sponsored = false,
@@ -541,9 +545,11 @@ export async function signWalletUpdate(
 ): Promise<Buffer> {
 	const r = copyUpdateData(source);
 	return wallet.lock('wallet', async () => {
-		if (wallet.network !== 'regtest')
-			throw Error('Joint asset updates require an enrolled regtest wallet');
-		const group = contexts(store, r, scope, sponsored, onError);
+		if (wallet.network !== network.name)
+			throw Error(
+				`Joint asset updates require an enrolled ${network.name} wallet`
+			);
+		const group = contexts(store, network, r, scope, sponsored, onError);
 		slot(store, r, scope);
 		const prior = spliceEvidence(store, scopeKey(r, scope) + 'local');
 		if (prior) return unbytes(prior);
@@ -588,6 +594,7 @@ export async function signWalletUpdate(
 }
 function jointResults(
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	r: UpdateRound,
 	pieces: AssetOpenPair<Buffer>,
 	scope?: SpliceUpdateScope,
@@ -595,7 +602,7 @@ function jointResults(
 	onError?: (error: unknown) => void
 ) {
 	checkBinding(store, r, scope);
-	const group = contexts(store, r, scope, sponsored, onError),
+	const group = contexts(store, network, r, scope, sponsored, onError),
 		mine = r.localIsInitiator ? 0 : 1;
 	if (
 		spliceEvidence(store, scopeKey(r, scope) + 'local') !== bytes(pieces[mine])
@@ -641,6 +648,7 @@ function jointResults(
 export async function signWalletUpdateHtlcs(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: UpdateRound,
 	pieces: AssetOpenPair<Buffer>,
 	signer: UpdateHtlcSigner,
@@ -651,7 +659,15 @@ export async function signWalletUpdateHtlcs(
 	const r = copyUpdateData(source),
 		pair = copyUpdateData(pieces);
 	return wallet.lock('wallet', async () => {
-		const group = jointResults(store, r, pair, scope, sponsored, onError);
+		const group = jointResults(
+			store,
+			network,
+			r,
+			pair,
+			scope,
+			sponsored,
+			onError
+		);
 		retainSplice(store, scopeKey(r, scope) + 'joints', pack(pair.map(bytes)));
 		const past = spliceEvidence(store, scopeKey(r, scope) + 'local-htlcs');
 		if (past) return unbytes(past);
@@ -696,6 +712,7 @@ export async function signWalletUpdateHtlcs(
 }
 function verify(
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	r: UpdateRound,
 	joints: AssetOpenPair<Buffer>,
 	htlcs: AssetOpenPair<Buffer>,
@@ -703,7 +720,15 @@ function verify(
 	sponsored = false,
 	onError?: (error: unknown) => void
 ) {
-	const group = jointResults(store, r, joints, scope, sponsored, onError),
+	const group = jointResults(
+			store,
+			network,
+			r,
+			joints,
+			scope,
+			sponsored,
+			onError
+		),
 		mine = r.localIsInitiator ? 0 : 1;
 	if (
 		spliceEvidence(store, scopeKey(r, scope) + 'joints') !==
@@ -754,6 +779,7 @@ function verify(
 }
 export async function verifyWalletUpdate(
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: UpdateRound,
 	input: AssetOpenPair<Buffer>,
 	htlcs: AssetOpenPair<Buffer>,
@@ -764,7 +790,16 @@ export async function verifyWalletUpdate(
 	const r = copyUpdateData(source),
 		s = copyUpdateData(input);
 	const partials = copyUpdateData(htlcs);
-	const full = verify(store, r, s, partials, scope, sponsored, onError);
+	const full = verify(
+		store,
+		network,
+		r,
+		s,
+		partials,
+		scope,
+		sponsored,
+		onError
+	);
 	retainSplice(
 		store,
 		scopeKey(r, scope) + 'partials',
@@ -778,6 +813,7 @@ export async function verifyWalletUpdate(
 }
 export async function retainWalletUpdate(
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: UpdateRound,
 	input: readonly SignedMember[],
 	scope?: SpliceUpdateScope,
@@ -796,6 +832,7 @@ export async function retainWalletUpdate(
 		);
 	const group = verify(
 		store,
+		network,
 		r,
 		[unbytes(saved[0]), unbytes(saved[1])],
 		[unbytes(partials[0]), unbytes(partials[1])],
@@ -884,6 +921,7 @@ export type PeerUpdateReceipt = Pick<
  */
 export async function retainWalletPeerUpdate(
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: UpdateRound,
 	input: readonly PeerMember[],
 	scope?: SpliceUpdateScope,
@@ -902,6 +940,7 @@ export async function retainWalletPeerUpdate(
 		);
 	const group = verify(
 		store,
+		network,
 		r,
 		[unbytes(saved[0]), unbytes(saved[1])],
 		[unbytes(partials[0]), unbytes(partials[1])],

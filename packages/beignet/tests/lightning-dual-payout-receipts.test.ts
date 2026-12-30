@@ -4,7 +4,7 @@ import { lightning, proof } from '../../../src';
 import type { DualRecoveryLocator } from '../src/lightning-dual-backup';
 import {
 	payoutsHome,
-	PayoutWallet,
+	type PayoutWallet,
 	type PendingPayout
 } from '../src/lightning-dual-payout';
 import {
@@ -15,6 +15,7 @@ import type {
 	AssetLightningStartOptions,
 	AssetLightningWallet
 } from '../src/lightning-service';
+import { payoutWallet } from './lightning-joint-hosts';
 
 const T3 = 'Recovery receipt differs from the signed terminal payout';
 const T4 = 'Recovery receipt differs from the staged payout';
@@ -94,7 +95,7 @@ function payouts(
 		keys: { isLocalKey: async (): Promise<boolean> => false }
 	} as unknown as AssetLightningWallet;
 	return {
-		wallet: new PayoutWallet(host, store, {} as AssetLightningStartOptions),
+		wallet: payoutWallet(host, store, {} as AssetLightningStartOptions),
 		store,
 		rows: (): [string, string][] =>
 			store.transaction((t) =>

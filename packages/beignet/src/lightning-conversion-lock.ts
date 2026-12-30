@@ -57,7 +57,9 @@ import type {
 	IAssetConversionFundingConfirmation
 } from './lightning-engine';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
+import type { RevertPass } from './lightning-conversion-revert';
 import type { AssetLightningWallet } from './lightning-service';
+import { onNetwork, type JointNetwork } from './network';
 
 /*
  * The conversion's lock members (beignet#2151): the funding at a block as
@@ -71,7 +73,6 @@ import type { AssetLightningWallet } from './lightning-service';
 /** What the lock members refuse with, beside the splice's lock text and the restored-mode text. */
 export const CONVERSION_LOCK_TEXTS = {
 	differs: 'Asset conversion funding confirmation differs from the attempt',
-	regtest: 'Asset conversion funding confirmation requires regtest',
 	depth: 'Asset conversion funding is not confirmed at its depth',
 	proofs: 'Asset conversion funding proofs differ from the frozen funding',
 	otherBlock: 'Asset conversion funding was confirmed at another block',
@@ -278,17 +279,19 @@ export function readConversionByAttempt(
 }
 
 /**
- * Verify's and confirm's scope: the lock in `mode`, regtest, not the
+ * Verify's and confirm's scope: the lock in `mode`, the network, not the
  * restored mode of the dual funding, then the reader.
  */
 const lockScope = (
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	c: IAssetConversionFundingConfirmation,
 	mode: ConversionLockMode
 ): ConversionLockScope => {
 	conversionLock(c, mode);
-	if (wallet.network !== 'regtest') no(L.regtest);
+	if (wallet.network !== network.name)
+		no(`Asset conversion funding confirmation requires ${network.name}`);
 	if (restoredFundingLocator(store, c.channelId)) no(RESTORED_FUNDING_TEXT);
 	return readConversionByAttempt(store, c);
 };
@@ -679,10 +682,11 @@ export async function conversionFundingChecks(
 export async function verifyConversionLock(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: IAssetConversionFundingConfirmation
 ): Promise<void> {
 	const c = conversionConfirmation(source);
-	const s = lockScope(wallet, store, c, 'verify');
+	const s = lockScope(wallet, store, network, c, 'verify');
 	afterRevert(store, c);
 	await conversionFundingChecks(wallet, s, c, 'verify');
 }
@@ -819,6 +823,7 @@ export const takerImport = async (
 export async function confirmConversionLock(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: IAssetConversionFundingConfirmation,
 	report: (error: unknown) => void = (): void => undefined
 ): Promise<void> {
@@ -827,7 +832,7 @@ export async function confirmConversionLock(
 	await wallet.lock('wallet', async () => {
 		// 1. The scope, then the per-block rule before any chain read. A
 		// revert row refuses between them.
-		const s = lockScope(wallet, store, c, 'adopt');
+		const s = lockScope(wallet, store, network, c, 'adopt');
 		afterRevert(store, c);
 		const row = store.transaction((tx) =>
 			readConversionDigest(tx, c.finalDigest)
@@ -972,16 +977,16 @@ export async function confirmConversionLock(
  * and every part, the era head and the row stay, the parent's joint
  * records stay spent and the giver's inputs stay spent, which is the
  * revert's to settle. The reader is skipped for a record it cannot find
- * (missing or abandoned), in restored mode and off regtest, but the row
- * never is: a retraction is asked again forever, so it refuses nothing for
- * a record it cannot find, and a row a restored host holds still takes its
- * own step.
+ * (missing or abandoned), in restored mode and, said once, for a wallet of
+ * another network, but the row never is: a retraction is asked again
+ * forever, so it refuses nothing for a record it cannot find, and a row a
+ * restored host holds still takes its own step.
  */
 export async function retractConversionLock(
-	wallet: AssetLightningWallet,
-	store: lightning.LightningStore,
+	io: RevertPass,
 	source: IAssetConversionFundingConfirmation
 ): Promise<void> {
+	const { wallet, store } = io;
 	const c = conversionConfirmation(source);
 	const attempt = hex(c.attempt);
 	await wallet.lock('wallet', async () => {
@@ -1005,8 +1010,8 @@ export async function retractConversionLock(
 		if (
 			record &&
 			record.state !== 'abandoned' &&
-			wallet.network === 'regtest' &&
-			!restoredFundingLocator(store, c.channelId)
+			!restoredFundingLocator(store, c.channelId) &&
+			onNetwork(io, "The check of a retracted conversion's record")
 		)
 			readConversionByAttempt(store, c);
 		const mark = (next: ConversionDigestRow): void =>

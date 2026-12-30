@@ -30,6 +30,7 @@ import {
 	spliceKey
 } from './lightning-dual-splice-store';
 import type { AssetLightningWallet } from './lightning-service';
+import type { JointNetwork } from './network';
 
 export interface SplicePrevouts {
 	scripts: readonly Buffer[];
@@ -89,6 +90,7 @@ export function verifyWitness(
 export async function signWalletSpliceFunding(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: WalletSpliceContext,
 	finalDigest: Buffer,
 	candidate: Transaction,
@@ -206,7 +208,7 @@ export async function signWalletSpliceFunding(
 	for (const out of tx.outs) psbt.addOutput(out);
 	const check = async (): Promise<void> => {
 		checkCurrent(store, ctx);
-		await loadWalletSpliceParent(wallet, store, ctx);
+		await loadWalletSpliceParent(wallet, store, network, ctx);
 		if (plain.length) {
 			if (!local.bitcoinPsbt || !wallet.anchor.checkReservedSpliceBitcoin)
 				throw Error('Cannot verify the local Bitcoin funding reservation');

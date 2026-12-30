@@ -28,9 +28,9 @@ import { BeignetLightningErrorCode, refuse } from './lightning-errors';
  * backup is never asked again for a conversion its engine confirmed before
  * the loss. This pass brings those outputs home from the backup's owned
  * rows, once the candidate is buried, by this host's own chain reads. It
- * runs from `resume()` after the late settle, on regtest only, over the
- * rows a restored store holds: the original device projects them at each
- * backup and never writes one.
+ * runs from `resume()` after the late settle, for a wallet on the host's
+ * network, over the rows a restored store holds: the original device
+ * projects them at each backup and never writes one.
  *
  * It never signs, publishes, releases a reservation or writes a conversion
  * row. Its writes are the asset store's, as confirm's and the late

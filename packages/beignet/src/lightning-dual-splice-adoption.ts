@@ -35,6 +35,7 @@ import {
 	type SpliceInventory
 } from './lightning-dual-splice-store';
 import { VerifiedFundingFiles } from './lightning-verified-files';
+import type { JointNetwork } from './network';
 
 interface Identity {
 	channelId: string;
@@ -156,12 +157,13 @@ const walkedEra = (
 async function verified(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	c: WalletSpliceObservation,
 	cache: VerifiedFundingFiles
 ) {
 	lock(c, 'verify');
-	if (wallet.network !== 'regtest')
-		throw Error('Splice confirmation requires regtest');
+	if (wallet.network !== network.name)
+		throw Error(`Splice confirmation requires ${network.name}`);
 	const era = spliceEra(store, c.channelId, { mismatch: false });
 	const admission = era?.local();
 	if (
@@ -433,11 +435,12 @@ function admittedGeneration(
 export async function verifyWalletSpliceFunding(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: WalletSpliceObservation,
 	cache = new VerifiedFundingFiles()
 ): Promise<void> {
 	const c = context(source),
-		checked = await verified(wallet, store, c, cache);
+		checked = await verified(wallet, store, network, c, cache);
 	if (
 		checked.records.some((o) => o.record.watchOnly && o.record.spentExternally)
 	) {
@@ -469,6 +472,7 @@ function put(
 export async function confirmWalletSpliceFunding(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: WalletSpliceObservation,
 	cache = new VerifiedFundingFiles()
 ): Promise<void> {
@@ -480,7 +484,7 @@ export async function confirmWalletSpliceFunding(
 			!wallet.stores.suspendAssetOutputs
 		)
 			throw Error('Wallet needs atomic splice receipt storage');
-		const verifiedFunding = await verified(wallet, store, c, cache);
+		const verifiedFunding = await verified(wallet, store, network, c, cache);
 		const { records, local, prefix, receipt, attempt } = verifiedFunding;
 		const parentOutpoint =
 			receipt.parent.fundingTxid + ':' + receipt.parent.outputIndex;

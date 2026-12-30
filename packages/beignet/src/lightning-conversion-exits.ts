@@ -66,6 +66,7 @@ import {
 	type OpeningRole
 } from './lightning-engine';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
+import type { JointNetwork } from './network';
 
 /*
  * The conversion's exits (beignet#2151): the scope every exit member
@@ -632,6 +633,7 @@ export interface SeedViews {
  * refuses refuses the splice with its text.
  */
 export const seedRequests = (
+	network: JointNetwork,
 	parts: SeedParts,
 	roles: SeedRoles,
 	views: SeedViews
@@ -700,7 +702,7 @@ export const seedRequests = (
 	const built = new Map(
 		order.map((side) => [
 			side,
-			updateRequest(round, round.members[0], side, inventory, ledger)
+			updateRequest(network, round, round.members[0], side, inventory, ledger)
 		])
 	);
 	return { local: built.get('local')!, remote: built.get('remote')! };
@@ -708,11 +710,13 @@ export const seedRequests = (
 
 /** An attempt's rows as one candidate round at N reads them: the fresh joint and payout keys and the terms' units, in initiator-holder order. */
 const candidateRequests = (
+	network: JointNetwork,
 	s: ExitScope,
 	ctx: IAssetConversionContext
 ): ReturnType<typeof updateRequest>[] => {
 	const v = s.views;
 	const { local, remote } = seedRequests(
+		network,
 		s,
 		{
 			channelId: ctx.channelId,
@@ -753,6 +757,7 @@ type ExitShare =
  * digest, so the share is an acknowledgment, equal at both hosts.
  */
 export async function exitShare(
+	network: JointNetwork,
 	s: ExitScope,
 	ctx: IAssetConversionContext,
 	sign: (sigHash: Buffer) => Promise<Buffer>
@@ -768,7 +773,7 @@ export async function exitShare(
 	const me = ctx.isInitiator ? 0 : 1;
 	const key = unhex(s.pair[me].jointKey, 32);
 	const holders: HolderShare[] = [];
-	for (const c of candidateRequests(s, ctx)) {
+	for (const c of candidateRequests(network, s, ctx)) {
 		const signed: HolderShare = [];
 		for (const { assetId, sigHash } of tapchannel.jointCommitmentDigests(
 			c.req
@@ -804,6 +809,7 @@ const publicLeaf = (
  * answered.
  */
 export function exitEvidence(
+	network: JointNetwork,
 	s: ExitScope,
 	ctx: IAssetConversionContext,
 	shares: AssetOpenPair<Buffer>,
@@ -831,7 +837,7 @@ export function exitEvidence(
 			return share;
 		})
 	);
-	const requests = candidateRequests(s, ctx);
+	const requests = candidateRequests(network, s, ctx);
 	const completed = within(X.share, () =>
 		requests.map((c, n) => {
 			const ds = tapchannel.jointCommitmentDigests(c.req);

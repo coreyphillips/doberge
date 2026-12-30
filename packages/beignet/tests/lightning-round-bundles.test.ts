@@ -5,7 +5,7 @@ import { initEccLib, Transaction } from 'bitcoinjs-lib';
 import { encoding, proof, tapchannelmsg, type lightning } from '../../../src';
 import { assetLightningBackup } from '../src/lightning-backup';
 import {
-	DualFundingWallet,
+	type DualFundingWallet,
 	type FinalOpeningFunding
 } from '../src/lightning-dual-funding';
 import {
@@ -40,6 +40,7 @@ import {
 	runRound,
 	type UpdateWorld
 } from './lightning-dual-update-world';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 // The commitments build taproot outputs: this bitcoinjs-lib needs its curve
 // when the file runs alone.
@@ -283,7 +284,7 @@ const walletOver = (
 	const unexpected = async (): Promise<never> => {
 		throw Error('Unexpected opening or external history');
 	};
-	return new DualFundingWallet(
+	return dualFundingWallet(
 		device,
 		store,
 		{

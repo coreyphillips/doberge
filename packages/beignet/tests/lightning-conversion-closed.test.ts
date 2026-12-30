@@ -5,8 +5,10 @@ import { proof, tapgarden, type TapError } from 'doberge';
 import { formatHeight, peerFormat } from '../../../tests/unit/joint_format';
 import { createAssetLightningHost, lightningStore } from '../src/lightning';
 import {
+	CLOSED_SETTLE,
 	closedConversionCue,
-	closedConversionOutputs
+	closedConversionOutputs,
+	settleClosedConversions
 } from '../src/lightning-conversion-closed';
 import type { ConversionOutcome } from '../src/lightning-conversion-outcome';
 import type { ConversionLocalPlan } from '../src/lightning-conversion-propose';
@@ -43,6 +45,7 @@ import {
 	fakeWallet,
 	withAssetEngine
 } from './lightning-fakes';
+import { dualConversionHost, jointRecord } from './lightning-joint-hosts';
 
 /*
  * A released conversion whose candidate confirms and whose channel is then
@@ -206,7 +209,7 @@ const nextProcess = async (
 	p: Party
 ): Promise<{ host: DualConversionHost; errors: unknown[] }> => {
 	const errors: unknown[] = [];
-	const host = new DualConversionHost(
+	const host = dualConversionHost(
 		p.s.store,
 		{ feerateMarginPerKw: 250 },
 		(error) => errors.push(error)
@@ -884,6 +887,48 @@ describe("a released conversion whose channel closes on its candidate before the
 			const said = g.s.errors.length;
 			await close(x, g);
 			await endedAt(x, g, at, said);
+		});
+
+		it("a wallet of another network than its host's channels: nothing written and no chain read, said once, for one record too; back on it, the settle", async function () {
+			if (!revocable()) return this.skip();
+			const x = await staged({ toAsset: true, change: true, attempt: 0x5f });
+			const g = x.giver;
+			closeOnCandidate(x);
+			await bury(x);
+			const wallet = g.s.wallet as unknown as { network: string };
+			const own = wallet.network;
+			const did = `${CLOSED_SETTLE} did nothing: the wallet is on signet, and this host's channels are on ${own}`;
+			const reads = g.reads;
+			const said = g.s.errors.length;
+			wallet.network = 'signet';
+			try {
+				for (let i = 0; i < 2; i++) await changesNothing(x, g);
+				expect(g.s.errors.slice(said).map(textOf)).to.deep.equal([did]);
+				// A pass that began before the network changed.
+				const later: string[] = [];
+				await changesNothing(x, g, () =>
+					settleClosedConversions(
+						{
+							wallet: g.s.wallet,
+							store: g.s.store,
+							network: jointRecord(),
+							once: (_, error) => later.push(textOf(error)),
+							say: () => undefined
+						},
+						[hex(x.w.attempt)],
+						() => true
+					)
+				);
+				expect(later).to.deep.equal([did]);
+			} finally {
+				wallet.network = own;
+			}
+			expect(g.reads, 'no chain read').to.equal(reads);
+			expect(closedOf(x, g)).to.equal(undefined);
+			const at = await blockOf(x);
+			const next = g.s.errors.length;
+			await close(x, g);
+			await endedAt(x, g, at, next);
 		});
 
 		it('a wallet without atomic receipt storage: said once and nothing staged, so the record does not end; with it, the settle', async function () {

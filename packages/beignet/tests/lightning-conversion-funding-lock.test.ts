@@ -1469,7 +1469,7 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 			expect(eraOf(x, g)).to.deep.equal(head);
 		});
 
-		it('with the record abandoned or missing, in restored mode or off regtest, a confirmed or staged row takes its own step and keeps its imports (S10)', async function () {
+		it('with the record abandoned or missing, in restored mode or, said once, for a wallet of another network, a confirmed or staged row takes its own step and keeps its imports (S10)', async function () {
 			if (!revocable()) return this.skip();
 			const cases = [
 				{ row: 'confirmed', why: 'abandoned' },
@@ -1513,6 +1513,7 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 						g.s.store.transaction((tx) => tx.put(k, '{}'));
 				if (c.why === 'mainnet')
 					(g.s.wallet as unknown as { network: string }).network = 'mainnet';
+				const said = g.s.errors.length;
 				await retract(x, g);
 				expect(digestOf(x, g), c.why).to.deep.equal({
 					...row,
@@ -1526,6 +1527,18 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 				if (c.row === 'confirmed')
 					expect(eraOf(x, g)).to.deep.include({ reconciling: true });
 				else expect(eraOf(x, g)).to.equal(undefined);
+				// The engine asks again for ever.
+				await retract(x, g);
+				expect(
+					g.s.errors.slice(said).map((e) => (e as Error).message),
+					c.why
+				).to.deep.equal(
+					c.why === 'mainnet'
+						? [
+								"ERR_BEIGNET_LN_CONVERSION_REFUSED: The check of a retracted conversion's record did nothing: the wallet is on mainnet, and this host's channels are on regtest"
+							]
+						: []
+				);
 			}
 		});
 

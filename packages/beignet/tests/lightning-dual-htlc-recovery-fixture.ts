@@ -19,7 +19,7 @@ import {
 	restoreAssetLightningBackup,
 	type AssetLightningBackup
 } from '../src/lightning-backup';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
+import type { DualFundingWallet } from '../src/lightning-dual-funding';
 import type {
 	SignedMember,
 	UpdateRound
@@ -30,6 +30,7 @@ import type {
 } from '../src/lightning-engine';
 import type { AssetLightningWallet } from '../src/lightning-service';
 import type { openingFixture } from './lightning-dual-splice-fixture';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 // This bitcoinjs-lib needs its curve when a file that uses this runs alone.
 initEccLib(ecc);
@@ -288,8 +289,9 @@ export async function recoverCurrentHtlc(
 		const store = restored
 			? new lightning.MemoryLightningStore()
 			: device.store;
-		if (restored) restoreAssetLightningBackup(store, frame);
-		const service = new DualFundingWallet(
+		if (restored)
+			restoreAssetLightningBackup(store, frame, { now: () => 1_000n });
+		const service = dualFundingWallet(
 			wallet,
 			store,
 			{ contribution: unexpected, selectContribution: unexpected },
@@ -590,7 +592,7 @@ export function importingService(
 			return {};
 		}
 	}) as AssetLightningWallet['freighter'];
-	const service = new DualFundingWallet(
+	const service = dualFundingWallet(
 		{
 			...world.wallet,
 			freighter,

@@ -9,7 +9,7 @@ import type {
 	CloseFinal,
 	CloseKeys
 } from '../src/lightning-close-store';
-import { DualCloseHost } from '../src/lightning-dual-close';
+import type { DualCloseHost } from '../src/lightning-dual-close';
 import {
 	fundingFiles,
 	hex,
@@ -52,6 +52,7 @@ import {
 	runRound,
 	type UpdateWorld
 } from './lightning-dual-update-world';
+import { dualCloseHost, jointRecord } from './lightning-joint-hosts';
 
 /*
  * Two wallet hosts over the parents of a cooperative close (#202 TC2), and
@@ -204,6 +205,7 @@ export class Session {
 		const { parent: funding } = await generation.loadWalletSpliceParent(
 			parent.sides[0].wallet,
 			s.stores[0],
+			jointRecord(),
 			{
 				...ctx,
 				currentParent: () => ({ ...s.state(), walletGeneration: 5 })
@@ -253,7 +255,7 @@ export class Session {
 	restart(attached = true): void {
 		this.hosts = pair(
 			this.stores.map((store, i) => {
-				const host = new DualCloseHost(store);
+				const host = dualCloseHost(store);
 				if (attached) this.attach(host, i);
 				return host;
 			})

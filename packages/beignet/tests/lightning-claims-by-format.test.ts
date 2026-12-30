@@ -14,7 +14,6 @@ import {
 } from 'doberge';
 import { pub, secret } from '../../../tests/unit/dual_funding_fixtures';
 import { inFormat, type JointFormat } from '../../../tests/unit/joint_format';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	hex,
 	unbytes,
@@ -56,6 +55,7 @@ import {
 	plainClaim
 } from './lightning-dual-htlc-recovery-fixture';
 import { exerciseUpdate } from './lightning-dual-update-world';
+import { dualFundingWallet } from './lightning-joint-hosts';
 
 // Run alone on an engine resolved outside the checkout, nothing else would
 // give this bitcoinjs-lib its curve.
@@ -165,7 +165,7 @@ const claimed = async (
 			splitTreeActivationHeight: height === 'at' ? mined : height
 		} as tapfreighter.FreighterConfig)
 	} as AssetLightningWallet;
-	const w = new DualFundingWallet(
+	const w = dualFundingWallet(
 		wallet,
 		s.store,
 		{} as DualFundingPolicy,
@@ -455,7 +455,7 @@ describe('a claim has the format of the commitment that it claims from', functio
 					needsReconciliation: true
 				};
 				for (const [me, d] of devices.entries()) {
-					const w = new DualFundingWallet(
+					const w = dualFundingWallet(
 						d.wallet,
 						d.store,
 						{} as DualFundingPolicy,
@@ -664,7 +664,7 @@ describe('a claim has the format of the commitment that it claims from', functio
 						ctx.commitment.getHash()
 					);
 					const { freighter } = w.wallet;
-					const service = new DualFundingWallet(
+					const service = dualFundingWallet(
 						{
 							...w.wallet,
 							freighter: Object.assign(Object.create(freighter), {

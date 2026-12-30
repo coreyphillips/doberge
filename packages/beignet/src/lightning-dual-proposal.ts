@@ -37,6 +37,7 @@ import {
 	type CoinChoice,
 	type UnitCoin
 } from './lightning-unit-coins';
+import type { JointNetwork } from './network';
 
 /**
  * The records of the coins that `wanted` is taken from, for the plan tagged
@@ -76,6 +77,7 @@ export function selectAssets(
 export async function createProposal(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	policy: DualFundingPolicy,
 	ctx: IAssetOpenContext
 ): Promise<Buffer> {
@@ -173,7 +175,7 @@ export async function createProposal(
 			);
 			if (!history) throw Error('Missing funding asset history');
 			const tip = proof.fileLastProof(proof.decodeFile(history));
-			const input = tappsbt.fromProofs([tip], 'taprt', 1).inputs[0];
+			const input = tappsbt.fromProofs([tip], network.hrp, 1).inputs[0];
 			if (
 				point(input.prevId.outPoint) !== r.anchorOutPoint ||
 				hex(input.prevId.scriptKey) !== r.scriptKey ||
@@ -181,7 +183,7 @@ export async function createProposal(
 			)
 				throw Error('Asset inventory differs from its provenance');
 			const challenge = await lightning.signFundingOwnershipProof(tip, {
-				chainParamsHrp: 'taprt',
+				chainParamsHrp: network.hrp,
 				signer: wallet.keys,
 				scriptKeyDerivation: derivation(r)
 			});
@@ -197,7 +199,7 @@ export async function createProposal(
 				const key = tapgarden.keyFromRecord(r.anchorKeyDescriptor!);
 				const [bip, tr] = tappsbt.bip32DerivationFromKeyDesc(
 					keychain.toPsbtKeyDescriptor(key),
-					tappsbt.hdCoinType('taprt')
+					tappsbt.hdCoinType(network.hrp)
 				);
 				template.inputs.push({
 					prevOut: input.prevId.outPoint,

@@ -28,6 +28,7 @@ import {
 	type Proposal,
 	type Side
 } from './lightning-dual-funding-data';
+import type { JointNetwork } from './network';
 
 function retained(store: lightning.LightningStore, key: string): Buffer {
 	return unbytes(admitted(stored<string>(store, key)));
@@ -209,6 +210,7 @@ export async function verifyExitShares(
 export async function loadOpeningSpliceParent(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	query: {
 		channelId: string;
 		peer: string;
@@ -222,8 +224,8 @@ export async function loadOpeningSpliceParent(
 	minimumDepth: number;
 	groupKey?: Buffer;
 }> {
-	if (wallet.network !== 'regtest' || query.stateNumber !== 0n)
-		throw Error('Expected the original regtest opening state');
+	if (wallet.network !== network.name || query.stateNumber !== 0n)
+		throw Error(`Expected the original ${network.name} opening state`);
 	// The opening's loader alone: a conversion era is refused with the
 	// no-opening text, and the splice's generation sends it to
 	// `loadConversionSpliceParent`.
@@ -355,7 +357,7 @@ export async function loadOpeningSpliceParent(
 	}
 	const jointInputs = tappsbt.fromProofs(
 		histories.map(proof.fileLastProof),
-		'taprt',
+		network.hrp,
 		tappsbt.VPacketVersion.V1
 	);
 	const localOrder = [pair[localIndex], pair[1 - localIndex]];
@@ -418,7 +420,7 @@ export async function loadOpeningSpliceParent(
  * round's secured state on it, as it does for the opening. Prepare signs
  * the old joint input over this parent with `localJointKey`, so each check
  * is the opening loader's, with its text:
- * 1. regtest; the era a `ConversionEra`; the state at or above the seed;
+ * 1. the network; the era a `ConversionEra`; the state at or above the seed;
  * 2. this side's plan: the opener role at generation 5 on this channel and
  *    peer, its fresh joint key held by this wallet, and its proposal's
  *    joint and payout keys the plan's own, the joint one as the tweaked
@@ -451,6 +453,7 @@ export async function loadOpeningSpliceParent(
 export async function loadConversionSpliceParent(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	query: {
 		channelId: string;
 		peer: string;
@@ -466,14 +469,14 @@ export async function loadConversionSpliceParent(
 	parentFunding: FinalOpeningFunding;
 }> {
 	// 1. The era and the state.
-	if (wallet.network !== 'regtest')
-		throw Error('Expected the original regtest opening state');
+	if (wallet.network !== network.name)
+		throw Error(`Expected the original ${network.name} opening state`);
 	const read = spliceEra(store, query.channelId);
 	const era: ConversionEra = admitted(
 		read?.kind === 'conversion' ? read : undefined
 	);
 	if (query.stateNumber < era.seed.stateNumber)
-		throw Error('Expected the original regtest opening state');
+		throw Error(`Expected the original ${network.name} opening state`);
 	const outpoint = {
 		hash: Buffer.from(query.oldOutpoint.hash),
 		index: query.oldOutpoint.index
@@ -631,7 +634,7 @@ export async function loadConversionSpliceParent(
 	);
 	const jointInputs = tappsbt.fromProofs(
 		histories.map(proof.fileLastProof),
-		'taprt',
+		network.hrp,
 		tappsbt.VPacketVersion.V1
 	);
 	tapsend.validateAnchorInputs(

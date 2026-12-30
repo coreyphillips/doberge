@@ -20,7 +20,7 @@ import {
 	storedConversionLocal,
 	type ConversionProposal
 } from '../src/lightning-conversion-propose';
-import { DualFundingWallet } from '../src/lightning-dual-funding';
+import type { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	bytes,
 	fundingFiles,
@@ -76,12 +76,14 @@ import {
 import {
 	exitViews,
 	holderView,
-	openerCostSats
+	openerCostSats,
+	type ConvertedParent
 } from './lightning-conversion-world';
 import { fundingPrivateKey } from './lightning-dual-splice-test-keys';
 import { base, bp, view } from './lightning-dual-update-fixture';
 import { htlcSigner } from './lightning-dual-update-world';
 import { fakeBackend } from './lightning-fakes';
+import { dualFundingWallet, jointRecord } from './lightning-joint-hosts';
 
 // The views and claims build taproot outputs: this bitcoinjs-lib needs its
 // curve when a file runs alone.
@@ -324,7 +326,7 @@ export const NO_SPLICE: Seat['select'] = {
 };
 /** A funding wallet over seat `seat`'s store and its party's wallet, its policy the seat's `select`. */
 export const walletOf = (seat: Seat): DualFundingWallet => {
-	const wallet = new DualFundingWallet(
+	const wallet = dualFundingWallet(
 		seat.p.s.wallet,
 		seat.store,
 		{
@@ -1289,6 +1291,7 @@ export const corruptSeed = async (
 		{ type: 'asset' }
 	>;
 	const requests = seedRequests(
+		jointRecord(),
 		{
 			final: x.final,
 			pair: [paired[0], paired[1]],
@@ -1511,7 +1514,7 @@ export const queryOf = (
 	s: Seat,
 	outpoint: string,
 	state: bigint
-): Parameters<typeof loadConversionSpliceParent>[2] => {
+): Parameters<typeof loadConversionSpliceParent>[3] => {
 	const [txid, index] = outpoint.split(':');
 	return {
 		channelId: s.channelId,
@@ -1854,3 +1857,64 @@ export const apaWorld = async (): Promise<{
 	}
 	return { era, planted, opening };
 };
+
+/** A converted era's device as the to-bitcoin world's side takes it. */
+export const deviceOf = (s: Seat): ConvertedParent['devices'][number] => ({
+	store: s.store,
+	wallet: s.p.s.wallet
+});
+
+/** The parent of a second conversion: the era's live funding at `state`, as each seat holds it. */
+export interface SecondParent {
+	state: bigint;
+	parents: [ParentOf, ParentOf];
+	/** The opener's balance at `state`, msat: the era's seed balance when left out. */
+	opener?: bigint;
+}
+export const seedOf = (era: Era): SecondParent => ({
+	state: era.N,
+	parents: seedParents(era)
+});
+
+/** `era` as a to-bitcoin world's parent at `at`. */
+export const convertedOf = (
+	era: Era,
+	at: SecondParent
+): ConvertedParent & { env: Staged['env'] } => {
+	const p = at.parents[0];
+	const value = BigInt(p.tx.outs[p.index].value);
+	const opener =
+		at.opener ?? BigInt(era.x.w.terms.firstCommitment.balanceMsat.opener);
+	return {
+		devices: [deviceOf(era.seats[0]), deviceOf(era.seats[1])],
+		channelId: era.seats[0].channelId,
+		assetId: issuanceOf(era),
+		stateNumber: String(at.state),
+		parent: {
+			tx: proof.decodeTx(p.tx.toBuffer()),
+			index: p.index,
+			value,
+			keys: {
+				opener: unhex(p.funding.localFundingPubkey!, 33),
+				acceptor: unhex(p.funding.remoteFundingPubkey!, 33)
+			},
+			root: Buffer.from(p.fundingRoot)
+		},
+		holders: [
+			[at.parents[0].local, at.parents[0].remote],
+			[at.parents[1].local, at.parents[1].remote]
+		],
+		keyIndex: [
+			at.parents[0].funding.localFundingKeyIndex!,
+			at.parents[1].funding.localFundingKeyIndex!
+		],
+		balanceMsat: {
+			opener: String(opener),
+			acceptor: String(value * 1000n - opener)
+		},
+		env: era.x.env
+	};
+};
+
+export const takerRole = (era: Era): 'opener' | 'acceptor' =>
+	taker(era).me === 0 ? 'opener' : 'acceptor';

@@ -75,6 +75,7 @@ import {
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 import { profileUpdateHead } from './lightning-profile-view';
 import type { AssetLightningWallet } from './lightning-service';
+import type { JointNetwork } from './network';
 
 /*
  * A conversion's layout and plan (beignet#2151): what both hosts describe
@@ -450,6 +451,7 @@ export const enrolledParent = (origin: {
 export async function loadConversionParent(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: IAssetConversionContext,
 	issuance: { assetId: string; amount: string },
 	root: Buffer | undefined
@@ -503,7 +505,7 @@ export async function loadConversionParent(
 		);
 		if (b.fundingRoot !== era.funding()!.eraRoot)
 			throw Error('Missing updated holder recovery evidence');
-		const origin = await loadConversionSpliceParent(wallet, store, {
+		const origin = await loadConversionSpliceParent(wallet, store, network, {
 			channelId: ctx.channelId,
 			peer: ctx.peer,
 			oldOutpoint,
@@ -532,7 +534,7 @@ export async function loadConversionParent(
 		walletGeneration: 5,
 		...(prior !== undefined && { priorDigest: Buffer.from(prior, 'hex') })
 	};
-	const origin = await loadWalletSpliceParent(wallet, store, {
+	const origin = await loadWalletSpliceParent(wallet, store, network, {
 		...view,
 		channelId: ctx.channelId,
 		peer: ctx.peer,
@@ -559,6 +561,7 @@ export async function loadConversionParent(
 
 /** What the layout is built from: the record's, the store's and the engine's. */
 export interface ConversionLayoutInput {
+	network: JointNetwork;
 	ctx: IAssetConversionContext;
 	raws: AssetOpenPair<Buffer>;
 	bitcoin: IAssetConversionBitcoin;
@@ -983,6 +986,7 @@ export async function conversionLayout(
 	].sort(bySerial);
 	const shared = { serialId: 0n, outpoint, sequence: SEQUENCE };
 	const base = {
+		chainParamsHrp: input.network.hrp,
 		attemptId: Buffer.from(ctx.attempt),
 		termsDigest: Buffer.from(input.termsDigest),
 		initiatorKey: unhex(pair[0].jointKey, 32),

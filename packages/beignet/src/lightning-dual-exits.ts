@@ -19,6 +19,7 @@ import {
 	type Proposal,
 	type Side
 } from './lightning-dual-funding-data';
+import type { JointNetwork } from './network';
 
 export interface WalletExitInputs {
 	opening: {
@@ -45,6 +46,7 @@ interface Shares {
 	acceptor: string[];
 }
 function request(
+	network: JointNetwork,
 	ctx: WalletExitInputs,
 	pair: AssetOpenPair<ExitParticipant>,
 	holder: Side
@@ -166,7 +168,7 @@ function request(
 	return {
 		firstKey: unhex(pair[0].jointKey, 32),
 		secondKey: unhex(pair[1].jointKey, 32),
-		chainParamsHrp: 'taprt',
+		chainParamsHrp: network.hrp,
 		fundingProofs,
 		fundingOutpoint,
 		allocations,
@@ -177,6 +179,7 @@ function request(
 	};
 }
 export async function signViews(
+	network: JointNetwork,
 	ctx: WalletExitInputs,
 	pair: AssetOpenPair<ExitParticipant>,
 	sign: (digest: Buffer) => Promise<Buffer>
@@ -184,20 +187,21 @@ export async function signViews(
 	const result: Shares = { initiator: [], acceptor: [] };
 	for (const side of ['initiator', 'acceptor'] as const) {
 		for (const { sigHash } of tapchannel.jointCommitmentDigests(
-			request(ctx, pair, side)
+			request(network, ctx, pair, side)
 		))
 			result[side].push(hex(await sign(sigHash)));
 	}
 	return pack(result);
 }
 export function verifyViews(
+	network: JointNetwork,
 	ctx: WalletExitInputs,
 	pair: AssetOpenPair<ExitParticipant>,
 	proofs: AssetOpenPair<Buffer>
 ): { local: IAssetOpenExit; remote: IAssetOpenExit } {
 	const sig = proofs.map((p) => unpack<Shares>(p));
 	const resolve = (holder: Side): IAssetOpenExit => {
-		const req = request(ctx, pair, holder),
+		const req = request(network, ctx, pair, holder),
 			digests = tapchannel.jointCommitmentDigests(req);
 		if (
 			sig.some(

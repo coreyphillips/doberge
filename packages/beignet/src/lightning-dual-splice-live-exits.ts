@@ -61,6 +61,7 @@ import type {
 } from './lightning-dual-update-types';
 import type { AssetLightningWallet } from './lightning-service';
 import type { AssetOpenPair } from './lightning-engine';
+import type { JointNetwork } from './network';
 type Side = 'local' | 'remote';
 type Branch = 'parent' | 'candidate';
 const sides = ['local', 'remote'] as const;
@@ -163,6 +164,7 @@ function previousTemplate(r: SeedUpdateReceipt, side: Side, v: UpdateHolder) {
 }
 function context(
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	source: WalletSpliceContext,
 	offered: WalletSpliceExitViews
 ) {
@@ -310,6 +312,7 @@ function context(
 		const parts = era.seedParts();
 		if (!parts) throw Error('Missing original asset channel record');
 		const rebuilt = seedRequests(
+			network,
 			parts,
 			{
 				channelId: ctx.channelId,
@@ -352,26 +355,29 @@ function context(
 export function signLiveSpliceExits(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: WalletSpliceContext,
 	views: WalletSpliceExitViews,
 	sponsored = false
 ): Promise<Buffer> {
-	const c = context(store, ctx, views);
-	return signWalletUpdate(wallet, store, c.round, c.scope, sponsored);
+	const c = context(store, network, ctx, views);
+	return signWalletUpdate(wallet, store, network, c.round, c.scope, sponsored);
 }
 export function signLiveSpliceHtlcs(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: WalletSpliceContext,
 	views: WalletSpliceExitViews,
 	joints: AssetOpenPair<Buffer>,
 	signer: UpdateHtlcSigner,
 	sponsored = false
 ): Promise<Buffer> {
-	const c = context(store, ctx, views);
+	const c = context(store, network, ctx, views);
 	return signWalletUpdateHtlcs(
 		wallet,
 		store,
+		network,
 		c.round,
 		joints,
 		signer,
@@ -381,6 +387,7 @@ export function signLiveSpliceHtlcs(
 }
 export async function verifyLiveSpliceExits(
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: WalletSpliceContext,
 	views: WalletSpliceExitViews,
 	joints: AssetOpenPair<Buffer>,
@@ -388,9 +395,10 @@ export async function verifyLiveSpliceExits(
 	sponsored = false
 ): Promise<WalletSpliceAuxiliaryExits> {
 	if (!children) throw Error('Missing candidate HTLC share exchange');
-	const c = context(store, ctx, views),
+	const c = context(store, network, ctx, views),
 		[e] = await verifyWalletUpdate(
 			store,
+			network,
 			c.round,
 			joints,
 			children,
@@ -453,12 +461,13 @@ function recovery(v: UpdateHolder, e: SerializedExit, side: Side): Recovery {
 }
 export async function retainLiveSpliceExits(
 	store: lightning.LightningStore,
+	network: JointNetwork,
 	ctx: WalletSpliceContext,
 	views: WalletSpliceExitViews,
 	exact: WalletSpliceExactCommitments,
 	sponsored = false
 ): Promise<WalletSpliceExitReceipt> {
-	const c = context(store, ctx, views),
+	const c = context(store, network, ctx, views),
 		signed = copyUpdateData(exact),
 		body = (k: string): AssetOpenPair<Buffer> => {
 			const v = readSpliceRecord<[string, string]>(store, c.scope.prefix + k);
@@ -473,6 +482,7 @@ export async function retainLiveSpliceExits(
 		);
 	const [e] = await verifyWalletUpdate(
 		store,
+		network,
 		c.round,
 		body('joints'),
 		body('partials'),
@@ -481,6 +491,7 @@ export async function retainLiveSpliceExits(
 	);
 	await retainWalletUpdate(
 		store,
+		network,
 		c.round,
 		[
 			{
