@@ -89,7 +89,7 @@ export interface Life {
 	/** The disk takes nothing more, and the daemon goes on. */
 	full?: boolean;
 }
-const lifeOf = (inner: Rows): Life => {
+export const lifeOf = (inner: Rows): Life => {
 	const life: Life = { rows: inner, commits: 0, over: false };
 	let inTransaction = false;
 	let wrote = false;

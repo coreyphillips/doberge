@@ -813,7 +813,8 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 				withUnits: { count: 1, sats: 194_450 },
 				forSwitch: { count: 2, leastSats: LEAST },
 				spare: null,
-				reason: null
+				reason: null,
+				keep: null
 			});
 			await freeze(p, second);
 			await freeze(p, first);

@@ -2,6 +2,7 @@ import { lightning, rfq } from 'doberge';
 import { ROWS } from './extension-rows';
 import {
 	conversionMarkerOf,
+	isConversionQuote,
 	isConversionRequest
 } from './lightning-conversion-quote';
 import {
@@ -137,10 +138,16 @@ export class Trades {
 		);
 	}
 	/** What each quote holds of the limits now, as the host counts it. */
-	quoted(): { assetId: string; direction: Direction; units: bigint }[] {
+	quoted(): {
+		assetId: string;
+		direction: Direction;
+		units: bigint;
+		forSwitch: boolean;
+	}[] {
 		const now = BigInt(Math.floor(this.clock() / 1000));
 		return this.given().map((quote) => ({
 			...tradeOf(quote),
+			forSwitch: isConversionQuote(quote),
 			units: quotedUnits(quote, now, (peer, id) =>
 				this.store.transaction((tx) => conversionQuoteOver(tx, peer, id))
 			)

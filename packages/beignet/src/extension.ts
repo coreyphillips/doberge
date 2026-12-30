@@ -54,6 +54,7 @@ export type { AssetExtensionCloseCheck } from './extension-close';
 export type { AssetExtensionClose } from './extension-closing';
 export { ASSET_EXTENSION_CODES } from './extension-codes';
 export type { AssetExtensionCode } from './extension-codes';
+export type { AssetExtensionKeep } from './extension-coins';
 export type { AssetExtensionRole } from './extension-networks';
 export type {
 	AssetExtensionOptions,
