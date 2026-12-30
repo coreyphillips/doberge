@@ -51,7 +51,10 @@ export interface FileVerifyOptions {
 	skipChainVerificationForFinalProof?: boolean;
 	skipTimeLockValidationForFinalProof?: boolean;
 	skipTimeLockValidationForAllProofs?: boolean;
-	/** Check everything but whether the blocks are real, and ask nobody for one. */
+	/**
+	 * Check everything but whether the blocks are real and the time locks over,
+	 * and ask nobody for a block.
+	 */
 	skipHeaderVerification?: boolean;
 }
 
@@ -170,6 +173,7 @@ const verifyAssetStateTransition = async (
 		chainLookup: ctx.chainLookup,
 		blockHeight: p.blockHeight,
 		skipTimeLockValidation,
+		later: ctx.later,
 		splitTreeVersions: await proofSplitTreeVersions(
 			p,
 			ctx.splitTreeActivationHeight,
@@ -318,7 +322,8 @@ export const verifyFile = (
  *
  * Where the chain proves blocks, those of the file and of the files that it
  * carries are asked for last and all together, so a file that is wrong in
- * itself asks for none of them.
+ * itself asks for none of them. Its time locks, which go by blocks too, are
+ * looked at after them.
  */
 export const verifyFileFrom = async (
 	f: File,
@@ -332,6 +337,7 @@ export const verifyFileFrom = async (
 	if (!proven && !skipHeaderVerification)
 		return verifyProofsFrom(f, from, prev, ctx, opts);
 	const blocks: NamedBlock[] = [];
+	const locks: (() => Promise<void>)[] = [];
 	const snapshot = await verifyProofsFrom(
 		f,
 		from,
@@ -340,7 +346,8 @@ export const verifyFileFrom = async (
 			...ctx,
 			headerVerifier: async (header, height): Promise<void> => {
 				blocks.push({ header, height });
-			}
+			},
+			later: (check) => void locks.push(check)
 		},
 		opts
 	);
@@ -348,6 +355,7 @@ export const verifyFileFrom = async (
 	await proven?.ahead(blocks);
 	for (const { header, height } of blocks)
 		await ctx.headerVerifier(header, height);
+	for (const check of locks) await check();
 	return snapshot;
 };
 

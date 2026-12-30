@@ -78,6 +78,8 @@ export interface VerifierContext extends ActivationHeights {
 	 * only for files whose earlier full verification the caller can vouch for.
 	 */
 	fileVerifier?(f: File): Promise<AssetSnapshot>;
+	/** Takes the checks of time locks, for whoever runs them after the blocks. */
+	later?: (check: () => Promise<void>) => void;
 }
 
 export interface IntegrityOptions {

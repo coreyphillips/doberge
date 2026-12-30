@@ -68,6 +68,7 @@ import {
 	TapsendErrorCode,
 	type AnchorTemplate
 } from '../../src/tapsend';
+import * as packets from '../../src/tapsend/send';
 import {
 	Freighter,
 	parcelFee,
@@ -6739,6 +6740,36 @@ describe('tapfreighter where blocks are proved', function () {
 		);
 	const sentTx = (p: SendParcel): MsgTx =>
 		decodeTx(Buffer.from(p.signedTx!, 'hex'));
+	/** What `run` sends is locked by the clock until `until`. */
+	const lockedUntil = async <T>(
+		until: bigint,
+		run: () => Promise<T>
+	): Promise<T> => {
+		const module = packets as {
+			prepareOutputAssets: typeof packets.prepareOutputAssets;
+		};
+		const was = module.prepareOutputAssets;
+		module.prepareOutputAssets = (packet, ...rest): void => {
+			for (const output of packet.outputs) output.lockTime = until;
+			was(packet, ...rest);
+		};
+		try {
+			return await run();
+		} finally {
+			module.prepareOutputAssets = was;
+		}
+	};
+	const exported = async (
+		e: Env,
+		{ assetId: id, scriptKey, anchorOutPoint }: OwnedAssetRecord
+	): Promise<File> =>
+		decodeFile(
+			await e.freighter.exportProof(
+				Buffer.from(id, 'hex'),
+				Buffer.from(scriptKey, 'hex'),
+				anchorOutPoint
+			)
+		);
 	/** `file` with another amount in its last proof, and its hashes right. */
 	const altered = (file: File): File => {
 		const last = fileLastProof(file);
@@ -6767,14 +6798,7 @@ describe('tapfreighter where blocks are proved', function () {
 				})
 		])
 			await e.freighter.waitForConfirmation((await run()).id);
-		const [merged] = await live(e);
-		const file = decodeFile(
-			await e.freighter.exportProof(
-				Buffer.from(merged.assetId, 'hex'),
-				Buffer.from(merged.scriptKey, 'hex'),
-				merged.anchorOutPoint
-			)
-		);
+		const file = await exported(e, (await live(e))[0]);
 		expect(fileLastProof(file).additionalInputs).length(1);
 
 		const counts = countChain(e.cfg.chain);
@@ -6806,6 +6830,67 @@ describe('tapfreighter where blocks are proved', function () {
 			'Error: header not on the best chain'
 		);
 		expect(state.asked).length(2);
+	});
+
+	it('looks at the time locks of a file after its blocks, and at none where one of those is not there', async () => {
+		const e = await env();
+		const chain = e.cfg.chain as Chain;
+		let now = 1_900_000_000;
+		chain.meanBlockTimestamp = async (): Promise<number> => now;
+		const p = await lockedUntil(1_800_000_000n, () => pay(e, 100n));
+		const file = await exported(e, (await live(e))[0]);
+		const ctx = e.freighter.verifierContext();
+		proving(e);
+		const asked: string[] = [];
+		const noted = (of: object, name: string): void => {
+			const real = Reflect.get(of, name) as (...given: unknown[]) => unknown;
+			Reflect.set(of, name, (...given: unknown[]): unknown => {
+				asked.push(name);
+				return real.apply(of, given);
+			});
+		};
+		noted(chain.provenBlocks!, 'ahead');
+		noted(chain, 'verifyHeader');
+		noted(chain, 'meanBlockTimestamp');
+		const blocks = ['ahead', 'verifyHeader', 'verifyHeader'];
+		await verifyFile(file, ctx);
+		expect(asked).deep.equal([...blocks, 'meanBlockTimestamp']);
+
+		now = 1_700_000_000;
+		const early = await rejection(verifyFile(file, ctx));
+		expect(isTapError(early, VmErrorCode.UnfinalizedAsset)).equal(true);
+		asked.length = 0;
+		await verifyFile(file, ctx, { skipHeaderVerification: true });
+		expect(asked).deep.equal([]);
+		chain.replace(sentTx(p));
+		expect(String(await rejection(verifyFile(file, ctx)))).equal(
+			'Error: header not on the best chain'
+		);
+		expect(asked).deep.equal(blocks);
+	});
+
+	it('takes no units whose time lock is not over, though the first look at their file finds nothing wrong', async () => {
+		const e = await env(1);
+		let now = 1_900_000_000;
+		e.cfg.chain.meanBlockTimestamp = async (): Promise<number> => now;
+		const addr = await address(e, 100n, AddressVersion.V2);
+		const p = await lockedUntil(1_800_000_000n, () =>
+			e.freighter.send({ addresses: [addr], feeRate: 1 })
+		);
+		await e.freighter.waitForConfirmation(p.id);
+		const state = proving(e);
+		now = 1_700_000_000;
+		const early = await rejection(e.receiver.receive(addr));
+		expect(isTapError(early, VmErrorCode.UnfinalizedAsset)).equal(true);
+		expect(state.asked).not.deep.equal([]);
+		const { receives } = e.receiverCfg.stores;
+		expect((await receives.getReceive(encodeAddress(addr)))!.state).equal(
+			ReceiveState.Located
+		);
+		expect(await e.receiver.listBalances()).deep.equal([]);
+		now = 1_900_000_000;
+		await e.receiver.receive(addr);
+		expect((await e.receiver.listBalances())[0].balance).equal(100n);
 	});
 
 	it('counts how deep a send is by the proof of its block, and not by the height of the tip alone', async () => {

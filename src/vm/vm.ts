@@ -53,6 +53,8 @@ export interface EngineOptions {
 	/** Required unless time lock validation is skipped. */
 	chainLookup?: ChainLookup;
 	skipTimeLockValidation?: boolean;
+	/** Takes the checks of time locks, for whoever runs them after the blocks. */
+	later?: (check: () => Promise<void>) => void;
 	/**
 	 * Versions a split tree's branches may have. {@link splitTreeVersions}
 	 * without an activation height by default: V0 and V1.
@@ -392,8 +394,12 @@ export class Engine {
 						'chain lookup required for time lock validation'
 					);
 				}
-				const tip = await chain.currentHeight();
-				await checkLockTime(a, witness, this.opts.blockHeight ?? tip, chain);
+				const check = async (): Promise<void> => {
+					const tip = await chain.currentHeight();
+					await checkLockTime(a, witness, this.opts.blockHeight ?? tip, chain);
+				};
+				if (this.opts.later) this.opts.later(check);
+				else await check();
 			}
 			if (prevAsset.scriptVersion !== ScriptVersionV0) {
 				throw new VmError(VmErrorCode.InvalidScriptVersion);

@@ -2674,7 +2674,8 @@ export class Freighter {
 	}
 	/**
 	 * Where blocks are proved, refuses somebody else's file for whatever is wrong
-	 * in it, before anybody is asked for one of its blocks.
+	 * in it, before anybody is asked for one of its blocks. The file does not
+	 * count as checked by this: its blocks and time locks are not looked at.
 	 */
 	private async rightInItself(file: File): Promise<void> {
 		if (!this.cfg.chain.provenBlocks) return;

@@ -498,8 +498,8 @@ at its word:
 - Rules for proofs that begin at a height go by the time in the block's header
   as well.
 - The blocks of a file are asked for together, after everything else in it was
-  checked. While one of them has no answer the file waits, until the next block
-  or for a minute.
+  checked but its time locks, which go by blocks too. While one of them has no
+  answer the file waits, until the next block or for a minute.
 - A block with 144 more on it stays proved. It has a row in the host's store,
   under `tap/blocks/v1/`, and is not asked for again. The store keeps 10,000 of
   them. `assetLightningBackup` leaves them out, and a backup goes into a store
