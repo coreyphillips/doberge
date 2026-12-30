@@ -80,9 +80,10 @@ uses the pinned protocol with this explicit transport fix.
 Receiving to a V2 address does not work through a courier running stock
 tapd. There, receipt fails with `ERR_MAILBOX_NOT_BIDIRECTIONAL`: the stream
 closed before authentication without a server error. A dropped connection
-can cause it once, but against stock tapd every retry fails the same way. The fix has not been proposed upstream yet, and
-there is no transport that avoids the proxy. Both are tracked in
-[#46](https://github.com/coreyphillips/doberge/issues/46).
+can cause it once, but against stock tapd every retry fails the same way.
+The fix has not been proposed upstream, and there is no transport that avoids
+the proxy. [#46](https://github.com/coreyphillips/doberge/issues/46) has the
+background.
 
 Only loopback ports are published: Bitcoin RPC 18443, Electrum 60401,
 tapd REST 18089 and tapd gRPC 10029. `TAP_BITCOIND_PORT`,
@@ -564,11 +565,10 @@ database advisory lock. It is called as `lock(scope, fn)`. Calls with the
 same scope must run one at a time. Calls with different scopes must not wait
 on each other, because a call holding one scope may take another. The
 stores do not compare and set batch or parcel state, so a writer that
-bypasses the lock is not detected
-([#42](https://github.com/coreyphillips/doberge/issues/42)). The lock does
-not cover `keyIndexes.reserveNext`, so the counter must be atomic in the
-database itself. `store.keyValueStores` makes it atomic only within one
-backend object.
+bypasses the lock is not detected. The lock does not cover
+`keyIndexes.reserveNext`, so the counter must be atomic in the database
+itself. `store.keyValueStores` makes it atomic only within one backend
+object.
 
 A signed anchor is stored before broadcast. Retrying after a network failure
 rebroadcasts the same transaction rather than funding another one. A wait

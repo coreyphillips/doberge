@@ -15,15 +15,17 @@ Taproot Assets. The adapter has three entries:
   to run the Beignet installed beside the module, so start it from the
   loader's own folder.
 
-> **Young: use small amounts only.** One person writes this and runs it, and
-> nobody has reviewed its security independently. It has been run on regtest
-> and not on mainnet, so use no more than you can afford to lose. The units in
-> an open Lightning channel have no way back once the device that runs the
-> channel is lost: neither a backup nor the recovery phrase brings them home.
-> A channel that both sides fund, and so the switch of a channel between
-> bitcoin and an asset, works on regtest only. Read
+> **Young: use small amounts only.** It is tested on regtest and has run on
+> testnet4, but it has not been tested on mainnet, so use no more than you can
+> afford to lose. The units in an open Lightning channel have no way back once
+> the device that runs the channel is lost: neither a backup nor the recovery
+> phrase brings them home. A channel that both sides fund, and so the switch of
+> a channel between bitcoin and an asset, works on regtest only. Read
 > [the limits](https://github.com/coreyphillips/doberge/blob/main/docs/lightning-limits.md)
 > first.
+
+On chain, too, the recovery phrase alone brings no asset back: keep a copy of
+the wallet's asset stores with it.
 
 ## Install
 

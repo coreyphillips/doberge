@@ -31,7 +31,7 @@ import type { AssetProfileChannelView } from './lightning-profile-view';
 export const CONVERSION_FEE_WEIGHT = 3_000;
 /**
  * The asset payments in a row a conversion to an asset keeps Bitcoin for:
- * the owner's number. Ten asset HTLCs, each sent once the last has
+ * a chosen number. Ten asset HTLCs, each sent once the last has
  * settled, and each settled one moving its carrier to the payee for good,
  * so the side that holds units keeps ten carriers above its reserve. Both
  * hosts build the terms alike, so after a release a change of this trade
@@ -45,7 +45,7 @@ export const CONVERSION_PAYMENT_ROOM = 10;
  * as the one above.
  */
 const WAY_BACK_PART = 10n;
-/** The lock depth every conversion of this version names (the owner's call). */
+/** The lock depth every conversion of this version names. */
 export const CONVERSION_LOCK_DEPTH = 3;
 
 /** What `conversionTermsOf` and the two members refuse with. */

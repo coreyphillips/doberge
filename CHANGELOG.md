@@ -5,7 +5,7 @@ together under one version.
 
 ## Unreleased
 
-## 0.1.0, <day>
+## 0.1.0, 30 December 2026
 
 The first release on npm, under a new name: before it the library was called
 `ts-tap` and its adapter `@ts-tap/beignet`, and neither was on npm. An app that

@@ -7,13 +7,12 @@ It implements on-chain minting, sending, receiving, burning, proof
 import/export and proof delivery, and with Beignet it carries assets over
 Lightning channels.
 
-> **Young: use small amounts only.** One person writes doberge and runs it, and
-> nobody has reviewed its security independently. It has been run on regtest
-> and not on mainnet, so use no more than you can afford to lose. The units in
-> an open Lightning channel have no way back once the device that runs the
-> channel is lost: neither a backup nor the recovery phrase brings them home.
-> A channel that both sides fund, and so the switch of a channel between
-> bitcoin and an asset, works on regtest only. Read the
+> **Young: use small amounts only.** It is tested on regtest and has run on
+> testnet4, but it has not been tested on mainnet, so use no more than you can
+> afford to lose. The units in an open Lightning channel have no way back once
+> the device that runs the channel is lost: neither a backup nor the recovery
+> phrase brings them home. A channel that both sides fund, and so the switch of
+> a channel between bitcoin and an asset, works on regtest only. Read the
 > [known limitations](#known-limitations) first, and
 > [those of asset channels](docs/lightning-limits.md).
 >
@@ -23,6 +22,9 @@ Lightning channels.
 > minter and freighter, for example on each new block. The Beignet
 > adapter trusts its Electrum server for the best chain; see
 > [chain trust](docs/beignet.md#chain-trust).
+
+On chain, too, the recovery phrase alone brings no asset back: keep a copy of
+the wallet's asset stores with it.
 
 ## Install
 
@@ -44,7 +46,11 @@ one version. For assets without a Beignet wallet, `npm install doberge` is
 enough. They need Node `^22.23.4 || ^24.22.1 || >=26.12.1`.
 
 This prints what a proof file, as `tapcli proofs export` writes one, says of
-its asset:
+its asset. Without one at hand, take a test vector:
+
+```sh
+curl -s https://raw.githubusercontent.com/coreyphillips/doberge/main/tests/testdata/proof-file.hex | xxd -r -p > units.proof
+```
 
 ```js
 const fs = require('fs');
@@ -138,9 +144,9 @@ contract in the [Beignet walkthrough](docs/beignet.md).
 
 ## Status
 
-The on-chain scope is tracked in [#13](https://github.com/coreyphillips/doberge/issues/13)
-and [#19](https://github.com/coreyphillips/doberge/issues/19). Issue checkboxes
-refer to merged code; a proposed change is not marked as merged evidence.
+The work on chain that [#13](https://github.com/coreyphillips/doberge/issues/13)
+and [#19](https://github.com/coreyphillips/doberge/issues/19) set out is merged.
+What it leaves out is under [Known limitations](#known-limitations).
 
 | Layer | Implementation | Validation |
 | --- | --- | --- |
@@ -271,17 +277,16 @@ the on-chain scope.
 - Minting with an external group key signer (tapd's `FundBatch` and
   `SealBatch`, with group virtual transactions exported for signing) is
   missing. Group witnesses are signed by the injected `AssetSigner` during
-  commit. tapd's interop run does not yet cover the other mint options
-  ([#52](https://github.com/coreyphillips/doberge/issues/52)).
+  commit. tapd's interop run does not cover the other mint options.
 - Advanced transfers missing: interactive sends to script keys, the vPSBT
   flow, script-path keys, mixed asset IDs and burn by group key
   ([#53](https://github.com/coreyphillips/doberge/issues/53)).
-- No events, logger hook or `AbortSignal` cancellation ([#50](https://github.com/coreyphillips/doberge/issues/50)).
-- A send or mint whose funded transaction can no longer be signed cannot go
-  back to funding ([#31](https://github.com/coreyphillips/doberge/issues/31)).
+- No events, no logger hook but the universe courier's, and no `AbortSignal`
+  cancellation ([#50](https://github.com/coreyphillips/doberge/issues/50)).
 - The default flow lock only excludes coordinators given the same `stores`
   object. Writers that reach one database another way need a host `lock`,
-  and the stores do not detect one that bypasses it ([#42](https://github.com/coreyphillips/doberge/issues/42)).
+  and the stores do not detect one that bypasses it
+  ([persistence and restart](docs/beignet.md#persistence-and-restart)).
 - V2 receipt only works through a courier running the patched tapd. See
   [Boundaries](#boundaries) ([#46](https://github.com/coreyphillips/doberge/issues/46)).
 - The Beignet adapter trusts its Electrum server for the best chain
@@ -289,8 +294,10 @@ the on-chain scope.
 
 ## Test vectors
 
-Every layer is held byte-exact to the BIP test vectors in
-lightninglabs/taproot-assets. They are vendored verbatim in
+The encodings, assets, addresses, trees, commitments, proofs, packets and the
+virtual machine are held byte-exact to the BIP test vectors in
+lightninglabs/taproot-assets. [Status](#status) says how each other layer is
+checked. The vectors are vendored verbatim in
 [`tests/testdata`](tests/testdata/README.md), pinned to commit
 `0ab6c01c0885b7ffb850efd142b17a1eabe39439`, and a test checks each file's
 SHA-256 so an edited vector fails the suite. Each vector file has its own
