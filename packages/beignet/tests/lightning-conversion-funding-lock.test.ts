@@ -42,6 +42,7 @@ import {
 	partKey,
 	proposalsOf,
 	retract,
+	sentWhole,
 	staged,
 	verify,
 	type Confirmation,
@@ -50,7 +51,7 @@ import {
 	type Staged
 } from './lightning-conversion-staging';
 import { internals } from './lightning-engine-internals';
-import { NO_ANSWER, SILENCE } from './chain-silence';
+import { NO_ANSWER, SILENCE, silence } from './chain-silence';
 
 /**
  * From 0.47.6 a reconciled conversion's retract context answers its lock
@@ -1251,7 +1252,7 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 				}
 		});
 
-		it('a confirm whose chain gives no answer after the asset store leaves what it wrote and opens no era, so nobody pays with it: the units of the channel are in no balance, and no send takes the rest; its repeat goes on from there', async function () {
+		it('a confirm whose chain gives no answer after the asset store leaves what it wrote and opens no era: the units of the channel are in no balance, and nothing is sent as long as the chain is silent; its repeat goes on from there', async function () {
 			if (!revocable()) return this.skip();
 			const waited = Object.assign(
 				new TapError(BeignetErrorCode.Timeout, 'timed out'),
@@ -1328,6 +1329,46 @@ describe('verifyConversionFunding, confirmConversionFunding and retractConversio
 						);
 					}
 				}
+		});
+
+		it("a giver's change, and what it gets back, can be sent once the chain answers again and before the confirm's repeat, which leaves them sent", async function () {
+			if (!revocable()) return this.skip();
+			for (const [d, toAsset] of [true, false].entries()) {
+				const name = toAsset ? 'to an asset' : 'to bitcoin';
+				const x = await staged({ toAsset, change: true, attempt: 0xac + d });
+				const p = x.giver;
+				const own = async (): Promise<tapgarden.OwnedAssetRecord[]> =>
+					(await snapshot(p)).assets.filter(
+						(r) => !r.watchOnly && r.anchorOutPoint.startsWith(x.txid)
+					);
+				const balance = async (): Promise<bigint> =>
+					(await freighterOver(p.s.wallet).listBalances()).reduce(
+						(sum, b) => sum + b.balance,
+						0n
+					);
+				let answers: (() => void) | undefined;
+				endOnceQuiet(p, 'commitAssetTransition', () => {
+					answers = silence(p.s.wallet.chain);
+				});
+				expect(await outcome(() => confirm(x, p)), name).to.equal(
+					refused(SILENCE)
+				);
+				answers!();
+
+				const units = await own();
+				expect(units, name).to.have.length(1);
+				expect(await balance(), name).to.equal(BigInt(units[0].amount));
+				await sentWhole(p, units);
+				const sent = await own();
+				expect(sent, name).to.deep.equal([{ ...units[0], spent: true }]);
+				// The engine asks at each block.
+				for (let block = 0; block < 2; block++) {
+					await confirm(x, p);
+					expect(digestOf(x, p)!.status, name).to.equal('confirmed');
+					expect(await own(), name).to.deep.equal(sent);
+					expect(await balance(), name).to.equal(0n);
+				}
+			}
 		});
 
 		it('a check or a confirm whose chain falls silent, at whichever block of the files, says that there was no answer', async function () {
