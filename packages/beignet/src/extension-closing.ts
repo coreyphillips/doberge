@@ -232,8 +232,9 @@ const figuresOf = (
 	};
 };
 
-/** The highest feerate the engine closes at. */
+/** The highest feerate the engine closes at, and the one before its first estimate. */
 const MOST_FEERATE = 100_000;
+const FIRST_FEERATE = 1_000;
 /**
  * About what a close that both sides signed now would give this side, by the
  * feerate that this node asks for. `short`: the opener cannot pay that, and
@@ -250,8 +251,8 @@ export const estimateOf = (
 		figuresOf(held, (holds, balances) =>
 			closeEstimate(holds, balances, held.view.initiator, feeratePerKw)
 		);
-	const { currentSatPerVbyte = 0 } = node.getFeeSnapshot?.() ?? {};
-	const wanted = Math.ceil(currentSatPerVbyte * 250);
+	const rate = node.getFeeSnapshot?.()?.currentSatPerVbyte;
+	const wanted = rate === undefined ? FIRST_FEERATE : Math.ceil(rate * 250);
 	const now = at(Math.min(MOST_FEERATE, Math.max(LEAST_FEERATE, wanted)));
 	const figures = now ?? at(LEAST_FEERATE);
 	return figures && { ...figures, short: !now };

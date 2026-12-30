@@ -315,7 +315,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			}
 		});
 
-		it('goes by the feerate the node closes at: the least one before it has an estimate, and never above the most', async () => {
+		it('goes by the feerate the node closes at, also before its first estimate, and never below the least or above the most', async () => {
 			const booted = await up();
 			const channelId = asset(booted, 2, { msat: [200_000_000n, 1_000_000n] });
 			const paid = async (rate?: number): Promise<number | null> => {
@@ -324,13 +324,14 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				} | null => (rate === undefined ? null : { currentSatPerVbyte: rate });
 				return (await check(booted, channelId)).feeSats;
 			};
-			expect(await paid()).to.equal(231);
+			expect(await paid()).to.equal(912);
 			expect(await paid(0.1)).to.equal(231);
+			expect(await paid(4)).to.equal(912);
 			expect(await paid(20)).to.equal(4_560);
 			expect(await paid(20.001)).to.equal(4_561);
 			expect(await paid(4_000)).to.equal(91_200);
 			delete booted.node.getFeeSnapshot;
-			expect((await check(booted, channelId)).feeSats).to.equal(231);
+			expect((await check(booted, channelId)).feeSats).to.equal(912);
 		});
 
 		it('names what else a close does, and lets it stand in the way of nothing', async () => {
@@ -823,6 +824,34 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			expect(booted.node.closed).to.have.length(1);
 		});
 
+		it('keeps the blocks it has while the chain server fails, which is a fault', async () => {
+			const booted = await up();
+			const channelId = asset(booted, 2);
+			await start(booted, channelId);
+			const { txid } = bothSign(booted, channelId);
+			booted.chain.blocks = { [txid]: 121 };
+			await block(booted, 122);
+			expect(kept(booted)).to.include({ confirmations: 2 });
+			const failing = async (): Promise<string[]> =>
+				(await booted.get<AssetExtensionInfo>('/info')).failing.map(
+					({ step }) => step
+				);
+			// It has the tip, and not the transaction that it had in a block.
+			booted.chain.blocks = {};
+			await block(booted, 123);
+			expect(await failing()).to.deep.equal(['close']);
+			expect(kept(booted)).to.include({ confirmations: 2 });
+			booted.chain.blocks = { [txid]: 121 };
+			booted.chain.down = true;
+			await block(booted, 124);
+			expect(await failing()).to.include('close');
+			expect(kept(booted)).to.include({ confirmations: 2 });
+			booted.chain.down = false;
+			await block(booted, 124);
+			expect(await failing()).to.deep.equal([]);
+			expect(kept(booted)).to.include({ confirmations: 4 });
+		});
+
 		it('sees it by itself, soon, though nobody tells it and no block comes', async () => {
 			const booted = await up();
 			const channelId = asset(booted, 2);
@@ -876,17 +905,17 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			await first('confirming', 0);
 			// What it knows already asks for nothing.
 			await settle();
-			const { calls, undo } = watchFlows();
+			const flows = watchFlows();
 			try {
 				for (let i = 0; i < 3; i++) await check(booted, channelId);
 				await settle();
-				expect(calls).to.deep.equal([]);
+				expect(flows.calls).to.deep.equal([]);
 				says(booted, channelId, 'FORCE_CLOSED');
 				await check(booted, channelId);
 				await settle();
-				expect(calls).to.include('lightning');
+				expect(flows.calls).to.include('lightning');
 			} finally {
-				undo();
+				flows.undo();
 			}
 		});
 
@@ -1125,6 +1154,39 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				expect(warned(booted)).to.not.deep.equal([]);
 			}
 		});
+	});
+
+	it('is looked at again in a minute while the other side or a block is waited for, and not after that', async () => {
+		const real = globalThis.setTimeout;
+		undo.push(() => {
+			globalThis.setTimeout = real;
+		});
+		let minutes = 0;
+		globalThis.setTimeout = ((run: () => void, ms?: number) => {
+			if (ms === 60_000) minutes++;
+			return real(run, ms);
+		}) as typeof setTimeout;
+		const booted = await up();
+		const channelId = asset(booted, 2);
+		let height = 121;
+		const looksAgain = async (): Promise<boolean> => {
+			await block(booted, height++);
+			minutes = 0;
+			await block(booted, height++);
+			return minutes > 0;
+		};
+		expect(await looksAgain()).to.equal(false);
+		await start(booted, channelId);
+		expect(await looksAgain()).to.equal(true);
+		// So an app that can connect the other side is asked again.
+		booted.node.peers.splice(0);
+		expect(await looksAgain()).to.equal(true);
+		booted.chain.blocks = {};
+		const { txid, attempt } = bothSign(booted, channelId);
+		expect(await looksAgain()).to.equal(true);
+		takenIn(hostStore(booted.rows), channelId, attempt, txid);
+		expect(await looksAgain()).to.equal(false);
+		expect(kept(booted)).to.include({ phase: 'done' });
 	});
 
 	describe('closed by one side alone', () => {

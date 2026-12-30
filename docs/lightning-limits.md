@@ -462,7 +462,10 @@ may offer it on regtest
   every unit can convert back as well. It cannot once payments have used that
   bitcoin, or the feerate is much higher than it was: the refusal is
   `fee-short` and says how much is missing. Until the wallet is paid again, or
-  the feerate is low enough, only a force close is left.
+  the feerate is low enough, what is left is to close the channel: together
+  with the other side where both have `dualFunding.assetClose` on, as the
+  extension has ([closing the channel](./beignet.md#closing-the-channel)), else
+  by force.
 - **Being paid after it.** A wallet can be paid no more units over the
   converted channel than its primary holds on its side. By default that is
   none, so the wallet can only send at first. A primary with a

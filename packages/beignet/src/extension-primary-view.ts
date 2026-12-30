@@ -246,7 +246,7 @@ const readOnChain = async (
 interface Channels {
 	/** The most sats in a channel that can switch to an asset. */
 	widest: bigint;
-	/** Those that close with units of this side's. */
+	/** Those that hold an asset and close, also where no units of it are this side's. */
 	closing: Channel[];
 	/** Whether a channel holds units that do not read. */
 	unreadable: boolean;
