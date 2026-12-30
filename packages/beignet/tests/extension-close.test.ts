@@ -714,9 +714,11 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			// Not enough by the feerate of now, by the least there is, and at all.
 			for (const msat of [800_000n, 500_000n, 100_000n]) {
 				info.localBalanceMsat = msat;
+				info.remoteBalanceMsat = 20_000_000n - msat;
 				expect(await reason(), String(msat)).to.equal('CLOSE_FEE_SHORT');
 			}
 			info.localBalanceMsat = 10_000_000n;
+			info.remoteBalanceMsat = 10_000_000n;
 			peer.remoteInit = { features: features(463) };
 			expect(await reason()).to.equal('CLOSE_NOT_OFFERED');
 			await block(booted, 122);
@@ -871,21 +873,27 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			booted.chain.blocks = { [txid]: 121 };
 			await block(booted, 121);
 			expect(kept(booted)).to.include({ confirmations: 1 });
-			const { electrum } = booted.wallet;
-			const { subscribeToHeader } = electrum;
+			const { wallet } = booted;
+			const { fetchTransactionDetails } = wallet;
+			let asked = false;
 			let answer = (): void => undefined;
 			const late = new Promise<void>((resolve) => {
 				answer = resolve;
 			});
-			electrum.subscribeToHeader = async (
+			wallet.fetchTransactionDetails = async (
 				...given
-			): ReturnType<typeof subscribeToHeader> => {
+			): ReturnType<typeof fetchTransactionDetails> => {
+				asked = true;
 				await late;
-				return subscribeToHeader(...given);
+				return fetchTransactionDetails(...given);
 			};
 			await block(booted, 122);
+			expect(asked).to.equal(true);
 			says(booted, channelId, 'FORCE_CLOSED');
-			expect((await state(booted)).close).to.include({ phase: 'forced' });
+			// This route writes it down.
+			expect((await check(booted, channelId)).close).to.include({
+				phase: 'forced'
+			});
 			const all = written(booted);
 			answer();
 			await block(booted, 123);
