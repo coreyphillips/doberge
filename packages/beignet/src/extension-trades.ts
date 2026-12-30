@@ -9,6 +9,7 @@ import {
 	type ConversionAttemptRecord,
 	conversionNamespace,
 	conversionQuotaKey,
+	conversionQuoteOver,
 	type ConversionRevertRow,
 	conversionTermsKey,
 	quotedConversionCoins
@@ -140,7 +141,9 @@ export class Trades {
 		const now = BigInt(Math.floor(this.clock() / 1000));
 		return this.given().map((quote) => ({
 			...tradeOf(quote),
-			units: quotedUnits(quote, now)
+			units: quotedUnits(quote, now, (peer, id) =>
+				this.store.transaction((tx) => conversionQuoteOver(tx, peer, id))
+			)
 		}));
 	}
 	/** The coins of units that live quotes count on. */

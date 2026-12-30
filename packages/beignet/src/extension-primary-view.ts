@@ -198,7 +198,7 @@ class Held {
 	live = false;
 	/** The most units that one channel holds, of both sides together. */
 	fullest = 0n;
-	/** The wallets' units, by the channel they would be bought back from. */
+	/** The wallets that can switch back, by channel, with the units of each: maybe none. */
 	wallets: { row: ConversionChannelInfo; units: bigint }[] = [];
 	underWay: Both<{ units: bigint; msat: bigint }> = {
 		out: { units: 0n, msat: 0n },
@@ -274,7 +274,8 @@ const readChannels = (
 			const { underWay } = held(host.trade.assetId.toString('hex'));
 			const side = underWay[row.auxiliary ? 'in' : 'out'];
 			side.units += host.trade.units;
-			side.msat += host.trade.bitcoinMsat;
+			// Below 0 where the units do not pay the fee: nothing goes out for them.
+			if (host.trade.bitcoinMsat > 0n) side.msat += host.trade.bitcoinMsat;
 		}
 		if (!row.auxiliary) {
 			// The engine gives a raw channel for an ordinary one, which never switches.
@@ -301,7 +302,7 @@ const readChannels = (
 		here.inChannels += local;
 		if (conversion) continue;
 		here.fullest = larger(here.fullest, local + remote);
-		if (remote) here.wallets.push({ row, units: remote });
+		here.wallets.push({ row, units: remote });
 	}
 	for (const { assetId, direction, units, msat } of trades.underWay()) {
 		const side = held(assetId).underWay[direction];
@@ -333,7 +334,7 @@ const readCoins = async (
 
 /** More than there is. */
 const NO_SUCH_SUM = 2n ** 64n;
-/** What it takes in coins, in sats, to buy back what each of the wallets holds. */
+/** What it takes in coins, in sats, to switch each of the wallets back, which is the fee at least. */
 const wayBackSats = (
 	{ wallets }: Held,
 	ask: rfq.FixedPoint,

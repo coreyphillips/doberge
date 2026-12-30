@@ -270,10 +270,11 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 		expect(quote).to.deep.equal({
 			quoteId,
 			// All but what each side has to keep, with the fee in it.
-			gives: { sats: 585_502 },
-			getsAbout: { assetId: ASSET_HEX, units: '581002' },
+			gives: { sats: 581_002 },
+			getsAbout: { assetId: ASSET_HEX, units: '576502' },
 			feeSats: FEE,
-			keepsSats: 14_498,
+			feeFromBalanceSats: 0,
+			keepsSats: 18_998,
 			receiveUnits: '300000',
 			expiresAt: (Math.floor(clock.ms / 1000) + 120) * 1000,
 			now: clock.ms,
@@ -291,6 +292,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 			gets: quote.getsAbout,
 			receiveUnits: '300000',
 			feeSats: FEE,
+			feeFromBalanceSats: 0,
 			txid: null,
 			confirmations: null,
 			needed: 3,
@@ -308,7 +310,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 			const [{ conversion }] = booted.channels.splice(0);
 			asset(booted, 2, {
 				assetId: ASSET,
-				units: [581_002n, 300_000n],
+				units: [576_502n, 300_000n],
 				row: { ...LISTED, conversion } as Partial<ChannelRow>
 			});
 		});
@@ -324,7 +326,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 			conversion: null
 		});
 		expect(assetBalance).to.include({
-			totalUnits: '581002',
+			totalUnits: '576502',
 			receivableUnits: '300000'
 		});
 		expect(phases(wallet)).to.deep.equal(WHOLE);
@@ -385,14 +387,14 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 		}
 		expect(phases(wallet)).to.not.deep.include(['done', 3]);
 		digest('confirmed');
-		holds([581_002n, 300_000n]);
+		holds([576_502n, 300_000n]);
 		expect(await status(quoteId)).to.include({ phase: 'done' });
 		const { unit, assetBalance, conversion } = await state();
 		expect({ unit, conversion }).to.deep.equal({
 			unit: unnamed(ASSET_HEX),
 			conversion: null
 		});
-		expect(assetBalance).to.include({ totalUnits: '581002', reason: null });
+		expect(assetBalance).to.include({ totalUnits: '576502', reason: null });
 	});
 
 	it('runs from the quote to its last block, back to bitcoin', async () => {
@@ -413,6 +415,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 			gives: { assetId: ASSET_HEX, units: '500000' },
 			getsAbout: { sats: 495_500 },
 			feeSats: FEE,
+			feeFromBalanceSats: 0,
 			keepsSats: 600_000,
 			receiveUnits: null
 		});
@@ -425,6 +428,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 			gets: quote.getsAbout,
 			receiveUnits: null,
 			feeSats: FEE,
+			feeFromBalanceSats: 0,
 			at: clock.ms
 		});
 		const state = await wallet.state();
@@ -459,7 +463,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 		const { booted, clock, engine } = wallet;
 		const [channel] = booted.channels;
 		const { quoteId, gives, expiresAt } = await wallet.quote(ASSET_HEX);
-		expect(gives).to.deep.equal({ sats: 585_502 });
+		expect(gives).to.deep.equal({ sats: 581_002 });
 		// Its fee round came after the module had looked.
 		engine.reads = { commitmentFeeratePerKw: 1_000 };
 		expect(await booted.refused('/switch/start', { quoteId })).to.deep.include({
@@ -474,7 +478,7 @@ describe('a switch over the real host, in @ts-tap/beignet/extension', function (
 		clock.ms = expiresAt;
 		Object.assign(channel, { feeratePerKw: 1_000 });
 		const next = await wallet.quote(ASSET_HEX);
-		expect(next.gives).to.deep.equal({ sats: 584_650 });
+		expect(next.gives).to.deep.equal({ sats: 580_150 });
 		expect(await wallet.start(next.quoteId)).to.deep.include({
 			phase: 'agreeing',
 			gives: next.gives

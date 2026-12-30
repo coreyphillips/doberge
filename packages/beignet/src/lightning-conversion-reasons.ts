@@ -16,6 +16,9 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  *   `details.needs` says which side, and how much is missing at least.
  * - `nothing`: this side has nothing to convert, or nothing above what the
  *   channel must keep.
+ * - `fee-short`: on the way back to bitcoin, this side's units, if it has any,
+ *   and its bitcoin above what the channel must keep are worth less than the
+ *   fee. `details.needs` says how much bitcoin is missing. Units are as good.
  *
  * Wait, or ask again:
  * - `busy`: a payment, an update, a splice, a funding that is not confirmed,
@@ -65,6 +68,7 @@ import { BeignetLightningErrorCode } from './lightning-errors';
 export const ASSET_CONVERSION_REASONS = Object.freeze([
 	'below-reserve',
 	'nothing',
+	'fee-short',
 	'busy',
 	'in-progress',
 	'offline',
@@ -227,6 +231,7 @@ const REASON_OF_TEXT: ReadonlyMap<string, AssetConversionReason> = new Map(
 		'Invalid asset conversion feerate margin': 'failed',
 		// The terms, which the quote's estimate and the start build alike.
 		'Asset conversion has nothing to trade': 'nothing',
+		'Asset conversion has too little to pay its fee': 'fee-short',
 		'Asset conversion exceeds its quote': 'expired',
 		'Asset conversion parent balances do not add up': 'records',
 		"Asset conversion would breach the quote giver's reserve": 'below-reserve',

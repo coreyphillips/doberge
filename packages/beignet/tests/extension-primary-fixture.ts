@@ -208,7 +208,12 @@ export interface Primary extends Booted {
 	/** Somebody pays a wallet's invoice: bitcoin in, units out over the channel. */
 	paid(quote: rfq.QuoteAccept, units: number, channelId: string): Paying;
 	/** A wallet pays with units, which come in over the channel. */
-	pays(quote: rfq.QuoteAccept, units: number, channelId: string): Paying;
+	pays(
+		quote: rfq.QuoteAccept,
+		units: number,
+		channelId: string,
+		assetId?: string
+	): Paying;
 }
 
 /** A module of a primary, started, with a price for the asset unless `prices` says otherwise. */
@@ -385,7 +390,7 @@ export const primaryUp = async (
 				fail: (at) => end('failed', at)
 			};
 		},
-		pays: ({ id }, units, channelId) => {
+		pays: ({ id }, units, channelId, assetId = ASSET) => {
 			const paymentHash = hashOf();
 			const htlcId = BigInt(paid);
 			const incoming = {
@@ -393,7 +398,7 @@ export const primaryUp = async (
 				peerPubkey: WALLET,
 				htlcId,
 				auxiliaryAmount: BigInt(units),
-				allocations: [{ assetId: ASSET, units: BigInt(units) }]
+				allocations: [{ assetId, units: BigInt(units) }]
 			};
 			taken({
 				paymentHash,

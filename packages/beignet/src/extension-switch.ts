@@ -29,8 +29,13 @@ import type {
 	ExtensionRequest
 } from './extension-types';
 import { BeignetErrorCode } from './keys';
+import { CONVERSION_FEERATE_MIN_PER_KW } from './lightning-conversion-quote';
 import type { AssetConversionNeeds } from './lightning-conversion-reasons';
-import type { AssetConversionQuoteView } from './lightning-conversion-start';
+import type {
+	AssetConversionCheck,
+	AssetConversionQuoteView
+} from './lightning-conversion-start';
+import { conversionFeeSats } from './lightning-conversion-terms';
 import { listedChannel } from './lightning-dual-conversion';
 import { native } from './lightning-engine';
 import type { AssetLightningService } from './lightning-service';
@@ -41,6 +46,8 @@ interface Warning {
 	code: AssetExtensionCode;
 	/** Of how many. */
 	count?: number;
+	/** What is missing, and on whose side of the channel. */
+	needs?: NonNullable<AssetExtensionSwitchCheck['needs']>;
 }
 
 /** `GET /switch`: whether the channel could switch now, as far as the wallet can tell without asking its primary. */
@@ -62,8 +69,11 @@ export interface AssetExtensionSwitchQuote {
 	quoteId: string;
 	/** What leaves the wallet, the fee included. */
 	gives: NonNullable<SwitchAct['gives']>;
+	/** 0 sats where the units are worth less than the fee, or there are none. */
 	getsAbout: NonNullable<SwitchAct['gets']>;
 	feeSats: number;
+	/** What of the fee the units do not cover: the wallet's bitcoin in the channel pays it. */
+	feeFromBalanceSats: number;
 	/** The wallet's bitcoin in the channel that is no part of the trade. */
 	keepsSats: number;
 	/** About what the wallet can be paid right after a switch to an asset. */
@@ -128,6 +138,16 @@ const missing = (
 		}
 	};
 
+/** Why the host would refuse a start now, by its answer. */
+const refusedBy = (
+	answer: AssetConversionCheck | undefined
+): AssetRefusal | undefined => {
+	if (!answer) return new AssetRefusal('SWITCH_BUSY');
+	if (answer.ok) return undefined;
+	const { reason, needs } = answer;
+	return new AssetRefusal(SWITCH_CODES[reason], undefined, missing(needs));
+};
+
 /** The refusal of a start that began nothing. The primary gives no other quote before `quote` has ended. */
 const unstarted = (
 	{ extensionCode, details }: AssetRefusal,
@@ -154,8 +174,11 @@ class Switches {
 		const to = targetOf('to', query.get('to'));
 		const found = await this.channel();
 		let refusal = found instanceof AssetRefusal ? found : undefined;
+		let spare: bigint | undefined;
 		if (!(found instanceof AssetRefusal)) {
-			refusal = await this.refusedBy(found, to);
+			const answer = await this.asked(found, to);
+			refusal = refusedBy(answer);
+			spare = answer?.ok ? answer.spareSats : undefined;
 			const quote = this.counted(found);
 			if (!refusal && quote && !this.fits(quote, to))
 				refusal = this.after(quote);
@@ -168,7 +191,7 @@ class Switches {
 			needs,
 			retryAt,
 			now: retryAt && this.core.settings.now(),
-			warnings: refusal ? [] : this.warnings(to)
+			warnings: refusal ? [] : [...this.unpaid(to), ...this.feeShort(spare)]
 		};
 	}
 
@@ -190,18 +213,19 @@ class Switches {
 			waits = false;
 		});
 		if (!quote) throw new AssetRefusal('PEER_GAVE_NO_PRICE');
-		const { quoteId, gives, getsAbout, feeSats } = quote;
+		const { quoteId, gives, getsAbout, feeSats, feeFromBalanceSats } = quote;
 		const { keepsSats, receiveUnits, expiresAt } = quote;
 		return {
 			quoteId,
 			gives,
 			getsAbout,
 			feeSats,
+			feeFromBalanceSats,
 			keepsSats,
 			receiveUnits,
 			expiresAt,
 			now: this.core.settings.now(),
-			warnings: this.warnings(to)
+			warnings: this.unpaid(to)
 		};
 	}
 
@@ -382,12 +406,12 @@ class Switches {
 		return this.inTheWay(channel.channelId) ?? channel.channelId;
 	}
 
-	/** Why the host would refuse a start now. Its primary is not asked. */
-	private async refusedBy(
+	/** What the host says of a start now, or nothing in time. Its primary is not asked. */
+	private asked(
 		channelId: string,
 		to: string
-	): Promise<AssetRefusal | undefined> {
-		const answer = await within(
+	): Promise<AssetConversionCheck | undefined> {
+		return within(
 			this.service().canConvert(
 				bytes(channelId),
 				to === 'bitcoin' ? 'to-bitcoin' : bytes(to)
@@ -395,10 +419,6 @@ class Switches {
 			CHECK_MS,
 			undefined
 		);
-		if (!answer) return new AssetRefusal('SWITCH_BUSY');
-		if (answer.ok) return undefined;
-		const { reason, needs } = answer;
-		return new AssetRefusal(SWITCH_CODES[reason], undefined, missing(needs));
 	}
 
 	/** What a caller is refused with for an error of the host's. */
@@ -424,7 +444,7 @@ class Switches {
 		if (id instanceof AssetRefusal) throw id;
 		const given = this.counted(id);
 		if (given && this.fits(given, to, named)) return given;
-		const refusal = await this.refusedBy(id, to);
+		const refusal = refusedBy(await this.asked(id, to));
 		if (refusal) throw refusal;
 		if (given) throw this.after(given);
 		const satPerVbyte = await this.feeRate(named);
@@ -449,14 +469,17 @@ class Switches {
 				: said;
 		}
 		const { assetId, estimate } = view;
-		const { gives, gets } = sidesOf(to, assetId, estimate);
-		const kept =
-			BigInt(row!.localBalanceMsat) - (back ? 0n : estimate.bitcoinMsat);
+		const { bitcoinMsat } = estimate;
+		const { gives, gets, feeFromBalanceSats } = sidesOf(to, assetId, estimate);
+		/** What leaves the wallet's bitcoin: the trade to an asset, and on the way back what of the fee the units do not cover. */
+		const spent = back ? -bitcoinMsat : bitcoinMsat;
+		const kept = BigInt(row!.localBalanceMsat) - (spent > 0n ? spent : 0n);
 		const quote: Quote = {
 			quoteId: hex(view.quoteId),
 			gives,
 			getsAbout: gets,
 			feeSats: Number(view.feeSats),
+			feeFromBalanceSats,
 			keepsSats: Number(kept / 1000n),
 			receiveUnits: back ? null : String(view.receiveUnits),
 			expiresAt: Number(view.expiresAt) * 1000,
@@ -496,7 +519,7 @@ class Switches {
 		let gives: bigint;
 		try {
 			const { channelId, to } = this.startable(id);
-			const refusal = await this.refusedBy(channelId, to);
+			const refusal = refusedBy(await this.asked(channelId, to));
 			// Read again before anything is said: a node that was built anew
 			// meanwhile may have begun it, and then this one reads nothing more.
 			const given = this.startable(id);
@@ -632,8 +655,33 @@ class Switches {
 		return true;
 	}
 
+	/**
+	 * What the wallet's bitcoin in the channel lacks of the fee of a switch back
+	 * to bitcoin, by the estimate at hand: once its units are spent, it cannot
+	 * switch back until it is paid. `spare` is what it can pay of the fee.
+	 */
+	private feeShort(spare: bigint | undefined): Warning[] {
+		if (spare === undefined) return [];
+		const { fast, timestamp } = this.core.wallet.feeEstimates;
+		const known = Date.now() - timestamp <= ESTIMATE_AGE_MS;
+		const fee = conversionFeeSats(
+			Math.max(
+				CONVERSION_FEERATE_MIN_PER_KW,
+				known ? Math.ceil(250 * fast * FAST) : 0
+			)
+		);
+		return fee > spare
+			? [
+					{
+						code: 'SWITCH_FEE_SHORT',
+						needs: { side: 'wallet', sats: Number(fee - spare) }
+					}
+				]
+			: [];
+	}
+
 	/** Invoices in the unit the wallet leaves, which nobody can pay after the switch. */
-	private warnings(to: string): Warning[] {
+	private unpaid(to: string): Warning[] {
 		const { core } = this;
 		const node = core.node()!;
 		const units = this.service().invoices();

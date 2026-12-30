@@ -88,6 +88,7 @@ import {
 	refusalText,
 	refuseFor,
 	rejecting,
+	type AssetConversionNeeds,
 	type AssetConversionReason
 } from './lightning-conversion-reasons';
 import {
@@ -124,6 +125,7 @@ import {
 	conversionPartKey,
 	conversionCoinsKey,
 	conversionQuotaKey,
+	conversionQuoteOver,
 	conversionQuoteUseKey,
 	conversionReleaseKey,
 	conversionReservation,
@@ -169,7 +171,7 @@ import type {
 	IConversionStatus
 } from './lightning-engine';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
-import { profileRead } from './lightning-profile-view';
+import { convertedFeerate, profileRead } from './lightning-profile-view';
 import type { AssetLightningWallet } from './lightning-service';
 
 /**
@@ -244,31 +246,43 @@ export const listedChannel = (
 		: node.listChannels().find((row) => row.channelId.equals(channelId))) as
 		ConversionChannelInfo | undefined;
 
-/**
- * The listing row of one channel as both sides work out a conversion's trade
- * over it: with the commitment feerate, which the listing does not name for a
- * final channel that holds no asset. Left out where the node does not tell it.
- */
-export const convertingChannel = (
-	node: Pick<IAssetNode, 'getChannel' | 'listChannels' | 'getChannelManager'>,
+/** The commitment feerate the node tells of a final channel that holds no asset. */
+const finalFeerate = (
+	node: Pick<IAssetNode, 'getChannelManager'>,
 	channelId: Buffer
-): ConversionChannelInfo | undefined => {
-	const row = listedChannel(node, channelId);
-	if (!row || row.feeratePerKw !== undefined) return row;
+): number | undefined => {
 	try {
 		const manager = node.getChannelManager?.() as
 			| {
 					finalUpdateStatus?(id: string): { feeratePerKw?: number } | null;
 			  }
 			| undefined;
-		const feeratePerKw = manager?.finalUpdateStatus?.(
-			channelId.toString('hex')
-		)?.feeratePerKw;
-		return feeratePerKw === undefined ? row : { ...row, feeratePerKw };
+		return manager?.finalUpdateStatus?.(channelId.toString('hex'))
+			?.feeratePerKw;
 	} catch {
 		// A channel whose state was lost: the engine refuses its start.
-		return row;
+		return undefined;
 	}
+};
+
+/**
+ * The listing row of one channel as both sides work out a conversion's trade
+ * over it: with the commitment feerate, which the listing does not name for a
+ * final channel. The node tells it of one that holds no asset, and this
+ * wallet's own records of one that was converted to an asset. Left out where
+ * neither does, as for a channel that was opened with units.
+ */
+export const convertingChannel = (
+	node: Pick<IAssetNode, 'getChannel' | 'listChannels' | 'getChannelManager'>,
+	channelId: Buffer,
+	store: lightning.LightningStore
+): ConversionChannelInfo | undefined => {
+	const row = listedChannel(node, channelId);
+	if (!row || row.feeratePerKw !== undefined) return row;
+	const feeratePerKw =
+		finalFeerate(node, channelId) ??
+		(row.auxiliary ? convertedFeerate(store, channelId) : undefined);
+	return feeratePerKw === undefined ? row : { ...row, feeratePerKw };
 };
 
 /** What an abandon keeps of its reason, which may be a peer's text. */
@@ -392,10 +406,14 @@ export interface ConversionLink {
 	moved?: () => void;
 }
 
-/** A start under way: the amount that was confirmed for it, if one was, and then the one its terms give. */
+/**
+ * A start under way: the amount that was confirmed for it, if one was, and
+ * then the one its terms give, or the bitcoin that they miss.
+ */
 export interface ConversionStarting {
 	readonly gives?: bigint;
 	exact?: bigint;
+	needs?: AssetConversionNeeds;
 }
 
 /** The conversion quote a call names, read once. */
@@ -701,6 +719,11 @@ export class DualConversionHost {
 		ctx: Omit<IAssetConversionTermsContext, 'attempt'>,
 		request: { reference: Buffer }
 	): Promise<IAssetConversionTerms> {
+		const reference =
+			Buffer.isBuffer(request?.reference) && request.reference.length === 32
+				? request.reference.toString('hex')
+				: '';
+		const start = this.starts.get(reference);
 		try {
 			// A restored store only recovers (#2151 T7a, contract v1.1 section
 			// 3.4): first, inside the try, so the start keeps this text as it
@@ -708,14 +731,9 @@ export class DualConversionHost {
 			restoredConversion(this.store);
 			const { quotes } = this.ready();
 			this.requirePeerFormat(ctx.peer);
-			const reference =
-				Buffer.isBuffer(request?.reference) && request.reference.length === 32
-					? request.reference.toString('hex')
-					: '';
 			const named = this.namedQuote(quotes, ctx, reference);
 			const ledger = this.ledgerFor(ctx);
 			const terms = conversionTermsOf(ctx, ctx.facts, named.stored, ledger);
-			const start = this.starts.get(reference);
 			if (start?.gives !== undefined) {
 				start.exact = givenBy(ctx, terms, ledger);
 				if (start.exact !== start.gives)
@@ -727,6 +745,8 @@ export class DualConversionHost {
 			return terms;
 		} catch (error) {
 			this.kept.set(String(ctx?.channelId), refusalText(error));
+			if (start && error instanceof TapError)
+				start.needs = error.details?.needs as AssetConversionNeeds | undefined;
 			throw error;
 		}
 	}
@@ -1833,7 +1853,7 @@ export class DualConversionHost {
 				BeignetLightningErrorCode.NotReady,
 				'asset channels have not started on this wallet'
 			);
-		return convertingChannel(node, Buffer.from(channelId, 'hex'));
+		return convertingChannel(node, Buffer.from(channelId, 'hex'), this.store);
 	}
 
 	/**
@@ -1994,6 +2014,13 @@ export class DualConversionHost {
 	quoteUsed(peer: string, quoteId: string): boolean {
 		return this.store.transaction(
 			(tx) => readConversionQuoteUse(tx, peer, quoteId) !== undefined
+		);
+	}
+
+	/** Whether the conversion that a quote began was given up: it holds nothing more. */
+	quoteOver(peer: string, quoteId: string): boolean {
+		return this.store.transaction((tx) =>
+			conversionQuoteOver(tx, peer, quoteId)
 		);
 	}
 

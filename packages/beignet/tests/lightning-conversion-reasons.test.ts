@@ -303,6 +303,7 @@ describe('the reasons of a conversion', () => {
 		expect(ASSET_CONVERSION_REASONS).to.deep.equal([
 			'below-reserve',
 			'nothing',
+			'fee-short',
 			'busy',
 			'in-progress',
 			'offline',
@@ -394,6 +395,34 @@ describe('the reasons of a conversion', () => {
 					needs: { side: 'local', satoshis: 3_257n }
 				}
 			},
+			// It has spent its units, and keeps 10,948 sats on a bitcoin channel.
+			// A msat that is missing counts as a sat.
+			'fee-short': {
+				toAsset: false,
+				ledger: false,
+				when: (c) => {
+					ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }]);
+					Object.assign(c.rows[0], {
+						localBalanceMsat: 10_999_999n,
+						remoteBalanceMsat: 989_000_001n
+					});
+				},
+				check: no('fee-short', { side: 'local', satoshis: 708n }),
+				quote: {
+					...refused(
+						'fee-short',
+						'Asset conversion has too little to pay its fee'
+					),
+					needs: { side: 'local', satoshis: 2_949n }
+				},
+				start: {
+					...refused(
+						'fee-short',
+						'Asset conversion has too little to pay its fee'
+					),
+					needs: { side: 'local', satoshis: 708n }
+				}
+			},
 			busy: {
 				when: (c) => (c.rows[0].htlcCount = 1),
 				...same('busy', 'Asset conversion requires a channel with no HTLC')
@@ -436,18 +465,18 @@ describe('the reasons of a conversion', () => {
 					'Asset conversion requires a feerate estimate'
 				)
 			},
-			// It gave 585,501 sats by what the person was shown.
+			// It gave 582,501 sats by what the person was shown.
 			changed: {
 				when: () => undefined,
 				check: { ok: true },
 				quote: 'answered',
-				gives: 585_501n,
+				gives: 582_501n,
 				start: {
 					...refused(
 						'changed',
 						'Asset conversion would give another amount than was confirmed'
 					),
-					gives: 585_502n
+					gives: 582_502n
 				}
 			},
 			failed: {
@@ -851,6 +880,33 @@ describe('the reasons of a conversion', () => {
 					ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }])
 			},
 			{
+				name: 'no units on this side, and too little bitcoin for the fee',
+				toAsset: false,
+				ledger: false,
+				change: (c) => {
+					ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }]);
+					balances(11_706_000n, 988_294_000n)(c);
+				}
+			},
+			{
+				name: 'no units on this side, and just the fee in bitcoin',
+				toAsset: false,
+				ledger: false,
+				change: (c) => {
+					ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }]);
+					balances(11_707_000n, 988_293_000n)(c);
+				}
+			},
+			{
+				name: 'no units on this side, which is below its reserve',
+				toAsset: false,
+				ledger: false,
+				change: (c) => {
+					ledger(c, [{ assetId: ASSET, local: 0n, peer: 600_000n }]);
+					balances(10_903_999n, 989_096_001n)(c);
+				}
+			},
+			{
 				name: 'several issuances',
 				toAsset: false,
 				ledger: false,
@@ -917,6 +973,16 @@ describe('the reasons of a conversion', () => {
 			}
 		];
 		/** What the states above that are refused say, by name. */
+		/**
+		 * To bitcoin, what this side holds above the 10,948 sats that it keeps
+		 * then, and with units above the 355 that the payment of the last ones takes.
+		 */
+		const SPARE: Readonly<Record<string, bigint>> = {
+			'an asset channel': 588_697n,
+			'no units on this side': 589_052n,
+			'no units on this side, and just the fee in bitcoin': 759n,
+			'this side at its reserve': 0n
+		};
 		const SAID: Record<string, Partial<Refusal>> = {
 			'no peer': { reason: 'offline' },
 			SHUTTING_DOWN: { reason: 'unfit' },
@@ -945,7 +1011,15 @@ describe('the reasons of a conversion', () => {
 			'{"outbox":1}': { reason: 'busy' },
 			'{"undelivered":1}': { reason: 'busy' },
 			'{"roundInProgress":true}': { reason: 'busy' },
-			'no units on this side': { reason: 'nothing' },
+			'no units on this side, and too little bitcoin for the fee': {
+				reason: 'fee-short',
+				needs: { side: 'local', satoshis: 1n }
+			},
+			// The engine asks for the reserve first.
+			'no units on this side, which is below its reserve': {
+				reason: 'below-reserve',
+				needs: { side: 'local', satoshis: 1n }
+			},
 			'several issuances': { reason: 'unfit' },
 			'an asset channel of the other kind': { reason: 'unfit' },
 			'proofs that are too big': { reason: 'proofs-too-big' },
@@ -992,7 +1066,9 @@ describe('the reasons of a conversion', () => {
 				];
 				for (const check of checks)
 					expect(check).to.deep.equal(
-						said ? { ok: false, ...said } : { ok: true }
+						said
+							? { ok: false, ...said }
+							: { ok: true, ...(!toAsset && { spareSats: SPARE[state.name] }) }
 					);
 				// It asked nobody and left no trace.
 				c.made.wallet.stores.assets.reserveAssets = reserved;
@@ -1015,6 +1091,39 @@ describe('the reasons of a conversion', () => {
 				);
 				return undefined;
 			});
+
+		it("says of the wallet's bitcoin what the payment of its last units leaves for the fee", async () => {
+			const can = async (
+				sats: bigint,
+				units: bigint
+			): Promise<AssetConversionCheck> => {
+				const c = track(await converting({ toAsset: false, ledger: false }));
+				ledger(c, [{ assetId: ASSET, local: units, peer: 600_000n - units }]);
+				balances(1000n * sats, 1_000_000_000n - 1000n * sats)(c);
+				return c.made.service.canConvert(CHANNEL_ID, 'to-bitcoin');
+			};
+			// 10,948 sats stay, and a fee at the least feerate is 759.
+			for (const [sats, spareSats] of [
+				[600_000n, 588_697n],
+				[12_062n, 759n],
+				[12_061n, 758n]
+			] as const) {
+				expect(await can(sats, 1n), `${sats} sats`).to.deep.equal({
+					ok: true,
+					spareSats
+				});
+				// It spends the last one, and 355 sats go with it.
+				expect(await can(sats - 355n, 0n), `${sats} sats, spent`).to.deep.equal(
+					spareSats < 759n
+						? {
+								ok: false,
+								reason: 'fee-short',
+								needs: { side: 'local', satoshis: 759n - spareSats }
+							}
+						: { ok: true, spareSats }
+				);
+			}
+		});
 
 		it('of the asset the channel holds says there is nothing to convert, and of another that this channel does not fit', async () => {
 			const asset = track(await converting({ toAsset: false }));
@@ -1776,11 +1885,14 @@ describe('the reasons of a conversion', () => {
 			closes('asset');
 		});
 
-		it('to bitcoin, the other side of one that can never confirm waits for its own units, and for none where it had none', async () => {
-			for (const [takerUnits, close] of [
-				['500000', 'open'],
+		it('to bitcoin, either side of a channel that closed as it was before waits for its own units, and for none where it had none', async () => {
+			for (const [role, takerUnits, close] of [
+				['giver', '500000', 'open'],
 				// Every unit of the channel was the taker's.
-				['600000', 'asset']
+				['giver', '600000', 'asset'],
+				['taker', '1', 'open'],
+				// A wallet without a unit switched back.
+				['taker', '0', 'asset']
 			]) {
 				const c = track(await converting({ toAsset: false }));
 				c.engine = engineStarts(c, false);
@@ -1788,11 +1900,27 @@ describe('the reasons of a conversion', () => {
 					channelId: CHANNEL_ID,
 					quoteId: keptQuote(c)
 				});
-				recorded(c, ATTEMPT_HEX, { role: 'giver', takerUnits });
+				recorded(c, ATTEMPT_HEX, { role, takerUnits });
+				for (const [status, reasonCode] of [
+					[{ state: 'stuck', held: true }, 'failed'],
+					[{ state: 'parent-closed' }, 'unfit']
+				] as [IConversionStatus, string][])
+					expect(
+						became(c, status, 'FORCE_CLOSED'),
+						`${role} ${takerUnits} ${status.state}`
+					).to.deep.equal({ traded: 'nothing', close, reasonCode });
+				// What it claims of a close that broke the rules is still to come.
+				payoutRow(c);
 				expect(
-					became(c, { state: 'stuck', held: true }, 'FORCE_CLOSED'),
-					takerUnits
-				).to.deep.equal({ traded: 'nothing', close, reasonCode: 'failed' });
+					became(c, { state: 'parent-closed' }, 'FORCE_CLOSED').close,
+					`${role} ${takerUnits}, a claim`
+				).to.equal('open');
+				// Home, it is no word that all of its own units are.
+				payoutRow(c, true);
+				expect(
+					became(c, { state: 'parent-closed' }, 'FORCE_CLOSED').close,
+					`${role} ${takerUnits}, a claim that is home`
+				).to.equal(close);
 			}
 		});
 

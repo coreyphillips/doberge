@@ -73,6 +73,29 @@ published yet; both packages are at 0.0.1 and marked private.
   more are never chosen for such a channel, and a wallet's extension does not
   count them. Without the option nothing changes
   ([channels with two contributors](docs/beignet.md#opening-with-two-contributors-on-regtest)).
+- Asset Lightning: a wallet that has spent every unit of its channel can
+  convert it back to bitcoin, and so can one whose units are worth less than
+  the fee. What they do not cover comes out of the wallet's bitcoin in the
+  channel, as long as that keeps its reserve. Until now such a wallet had a
+  force close and nothing else. Where the bitcoin does not cover it either, the
+  refusal is `fee-short`, a new word of `ASSET_CONVERSION_REASONS`, and
+  `details.needs` says how much is missing. In a quote back to bitcoin
+  `estimate.units` can be 0 and `estimate.bitcoinMsat` below 0,
+  `startConversion` takes `gives: 0n`, and `canConvert` says with `spareSats`
+  what the wallet's bitcoin can pay of a fee. So that there is some, a
+  conversion to an asset now leaves the wallet the fee of one conversion back,
+  at most a tenth of what it trades: it buys a little less for the same
+  balance, and the smallest channel with units on both sides grows by some
+  hundred sats. Payments may use it. To an asset, and back without enough units
+  for the fee, both sides need this version, or the terms are refused before
+  anything is reserved or signed. In the extension a switch, its quote and its
+  row in the history have `feeFromBalanceSats`, `GET /switch` warns with
+  `SWITCH_FEE_SHORT` before the last units are spent, and a quote and a start
+  refuse with it ([what a switch
+  trades](docs/beignet.md#switching-the-channel)).
+- Asset Lightning: the quote of a conversion that was given up no longer counts
+  on the primary's outputs of units, or against its limits, for the rest of its
+  time. The primary told other wallets to wait for it, up to ten minutes.
 - Asset Lightning: a primary gives a wallet that converts to an asset one
   output of its units whole where one fits, and gets the same output back. It
   sells a part of it and brings the rest, so no change is left and nothing has

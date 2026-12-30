@@ -316,9 +316,9 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			for (const [room, expected] of [
 				[{ sharePpm: 0, maxUnits: '100000' }, undefined],
 				[{ sharePpm: 500_000, maxUnits: '100000' }, 100_000n],
-				// It sells 482,501, and brings 250,000 to 717,499 beside them: of a
+				// It sells 479,501, and brings 250,000 to 720,499 beside them: of a
 				// coin that is larger, the middle.
-				[{ sharePpm: 200_000, maxUnits: '1000000' }, 483_749n]
+				[{ sharePpm: 200_000, maxUnits: '1000000' }, 485_249n]
 			] as [AssetExtensionOffer['room'], bigint?][]) {
 				await p.offer(offerOf({ room }));
 				const request = p.toAsset(bitcoin(p));
@@ -653,7 +653,7 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 				COINS
 			);
 			await sign(x.giver);
-			// 582 units for the wallet's 600,000 sats.
+			// 579 units for the wallet's 600,000 sats.
 			const [{ assetId }] = x.w.terms.units.issuances;
 			const id = Buffer.from(assetId, 'hex');
 			const channel = asset(p, ++seed, {
@@ -665,8 +665,8 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 			p.prices.set(assetId, { rate: RATE, time: clock.now });
 			await p.offer(capped(1_000, { assetId }));
 			expect((await p.view()).assets[0].today.out).to.deep.equal({
-				used: '582',
-				left: '418'
+				used: '579',
+				left: '421'
 			});
 			// It is under way for as long as the engine says so.
 			p.channels.push({
@@ -681,20 +681,69 @@ describe('the primary of @ts-tap/beignet/extension', function () {
 				}
 			} as ChannelRow);
 			expect((await p.view()).assets[0].underWay).to.deep.equal({
-				out: { units: '582', sats: 585_000 },
+				out: { units: '579', sats: 582_000 },
 				in: { units: '0', sats: 0 }
 			});
 			p.channels.pop();
-			expect(await p.ask(p.toBePaid(419, assetId))).to.equal(undefined);
+			expect(await p.ask(p.toBePaid(422, assetId))).to.equal(undefined);
 			const quote = await p.ask(p.toBePaid(300, assetId));
 			p.paid(quote!, 300, channel).fulfil();
 			p = await again(p);
 			expect((await p.view()).assets[0].today.out).to.deep.equal({
-				used: '882',
-				left: '118'
+				used: '879',
+				left: '121'
 			});
-			expect(await p.ask(p.toBePaid(119, assetId))).to.equal(undefined);
-			expect(await p.ask(p.toBePaid(118, assetId))).not.to.equal(undefined);
+			expect(await p.ask(p.toBePaid(122, assetId))).to.equal(undefined);
+			expect(await p.ask(p.toBePaid(121, assetId))).not.to.equal(undefined);
+		});
+
+		it('a switch back whose units do not pay its fee has no bitcoin under way, and takes none off what else is', async () => {
+			const clock = { now: Number(NOW) * 1000 };
+			const p = await up({ clock, prices: new Map() });
+			const trades = new Trades(viewOf(p.rows), () => clock.now, 600);
+			// 410 units worth 10 sats, and a fee of 3,000.
+			const x = await retained(
+				{
+					toAsset: false,
+					rate: { coefficient: 4_100_000_000n, scale: 0 },
+					giverStore: (made) => {
+						made.transaction((tx) => {
+							for (const key of tx.keys(''))
+								viewOf(p.rows).set(`ln/${key}`, tx.get(key)!);
+						});
+						return trades.counted();
+					}
+				},
+				COINS
+			);
+			await sign(x.giver);
+			const [{ assetId }] = x.w.terms.units.issuances;
+			const channel = asset(p, ++seed, {
+				assetId: Buffer.from(assetId, 'hex'),
+				units: [5_000n, 5_000n],
+				row: MILLION
+			});
+			clock.now += 120_000;
+			p.prices.set(assetId, { rate: RATE, time: clock.now });
+			await p.offer(capped(10_000, { assetId }));
+			p.channels.push({
+				...MILLION,
+				channelId: Buffer.from(ctxOf(x.w.giver).channelId, 'hex'),
+				peerPubkey: WALLET,
+				state: 'NORMAL',
+				auxiliary: true,
+				conversion: {
+					state: 'released',
+					attempt: x.w.attempt.toString('hex'),
+					direction: 'to-plain'
+				}
+			} as ChannelRow);
+			const under = async (): Promise<unknown> =>
+				(await p.view()).assets[0].underWay!.in;
+			expect(await under()).to.deep.equal({ units: '410', sats: 0 });
+			const quote = await p.ask(p.toPay(1_000, assetId));
+			p.pays(quote!, 1_000, channel, assetId);
+			expect(await under()).to.deep.equal({ units: '1410', sats: 1_000 });
 		});
 
 		it('is a new one at 00:00 UTC, which holds the quotes and payments that go on', async () => {

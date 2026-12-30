@@ -339,6 +339,22 @@ describe('GET /primary of @ts-tap/beignet/extension', function () {
 				]
 			],
 			[
+				'too little bitcoin to switch back a wallet without a unit beside one with units',
+				(p) => {
+					asset(p, 4, { units: [1_000_000n, 0n], row: { ...MILLION } });
+					return coins(p, [2 * LEAST - 1]);
+				},
+				(p) => coins(p, [LEAST, LEAST]),
+				[
+					warning('BITCOIN_SHORT', {
+						assetId: null,
+						direction: 'in',
+						has: 2 * LEAST - 1,
+						needs: 2 * LEAST
+					})
+				]
+			],
+			[
 				'fewer units than the largest channel buys',
 				(p) => put(p, p.stock, { amount: '999999' }),
 				(p) => put(p, p.stock, { amount: '1000000' }),

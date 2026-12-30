@@ -152,10 +152,13 @@ export function conversionOutcome(
 			};
 		case 'parent-closed':
 			// The engine says it once the close of the channel as it was
-			// before is 6 blocks deep.
+			// before is 6 blocks deep. A side that held no unit waits for none
+			// then, unless it claims the other's.
 			return {
 				traded: 'nothing',
-				close: toAsset ? 'bitcoin' : units(recovered)
+				close: toAsset
+					? 'bitcoin'
+					: units(recovered || (!!record && heldNone(tx, record) && ours()))
 			};
 		case 'released':
 		case 'funded':
@@ -173,23 +176,30 @@ export function conversionOutcome(
 }
 
 /**
- * Whether this side's units of the closed channel are back, or it held none:
- * those of the conversion to an asset, or those from before one to bitcoin.
+ * Whether this side's units of the closed channel are back, or it held none.
+ * Where no payout is staged, none is to come only for a side without units.
  */
 const unitsHome = (
 	tx: lightning.LightningStoreTransaction,
 	channelId: string,
 	record: ConversionAttemptRecord
+): boolean => payoutsHome(tx, channelId) ?? heldNone(tx, record);
+
+/**
+ * Whether this side held no unit of the channel that closed: the one after a
+ * conversion to an asset, or the one before a conversion to bitcoin.
+ */
+const heldNone = (
+	tx: lightning.LightningStoreTransaction,
+	record: ConversionAttemptRecord
 ): boolean => {
-	const home = payoutsHome(tx, channelId);
-	if (home !== undefined) return home;
-	// No payout is staged: none is to come only for a side without units.
 	const raw = tx.get(conversionTermsKey(record.attempt));
 	if (raw === undefined) return false;
 	const terms = JSON.parse(raw) as IAssetConversionTerms;
 	const split = terms.firstCommitment.units?.[0];
-	return split
-		? split[record.isOpener ? 'opener' : 'acceptor'] === '0'
-		: record.role === 'giver' &&
-				record.takerUnits === terms.units.issuances[0].amount;
+	if (split) return split[record.isOpener ? 'opener' : 'acceptor'] === '0';
+	return (
+		record.takerUnits ===
+		(record.role === 'taker' ? '0' : terms.units.issuances[0].amount)
+	);
 };

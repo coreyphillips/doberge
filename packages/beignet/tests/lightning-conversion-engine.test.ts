@@ -331,7 +331,7 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 	};
 
 	for (const role of ['opener', 'acceptor'] as const)
-		it(`E2, to an asset, the taker the ${role}: at the builder's units the engine's final reserve and carrier checks pass, ten asset HTLCs in a row pass from both sides' engines and an eleventh is refused, and a sat less of keep or a unit more lets nine through (TF2)`, async function () {
+		it(`E2, to an asset, the taker the ${role}: at the builder's units the engine's final reserve and carrier checks pass, ten asset HTLCs in a row pass from both sides' engines at the taker's keep and an eleventh is refused, a sat below it nine, and with the fee of one way back above it 18 (TF2)`, async function () {
 			const engine = e2Engine();
 			if (!engine) return this.skip();
 			const { conversionFeeSats, conversionKeepMsat, conversionTermsOf } =
@@ -394,6 +394,16 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 				});
 			};
 			expect(carrierCheck(units), name).to.equal(undefined);
+			// At one unit a sat what the taker has is its keep and the fee of one
+			// way back to bitcoin.
+			const start = BigInt(after[t]);
+			const keep = conversionKeepMsat(
+				t === 'opener',
+				capacity,
+				ctx.facts,
+				true
+			);
+			expect(start).to.equal(keep + fee);
 			// Asset HTLCs in a row, each after the last has settled: before
 			// the k-th the taker has paid k - 1 carriers to the giver for good,
 			// and the k-th is live, alone, and off the taker's balance.
@@ -401,55 +411,39 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 			expect(carrier).to.equal(355_000n);
 			const sent = [{ amountMsat: carrier }];
 			const kth = (
-				start: bigint,
+				from: bigint,
 				k: number
 			): { taker?: string; giver?: string } => {
-				const taker = start - BigInt(k) * carrier;
-				const giver = 1000n * capacity - start + BigInt(k - 1) * carrier;
+				const taker = from - BigInt(k) * carrier;
+				const giver = 1000n * capacity - from + BigInt(k - 1) * carrier;
 				return {
 					taker: reserve(taker, giver, t === 'opener', sent),
 					giver: reserve(giver, taker, g === 'opener', sent)
 				};
 			};
-			const start = BigInt(after[t]);
-			for (let k = 1; k <= 10; k++)
-				expect(kth(start, k), `${name}, add ${k}`).to.deep.equal({
-					taker: undefined,
-					giver: undefined
-				});
-			expect(kth(start, 11).taker, `${name}, add 11`).to.equal(BREACH);
-			// At one unit a sat the taker sits exactly at its keep: a sat
-			// below it, nine pass and the taker's engine refuses the tenth.
-			expect(start).to.equal(
-				conversionKeepMsat(t === 'opener', capacity, ctx.facts, true)
-			);
-			for (let k = 1; k <= 9; k++)
-				expect(
-					kth(start - 1000n, k).taker,
-					`${name}, a sat less, add ${k}`
-				).to.equal(undefined);
-			expect(kth(start - 1000n, 10).taker, `${name}, a sat less`).to.equal(
-				BREACH
-			);
-			// One unit more: the taker's own engine refuses its tenth add.
-			const more =
-				BigInt(ctx.facts.balanceMsat[t]) -
-				rfq.unitsToMilliSatoshi(
-					{ coefficient: units + 1n, scale: 0 },
-					{ coefficient: 100_000_000n, scale: 0 }
-				) -
-				fee;
-			expect(more).to.equal(start - 1000n);
-			expect(kth(more, 10).taker, `${name}, a unit more`).to.equal(BREACH);
-			// The carrier is weaker than the keep: it still passes there.
-			expect(carrierCheck(units + 1n), name).to.equal(undefined);
+			// Payments may use that fee, eight more: ten pass at the keep alone,
+			// and nine a sat below it.
+			for (const [from, most] of [
+				[start, 18],
+				[keep, 10],
+				[keep - 1000n, 9]
+			] as const) {
+				for (let k = 1; k <= most; k++)
+					expect(kth(from, k), `${name}, ${from}, add ${k}`).to.deep.equal({
+						taker: undefined,
+						giver: undefined
+					});
+				expect(kth(from, most + 1).taker, `${name}, ${from}`).to.equal(BREACH);
+			}
+			// The carrier is weaker than the keep: it still passes a sat below it.
+			expect(carrierCheck(units + fee / 1000n + 1n), name).to.equal(undefined);
 		});
 
 	for (const role of ['opener', 'acceptor'] as const)
 		it(`E2, to an asset with units on both sides, the taker the ${role}: on the smallest channel the builder gives them, the engine's final reserve and carrier checks pass and either side sends ten asset HTLCs in a row, the giver before any payment of the taker's`, async function () {
 			const engine = e2Engine();
 			if (!engine) return this.skip();
-			const { conversionTermsOf } =
+			const { conversionKeepMsat, conversionTermsOf } =
 				await import('../src/lightning-conversion-terms');
 			const { carrierMsat } = await import('../src/lightning-payments');
 			const f = await import('./lightning-conversion-fixture');
@@ -475,13 +469,19 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 				);
 			};
 			// One sat less, and the giver brings none.
-			expect(at(9_319n).firstCommitment.units![0][g]).to.equal('0');
-			const capacity = 9_320n;
+			const capacity = t === 'opener' ? 9_701n : 9_807n;
+			expect(at(capacity - 1n).firstCommitment.units![0][g]).to.equal('0');
 			const terms = at(capacity);
 			const units = terms.firstCommitment.units![0];
 			expect(units[g]).to.equal('7');
 			expect(BigInt(units[t]) > 0n).to.equal(true);
 			const after = terms.firstCommitment.balanceMsat;
+			const keep = conversionKeepMsat(
+				t === 'opener',
+				capacity,
+				f.facts({ parentValueSats: String(capacity) }),
+				true
+			);
 			expect(
 				engine.carrier!.auxiliaryCarrierError({
 					feeratePerKw: 253,
@@ -529,7 +529,12 @@ describe('the wallet host and an engine that converts asset channels (#2151 T1a)
 						undefined,
 						undefined
 					]);
-				expect(add(11)[0], `${from}, add 11`).to.equal(BREACH);
+				// What the taker has above its keep, for the fee of a way back, pays
+				// for more.
+				const most = from === t ? 10 + Number((local - keep) / carrier) : 10;
+				for (let k = 11; k <= most; k++)
+					expect(add(k)[0], `${from}, add ${k}`).to.equal(undefined);
+				expect(add(most + 1)[0], `${from}, add ${most + 1}`).to.equal(BREACH);
 			}
 		});
 

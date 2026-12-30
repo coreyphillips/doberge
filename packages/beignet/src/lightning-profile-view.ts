@@ -498,6 +498,24 @@ export const profileChannelView = (
 	readProfileChannel(store, channelId, htlcs, onError)?.view;
 
 /**
+ * The commitment feerate of a channel that was converted to an asset, in
+ * sat/kw, from this wallet's terms of that conversion: the node's listing of
+ * an asset channel names none. Undefined for a channel that was opened with
+ * units, and where the records do not read.
+ */
+export const convertedFeerate = (
+	store: lightning.LightningStore,
+	channelId: Buffer
+): number | undefined => {
+	try {
+		const era = readAssetEra(storeRows(store), hex(channelId));
+		return era?.kind === 'conversion' ? era.feeratePerKw() : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+/**
  * The decimal display of an issuance of the channel, from the meta its
  * first proof reveals, where a proposal of the current era carries that
  * proof file: the opening's either side, a conversion's giver (#2151

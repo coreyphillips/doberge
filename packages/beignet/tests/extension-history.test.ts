@@ -296,7 +296,12 @@ describe("the wallet's history in units, in @ts-tap/beignet/extension", function
 		const asked = await receive(wallet);
 		const { rows: all } = await page(wallet);
 		expect(ids(all)).to.deep.equal([asked.quoteId, id(2), id(1)]);
-		expect(all[2]).to.deep.equal({ ...switched(1), unit: unnamed(HELD) });
+		// Rows of a version that did not write where the fee came from.
+		expect(all[2]).to.deep.equal({
+			...switched(1),
+			feeFromBalanceSats: null,
+			unit: unnamed(HELD)
+		});
 		expect(all[1]).to.include({ phase: 'returned', assetId: null });
 		expect(all[1]).to.deep.include({ unit: null });
 	});
