@@ -291,6 +291,11 @@ lightninglabs/taproot-assets. They are vendored verbatim in
 SHA-256 so an edited vector fails the suite. Each vector file has its own
 test under `tests/vectors/`.
 
+None of these vectors is in the newer transition proof format, which mainnet
+takes from block 978,493 on. That format has tests of its own under
+`tests/unit/`, and a regtest run with `REGTEST_ACTIVATION=1` exchanges
+transfers in it with tapd v0.8.9 ([networks](docs/beignet.md#networks)).
+
 ## Errors
 
 Codecs and flows throw `TapError`. Branch on its `code`, which is stable, and

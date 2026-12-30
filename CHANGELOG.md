@@ -7,8 +7,10 @@ together under one version.
 
 ## 0.1.0, <day>
 
-The first release on npm. An "earlier version" in these entries is a build made
-from this repository before it.
+The first release on npm. These entries were written while the library was
+built, newest first, so an older one can describe what a newer one has changed
+since. An "earlier version" in them is a build made from this repository before
+0.1.0.
 
 - **Update before you send assets on mainnet, signet or a testnet.** The
   Taproot Assets transition proof format has an upgrade, which takes effect at
@@ -589,8 +591,7 @@ from this repository before it.
   one it gave to bitcoin now backs up as version 2, so its restore needs
   `assetConversion`, and an earlier build refuses it ("this is not a
   backup of asset channels"). Apps still wait: a restored wallet's
-  conversion reservations stay reserved (#229), and the regtest gate has
-  not run.
+  conversion reservations stay reserved (#229).
 - Asset Lightning, conversion splice (beignet#2151): a wallet restored from
   a backup claims a converted channel's force-close outputs. The backup
   carries one row for each asset era of a converted channel, under
@@ -1125,14 +1126,14 @@ from this repository before it.
   that does not name it, `supported` is false and `createAssetLightningHost`
   refuses with `ERR_BEIGNET_LN_UNSUPPORTED`. The adapter's peer range is now
   `beignet >=0.45.0 <0.46.0`, and it is built and tested on Beignet 0.45.0,
-  the first engine that names `createInvoice:assetInvoice` (beignet#2129,
-  step 10 of beignet#2098). In step 11 of the Lightning regtest, bob opens
-  an ordinary channel with alice, and his asset invoices carry only their
-  quote's hint and are paid through it with Bitcoin and with units.
+  the first engine that names `createInvoice:assetInvoice` (beignet#2129).
+  In step 11 of the Lightning regtest, bob opens an ordinary channel with
+  alice, and his asset invoices carry only their quote's hint and are paid
+  through it with Bitcoin and with units.
 - The adapter's peer range is now `beignet >=0.41.0 <0.45.0`, so Beignet
-  0.44.0 can be its peer. That release holds part A of beignet#2098:
-  forwards with an asset leg, a forwarding node's fee coins kept ready for
-  its spends, and asset forwards in its history behind a gate. On it a
+  0.44.0 can be its peer. That release has forwards with an asset leg, a
+  forwarding node's fee coins kept ready for its spends, and asset forwards
+  in its history behind a gate (beignet#2098). On it a
   primary takes a forward with an asset leg only while its fee coins ready
   pay to claim it, so the Lightning regtest's primary waits for them, and
   `docs/beignet.md` says so. The adapter is still built and tested on
@@ -1213,8 +1214,7 @@ from this repository before it.
   store written by that import heals on the next confirmation. On testnet4
   every pass of the funder's `FundingWallet.confirm()` failed with
   `funding inputs changed before the confirmed funding was stored`, and its
-  books kept the change on record (45,000) instead of the change on chain
-  (65,000). An input spent under another reservation is refused, also as
+  books kept the change on record instead of the change on chain. An input spent under another reservation is refused, also as
   a repeat; one spent under none counts as spent, as before.
 
 - Asset Lightning, a reorg under a funding input: a funding whose input
@@ -1683,10 +1683,6 @@ feeRate })` is the way out for a stuck open: it publishes a spend of the
   while the engine holds its channel. `cancelChannel` gives up an open
   the engine already holds the funding transaction for through the
   engine's `abandonAuxiliaryOpen(id, reason)`.
-  while the engine holds its channel. The engine seam gains the optional
-  `abandonAuxiliaryChannel(peerPubkey, temporaryChannelId)`, which
-  `cancelChannel` needs to give up an open the engine already holds the
-  funding transaction for.
 - Asset Lightning, a funding that cannot confirm and a reservation with no
   flow: `lightning.FundingWallet.abandon(id, { conflict, minConfirmations })`
   gives up a signed funding on one proof, another transaction that spends

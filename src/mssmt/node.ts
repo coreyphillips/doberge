@@ -36,9 +36,8 @@ export const checkHash = (b: Uint8Array, what = 'hash'): Buffer => {
 };
 
 /**
- * How a branch commits to its children, tapd's BranchVersion. V0 hashes both
- * hashes and the sum of the two sums, V1 the hash and the sum of each child.
- * Only split commitment trees have V1 branches.
+ * How a branch hashes its children, tapd's BranchVersion: V0 by `branchHash`,
+ * V1 by `branchHashV1`. Only split commitment trees have V1 branches.
  */
 export const BranchVersion = {
 	V0: 0,

@@ -29,7 +29,7 @@ export const ASSET_EXTENSION_CODES = {
 	OLDER_RECORDS: {
 		status: 503,
 		message:
-			'The database holds the records of the older Umbrel host, which this module does not open.'
+			'The database holds the records of an older asset host, which this module does not open.'
 	},
 	INVALID_PARAMS: {
 		status: 400,

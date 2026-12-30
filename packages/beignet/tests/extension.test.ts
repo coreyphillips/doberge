@@ -531,12 +531,12 @@ describe('@ts-tap/beignet/extension', function () {
 		});
 
 		for (const key of ['h/chain', 'l/quote/1', 'T/asset/1'])
-			it(`the rows of the older Umbrel host, which stay as they are: ${key}`, async () => {
+			it(`the rows of an older asset host, which stay as they are: ${key}`, async () => {
 				const rows = newRows();
 				viewOf(rows).set(key, 'kept');
 				viewOf(rows).set('t/batch/1', 'kept');
 				const before = allRows(rows);
-				expect(await refusal(wallet(), { rows })).to.match(/older Umbrel host/);
+				expect(await refusal(wallet(), { rows })).to.match(/older asset host/);
 				expect(allRows(rows)).to.deep.equal(before);
 			});
 

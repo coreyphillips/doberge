@@ -3631,7 +3631,7 @@ named last stands, and the courier has 30.
 
 Three things no retry mends: a network the module or the host does not run
 on, an engine that lacks something or is not the one beside the module, and
-a database that holds the rows of the older Umbrel asset host, which is left
+a database that holds the rows of an older asset host, which is left
 as it is. Without an asset channel the daemon then runs without its assets,
 and `GET /extensions` and the routes say why. With one in its database it
 does not start, and `START_FAILED` gives the same reason: nothing looks after
