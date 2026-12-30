@@ -6,7 +6,7 @@ import {
 	type AssetExtensionCode
 } from './extension-codes';
 import type { CloseAct, KeptAct } from './extension-history';
-import type { Channel } from './extension-reads';
+import type { Channel, ChannelRow } from './extension-reads';
 import { ROWS } from './extension-rows';
 import type { ExtensionCore } from './extension-types';
 import { connection, states } from './extension-wait';
@@ -15,6 +15,7 @@ import {
 	closeEstimate,
 	closeShares,
 	LEAST_FEERATE,
+	leastClaimed,
 	type CloseShare
 } from './lightning-close-layout';
 import {
@@ -23,6 +24,7 @@ import {
 	keptCloses
 } from './lightning-close-store';
 import { closedConversionOutputs } from './lightning-conversion-closed';
+import { openerCostSats } from './lightning-conversion-terms';
 import { unbytes } from './lightning-dual-funding-data';
 import { claimedOutputs } from './lightning-dual-payout';
 import type {
@@ -30,6 +32,7 @@ import type {
 	IAssetNode,
 	IProfileChannelInfo
 } from './lightning-engine';
+import { convertedFeerate } from './lightning-profile-view';
 import type {
 	AssetChannelView,
 	AssetLightningService
@@ -62,7 +65,11 @@ export interface AssetExtensionClose {
 	/** The asset, and this side's units of it that come back. */
 	assetId: string | null;
 	units: string | null;
-	/** This side's bitcoin that comes back without units. Of a channel that one side closed alone, all it had there, before any fee. */
+	/**
+	 * This side's bitcoin that comes back without units. Of a channel that
+	 * one side closed alone, all it had there, before any fee, or 0 where
+	 * that is too little to pay for its own claim: it stays where it is.
+	 */
 	sats: number | null;
 	/** What this side paid of the fee of a close that both sides signed. */
 	feeSats: number | null;
@@ -135,6 +142,50 @@ export const isOver = (
 			hex(channelId)
 		)
 	);
+};
+
+/** What another close can still give this side, or a claim that can be made at once, is here by then. */
+const SETTLED_MS = 2 * 86_400_000;
+/** Whether the row has said for that long that one side closed the channel alone. */
+export const isSettled = (
+	{ settings }: ExtensionCore,
+	close: Close | undefined
+): boolean =>
+	(close?.row.phase === 'forced' || close?.row.phase === 'done') &&
+	settings.now() - close.row.updatedAt > SETTLED_MS;
+/**
+ * Whether the bitcoin that this side had in a channel, and that has not come
+ * back, stays there for good. The engine never claims what is worth less
+ * than its claim costs at the least feerate, and does not say so. Nor does
+ * it say which side closed alone: the claim is smaller where it was the
+ * other one, so what could pay for that claim only is waited for a while.
+ */
+export const isLeft = (
+	core: ExtensionCore,
+	node: IAssetNode,
+	{ channelId, feeratePerKw }: ChannelRow,
+	{ initiator, recovery }: AssetChannelView,
+	close: Close | undefined
+): boolean => {
+	const info = node.getAuxiliaryChannelInfo(channelId);
+	const script = node.getSweepDestinationScript?.();
+	if (recovery !== 'complete' || info?.state !== 'FORCE_CLOSED' || !script)
+		return false;
+	const least = leastClaimed(script, isSettled(core, close));
+	// The opener paid for the commitment. Before 0.47.12 the engine does not
+	// list what it paid: with too low a feerate the rest looks larger, and is
+	// waited for.
+	const cost = (): bigint =>
+		openerCostSats(
+			feeratePerKw ??
+				convertedFeerate(
+					lightningStore(core.storage, ROWS.lightning),
+					channelId
+				) ??
+				LEAST_FEERATE,
+			0
+		);
+	return info.localBalanceMsat / 1000n - (initiator ? cost() : 0n) < least;
 };
 
 /** A channel that holds an asset: what the host says of it, and the engine. */
@@ -315,12 +366,12 @@ export const closeNow = (
 	channel: Channel,
 	kept?: CloseAct
 ): Standing | null => {
-	const { word, conversion, over } = channel;
+	const { word, conversion, over, left } = channel;
 	const held = heldOf(node, channel);
 	if (word !== 'closing' || conversion || !held) return null;
 	const { state, assets } = held.view;
 	const together = state === 'CLOSED';
-	if (over && !kept && !together) return null;
+	if (over && !left && !kept && !together) return null;
 	const [units] = assets;
 	const standing: Standing = {
 		phase: 'waiting',
@@ -353,7 +404,11 @@ export const closeNow = (
 		return {
 			...standing,
 			phase: over ? 'done' : 'forced',
-			sats: Number(held.info.localBalanceMsat / 1000n)
+			// What was said to stay there has not come back either.
+			sats:
+				left || kept?.sats === 0
+					? 0
+					: Number(held.info.localBalanceMsat / 1000n)
 		};
 	return { ...standing, reason: waitsFor(core, node, service, channel) };
 };

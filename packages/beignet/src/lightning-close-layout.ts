@@ -43,6 +43,23 @@ export function closeDustLimit(script: Buffer): bigint {
 	if (form(34, 0x00, 0x20)) return 330n;
 	return 354n;
 }
+
+/** The least the engine pays for a claim, in sat/vB, whatever the network asks. */
+const CLAIM_RATE = 10;
+/**
+ * What a claim of this side's output of a commitment takes beside the script
+ * that it pays, in vbytes: of the other side's commitment, and of its own.
+ */
+const CLAIM_VBYTES = { theirs: 95, own: 104 };
+/**
+ * The least that a commitment has to give this side, without units, for the
+ * engine ever to claim it into `script`. The engine's own builder is not in
+ * its exports. `own`: it is this side's commitment.
+ */
+export const leastClaimed = (script: Buffer, own: boolean): bigint =>
+	BigInt(CLAIM_RATE * (CLAIM_VBYTES[own ? 'own' : 'theirs'] + script.length)) +
+	closeDustLimit(script);
+
 export const isTaproot = (script: Buffer): boolean =>
 	script.length === 34 && script[0] === 0x51 && script[1] === 0x20;
 

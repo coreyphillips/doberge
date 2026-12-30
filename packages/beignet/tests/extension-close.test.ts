@@ -41,6 +41,18 @@ const NOW = 1_900_000_000_000;
 const CLOSES = 467;
 /** A close at 3 sat/vB that pays four outputs, two of them with units. */
 const FEE = 684;
+/** Where the engine's claims pay to. */
+const P2WPKH = Buffer.concat([Buffer.from([0, 20]), Buffer.alloc(20, 7)]);
+const P2TR = Buffer.concat([Buffer.from([0x51, 32]), Buffer.alloc(32, 7)]);
+/** A payment of three units on its way to this side. */
+const htlc = (id: string): object => ({
+	id,
+	offeredBy: 'peer',
+	amountMsat: '355000',
+	paymentHash: 'ab'.repeat(32),
+	cltvExpiry: 600,
+	allocations: [{ assetId: ASSET, units: '3' }]
+});
 
 describe('closing a channel together, by @doberge/beignet/extension', function () {
 	this.timeout(60000);
@@ -319,14 +331,6 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 
 		it('names what else a close does, and lets it stand in the way of nothing', async () => {
 			const booted = await up();
-			const htlc = (id: string): object => ({
-				id,
-				offeredBy: 'peer',
-				amountMsat: '355000',
-				paymentHash: 'ab'.repeat(32),
-				cltvExpiry: 600,
-				allocations: [{ assetId: ASSET, units: '3' }]
-			});
 			const channelId = asset(booted, 2, {
 				htlcs: [htlc('0'), htlc('1')] as never
 			});
@@ -988,9 +992,21 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 					0
 				],
 				// Too little for an output, so it goes to the fee.
-				[{ theirs: true, msat: [99_000n, 10_000_000n] }, [330n, 9_115n], 0, 99]
+				[{ theirs: true, msat: [99_000n, 10_000_000n] }, [330n, 9_115n], 0, 99],
+				// Too little for a claim alone, which this close does without.
+				[
+					{
+						theirs: true,
+						msat: [1_000_000n, 10_000_000n],
+						row: { feeratePerKw: 1_000 }
+					},
+					[330n, 9_115n, 1_000n],
+					1_000,
+					0
+				]
 			] as const) {
 				const booted = await up();
+				booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
 				const channelId = asset(booted, 2, {
 					units: [0n, 1000n],
 					...given
@@ -1150,11 +1166,265 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			expect(await state(booted)).to.include({ channel: null, close: null });
 		});
 
+		/** Closed alone, with no units at this side and `sats` of bitcoin, and what the wallet says of it at once. */
+		const rest = async (
+			booted: Booted,
+			seed: number,
+			sats: number,
+			given: Parameters<typeof asset>[2] = {}
+		): Promise<Partial<AssetExtensionClose>> => {
+			const channelId = asset(booted, seed, {
+				units: [0n, 1000n],
+				msat: [BigInt(sats) * 1000n, 90_000_000n],
+				row: { feeratePerKw: 1_000 },
+				...given
+			});
+			says(booted, channelId, 'FORCE_CLOSED');
+			await block(booted, 120 + seed);
+			const { phase, sats: back } = (await check(booted, channelId)).close!;
+			const shown = await state(booted);
+			expect(shown.othersClosing + (shown.channel ? 1 : 0)).to.equal(
+				phase === 'done' ? 0 : 1
+			);
+			booted.channels.splice(0);
+			booted.node.channels.splice(0);
+			return { phase, sats: back };
+		};
+		it('is over at once without the bitcoin that is too little to pay for its own claim, and waits for all above it', async () => {
+			const booted = await up();
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			const gone = { phase: 'done', sats: 0 };
+			const coming = (sats: number): object => ({ phase: 'forced', sats });
+			const theirs = { theirs: true } as const;
+			expect(await rest(booted, 2, 1_463, theirs)).to.deep.equal(gone);
+			expect(await rest(booted, 3, 1_464, theirs)).to.deep.equal(coming(1_464));
+			// The side that opened the channel pays the commitment's fee, and both anchors.
+			expect(await rest(booted, 4, 1_463 + 968 + 660)).to.deep.equal(gone);
+			expect(await rest(booted, 5, 1_464 + 968 + 660)).to.deep.equal(
+				coming(3_092)
+			);
+			// To a taproot address the claim is larger.
+			booted.node.getSweepDestinationScript = (): Buffer => P2TR;
+			expect(await rest(booted, 6, 1_643, theirs)).to.deep.equal(gone);
+			expect(await rest(booted, 7, 1_644, theirs)).to.deep.equal(coming(1_644));
+			expect((await history(booted)).map(({ kind }) => kind)).to.deep.equal(
+				Array(6).fill('close')
+			);
+		});
+
+		it('is over without it too where the engine does not list the feerate of the last commitment', async () => {
+			const booted = await up();
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			const unlisted = { row: {} } as const;
+			const gone = { phase: 'done', sats: 0 };
+			const coming = (sats: number): object => ({ phase: 'forced', sats });
+			// The side that did not open the channel paid nothing for it.
+			const theirs = { ...unlisted, theirs: true } as const;
+			expect(await rest(booted, 2, 1_463, theirs)).to.deep.equal(gone);
+			expect(await rest(booted, 3, 1_464, theirs)).to.deep.equal(coming(1_464));
+			// The one that opened it paid the least fee there is, or more: what
+			// may be enough is waited for.
+			expect(await rest(booted, 4, 1_463 + 244 + 660, unlisted)).to.deep.equal(
+				gone
+			);
+			expect(await rest(booted, 5, 1_464 + 244 + 660, unlisted)).to.deep.equal(
+				coming(2_368)
+			);
+		});
+
+		it('waits two days for what is too little only after a close of its own', async () => {
+			for (const [sats, phase] of [
+				[1_553, 'done'],
+				[1_554, 'forced']
+			] as const) {
+				clock.ms = NOW;
+				const booted = await up();
+				booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+				const channelId = asset(booted, 2, {
+					units: [0n, 1000n],
+					msat: [BigInt(sats) * 1000n, 90_000_000n],
+					row: { feeratePerKw: 1_000 },
+					theirs: true
+				});
+				says(booted, channelId, 'FORCE_CLOSED');
+				await block(booted, 121);
+				clock.ms += 2 * 86_400_000;
+				await block(booted, 409);
+				expect(kept(booted)).to.include({ phase: 'forced', sats });
+				clock.ms += 1;
+				await block(booted, 410);
+				expect(kept(booted)).to.include({
+					phase,
+					sats: phase === 'done' ? 0 : sats
+				});
+				expect((await state(booted)).channel === null).to.equal(
+					phase === 'done'
+				);
+			}
+		});
+
+		it('keeps to what the engine says of bitcoin that came back, and waits for units in a payment beside it', async () => {
+			const booted = await up();
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			const home = asset(booted, 2, {
+				units: [0n, 1000n],
+				msat: [1_500_000n, 90_000_000n],
+				row: { feeratePerKw: 1_000 },
+				theirs: true
+			});
+			const paying = asset(booted, 3, {
+				units: [0n, 990n],
+				msat: [1_000_000n, 90_000_000n],
+				row: { feeratePerKw: 1_000 },
+				theirs: true,
+				htlcs: [htlc('0')] as never
+			});
+			for (const id of [home, paying]) says(booted, id, 'FORCE_CLOSED');
+			await block(booted, 121);
+			clock.ms += 3 * 86_400_000;
+			Object.assign(booted.node.channels[0].info, { closeRecovered: true });
+			await block(booted, 122);
+			const rows = await history(booted);
+			const of = (channelId: string): object =>
+				rows.find(({ id }) => id === channelId)!;
+			expect(of(home)).to.include({ phase: 'done', sats: 1_500 });
+			expect(of(paying)).to.include({ phase: 'forced', sats: 1_000 });
+			expect((await state(booted)).channel).to.include({ channelId: paying });
+		});
+
+		it('says so too of one that was closing together, and of one that closed before this version looked, once and for good', async () => {
+			const booted = await up();
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			const small = {
+				units: [0n, 1000n] as [bigint, bigint],
+				msat: [1_000_000n, 90_000_000n] as [bigint, bigint],
+				row: { feeratePerKw: 1_000 },
+				theirs: true as const
+			};
+			const asked = asset(booted, 2, small);
+			await start(booted, asked);
+			says(booted, asked, 'FORCE_CLOSED');
+			const before = asset(booted, 3, small);
+			says(booted, before, 'FORCE_CLOSED');
+			for (const again of [false, true]) {
+				if (again) await booted.rebuild();
+				await block(booted, again ? 122 : 121);
+				const rows = await history(booted);
+				expect(rows.map(({ id }) => id)).to.have.members([asked, before]);
+				for (const row of rows)
+					expect(row).to.include({ phase: 'done', units: '0', sats: 0 });
+				expect(await state(booted)).to.include({
+					channel: null,
+					close: null,
+					othersClosing: 0
+				});
+			}
+		});
+
+		it('takes that back for two days, where the forced close goes away or the one of both sides wins', async () => {
+			const booted = await up();
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			const channelId = asset(booted, 2, {
+				units: [0n, 1000n],
+				msat: [1_000_000n, 10_000_000n],
+				row: { feeratePerKw: 1_000 },
+				theirs: true
+			});
+			let height = 120;
+			const now = async (
+				engine: string
+			): Promise<Partial<AssetExtensionClose> | string> => {
+				says(booted, channelId, engine);
+				await block(booted, ++height);
+				const { channel } = await state(booted);
+				const { close } = await check(booted, channelId);
+				if (!close) return channel!.state;
+				expect(channel === null).to.equal(close.phase === 'done');
+				return { phase: close.phase, sats: close.sats };
+			};
+			const gone = { phase: 'done', sats: 0 };
+			expect(await now('FORCE_CLOSED')).to.deep.equal(gone);
+			expect(await now('NORMAL')).to.equal('open');
+			await start(booted, channelId);
+			const { txid, attempt } = bothSign(booted, channelId, [
+				330n,
+				9_115n,
+				1_000n
+			]);
+			expect(await now('FORCE_CLOSED')).to.deep.equal(gone);
+			expect(await now('CLOSED')).to.deep.equal({
+				phase: 'confirming',
+				sats: 1_000
+			});
+			expect(await now('FORCE_CLOSED')).to.deep.equal(gone);
+			clock.ms += 2 * 86_400_000;
+			expect(await now('NORMAL')).to.equal('open');
+			expect(await now('FORCE_CLOSED')).to.deep.equal(gone);
+			clock.ms += 1;
+			expect(await now('FORCE_CLOSED')).to.deep.equal(gone);
+			expect(await now('NORMAL')).to.deep.equal(gone);
+			takenIn(hostStore(booted.rows), channelId, attempt, txid);
+			expect(await now('CLOSED')).to.deep.equal(gone);
+			expect(await history(booted)).to.have.length(1);
+		});
+
+		it('says of what was too little for an output that nothing came back, once the engine is done with it too', async () => {
+			const booted = await up();
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			const channelId = asset(booted, 2, {
+				units: [0n, 1000n],
+				msat: [200_000n, 90_000_000n],
+				row: { feeratePerKw: 1_000 },
+				theirs: true
+			});
+			says(booted, channelId, 'FORCE_CLOSED');
+			await block(booted, 121);
+			Object.assign(booted.node.channels[0].info, { closeRecovered: true });
+			await block(booted, 127);
+			expect(kept(booted)).to.include({ phase: 'done', sats: 0 });
+			// For good now, whatever a start says at first.
+			says(booted, channelId, 'NORMAL');
+			await block(booted, 128);
+			expect((await state(booted)).channel).to.equal(null);
+		});
+
+		it('leaves one that closed during its switch to the switch, however little it held', async () => {
+			const booted = await up();
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			const channelId = asset(booted, 2, {
+				units: [0n, 1000n],
+				msat: [1_000_000n, 90_000_000n],
+				row: {
+					feeratePerKw: 1_000,
+					conversion: {
+						state: 'released',
+						attempt: '5b'.repeat(32),
+						direction: 'to-plain',
+						candidateTxid: '7d'.repeat(32)
+					}
+				},
+				theirs: true
+			});
+			says(booted, channelId, 'FORCE_CLOSED');
+			await block(booted, 121);
+			expect(await history(booted)).to.deep.equal([]);
+			expect((await state(booted)).channel).to.include({ channelId });
+		});
+
 		it('keeps no row of one that was over before this version looked, nor of one that closed during its switch', async () => {
 			const booted = await up();
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
 			asset(booted, 2, {
 				info: { state: 'FORCE_CLOSED', closeRecovered: true },
 				row: { state: 'FORCE_CLOSED' }
+			});
+			// Too little to be claimed, and so for the engine nothing to wait for.
+			asset(booted, 4, {
+				units: [0n, 1000n],
+				msat: [0n, 90_000_000n],
+				info: { state: 'FORCE_CLOSED', closeRecovered: true },
+				row: { state: 'FORCE_CLOSED', feeratePerKw: 1_000 },
+				theirs: true
 			});
 			asset(booted, 3, {
 				info: { state: 'FORCE_CLOSED' },

@@ -3906,6 +3906,10 @@ confirmations, needed, reason, at, now }`, the same in both answers, in the
 |`forced`|one side closed the channel alone. What the wallet had there is on its way back. `sats` is all its bitcoin in the channel, before the fees of the closing transaction and of the claim|
 |`done`|all that comes back is the wallet's: units once they are 6 blocks deep, bitcoin once it is in a block. Final|
 
+After a force close by either side, bitcoin that is too little to pay for its own
+claim stays where it is: the close is `done` without it, and `sats` is 0. Should
+the chain take another closing transaction within two days, the row follows it.
+
 - The other side can begin a close too, or the daemon, and either side can force
   one. The wallet shows it all the same, from the moment it sees it.
 - While the other side is away, a `waiting` close goes on by itself once both

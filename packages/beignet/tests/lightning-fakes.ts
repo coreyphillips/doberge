@@ -612,6 +612,7 @@ export interface FakeNode {
 	listInvoices?: () => unknown[];
 	getAuxiliaryAdvertisement?: () => unknown;
 	getChannelManager?: () => unknown;
+	getSweepDestinationScript?: () => Buffer;
 	getLocalFeatures?: () => unknown;
 	getFeeSnapshot?: () => { currentSatPerVbyte: number } | null;
 	abandonAuxiliaryOpen?: (id: Buffer, reason?: string) => void;

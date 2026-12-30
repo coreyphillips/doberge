@@ -4,6 +4,7 @@ import {
 	closesOf,
 	estimateOf,
 	hinderedBy,
+	isSettled,
 	paymentsIn,
 	signedCloses,
 	type AssetExtensionClose,
@@ -108,7 +109,10 @@ class Closes {
 			if (act?.open === false) continue;
 			const row = closeNow(core, live.node, live.service, channel, act?.row);
 			if (!row) continue;
-			const open = row.phase !== 'done';
+			// What stays there is over at once, and is looked at for a while
+			// still: the chain can take another close, or none.
+			const open =
+				row.phase !== 'done' || (channel.left && !isSettled(core, act));
 			if (act) core.history.change(act, { row, open });
 			else
 				core.history.add<CloseAct, CloseOwn>(

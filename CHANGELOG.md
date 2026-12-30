@@ -34,9 +34,10 @@ together under one version.
   should ask there. Units that a wallet still has lie on chain afterwards, where
   the extension cannot send them yet: offer the switch back to bitcoin first.
 - A channel that held an asset and has no units left counts as closing in
-  `/state` until its bitcoin is out of it. Before, `/state` named no channel from
-  the moment one side had closed it alone, while the wallet's bitcoin still lay
-  there for up to the channel's delay.
+  `/state` until its bitcoin is out of it, or is too little to pay for its own
+  claim. Before, `/state` named no channel from the moment one side had closed it
+  alone, while the wallet's bitcoin still lay there for up to the channel's
+  delay.
 - `AssetLightningService.checkClose(channelId)` makes the checks of
   `closeChannel()` that need no wallet, and changes nothing.
 

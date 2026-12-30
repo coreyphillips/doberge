@@ -1,6 +1,7 @@
 import {
 	closeOf,
 	closesByChannel,
+	isLeft,
 	isOver,
 	type AssetExtensionClose
 } from './extension-closing';
@@ -181,6 +182,8 @@ export interface ChannelRow {
 	/** It holds an asset. */
 	auxiliary?: boolean;
 	conversion?: IConversionStatus;
+	/** Of its commitments. Absent before Beignet 0.47.12, and where the engine lost the last state. */
+	feeratePerKw?: number;
 }
 export interface Channel {
 	row: ChannelRow;
@@ -192,6 +195,8 @@ export interface Channel {
 	conversion: AssetExtensionSwitch | null;
 	/** It has closed, and nothing of it has to come back any more. */
 	over: boolean;
+	/** This side's bitcoin is too little to pay for its own claim, and stays in the closed channel. */
+	left: boolean;
 }
 
 /** Every channel in the engine's list, with the host's view of it. */
@@ -211,13 +216,16 @@ export const everyChannel = (
 		const { shown: conversion = null, decided } = switchOf(core, service, row);
 		const id = hex(row.channelId);
 		const view = row.auxiliary ? views.get(id) : undefined;
-		const over =
+		const close = closes.get(id);
+		const back =
 			decided === true ||
 			// Once said it stays so, whatever becomes of the last blocks.
-			closes.get(id)?.open === false ||
+			close?.open === false ||
 			(view
 				? isOver(core, node, view)
 				: !conversion && OVER.includes(row.state));
+		const left =
+			!!view && !back && !conversion && isLeft(core, node, row, view, close);
 		// A channel that takes payments of an asset is open by the host's
 		// view alone: the engine lists it as ready.
 		const word = WORDS.get(view?.state ?? row.state) ?? 'waiting';
@@ -233,7 +241,8 @@ export const everyChannel = (
 			word: waits ? 'waiting' : word,
 			held,
 			conversion,
-			over
+			over: back || left,
+			left
 		};
 	});
 };

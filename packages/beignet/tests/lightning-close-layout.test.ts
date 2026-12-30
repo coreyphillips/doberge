@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { createRequire } from 'module';
 import path from 'path';
+import { Transaction } from 'bitcoinjs-lib';
 import { encoding, type tapgarden } from 'doberge';
 import {
 	ungroupedParent,
@@ -18,6 +19,7 @@ import {
 	closeProposal,
 	closeShares,
 	LEAST_FEERATE,
+	leastClaimed,
 	type CloseOutputValue,
 	type CloseProposal,
 	type CloseShare
@@ -479,6 +481,82 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 			for (const [end, n] of Object.entries(count))
 				expect(n, end).to.be.greaterThan(20);
 		});
+	});
+
+	it("the least output of a commitment that is ever claimed, by the engine's own builder and the least it bids", () => {
+		interface Leaf {
+			script: Buffer;
+			controlBlock: Buffer;
+		}
+		const load = createRequire(__filename);
+		const { script, crypto, node } = load('beignet/lightning') as {
+			script: {
+				buildTaprootToLocalOutput(...given: unknown[]): {
+					output: Buffer;
+					delay: Leaf;
+				};
+				buildTaprootToRemoteOutput(...given: unknown[]): {
+					output: Buffer;
+					spend: Leaf;
+				};
+			};
+			crypto: { getPublicKey(key: Buffer): Buffer };
+			node: {
+				LightningNode: {
+					prototype: { resolveForceCloseFeeRatePerVbyte(): number };
+				};
+			};
+		};
+		const { finalLeafClaim } = load(
+			path.join(
+				path.dirname(load.resolve('beignet/lightning')),
+				'chain/final-output-claims.js'
+			)
+		) as { finalLeafClaim(...given: unknown[]): object | null };
+		const rate =
+			node.LightningNode.prototype.resolveForceCloseFeeRatePerVbyte.call({
+				feeAdvisor: { getCurrentRate: () => 1 }
+			});
+		const key = Buffer.alloc(32, 2);
+		const [other, own] = [Buffer.alloc(32, 1), key].map((each) =>
+			crypto.getPublicKey(each)
+		);
+		const theirs = script.buildTaprootToRemoteOutput(own, undefined, 'final');
+		const outputs = [144, 2016].map((delay) => {
+			const args = [other, own, delay, undefined, 'final'];
+			const { output, delay: leaf } = script.buildTaprootToLocalOutput(...args);
+			return { output, leaf, delay, ours: true };
+		});
+		outputs.push({
+			output: theirs.output,
+			leaf: theirs.spend,
+			delay: 1,
+			ours: false
+		});
+		for (const { output, leaf, delay, ours } of outputs)
+			for (const f of FORMS) {
+				const to = SCRIPTS[f].script;
+				const claimed = (value: bigint): boolean => {
+					const parent = new Transaction();
+					parent.addInput(Buffer.alloc(32, 9), 0);
+					parent.addOutput(output, Number(value));
+					return !!finalLeafClaim(
+						parent,
+						0,
+						output,
+						leaf,
+						key,
+						to,
+						rate,
+						delay
+					);
+				};
+				const least = leastClaimed(to, ours);
+				expect(
+					[claimed(least - 1n), claimed(least)],
+					`${f}, ${delay}`
+				).to.deep.equal([false, true]);
+			}
 	});
 
 	describe('what each side gets', () => {

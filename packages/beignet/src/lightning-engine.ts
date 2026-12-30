@@ -1758,6 +1758,8 @@ export interface IAssetNode {
 	 * spent. Absent on a stand-in.
 	 */
 	getChannelManager?(): unknown;
+	/** Where the node's claims of a closed channel pay to. Absent on a stand-in. */
+	getSweepDestinationScript?(): Buffer;
 	/** The feerate the node closes channels at. Null until it has an estimate, absent on a stand-in. */
 	getFeeSnapshot?(): { currentSatPerVbyte: number } | null;
 	getPeerCustomRecords(peerPubkey: string): Map<bigint, Buffer>;

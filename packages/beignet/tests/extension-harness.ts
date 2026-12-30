@@ -204,6 +204,8 @@ export interface ChannelRow {
 	fundingSatoshis?: bigint;
 	localBalanceMsat?: bigint;
 	remoteBalanceMsat?: bigint;
+	/** Of its commitments. */
+	feeratePerKw?: number;
 }
 export interface LogLine {
 	level: string;

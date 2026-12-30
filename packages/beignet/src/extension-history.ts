@@ -72,7 +72,11 @@ export interface CloseAct extends Act {
 	/** The asset, and this side's units of it that come back. */
 	assetId: string | null;
 	units: string | null;
-	/** This side's bitcoin that comes back without units. Of a channel that one side closed, all it had there, before any fee. */
+	/**
+	 * This side's bitcoin that comes back without units. Of a channel that
+	 * one side closed alone, all it had there, before any fee, or 0 where
+	 * that is too little to pay for its own claim: it stays where it is.
+	 */
 	sats: number | null;
 	/** What this side paid of the fee of a close that both sides made. */
 	feeSats: number | null;
