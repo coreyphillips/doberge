@@ -21,11 +21,13 @@ together under one version.
 - A transfer that the network refuses for its fee is no longer stuck. `send`,
   `burn` and `consolidate` take it back and throw the new code
   `ERR_WALLET_FEE_TOO_LOW` with its ID in `details.id`, and it can be made again
-  at a higher rate. `cancel(id)` takes one that was queued. Should the refused
-  one come out after all, it is finished like any other. The same payment, made
-  again to the same address before that, cannot confirm beside it. Nothing keeps
-  back one that is made after that, so **look at the state of the first before
-  you pay again**
+  at a higher rate. `cancel(id)` takes one that was queued: cancel it before you
+  send the next. Should the refused one come out after all, it is finished like
+  any other. The same payment, made again to the same address before that, cannot
+  confirm beside it. If you made it before the cancel, to show it to your user,
+  it can fail with `details.cancelled`, and has to be made once more. Nothing
+  keeps back one that is made after the first came out, so **look at the state of
+  the first before you pay again**
   ([when the network refuses the fee](docs/beignet.md#when-the-network-refuses-the-fee)).
   A `TransferWallet` of your own throws that code from `broadcast`. A mint that
   is refused throws it too, and before both threw `ERR_BEIGNET_WALLET`.
@@ -35,6 +37,9 @@ together under one version.
 - `reconcile()` gives back what a cancelled transfer still holds where the app
   stopped inside the cancel, its coin too. Both were left reserved until
   `cancel(id)` was called again.
+- Where a reorganisation puts one transfer in the place of another, what later
+  ones had made of the lost one's units is out of the balance too. It stayed in,
+  and `reconcile()` and each send failed because of it.
 - **A chain server that does not answer takes no units out of the balance any
   more.** A block header that could not be read counted as a block that was
   replaced. So the payouts of a closed channel, the units that a recovery had

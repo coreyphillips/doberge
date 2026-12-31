@@ -422,11 +422,20 @@ second time takes care not to pay twice:
   `details.id`. Once `reconcile()` has found it, it is no longer `Cancelled`. It
   is a transfer like any other then, and one that is made after that goes out
   beside it.
+- **Cancel the first one before you send the second,** if it was queued. An app
+  that sends the second while the first still stands has asked for two payments.
 - A transfer that is made while the first is `Cancelled` spends one of its
   units, so that only one of the two can confirm. If the first is out by the
   time the second chooses its units, the second is cancelled and fails with
   `ERR_TAPFREIGHTER_RESERVATION_CONFLICT`. `details.by` is the ID of the first:
   that one pays already.
+- A second one that you made before you cancelled the first, and that has other
+  units, is cancelled when it should go out. It fails with the same code, and
+  with the ID of the first in `details.by` if that one is out by then. Otherwise
+  the ID is in `details.cancelled`: make the second again. An app that cancels
+  the first before it makes the second is spared this. One that leaves out the
+  kind of the first one's units (`selection.excludeScriptKeyTypes`) fails so
+  too, until it takes that kind.
 - Where other transfers have all the units of the first, the second fails with
   the same code, but without `details.by`. `send` takes it back then, and one in
   the queue stays there. A transfer that you show to your user before it is sent
@@ -447,7 +456,8 @@ A transfer can also lose the coin that pays for it. It was out and left the
 mempool, and another transaction has spent the coin since, or the coin came from
 one that is gone itself. Each try to send it then fails with
 `ERR_WALLET_INPUT_GONE`, again with `details.id`. Nothing cancels it by itself.
-`cancel(id)` takes it as long as the chain shows its units as unspent, and
+`cancel(id)` takes it as long as the chain shows its units as unspent, or once
+another transfer has overtaken the one that its units came from, and
 `reconcile()` looks for it as above.
 
 ### A ceiling for one transaction
@@ -615,6 +625,8 @@ every proof of a file, however deep. `freighter.repairProof(locator)` and
 `minter.repairBatch(id)` check one file or batch at any depth, for a host
 that was offline during a reorg. A transaction that does not confirm again
 is not handled, unless another send of the same units confirms in its place.
+If the first one had spent other units as well, those stay marked as spent,
+though they are not ([#218](https://github.com/coreyphillips/doberge/issues/218)).
 
 An asset channel's funding keeps copies of its inputs' proofs with its
 flow, on both sides, where the repair does not look. When the funding
@@ -670,9 +682,10 @@ may clear the reservation of an unspent record.
 
 Index what the filters of `listAssets`, `listParcels` and `listReceives`
 match on, and implement `getAsset`: a send then reads only the records of the
-assets it moves and the parcels still in flight. A store that ignores a
-filter stays correct, because callers filter again, but every send then reads
-every record. `getAsset` is optional until the next breaking release.
+assets it moves, the parcels still in flight and those whose block is not
+buried yet. A store that ignores a filter stays correct, because callers
+filter again, but every send then reads every record. `getAsset` is optional
+until the next breaking release.
 
 A send drops its packets, funding and input copies when it completes, and
 its proof files once its block is buried (the proof store keeps them).

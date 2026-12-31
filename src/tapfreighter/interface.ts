@@ -174,6 +174,13 @@ export interface SendParcel {
 	 * refused instead of paying a second time.
 	 */
 	madeAfter?: string[];
+	/**
+	 * The transfers that stood when reconcile() or a send took this one up
+	 * again after a cancel, and that pay the same. Each is refused instead of
+	 * paying a second time, unless it has a unit of this one. This one is not
+	 * `buried` before that.
+	 */
+	foundAfter?: string[];
 	/** How the send chooses its inputs, as requested. */
 	selection?: CoinSelection;
 	/** Serialized packets retain input proofs and public key derivations. */
@@ -211,7 +218,7 @@ export interface SendParcel {
 	/**
 	 * The code with which the network refused the last attempt to broadcast
 	 * it. cancel() takes such a parcel while the chain shows its units as
-	 * unspent.
+	 * unspent, or once another has overtaken the parcel that they came from.
 	 */
 	refusedWith?:
 		typeof WalletErrorCode.FeeTooLow | typeof WalletErrorCode.InputGone;

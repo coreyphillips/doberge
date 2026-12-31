@@ -73,7 +73,8 @@ export const WalletErrorCode = {
 	/**
 	 * Thrown by broadcast when an input of the transaction is spent or on no
 	 * chain. If the units of a transfer are unspent then, its coin is gone, and
-	 * cancel() takes it. The flow adds its ID as `details.id`.
+	 * cancel() takes it. It also takes one whose units came from a transfer that
+	 * another has overtaken. The flow adds its ID as `details.id`.
 	 */
 	InputGone: 'ERR_WALLET_INPUT_GONE'
 } as const;
