@@ -17,7 +17,11 @@ import {
 } from './extension-codes';
 import { ActHistory } from './extension-history';
 import { AssetNames, names } from './extension-names';
-import { networkOf, type AssetExtensionRole } from './extension-networks';
+import {
+	networkOf,
+	type AssetExtensionRole,
+	type AssetNetwork
+} from './extension-networks';
 import {
 	checkOptions,
 	type AssetExtensionOptions,
@@ -119,6 +123,8 @@ const SURFACES = [
 	'assetConversion:v1'
 ];
 const PRIMARY_SURFACE = 'prepareForward';
+/** What a wallet that goes by proved blocks alone needs. */
+const PROOF_SURFACE = 'proveBlocks:v1';
 /** With an engine that has not even declared it, a channel closes by force alone. */
 const CLOSE_SURFACE = 'assetClose:v1';
 
@@ -127,7 +133,11 @@ const CLOSE_SURFACE = 'assetClose:v1';
  * the copy of Beignet beside this module can be asked, so `version`, the
  * daemon's, has to be that copy's.
  */
-const requireEngine = (role: string, version: string): void => {
+const requireEngine = (
+	role: string,
+	{ provesBlocks }: Pick<AssetNetwork, 'provesBlocks'>,
+	version: string
+): void => {
 	const { engineVersion } = assetLightningSupport();
 	if (engineVersion !== version)
 		throw new AssetRefusal(
@@ -135,7 +145,11 @@ const requireEngine = (role: string, version: string): void => {
 			`the daemon runs Beignet ${version}, and this module has ${engineVersion ?? 'another'} beside it`
 		);
 	const named = engineApi()?.surfaces ?? [];
-	const needed = role === 'primary' ? [...SURFACES, PRIMARY_SURFACE] : SURFACES;
+	const needed = [
+		...SURFACES,
+		...(role === 'primary' ? [PRIMARY_SURFACE] : []),
+		...(provesBlocks ? [PROOF_SURFACE] : [])
+	];
 	const missing = [
 		...assetLightningSupport().missing,
 		...needed.filter((surface) => !named.includes(surface))
@@ -160,6 +174,8 @@ const createAdapter = (
 		courier,
 		tapNetwork: network.tap,
 		activationHeight: network.activationHeight,
+		splitTreeActivationHeight: network.splitTreeActivationHeight,
+		minConfirmations: network.minConfirmations,
 		// One look at the chain: what is not there yet is looked for by the
 		// next pass.
 		pollIntervalMs: 50,
@@ -181,6 +197,8 @@ const createHost = (
 		return createAssetLightningHost({
 			store: trades?.counted() ?? lightningStore(storage, ROWS.lightning),
 			hrp: address.TapHrp[network.tap],
+			splitTreeActivationHeight: network.splitTreeActivationHeight,
+			requireProvenBlocks: network.provesBlocks,
 			fixedOutputFees: network.feeCoins,
 			forwards: trades !== undefined,
 			// A channel gets its units by a switch alone.
@@ -332,7 +350,7 @@ const attach = (
 	> => {
 		const network = networkOf(context);
 		refuseOlderRows(storage);
-		requireEngine(settings.role, context.engineVersion);
+		requireEngine(settings.role, network, context.engineVersion);
 		const trades =
 			settings.role === 'primary'
 				? new Trades(storage, settings.now, QUOTE_SECONDS)

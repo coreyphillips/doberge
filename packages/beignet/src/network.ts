@@ -88,13 +88,21 @@ export type JointNetwork = NetworkRecord & lightning.DualFundingNetwork;
 /**
  * The network of `hrp` for such a host, or undefined where no such channel
  * runs. A host asks once, where it is made, and hands the answer to all
- * that it makes: nothing below it asks again.
+ * that it makes: nothing below it asks again. With `provenBlocks` its blocks
+ * have to be proved, as on a network that says so by itself.
  */
-export const jointNetwork = (hrp: string): JointNetwork | undefined => {
+export const jointNetwork = (
+	hrp: string,
+	provenBlocks = false
+): JointNetwork | undefined => {
 	const [network, other] = networksWith(hrp);
 	const opened = lightning.dualFundingNetwork(hrp);
 	return network && !other && opened
-		? Object.freeze({ ...network, ...opened })
+		? Object.freeze({
+				...network,
+				...(provenBlocks && { provenBlocks }),
+				...opened
+			})
 		: undefined;
 };
 

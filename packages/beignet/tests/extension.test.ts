@@ -31,7 +31,7 @@ import {
 	type Booted,
 	type Refusal
 } from './extension-harness';
-import { statesApi } from './lightning-close-service-fixture';
+import { statesApi, statesProofs } from './lightning-close-service-fixture';
 import { FUNDED, FUNDED_ASSET } from './lightning-fakes';
 
 const PACKAGE = path.join(__dirname, '..');
@@ -514,10 +514,18 @@ describe('@doberge/beignet/extension', function () {
 				);
 			});
 
-		it('a network the host refuses, though it has numbers for it', async () => {
+		it('mainnet, by an engine that proves no blocks, and by its host over one that does', async () => {
 			expect(await refusal(wallet(), { network: 'mainnet' })).to.match(
-				/do not run on this network.*mainnet/
+				/lacks proveBlocks:v1/
 			);
+			const undo = statesProofs();
+			try {
+				expect(await refusal(wallet(), { network: 'mainnet' })).to.match(
+					/do not run on this network.*mainnet/
+				);
+			} finally {
+				undo();
+			}
 		});
 
 		it('a daemon that runs another Beignet than the one beside the module', async () => {

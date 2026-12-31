@@ -1,4 +1,4 @@
-import type { address } from 'doberge';
+import { tapgarden, type address } from 'doberge';
 import { AssetRefusal } from './extension-codes';
 import type { ExtensionContext, ExtensionFeePolicy } from './extension-types';
 
@@ -9,6 +9,12 @@ export interface AssetNetwork {
 	tap: address.TapNetwork;
 	/** Where the strict transfer proof rules begin, on a network that has no height of its own. */
 	activationHeight?: number;
+	/** Where the newer format of split trees begins, on such a network. Left out, its wallets make the older one. */
+	splitTreeActivationHeight?: number;
+	/** How deep a transaction of units on chain has to be, where that is not the network's own number. */
+	minConfirmations?: number;
+	/** Whether the engine has to prove the blocks that a proof names. */
+	provesBlocks: boolean;
 	/** Below this feerate the engine claims nothing of a closed channel, in sat/vB. */
 	leastClaimRate: number;
 	/**
@@ -32,6 +38,7 @@ export interface AssetNetwork {
 const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 	mainnet: {
 		tap: 'mainnet',
+		provesBlocks: true,
 		leastClaimRate: 1,
 		silentMs: 86_400_000,
 		feeCoins: {
@@ -45,6 +52,7 @@ const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 	regtest: {
 		tap: 'regtest',
 		activationHeight: 1,
+		provesBlocks: false,
 		leastClaimRate: 10,
 		feeCoins: {
 			maxFeeSatoshis: 10_000n,
@@ -55,10 +63,21 @@ const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 		}
 	}
 };
-const { leastClaimRate, silentMs } = NETWORKS.mainnet;
-/** What is another number on a network of tests whose wallet runs by mainnet's rules. */
+const { provesBlocks, leastClaimRate, silentMs } = NETWORKS.mainnet;
+/**
+ * What is another number on a network of tests whose wallet runs by mainnet's
+ * rules. Its proof rules begin with its first block.
+ */
 const WITH_RULES: Readonly<Record<string, Partial<AssetNetwork> | undefined>> =
-	{ regtest: { leastClaimRate, silentMs } };
+	{
+		regtest: {
+			splitTreeActivationHeight: 1,
+			minConfirmations: tapgarden.defaultMinConfirmations('mainnet'),
+			provesBlocks,
+			leastClaimRate,
+			silentMs
+		}
+	};
 
 /** The numbers of a wallet's network, with the daemon's name of it. */
 export const networkOf = ({

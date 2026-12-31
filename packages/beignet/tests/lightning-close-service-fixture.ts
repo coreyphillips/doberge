@@ -90,6 +90,12 @@ export const statesApi = (
 		held.AUXILIARY_CHANNELS_API = own;
 	};
 };
+/** The engine's own statement, and that it proves blocks. */
+export const statesProofs = (): (() => void) =>
+	statesApi((own) => ({
+		...own,
+		surfaces: [...new Set([...own.surfaces, 'proveBlocks:v1'])]
+	}));
 /** The engine's own statement with the profile's surfaces, and the close where `at` puts it. */
 export const statesClose = (
 	at: 'declared' | 'surfaces' | 'neither' = 'declared'

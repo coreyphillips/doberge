@@ -81,6 +81,12 @@ export interface AssetLightningHostOptions<F = unknown> {
 	 * without it, or the other way round.
 	 */
 	splitTreeActivationHeight?: number;
+	/**
+	 * Whether a host with `dualFunding` takes only an engine that proves
+	 * blocks, as on mainnet, where it always does. For a wallet of tests that
+	 * runs by mainnet's rules: Beignet's `mainnetRulesOnRegtest`.
+	 */
+	requireProvenBlocks?: boolean;
 	/** Seconds a paid or expired invoice is kept. A day by default. */
 	invoiceRetentionSeconds?: number;
 	/**
@@ -264,7 +270,9 @@ export const createAssetLightningHost = <F = unknown>(
 	const dualPolicy = options.dualFunding;
 	// The one time that the network of the channels is looked up. All that
 	// this host makes gets it from here.
-	const network = dualPolicy && jointNetwork(options.hrp);
+	const network =
+		dualPolicy &&
+		jointNetwork(options.hrp, options.requireProvenBlocks === true);
 	if (
 		dualPolicy &&
 		(!engineApi()?.surfaces.includes('dualFunding:v1') || !network)

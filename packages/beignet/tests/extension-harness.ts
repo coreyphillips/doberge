@@ -37,6 +37,7 @@ import {
 	KEY,
 	type FakeNode
 } from './lightning-fakes';
+import { statesProofs } from './lightning-close-service-fixture';
 import { profileStore, type ProfileUnits } from './lightning-profile-fixture';
 
 /** The engine's own loader and host of extensions, by file: no entry of Beignet exports the host. */
@@ -345,6 +346,8 @@ export const boot = async (
 		network?: string;
 		/** What an engine that has them says of mainnet's rules: the one under test may not know the word. */
 		mainnetRules?: boolean;
+		/** With them, whether the engine is one that does not prove blocks. */
+		noProofs?: boolean;
 		/** The Beignet the daemon says it runs. Left out, the one beside the module. */
 		engineVersion?: string;
 		online?: boolean;
@@ -363,6 +366,12 @@ export const boot = async (
 		process.on('unhandledRejection', noted);
 	const rows = given.rows ?? newRows();
 	const chain = given.chain ?? { height: 120, down: false };
+	const { mainnetRules } = given;
+	if (mainnetRules) {
+		// Such a wallet goes by blocks that its node proves, and by their time.
+		chain.proves ??= true;
+		chain.mined ??= (options.now ?? Date.now)();
+	}
 	const channels = given.channels ?? [];
 	const network = given.network ?? 'regtest';
 	const wallet = await offlineWallet(chain, network, given.walletStorage);
@@ -379,7 +388,6 @@ export const boot = async (
 	const log: LogLine[] = [];
 	const events: Booted['events'] = [];
 	const made = createAssetExtension(options);
-	const { mainnetRules } = given;
 	const extension: AssetExtension = {
 		...made,
 		attach: (context) =>
@@ -406,7 +414,11 @@ export const boot = async (
 	};
 	let supply: ReturnType<EngineHost['auxiliarySupply']>;
 	const start = async (): Promise<void> => {
+		// An engine that knows those rules proves blocks, and names it.
+		const undo =
+			mainnetRules && !given.noProofs ? statesProofs() : (): void => undefined;
 		await host.attach(build);
+		undo();
 		supply = host.auxiliarySupply();
 		if (given.attachOnly || host.describe()[0].state !== 'attached') return;
 		host.bindNode(node, 'assets');
