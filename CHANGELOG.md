@@ -67,6 +67,10 @@ together under one version.
   changed its asset does not pay in the former one any more. An app that ships
   this on mainnet cannot leave it out later: read
   [channels on mainnet](docs/beignet.md#channels-on-mainnet) first.
+- **A wallet whose channel holds units does not start without this module any
+  more,** nor one whose switch or close is under way: `START_FAILED`, or
+  `ASSET_PROVIDER_REQUIRED` from `BeignetNode.create()`. Without the module nobody
+  would look after its channels.
 - The extension can close a channel that holds an asset together with the other
   side. `GET /close` says whether that is possible, what comes back and what it
   costs, and `POST /close` asks for it. It is the way out for a wallet that has

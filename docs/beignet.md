@@ -1377,7 +1377,8 @@ while there are any, in the channel's entry of `channels()` under the same
 name, so an application can warn before the node stops sending.
 `ERR_BEIGNET_LN_HTLC_LIMIT` is a node that already has as many asset HTLCs
 of its own open on the channel as it offers at once (eight unless the
-engine was given another `maxHtlcs`): nothing was recorded or sent, the
+engine was given another `maxHtlcs`, and never more on mainnet): nothing was
+recorded or sent, the
 error's `details` give `maxHtlcs` and `pendingHtlcs` when the node states
 them, and the same quote pays once one of the others has ended. See
 [how many payments can be under way on a channel](./lightning-limits.md#how-many-payments-can-be-under-way-on-a-channel).
@@ -1737,10 +1738,14 @@ only**: no such channel had run there by 30 December 2026. It takes three things
   beignet init --network mainnet --asset-conversion --accept-device-bound
   ```
 
-  **Its channels live on that one disk.** The recovery words bring back coins on
-  the chain, never a channel. Never copy, move or roll back its folder. Never
-  leave it off for more than a few hours. Keep a confirmed coin of 25,000 sats in
-  it for the fees of a close. Beignet's page says
+  **Its channels live on that one disk.** The recovery words bring back the
+  bitcoin on the chain. They bring back no channel and no units, also not units
+  on the chain: those are in the wallet's database, and a copy of that holds them
+  all. Such a copy mends the same wallet on the same disk. Never copy or move the
+  folder to go on elsewhere, and never put an older one back while a channel is
+  open. Never leave the wallet off for more than a few hours, and never while a
+  payment is open. Keep a confirmed coin of 25,000 sats in it for the fees of a
+  close. Beignet's page says
   [all that you accept with it](https://github.com/coreyphillips/beignet/blob/v0.47.15/src/cli/README.md#a-final-wallet-on-mainnet).
 
   No other mainnet wallet can hold an asset in such a channel, and none can be
@@ -1771,10 +1776,11 @@ channel but for what [it must keep](#switching-the-channel), so say the most
 before anybody pays a larger sum in: with more in the channel a person has to pay
 some out before it can switch.
 
-Beignet has two rules of its own there. A channel begins with bitcoin and is
-switched: it opens none with an asset in it. And one such channel holds 5,000,000
+Beignet has rules of its own there. A channel begins with bitcoin and is
+switched: it opens none with an asset in it. One such channel holds 5,000,000
 sats at the most, the parts of both sides together. Only a switch back to bitcoin
-can leave more in it.
+can leave more in it. And each side has at most eight payments open at once in a
+channel that holds an asset: a higher `maxHtlcs` counts as eight.
 
 A host that you make yourself has the limits that you give it, and otherwise
 none. `dualFunding.assetConversion.limits` is
@@ -3898,10 +3904,11 @@ named last stands, and the courier has 30.
 Four things no retry mends: a network the module or the host does not run
 on, an engine that lacks something or is not the one beside the module, a
 mainnet wallet that was not made for assets, and a database that holds the
-rows of an older asset host, which is left as it is. Without an asset channel the daemon then runs without its assets,
-and `GET /extensions` and the routes say why. With one in its database it
-does not start, and `START_FAILED` gives the same reason: nothing looks after
-any channel of the wallet until the cause is put right.
+rows of an older asset host, which is left as it is. Without an asset channel
+the daemon then runs without its assets, and `GET /extensions` and the routes say
+why. With one in its database it does not start, and `START_FAILED` gives the
+same reason (`ASSET_PROVIDER_REQUIRED` from `BeignetNode.create()`): nothing
+looks after any channel of the wallet until the cause is put right.
 
 |Option|Role|When left out|
 |---|---|---|

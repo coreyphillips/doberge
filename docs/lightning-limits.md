@@ -342,8 +342,8 @@ the peer offers, so a number that stays or grows is worth a warning.
 ## How many payments can be under way on a channel
 
 A channel carries a bounded number of this wallet's asset payments at
-once: eight on Beignet 0.43.0, unless the engine was given another
-`maxHtlcs`. While that many are under way over a channel, `payInvoice`
+once: eight since Beignet 0.43.0, unless the engine was given another
+`maxHtlcs`, and never more than eight on mainnet. While that many are under way over a channel, `payInvoice`
 refuses the next one before anything is recorded or sent
 (`ERR_BEIGNET_LN_HTLC_LIMIT`). The error's `details` give the limit
 (`maxHtlcs`) and how many were under way (`pendingHtlcs`) when the node
@@ -558,8 +558,10 @@ may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel))
   not, is open and has taken a payment or a splice, do not go back to an earlier
   version of this library or of Beignet: close the channel first, and wait until
   its units are home. An earlier one may not be able to read what this one wrote.
-  On mainnet, send the wallet's coins to another wallet as well: a Beignet before
-  0.47.15 refuses to start a wallet that was made for this there.
+  On mainnet, close every channel of the wallet first, one that is in bitcoin or
+  was never used too, wait until the balances are in the wallet, and send its
+  coins to another one. A Beignet before 0.47.15 refuses to start a wallet that
+  was made for this there, and nobody watches its channels meanwhile.
 
 ### What blocks
 
@@ -676,8 +678,18 @@ For any wallet:
   spent elsewhere after that, both sign it to the end all the same. It cannot
   confirm while the other transaction stands. The channel pays and is paid with
   the funding that it has, but it takes no other splice, no conversion and no
-  cooperative close, and only a force close ends it. With a peer on version
-  0.1.0 of this library the channel takes no payment either.
+  cooperative close, and only a force close ends it. What this library reserved
+  for it stays reserved, as above. With a peer on version 0.1.0 of this library
+  the channel takes no payment either. Nor does it where the coin was spent
+  after one side had signed the units and before the other had: that side refuses
+  then, `spliceWait` in Beignet's `GET /channels` does not show it, and a force
+  close ends it. For the rest `spliceWait` says
+  [what a splice waits for](https://github.com/coreyphillips/beignet/blob/v0.47.15/src/cli/README.md#channels-1).
+- **A splice that the end of a connection stops for good** (beignet#2480). When
+  the connection ends while the commitment signature of the side that signs first
+  is still on its way, a splice of a channel that holds units is never finished.
+  The channel takes no payment, and only a force close ends it. The extension
+  makes no splices.
 - **The listing after a force close.** After a force close of an asset
   channel of the private splice profile, a converted one among them, the
   channel lists `recovery: 'complete'` once
