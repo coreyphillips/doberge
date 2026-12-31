@@ -320,16 +320,22 @@ export interface Arriving extends Pick<Owed, 'assetId' | 'since' | 'reason'> {
  * `coins` are known. What pays them is a claim, the close that both sides
  * signed, or the switch to bitcoin that the channel closed on, and the
  * wallet's record of that output decides: home while it is among the coins,
- * and once the wallet has spent it since. The host marks the record while its
- * block is off the chain, and then its units are on their way again, also of
- * a channel that was over. `held`: by outpoint, the units that are home and
+ * and once the wallet has spent it since. The block of a claim can go. The
+ * host then takes it off the claim's row and marks the record, but where only
+ * another block is at that height, and nobody can tell more, it leaves the
+ * record: so the row counts too. Of a channel that was over the mark alone
+ * does. `coins`: those that are home. `held`: by outpoint, the units of them
  * that the row of a payment stands for.
  */
 export const arrivingOf = async (
 	{ adapter, storage }: ExtensionCore,
 	owed: readonly Owed[],
 	coins: readonly tapgarden.UtxoView[]
-): Promise<{ arriving: Arriving[]; held: ReadonlyMap<string, bigint> }> => {
+): Promise<{
+	arriving: Arriving[];
+	coins: tapgarden.UtxoView[];
+	held: ReadonlyMap<string, bigint>;
+}> => {
 	const { assets } = adapter.stores;
 	const store = lightningStore(storage, ROWS.lightning);
 	const byOutPoint = new Map(coins.map((coin) => [coin.outPoint, coin]));
@@ -343,6 +349,7 @@ export const arrivingOf = async (
 			)
 		: [];
 	const arriving: Arriving[] = [];
+	const away = new Set<string>();
 	const held = new Map<string, bigint>();
 	for (const { channel, since, reason, ...balance } of owed) {
 		const { row, over } = channel;
@@ -364,7 +371,7 @@ export const arrivingOf = async (
 			}
 		} else if (assetId !== null) {
 			const { attempt, direction } = row.conversion ?? {};
-			const paid: Output[] = [
+			const paid: (Output & { confirmed?: boolean })[] = [
 				...claimedOutputs(store, channelId),
 				...closedOutputs(store, channelId),
 				...(attempt && direction === 'to-plain'
@@ -372,19 +379,17 @@ export const arrivingOf = async (
 					: [])
 			];
 			const home: Home[] = [];
-			for (const output of paid) {
-				const { anchorOutPoint, scriptKey } = output;
+			for (const { confirmed = true, ...output } of paid) {
+				const { anchorOutPoint: outPoint, scriptKey } = output;
 				const record = await tapgarden.findAsset(
 					assets,
 					assetId,
 					scriptKey,
-					anchorOutPoint
+					outPoint
 				);
-				if (record && (record.spent || isListed(output)))
-					home.push({
-						outPoint: anchorOutPoint,
-						units: BigInt(record.amount)
-					});
+				if (record?.spent || (record && confirmed && isListed(output)))
+					home.push({ outPoint, units: BigInt(record.amount) });
+				else away.add(outPoint);
 			}
 			const settled = settle(balance, home);
 			units = settled.coming;
@@ -393,7 +398,11 @@ export const arrivingOf = async (
 		if (units || reason)
 			arriving.push({ channelId, assetId, units, since, reason });
 	}
-	return { arriving, held };
+	return {
+		arriving,
+		coins: coins.filter(({ outPoint }) => !away.has(outPoint)),
+		held
+	};
 };
 
 /** By wallet, the outputs whose block is deep. A younger one can still move to another. */
@@ -536,8 +545,11 @@ export const unitsOf = async (
 		reason
 	});
 	try {
-		const coins = await core.adapter.freighter.listUtxos();
-		const { arriving, held } = await arrivingOf(core, owed, coins);
+		const { arriving, coins, held } = await arrivingOf(
+			core,
+			owed,
+			await core.adapter.freighter.listUtxos()
+		);
 		const outputs = await outputsOf(core, coins, held, tip);
 		const assets = onChainRows(core, outputs, tip);
 		return { arriving: arriving.map(rowOf), onChain: { assets, reason: null } };

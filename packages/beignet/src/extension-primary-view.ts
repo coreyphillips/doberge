@@ -15,7 +15,7 @@ import { everyChannel, type Channel } from './extension-reads';
 import { walletsMsat } from './extension-sold';
 import type { Direction, Trades } from './extension-trades';
 import type { ExtensionCore } from './extension-types';
-import { arrivingOf, owedOf } from './extension-units';
+import { arrivingOf, owedOf, type Owed } from './extension-units';
 import { takesAsset } from './lightning-conversion-limits';
 import {
 	CONVERSION_HISTORY_CUT,
@@ -258,23 +258,29 @@ class Held {
 }
 type HeldOf = (assetId: string) => Held;
 
-/** Fills in the units on chain. Answers the coins that carry them. */
+/** Fills in the units on chain, and those that come from channels that close. Answers the coins that carry units. */
 const readOnChain = async (
-	{ adapter }: ExtensionCore,
+	core: ExtensionCore,
+	owed: readonly Owed[],
 	held: HeldOf
 ): Promise<tapgarden.UtxoView[]> => {
-	const { freighter, stores } = adapter;
+	const { freighter, stores } = core.adapter;
 	// Read before the coins: what comes in between is then found among them.
 	const receives = await freighter.listReceives();
-	const coins = await freighter.listUtxos();
-	const records = await stores.assets.listAssets({ unspentOnly: true });
+	const listed = await freighter.listUtxos();
+	const { arriving, coins } = await arrivingOf(core, owed, listed);
+	for (const { assetId, units } of arriving)
+		if (assetId !== null) held(assetId).coming += units;
 	for (const { assets } of coins)
 		for (const each of assets)
 			if (!each.refused) held(each.assetId).onChain += each.amount;
+	const outPoints = new Set(coins.map(({ outPoint }) => outPoint));
+	const records = await stores.assets.listAssets({ unspentOnly: true });
+	const home = records.filter((each) => outPoints.has(each.anchorOutPoint));
 	for (const assetId of new Set(records.map((record) => record.assetId))) {
 		const here = held(assetId);
 		const history = await historyLengths(stores.proofs, records, [assetId]);
-		here.pieces = unitCoins(records, assetId, '', { history }).sort((a, b) =>
+		here.pieces = unitCoins(home, assetId, '', { history }).sort((a, b) =>
 			a.units < b.units ? 1 : a.units > b.units ? -1 : a.history - b.history
 		);
 		here.switchable = mostInOneConversion(here.pieces);
@@ -290,7 +296,7 @@ const readOnChain = async (
 		const { assetId, amount } = address.decodeAddress(paid);
 		held(assetId.toString('hex')).coming += amount;
 	}
-	return coins;
+	return listed;
 };
 
 interface Channels {
@@ -433,25 +439,26 @@ export const primaryView = async (
 		}
 	};
 
-	const anchors = await read(() => readOnChain(core, held));
+	const node = core.node();
+	const service = core.service();
+	// Before the wallet's outputs, as for `/state`.
+	const channels =
+		node &&
+		service &&
+		(await read(() => {
+			const all = everyChannel(core, node, service);
+			return {
+				...readChannels(all, node, service, trades, held),
+				owed: owedOf(core, node, service, all)
+			};
+		}));
+	const anchors = await read(() =>
+		readOnChain(core, channels?.owed ?? [], held)
+	);
 	const locked = await read(() => core.adapter.tapAnchorValues());
 	const coins = await read(() =>
 		readCoins(core, new Set(anchors?.map(({ outPoint }) => outPoint)))
 	);
-	const node = core.node();
-	const service = core.service();
-	const channels =
-		node &&
-		service &&
-		(await read(async () => {
-			const all = everyChannel(core, node, service);
-			const found = readChannels(all, node, service, trades, held);
-			const owed = owedOf(core, node, service, all);
-			const { arriving } = await arrivingOf(core, owed, anchors ?? []);
-			for (const { assetId, units } of arriving)
-				if (assetId !== null) held(assetId).coming += units;
-			return found;
-		}));
 	const { limits } = core.network;
 	const named = await read(() => trades.named());
 	/** A price that is missing for it is told once all the others were looked at. */

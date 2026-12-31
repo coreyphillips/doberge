@@ -733,7 +733,8 @@ For any wallet:
   can: the other side takes them then. An app goes by `since`. Units that
   another copy of the same wallet has spent read as on their way until the
   close is recovered, 6 blocks deep. Nothing looks again at the block of a
-  close that both sides signed once its units are in, with its 7th block, so a
+  close that both sides signed once its units are in, with its 7th block, nor
+  with mainnet's rules at that of a claim once the close is recovered, so a
   reorganisation deeper than that is not seen.
 - **A stuck conversion's broadcast** (beignet#2321).
   After a conversion ends stuck, the node reports its transaction's
