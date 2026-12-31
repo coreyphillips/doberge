@@ -177,7 +177,7 @@ export class Trades {
 		);
 	}
 
-	/** What the live quotes for switches to an asset may still sell, as each was counted. */
+	/** What the quotes for switches to an asset may sell, as each was counted, until their time is over. One that was used counts until then too. */
 	sales(): PrimarySale[] {
 		const now = BigInt(Math.floor(this.clock() / 1000));
 		return this.given().flatMap((quote: Quote) => {

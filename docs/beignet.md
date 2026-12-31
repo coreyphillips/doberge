@@ -3920,8 +3920,10 @@ Nothing is lost by either, and nothing is decided without the answer. The wallet
 asks again at each block and once a minute. Meanwhile no switch to an asset
 begins. A switch or a close that is under way waits, with the code as its
 `reason` and since when, and so does what a channel closed by force pays out,
-which the step `payouts` names as well. An app that sees the same code for an
-hour offers to name another server. Any other step that needed an answer of the
+which the step `payouts` names as well. A close by one side alone has
+`CHAIN_NO_ANSWER` too once the server has not shown its transaction for ten
+minutes. An app that sees the same code for an hour offers to name another
+server. Any other step that needed an answer of the
 server and got none has `CHAIN_NO_ANSWER` too.
 
 ### Switching the channel
@@ -4036,7 +4038,7 @@ them.
 |`SWITCH_NOTHING`|nothing: the wallet holds that already, or has too little to trade|
 |`SWITCH_FEE_SHORT`|name a lower `satPerVbyte`, or be paid over the channel first: neither the units nor the wallet's bitcoin in the channel pay the fee of the switch back. `needs` says what is missing. A person who wants to end the channel closes it together with the primary (below), and not by force|
 |`SWITCH_BELOW_RESERVE`|one side of the channel has too little bitcoin. Pay over the channel first when it is the primary's, and be paid when it is the wallet's|
-|`SWITCH_BELOW_LIMIT`|be paid over the channel first: one switch to an asset takes no less than `limits.leastSats`. `needs` says what is missing, where the wallet finds it before it asks|
+|`SWITCH_BELOW_LIMIT`|be paid over the channel first: one switch to an asset takes no less than `limits.leastSats`. `needs` says what is missing, where the wallet finds it before it asks. A quote can still be up to one unit's worth short, and is given once that much more is there|
 |`SWITCH_ABOVE_LIMIT`|pay some of the bitcoin in the channel out first: one switch to an asset takes no more than `limits.mostSats`, and a part of what is in the channel cannot be switched|
 |`SWITCH_FEE_HIGH`|show the fee, and ask again with its `satPerVbyte` when the person agrees. Or wait until fees are lower|
 |`SWITCH_BUSY`|try again at `retryAt`. Where there is none, in a moment, or in some minutes: the primary may have quotes out to other wallets for all that it trades at a time|

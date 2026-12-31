@@ -542,9 +542,10 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 			const chain = server({ proves: true });
 			const booted = await up({ chain, mainnetRules: true });
 			const channelId = asset(booted, 2);
-			const waits = (waitsFor?: string): void =>
+			const TEN_MINUTES = 600_000;
+			const waits = (waitsFor?: string, ms = TEN_MINUTES): void =>
 				void Object.assign(booted.channels[0], {
-					exit: waitsFor && { waitsFor, since: START - 1 }
+					exit: waitsFor && { waitsFor, since: clock.ms - ms }
 				});
 			says(booted, channelId, 'FORCE_CLOSED');
 			let last: Pick<AssetExtensionClose, 'reason' | 'since'> | undefined;
@@ -569,6 +570,18 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 				await block(booted);
 				await both(booted, { phase: 'forced', ...last });
 			}
+			// The engine says it of a server that only did not show it yet too, as
+			// at the start of every such close.
+			waits('server', TEN_MINUTES - 1);
+			await block(booted);
+			await both(booted, { phase: 'forced', reason: null, since: null });
+			clock.ms += 1;
+			await block(booted);
+			await both(booted, {
+				phase: 'forced',
+				reason: 'CHAIN_NO_ANSWER',
+				since: clock.ms
+			});
 			// Nobody can say how a close stands by a block of the day before.
 			waits('coin');
 			chain.mined = clock.ms - DAY - 1;

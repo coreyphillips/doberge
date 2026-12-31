@@ -334,14 +334,22 @@ const EXITS = new Map<string | undefined, AssetExtensionCode>([
 	['package', 'EXIT_FEES_HIGH'],
 	['server', 'CHAIN_NO_ANSWER']
 ]);
+/**
+ * How long the server may take to show the transaction, in milliseconds. The
+ * engine has the same word for one that did not yet, at the start of every
+ * such close, as for one that refuses it, and tries again at each block.
+ */
+const SHOWN_MS = 600_000;
 /** What such a close waits for. Null while only its blocks are missing. */
 const exitWaitsFor = (
 	core: ExtensionCore,
 	{ channelId, exit }: ChannelRow
 ): AssetExtensionCode | null => {
 	const blind = payoutBlindBy(core, hex(channelId));
+	const early =
+		exit?.waitsFor === 'server' && core.settings.now() - exit.since < SHOWN_MS;
 	// Nobody can say how a close stands by an old block.
-	return blind === 'CHAIN_SILENT'
+	return early || blind === 'CHAIN_SILENT'
 		? blind
 		: (EXITS.get(exit?.waitsFor) ?? blind);
 };

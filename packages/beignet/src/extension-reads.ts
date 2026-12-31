@@ -225,9 +225,10 @@ export interface ChannelRow {
 	feeratePerKw?: number;
 	/**
 	 * What the transaction that closes it for this side alone waits for, until a
-	 * block has it. An engine that does not say so has none.
+	 * block has it, and since when in milliseconds. An engine that does not say
+	 * so has none.
 	 */
-	exit?: { waitsFor: string };
+	exit?: { waitsFor: string; since: number };
 }
 export interface Channel {
 	row: ChannelRow;
