@@ -596,6 +596,8 @@ describe('the limits of @doberge/beignet/extension', function () {
 				attempt: string;
 				/** What the engine lists of the switch from here on. */
 				stands: (state: string, more?: Partial<ChannelRow>) => void;
+				/** The engine gives the switch up. */
+				abandon: () => Promise<void>;
 			}> => {
 				const clock = { now: Number(NOW) * 1000 };
 				const p = await up({ ...RULES, clock, prices: new Map() });
@@ -627,7 +629,9 @@ describe('the limits of @doberge/beignet/extension', function () {
 							state: 'NORMAL',
 							conversion: { state, attempt, direction: 'to-asset' },
 							...more
-						} as ChannelRow)
+						} as ChannelRow),
+					abandon: () =>
+						x.w.giver.host.abandonConversion(ctxOf(x.w.giver), 'gone')
 				};
 			};
 			/** Nobody can tell what the wallets hold, and nobody gets more. The rest goes on. */
@@ -733,6 +737,21 @@ describe('the limits of @doberge/beignet/extension', function () {
 				// It is over without a trade.
 				stands('withdrawn');
 				expect(await p.view()).to.include({ walletsSats: 0 });
+			});
+
+			it('are told where a switch was given up, also while the engine holds its channel for an earlier one', async () => {
+				const { p, assetId, attempt, stands, abandon } = await signed();
+				await abandon();
+				// What was agreed is gone with it, and none of it was sold.
+				const conversion = {
+					state: 'withdrawn',
+					attempt,
+					direction: 'to-asset',
+					held: true
+				} as ChannelRow['conversion'];
+				stands('withdrawn', { conversion });
+				expect(await p.view()).to.include({ walletsSats: 0 });
+				expect(await word(p, MOST, assetId)).to.equal(undefined);
 			});
 
 			describe('count a channel at every step of its end, until this side\u{2019}s own part is home,', () => {
