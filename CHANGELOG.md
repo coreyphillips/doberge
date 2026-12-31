@@ -69,6 +69,35 @@ together under one version.
   first start on. No switch to an asset begins meanwhile. An app that knew
   `WALLET_ERROR` alone for a server that is down gets the new code in its place
   ([the chain server](docs/beignet.md#when-the-chain-server-does-not-answer)).
+- **The switch of a channel can run on mainnet, early and for small amounts.**
+  It needs a Beignet that is open for it (`mainnetFinalWallets:v1` among its
+  surfaces), and no Beignet that is out yet is: with those that there are
+  mainnet stays refused, as before. It also needs a new wallet that was made for
+  assets. Another mainnet wallet stays the bitcoin wallet that it is
+  (`WALLET_UNSUPPORTED`). One switch to an asset takes 100,000 to 200,000 sats
+  there, all the wallets of a primary hold 1,000,000 sats' worth of it at the
+  most, and a primary sells one asset, without a group and issued since 2
+  December 2026, to the wallets that its operator has named. A switch back, a
+  payment and a close are never refused for any of these. An app that ships this
+  on mainnet cannot leave it out later: read
+  [channels on mainnet](docs/beignet.md#channels-on-mainnet) first.
+- The extension has the limits in `limits` of `GET /info` and of a switch, with
+  `givesAbout`, what would leave the wallet now, and the new codes
+  `SWITCH_BELOW_LIMIT`, `SWITCH_ABOVE_LIMIT`, `SWITCH_FEE_HIGH`, `PRIMARY_FULL`,
+  `ONE_ASSET_ONLY`, `ASSET_NOT_TAKEN` and `WALLET_NOT_NAMED`.
+- `POST /primary/wallets` names the wallets that a primary sells to in a switch,
+  on every network. `GET /primary` has the list as `named`, and what the wallets
+  hold together as `walletsSats` and `mostWalletsSats`.
+- A host takes `dualFunding.assetConversion.limits`, and the policy of a primary
+  `sellsTo` and `sells`. `ASSET_CONVERSION_REASONS` has five new words:
+  `below-limit`, `above-limit`, `asset-not-taken`, `primary-full` and
+  `not-named`. An earlier version reads them as `declined`.
+- A regtest wallet that was started with Beignet's `mainnetRulesOnRegtest` has
+  the same rules in the extension: proved blocks, both sets of proof rules, 6
+  confirmations on chain and the limits. Any other regtest wallet is as before.
+- After a channel was closed by one side alone, the `reason` of the close also
+  says when its transaction waits for a coin of the wallet (`EXIT_COIN_SHORT`)
+  or for lower fees (`EXIT_FEES_HIGH`), with an engine that tells.
 - `GET /info` of the extension also says `open` and `provesBlocks`, and a switch
   its `satPerVbyte`.
 - The step `payouts` of `failing` names what a closed channel pays out and could
@@ -111,7 +140,7 @@ together under one version.
   closes a channel by its own `POST /channel/close` or because the peer asked for
   it. A close that this wallet cannot finish is then not on its record. Before, it
   was, and the channel could only wait, in most cases for a force close
-  ([what is refused](docs/beignet.md#a-cooperative-close-on-regtest)).
+  ([what is refused](docs/beignet.md#a-cooperative-close)).
 - `sendablePayments` in `/state` of the extension says how many more payments
   the wallet's bitcoin carries in a channel that was switched, where it was null
   before. With none left `send` says `CHANNEL_BITCOIN_SHORT`, and no quote is
@@ -198,7 +227,7 @@ them is a build made from this repository before 0.1.0.
   or conversion makes it one of the new format. Units that the network takes no
   more are never chosen for such a channel, and a wallet's extension does not
   count them. Without the option nothing changes
-  ([channels with two contributors](docs/beignet.md#opening-with-two-contributors-on-regtest)).
+  ([channels with two contributors](docs/beignet.md#opening-with-two-contributors)).
 - Asset Lightning: a wallet that has spent every unit of its channel can
   convert it back to bitcoin, and so can one whose units are worth less than
   the fee. What they do not cover comes out of the wallet's bitcoin in the

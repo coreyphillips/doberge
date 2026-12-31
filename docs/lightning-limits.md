@@ -13,8 +13,8 @@ it is named here so the two can be read together.
 - Pay an invoice with the asset over the channel.
 - Close the channel, with the peer or by force, and bring its units back
   as assets it can spend on chain.
-- Convert a channel between bitcoin and an asset, on regtest
-  ([Converting a channel on regtest](#converting-a-channel-on-regtest)).
+- Convert a channel between bitcoin and an asset, on regtest, and on mainnet
+  within limits ([Converting a channel](#converting-a-channel)).
 
 Everything below narrows those five sentences.
 
@@ -406,20 +406,27 @@ failed. A chain source without `transactionStatus()`, or one that does not
 answer, ends nothing: the open stays listed, with `engine: 'absent'`,
 until it answers.
 
-## Converting a channel on regtest
+## Converting a channel
 
 A conversion turns a channel between bitcoin and an asset in place: one
 splice moves the wallet's whole balance in the channel to the other kind,
 at a rate its primary quoted. With `dualFunding.assetConversion` on, an app
-may offer it on regtest
-([how it works, and how it ran](./beignet.md#converting-a-channel-on-regtest)).
+may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel)).
 
 ### What holds
 
-- **Regtest only.** Both ends need a fresh regtest wallet of generation 6,
-  which Beignet makes on regtest only. Nothing converts on testnet or
-  mainnet, and how an app's existing wallet reaches a channel it can
-  convert is not covered yet.
+- **On regtest, and early on mainnet.** Both ends need a new wallet of
+  generation 6. Beignet makes one on regtest, and on mainnet only once a release
+  of it is open for that: none was by 30 December 2026, and no channel had been
+  converted there. Nothing converts on signet or a testnet, and how an app's
+  existing wallet reaches a channel it can convert is not covered yet.
+- **Small amounts on mainnet.** With the extension one conversion to an asset
+  takes 100,000 to 200,000 sats there, its fee included, and all the wallets of a
+  primary hold 1,000,000 sats' worth of its asset at the most. A primary sells
+  one asset, without a group and issued since 2 December 2026, to the wallets
+  that its operator has named. None of this stands in the way of a conversion
+  back to bitcoin, a payment or a close
+  ([the limits, with their codes](./beignet.md#channels-on-mainnet)).
 - **A wallet converts with its primary.** The wallet asks its primary, the
   channel's peer, for a quote and starts the conversion under it. The
   primary prices the trade and pays the transaction's fee from its own
@@ -922,8 +929,7 @@ Every output of a cooperative close of an asset channel is taproot.
 ## A close of the private splice profile
 
 `dualFunding.assetClose` closes channels of the private splice profile
-cooperatively, on regtest only
-([how it works](./beignet.md#a-cooperative-close-on-regtest)). The extension
+cooperatively ([how it works](./beignet.md#a-cooperative-close)). The extension
 turns it on for every app ([its routes](./beignet.md#closing-the-channel)). It
 does not cover these:
 
@@ -1123,5 +1129,6 @@ that prepares this is written and its refusals are tested, but it is not
 part of the package until it has run to the end against such a node.
 
 The conversion has run on regtest on Beignet 0.47.11; "What it ran on" under
-[Converting a channel on regtest](#converting-a-channel-on-regtest) says
-what that run covered.
+[Converting a channel](#converting-a-channel) says
+what that run covered. No channel that both sides can fund had run on mainnet by
+30 December 2026.

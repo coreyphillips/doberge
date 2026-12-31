@@ -12,7 +12,9 @@ Lightning channels.
 > afford to lose. The units in an open Lightning channel have no way back once
 > the device that runs the channel is lost: neither a backup nor the recovery
 > phrase brings them home. A channel that both sides fund, and so the switch of
-> a channel between bitcoin and an asset, works on regtest only. Read the
+> a channel between bitcoin and an asset, runs on regtest. On mainnet it is
+> early: it has [limits](docs/beignet.md#channels-on-mainnet), and needs a Beignet
+> that is open for it, which none was by 30 December 2026. Read the
 > [known limitations](#known-limitations) first, and
 > [those of asset channels](docs/lightning-limits.md).
 >

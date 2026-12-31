@@ -11,17 +11,19 @@ Taproot Assets. The adapter has three entries:
 - `@doberge/beignet/lightning`: asset channels, for a host that runs Beignet's
   own Lightning node.
 - `@doberge/beignet/extension`: both of them as the extension a Beignet daemon
-  loads, with HTTP routes for an app. It runs on regtest only. The daemon has
-  to run the Beignet installed beside the module, so start it from the
-  loader's own folder.
+  loads, with HTTP routes for an app. It runs on regtest, and on mainnet within
+  the limits below. The daemon has to run the Beignet installed beside the
+  module, so start it from the loader's own folder.
 
 > **Young: use small amounts only.** It is tested on regtest and has run on
 > testnet4, but it has not been tested on mainnet, so use no more than you can
 > afford to lose. The units in an open Lightning channel have no way back once
 > the device that runs the channel is lost: neither a backup nor the recovery
 > phrase brings them home. A channel that both sides fund, and so the switch of
-> a channel between bitcoin and an asset, works on regtest only. Read
-> [the limits](https://github.com/coreyphillips/doberge/blob/main/docs/lightning-limits.md)
+> a channel between bitcoin and an asset, runs on regtest. On mainnet it is
+> early: it has [limits](https://github.com/coreyphillips/doberge/blob/main/docs/beignet.md#channels-on-mainnet),
+> and needs a Beignet that is open for it, which none was by 30 December 2026.
+> Read [what asset channels do not do](https://github.com/coreyphillips/doberge/blob/main/docs/lightning-limits.md)
 > first.
 
 On chain, too, the recovery phrase alone brings no asset back: keep a copy of
