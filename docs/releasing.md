@@ -13,7 +13,9 @@ itself, and `npm publish` in a folder of this repository refuses. Below,
 2. **Check it**: the commands under
    [Development](../README.md#development), `npm run check:audit`,
    `npm run regtest` and `npm run regtest:lightning`. The tests fail when
-   one of the versions was left behind. Merge.
+   one of the versions was left behind. `npm run test:beignet:updated` is one
+   of those commands: the format that it runs in is the one that mainnet makes,
+   and the other tests run in regtest's. Merge.
 3. **Pack the merged commit**, from a fresh clone of GitHub with that commit
    checked out:
 

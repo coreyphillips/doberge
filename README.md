@@ -350,6 +350,7 @@ npm run tsc:check:beignet
 npm run tsc:check:examples
 npm run coverage
 npm run test:beignet
+npm run test:beignet:updated
 npm run check:uri
 ```
 
@@ -357,7 +358,8 @@ Only `build:all` builds. The checks that read `dist/` (`tsc:check:beignet`,
 `tsc:check:examples`, `test:beignet` and `check:uri`) use whatever it last
 produced, so rebuild after changing `src/`. `npm test` runs the TypeScript
 sources; `npm run coverage` runs it under c8 and fails below the floor in
-`.c8rc.json`. See [CONTRIBUTING.md](CONTRIBUTING.md) for regenerating the
+`.c8rc.json`. `test:beignet:updated` runs the tests of jointly funded channels
+again in the proof format that mainnet makes. See [CONTRIBUTING.md](CONTRIBUTING.md) for regenerating the
 checked-in test data.
 
 `tsc` is TypeScript 7, which has no compiler API. The test loader, the scripts
