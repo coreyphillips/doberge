@@ -47,6 +47,9 @@ together under one version.
   splits in 24 hours at the most, for 3% of the free bitcoin at the most. It
   never joins coins and never replaces a split
   ([its coins](docs/beignet.md#what-a-primary-trades-and-what-that-risks)).
+- `GET /primary` of the extension has `wallets` for each asset: the channels
+  that hold it, each with the node ID of its wallet, all the units in it, and
+  how many of them are the primary's own.
 - Asset Lightning: `start()` refuses a wallet whose network is not the one of
   the `hrp` that its host was made with (`ERR_BEIGNET_LN_INVALID`). Before
   this only the proof formats of the two were compared, so a host for mainnet
