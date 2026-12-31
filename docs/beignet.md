@@ -461,7 +461,9 @@ await tap.freighter.advance(id, tapfreighter.SendState.WaitTxConf);
 await tap.freighter.cancel(id); // releases the assets and the fee inputs
 ```
 
-`fee` is exact: what the inputs hold beyond the outputs. `vsize` is exact
+`fee` is exact: what the inputs hold beyond the outputs. For a send or a burn
+that is not what the wallet's own coins lose, since [the bitcoin on the units
+pays first](#what-pays-for-a-transfer). `vsize` is exact
 once `signed` is true, which a send prepared this way is. A mint is signed
 and broadcast in one stage, so its `vsize` at Committed is the adapter's
 estimate, which counts each ECDSA signature at its longest and is at most a
