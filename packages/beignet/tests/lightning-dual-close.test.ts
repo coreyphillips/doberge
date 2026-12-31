@@ -82,6 +82,7 @@ import {
 	splicedParents,
 	watchedWallet
 } from './lightning-close-world';
+import { regtestNetwork } from './lightning-engine-internals';
 import { dualCloseHost, dualFundingWallet } from './lightning-joint-hosts';
 
 /*
@@ -589,7 +590,8 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 			host: DualCloseHost,
 			ctx: IAssetCloseContext,
 			facts: IAssetCloseBitcoin,
-			offered: AssetOpenPair<Buffer>
+			offered: AssetOpenPair<Buffer>,
+			network?: object
 		) => Promise<Agreement>;
 		before(function () {
 			try {
@@ -619,7 +621,8 @@ describe("the wallet host's cooperative close (#202 TC2)", function () {
 						s.hosts[i],
 						s.context(i),
 						s.bitcoin,
-						s.raws
+						s.raws,
+						regtestNetwork()
 					)
 				);
 				expect(hex(agreed[0].agreement), parent.name).to.equal(

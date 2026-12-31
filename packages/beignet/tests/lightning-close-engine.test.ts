@@ -38,6 +38,7 @@ import {
 	type ImportSide,
 	type Parent
 } from './lightning-close-world';
+import { onRegtest } from './lightning-engine-internals';
 import { fakeNode, fakeProfileChannel } from './lightning-fakes';
 
 /*
@@ -176,7 +177,7 @@ const storageOf = (
 	let close: Record<string, unknown> | null = null;
 	const claims = new Map<string, { transcript: string; result?: Buffer }>();
 	const told = new Map<string, Buffer>();
-	const authority = {
+	const authority = onRegtest({
 		claimed: (slot: string): boolean => claims.has(slot),
 		claim: (slot: string, transcript: string): Buffer | undefined => {
 			const held = claims.get(slot);
@@ -188,7 +189,7 @@ const storageOf = (
 		finish: (slot: string, transcript: string, result: Buffer): void => {
 			claims.set(slot, { transcript, result });
 		}
-	};
+	});
 	const storage: Record<string, unknown> = {
 		canRecoverAssetSplice: true,
 		loadFinalDaemonOpening: () => ({
@@ -261,7 +262,7 @@ const storageOf = (
 			return result;
 		}
 	};
-	return storage;
+	return onRegtest(storage);
 };
 
 const settled = async (done: () => boolean, name: string): Promise<void> => {
@@ -472,7 +473,10 @@ const engineClose = async (
 						config: {
 							finalOpening: { storage: d.storage, root: d.root },
 							auxiliaryChannels: { dualFunding: d.hook }
-						}
+						},
+						// Since beignet#2471 the engine also notes here, for its own
+						// list of closes, that the host has the units.
+						finalCloses: { imported: (): void => undefined }
 					},
 					id,
 					at,

@@ -44,7 +44,7 @@ import {
 	type World,
 	type WorldSide
 } from './lightning-conversion-world';
-import { internals } from './lightning-engine-internals';
+import { internals, regtestNetwork } from './lightning-engine-internals';
 import {
 	argsOf,
 	COINS,
@@ -1144,13 +1144,17 @@ describe('signConversionFunding of the wallet host (#2151 T4a1)', function () {
 						relativeSatoshis,
 						descriptions[i]
 					);
-					engine.layout!.checkConversionLayout(layout, {
-						terms: JSON.parse(JSON.stringify(w.terms)),
-						isInitiator: s.ctx.isInitiator,
-						isOpener: s.ctx.isOpener,
-						parentValueSats: w.parent.value,
-						relativeSatoshis
-					});
+					engine.layout!.checkConversionLayout(
+						layout,
+						{
+							terms: JSON.parse(JSON.stringify(w.terms)),
+							isInitiator: s.ctx.isInitiator,
+							isOpener: s.ctx.isOpener,
+							parentValueSats: w.parent.value,
+							relativeSatoshis
+						},
+						regtestNetwork()
+					);
 					return layout;
 				});
 				const digest = engine.layout.assetConversionLayoutDigest(layouts[0]);

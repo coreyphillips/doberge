@@ -4,6 +4,42 @@ import { createRequire } from 'module';
 import { tmpdir } from 'os';
 import path from 'path';
 
+/**
+ * The engine's networks of final wallets: undefined on an engine before
+ * 0.47.12, whose final wallets are all on regtest.
+ */
+const finalNetworks = ():
+	| {
+			bindFinalNetwork(holder: object, identity: string): void;
+			finalNetworkNamed(name: string): object | undefined;
+	  }
+	| undefined => {
+	try {
+		const load = createRequire(__filename);
+		const lib = path.dirname(load.resolve('beignet/lightning'));
+		return load(path.join(lib, 'storage/final-wallet-network.js'));
+	} catch {
+		return undefined;
+	}
+};
+/**
+ * The engine's regtest, for its functions that take the wallet's network as
+ * their last argument. An engine that has final wallets on mainnet too does
+ * not pick one for a caller that leaves it out.
+ */
+export const regtestNetwork = (): object | undefined =>
+	finalNetworks()?.finalNetworkNamed('regtest');
+/**
+ * Names regtest on a test's stand-in for a final wallet's store, signer or
+ * chain backend, as the engine names the wallet's network on its own.
+ */
+export const onRegtest = <T extends object>(standIn: T): T => {
+	// What a wallet seals as its identity: generation, node and network.
+	const identity = JSON.stringify([6, 'node', 'regtest']);
+	finalNetworks()?.bindFinalNetwork(standIn, identity);
+	return standIn;
+};
+
 export interface Features {
 	hasBit(bit: number): boolean;
 }
@@ -111,7 +147,8 @@ export interface Internals {
 				isOpener: boolean;
 				parentValueSats: bigint;
 				relativeSatoshis: readonly [bigint, bigint];
-			}
+			},
+			network?: object
 		): void;
 		assetConversionLayoutDigest(layout: Record<string, unknown>): Buffer;
 		assetConversionAgreementDigest(
@@ -702,10 +739,14 @@ export const internals = (): Internals | undefined => {
 			): { features: Features; log: unknown[]; used?: unknown } => {
 				const dir = mkdtempSync(path.join(tmpdir(), 'doberge-profile-'));
 				try {
-					const fresh =
-						generation === 6
-							? generateFinalDaemonWallet(false, false, false, false, true)
-							: generateFinalDaemonWallet(false, false, false, true);
+					const fresh = generateFinalDaemonWallet(
+						false,
+						false,
+						false,
+						generation === 5,
+						generation === 6,
+						regtestNetwork()
+					);
 					const db = SqliteStorage.createFinalWallet(
 						path.join(dir, 'lightning.db'),
 						fresh.binding

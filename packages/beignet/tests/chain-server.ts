@@ -7,6 +7,7 @@ import { Electrum, err, Network, ok, Wallet } from 'beignet';
 import { channel } from 'beignet/lightning';
 import { encoding, proof } from 'doberge';
 import type { BlockAnswer, BlockProver } from '../src/chain';
+import { onRegtest } from './lightning-engine-internals';
 
 /*
  * A small chain behind the read functions of the engine's own wallet: only the
@@ -462,7 +463,7 @@ export const engineOver = (
 			};
 		}
 	};
-	const backend = new ElectrumBackend(electrum);
+	const backend = onRegtest(new ElectrumBackend(electrum));
 	turnOnMainnetRules(backend);
 	return {
 		lists,
