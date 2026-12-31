@@ -8,6 +8,7 @@ import type {
 	AssetExtensionSwitchCheck,
 	AssetExtensionWarning
 } from '../src/extension';
+import { networkOf } from '../src/extension-networks';
 import { Trades } from '../src/extension-trades';
 import { conversionTermsKey } from '../src/lightning-dual-conversion-store';
 import { AssetLightningService } from '../src/lightning-service';
@@ -57,6 +58,21 @@ const RULES = { mainnetRules: true };
 const HOUR = 3_600_000;
 /** Without mainnet's rules a wallet makes the older format. */
 const older = <T>(run: () => Promise<T>): Promise<T> => inFormat('older', run);
+/** As a later version of this module would have the two numbers of one switch. */
+const withBounds = async (
+	bounds: typeof BOUNDS,
+	run: () => Promise<void>
+): Promise<void> => {
+	const { limits } = networkOf({ network: 'regtest', ...RULES });
+	const { ...before } = limits!;
+	Object.assign(limits!, bounds);
+	try {
+		await run();
+	} finally {
+		Object.assign(limits!, before);
+	}
+};
+const NO_SWITCH = { leastSats: 0, mostSats: 0 };
 
 describe('the limits of @doberge/beignet/extension', function () {
 	this.timeout(60000);
@@ -238,6 +254,29 @@ describe('the limits of @doberge/beignet/extension', function () {
 				});
 				expect(await wallet.start(quoteId)).to.include({ phase: 'agreeing' });
 			}
+		});
+
+		it('switches back alone with both numbers at 0, and does not even start with the most alone at 0', async () => {
+			await withBounds(NO_SWITCH, async () => {
+				expect(await check(await holding(218_998_000n))).to.deep.include({
+					can: false,
+					reason: 'SWITCH_ABOVE_LIMIT',
+					limits: NO_SWITCH
+				});
+				const units = await up('asset', {
+					units: [20_000n, 1_000n],
+					given: RULES
+				});
+				expect(await check(units, 'bitcoin')).to.include({ can: true });
+			});
+			await withBounds({ ...BOUNDS, mostSats: 0 }, async () => {
+				const failed = await boot(
+					{ role: 'wallet', primaryPeer: () => PRIMARY },
+					{ ...RULES, attachOnly: true }
+				);
+				running.push(failed);
+				expect(failed.host.describe()[0]).to.include({ state: 'failed' });
+			});
 		});
 
 		it('gives a quote whose fee is above a tenth of the amount only at a rate that was named', async () => {
@@ -890,6 +929,19 @@ describe('the limits of @doberge/beignet/extension', function () {
 					});
 				await p.rebuild();
 				expect((await p.view()).named).to.deep.equal([WALLET]);
+			});
+		});
+
+		it('end new switches to the asset where the primary names no wallet, or both numbers of one switch are 0, and nothing else', async () => {
+			const p = await up();
+			await p.post('/primary/wallets', { wallets: [] });
+			expect(await word(p)).to.equal('not-named');
+			await goesOn(p);
+			await withBounds(NO_SWITCH, async () => {
+				const q = await up();
+				for (const gives of [LEAST, MOST])
+					expect(await word(q, gives)).to.equal('above-limit');
+				await goesOn(q);
 			});
 		});
 

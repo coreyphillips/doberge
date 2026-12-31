@@ -425,7 +425,8 @@ may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel))
   primary hold 1,000,000 sats' worth of its asset at the most. A primary sells
   one asset, without a group and issued since 2 December 2026, to the wallets
   that its operator has named. None of this stands in the way of a conversion
-  back to bitcoin, a payment or a close
+  back to bitcoin, a payment or a close. Only a primary that has changed its
+  asset does not pay in the former one any more
   ([the limits, with their codes](./beignet.md#channels-on-mainnet)).
 - **A wallet converts with its primary.** The wallet asks its primary, the
   channel's peer, for a quote and starts the conversion under it. The

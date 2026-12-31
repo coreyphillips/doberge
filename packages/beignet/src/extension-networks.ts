@@ -6,9 +6,10 @@ import type { AssetConversionLimits } from './lightning-conversion-limits';
 export type AssetExtensionRole = 'wallet' | 'primary';
 
 /**
- * How much may be at stake on a network. A wallet and its primary each hold to
- * it by themselves, since the other one may be of an older version. A primary
- * sells one asset there, and only to the wallets that its operator has named.
+ * How much may be at stake on a network. A wallet and its primary each check the
+ * amount and the asset of a switch by themselves, since the other one may be of
+ * an older version. The rest is the primary's: it sells one asset there, and
+ * only to the wallets that its operator has named.
  */
 export interface AssetLimits extends AssetConversionLimits {
 	/** What all the wallets of one primary may hold of its asset together, in sats. */

@@ -20,6 +20,7 @@ import {
 	nodeOn,
 	tick
 } from './lightning-fakes';
+import { openingFixture } from './lightning-dual-splice-fixture';
 import { dualConversionHost } from './lightning-joint-hosts';
 
 /*
@@ -482,6 +483,22 @@ describe('the network of an asset Lightning host', () => {
 			expect(await starts('mainnet', store)).to.equal(undefined);
 			expect(rows.get(`ln/${NAME}`)).to.equal('mainnet');
 		}
+		// One that has such a channel and no name is regtest's.
+		const opened = await (await openingFixture()).device(0, 4);
+		const channels = entry.assetLightningBackup(opened.store).rows;
+		expect(channels).to.have.length(1);
+		const { store, rows } = watchedStore();
+		for (const { key, value } of channels) rows.set(`ln/${key}`, value);
+		const before = [...rows];
+		expect(await starts('mainnet', store)).to.equal(
+			`${E.Invalid}: the store holds channels and names no network, so they are not on mainnet`
+		);
+		expect([...rows]).to.deep.equal(before);
+		expect(await starts('regtest', store)).to.equal(undefined);
+		expect(entry.assetLightningBackup(store!)).to.deep.equal({
+			version: 1,
+			rows: channels
+		});
 	});
 
 	it('looks its network up once, where it is made', async () => {

@@ -72,14 +72,16 @@ together under one version.
 - **The switch of a channel can run on mainnet, early and for small amounts.**
   It needs a Beignet that is open for it (`mainnetFinalWallets:v1` among its
   surfaces), and no Beignet that is out yet is: with those that there are
-  mainnet stays refused, as before. It also needs a new wallet that was made for
+  mainnet stays refused, as before, but with the code `ENGINE_UNSUPPORTED` where
+  it was `NETWORK_UNSUPPORTED`. It also needs a new wallet that was made for
   assets. Another mainnet wallet stays the bitcoin wallet that it is
   (`WALLET_UNSUPPORTED`). One switch to an asset takes 100,000 to 200,000 sats
   there, all the wallets of a primary hold 1,000,000 sats' worth of it at the
   most, and a primary sells one asset, without a group and issued since 2
   December 2026, to the wallets that its operator has named. A switch back, a
-  payment and a close are never refused for any of these. An app that ships this
-  on mainnet cannot leave it out later: read
+  payment and a close are never refused for any of these. Only a primary that has
+  changed its asset does not pay in the former one any more. An app that ships
+  this on mainnet cannot leave it out later: read
   [channels on mainnet](docs/beignet.md#channels-on-mainnet) first.
 - The extension has the limits in `limits` of `GET /info` and of a switch, with
   `givesAbout`, what would leave the wallet now, and the new codes
@@ -94,7 +96,8 @@ together under one version.
   `not-named`. An earlier version reads them as `declined`.
 - A regtest wallet that was started with Beignet's `mainnetRulesOnRegtest` has
   the same rules in the extension: proved blocks, both sets of proof rules, 6
-  confirmations on chain and the limits. Any other regtest wallet is as before.
+  confirmations on chain and the limits. Any other regtest wallet keeps the rules
+  that it had.
 - After a channel was closed by one side alone, the `reason` of the close also
   says when its transaction waits for a coin of the wallet (`EXIT_COIN_SHORT`)
   or for lower fees (`EXIT_FEES_HIGH`), with an engine that tells.
@@ -103,8 +106,8 @@ together under one version.
 - The step `payouts` of `failing` names what a closed channel pays out and could
   not be looked at. Until now the host kept that to itself.
 - An asset Lightning host compares the network of its engine's node with the one
-  that it was made for (`ERR_BEIGNET_LN_INVALID`), and `assetLightningBackup`
-  writes the network into a backup, where it is not regtest.
+  that it was made for (`ERR_BEIGNET_LN_INVALID`). On mainnet the backup of a
+  host with `dualFunding` also names its `network`, and
   `restoreAssetLightningBackup` refuses a backup of another network than its new
   option `network` names, `regtest` when left out.
 - `lightning.prepareConversionFunding()` and `lightning.prepareChannelClose()`

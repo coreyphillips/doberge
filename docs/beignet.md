@@ -1520,8 +1520,8 @@ backup grows by those files, up to the engine's 4 MiB for each such
 conversion, and keeps them for good. Such a backup is version 2. A backup
 with neither kind of row is version 1, as before, and an earlier build
 restores it. A primary's store whose only conversion is one it gave to
-bitcoin backs up as version 2 too. Off regtest a backup also names its
-`network`.
+bitcoin backs up as version 2 too. On mainnet the backup of a host with
+`dualFunding` also names its `network`.
 `restoreAssetLightningBackup(store, backup, options)` writes them into a
 store that
 holds no Lightning rows but those an abandon or a revert the engine told
@@ -1630,8 +1630,9 @@ only**: no such channel had run there by 30 December 2026. It takes three things
 - **A chain server that gives what it takes to check a block.** `failing` of
   `GET /info` says when one [does not](#when-the-chain-server-does-not-answer).
 
-**The limits.** The extension holds a wallet and a primary to these, each side by
-itself. So where one of them is of an older version, the stricter side decides.
+**The limits.** The wallet and its primary each check the amount and the asset of
+a switch by themselves, so where one of them is of an older version, the stricter
+side decides. The fee is the wallet's to check, and the rest the primary's.
 
 | What is limited | How much | The code |
 | --- | --- | --- |
@@ -1644,11 +1645,12 @@ itself. So where one of them is of an older version, the stricter side decides.
 
 The first five are about switches to an asset alone. A switch back to bitcoin, a
 payment either way and the close of a channel are never refused for them,
-however much a wallet has. `GET /info` names the numbers in `limits`, also before
-the wallet has a channel. A switch trades all that the wallet has in the channel
-but for what [it must keep](#switching-the-channel), so say the most before
-anybody pays a larger sum in: with more in the channel a person has to pay some
-out before it can switch.
+however much a wallet has. Only a primary that has changed its asset does not
+pay in the former one any more. `GET /info` names the numbers in `limits`, also
+before the wallet has a channel. A switch trades all that the wallet has in the
+channel but for what [it must keep](#switching-the-channel), so say the most
+before anybody pays a larger sum in: with more in the channel a person has to pay
+some out before it can switch.
 
 A host that you make yourself has the limits that you give it, and otherwise
 none. `dualFunding.assetConversion.limits` is
@@ -1670,11 +1672,12 @@ issued in block 1 or later. Without the option none of this holds on regtest.
   units, or whose switch or close is under way, does not start without this
   module, and nobody watches its channel meanwhile. So no later release of your
   app can leave the module out, or go back to a version that refuses mainnet. To
-  end new switches to an asset, the primary stops selling it (`maxUnitsOut` 0),
-  or a release sets the most of one switch to 0. Both leave the way back,
-  payments and closing as they are.
+  end new switches to an asset, the primary names no wallet
+  (`POST /primary/wallets` with an empty list), or a release sets both numbers of
+  one switch to 0. Both leave the way back, payments and closing as they are.
 - **An update goes in this order:** Beignet first, this module after it. The
-  other way round the assets are only refused until Beignet is there too.
+  other way round a wallet without units only has its assets refused until
+  Beignet is there too, and one with units does not start until then.
 - **Going back has conditions.** The module goes first, and only once the channel
   is in bitcoin again and no switch and no close is under way. Beignet goes last,
   and only once the channel is closed and the coins are in another wallet, since
@@ -4311,15 +4314,16 @@ switch that this node has signed goes on.
 **Where the network has limits,** a primary sells one asset. A second offer that
 sells is refused with `ONE_ASSET_ONLY`, and one with `maxUnitsOut` 0 stays
 allowed beside it, so that no wallet's way back ends when the asset is changed.
-Of several from before that sell, none is sold. All its wallets together hold at
-the most `mostWalletsSats`. `walletsSats` is what they hold now: the units in
-each channel that are not the primary's own, or what a switch or a live quote
-would sell there where that is more, at the last price of the app without the
-spread. A channel that closes counts until the primary's own part of it is home.
-A quote for a switch that would pass the limit is refused, and the wallet reads
-`PRIMARY_FULL`. Payments and prices can take the wallets over it: then nobody
-can switch to the asset until they are below it again. When the price of an asset
-that a wallet holds is not known, or a channel's records do not read,
+Only a primary that has changed its asset does not pay in the former one any
+more. Of several from before that sell, none is sold. All its wallets together
+hold at the most `mostWalletsSats`. `walletsSats` is what they hold now: the
+units in each channel that are not the primary's own, or what a switch or a live
+quote would sell there where that is more, at the last price of the app without
+the spread. A channel that closes counts until the primary's own part of it is
+home. A quote for a switch that would pass the limit is refused, and the wallet
+reads `PRIMARY_FULL`. Payments and prices can take the wallets over it: then
+nobody can switch to the asset until they are below it again. When the price of
+an asset that a wallet holds is not known, or a channel's records do not read,
 `walletsSats` is null, and nobody can either. That is also so for a moment after
 a switch to an asset, until this node has its units on record.
 

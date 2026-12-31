@@ -75,8 +75,9 @@ const jointRow = (row: { key: string }): boolean =>
 	[dualRecoveryPrefix, ...VERSION_2].some((scope) => row.key.startsWith(scope));
 const RESTORED = 'tap/channel/v1/restored';
 /**
- * The network of a store's jointly funded channels. A host writes it where it
- * first starts, but for regtest: a store without it is regtest's, or has none.
+ * The network of a store's jointly funded channels. A host with `dualFunding`
+ * writes it where it first starts, but for regtest: a store without it is
+ * regtest's, or has none.
  */
 const NETWORK = 'tap/network/v1';
 const MAX_ROWS = 100_000;
