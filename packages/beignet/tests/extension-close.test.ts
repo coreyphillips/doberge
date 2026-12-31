@@ -723,6 +723,21 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			expect(booted.node.closed).to.deep.equal([]);
 		});
 
+		it('is written down where an app sees it first, which asks for the other side then', async () => {
+			const asked: string[] = [];
+			const booted = await up({
+				reconnect: async (peer: string) => void asked.push(peer)
+			});
+			const channelId = asset(booted, 2);
+			await settle();
+			booted.node.peers.splice(0);
+			says(booted, channelId, 'SHUTTING_DOWN');
+			expect((await state(booted)).close).to.deep.equal(
+				waiting(channelId, { reason: 'PEER_UNREACHABLE' })
+			);
+			await booted.until(() => asked.length > 0);
+		});
+
 		it('says what it waits for, and asks for the other side', async () => {
 			const asked: string[] = [];
 			const booted = await up({
