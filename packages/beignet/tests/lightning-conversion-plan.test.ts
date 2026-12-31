@@ -37,7 +37,7 @@ import {
 	type IAssetConversionDescription,
 	type IAssetConversionPlan
 } from '../src/lightning-engine';
-import { internals } from './lightning-engine-internals';
+import { internals, regtestNetwork } from './lightning-engine-internals';
 import {
 	conversionWorld,
 	exitViews,
@@ -1444,13 +1444,17 @@ describe('describeConversion, prepareConversion and the plan of the wallet host 
 				relativeSatoshis,
 				description
 			);
-			engine.layout!.checkConversionLayout(layout, {
-				terms: JSON.parse(JSON.stringify(w.terms)),
-				isInitiator: side.ctx.isInitiator,
-				isOpener: side.ctx.isOpener,
-				parentValueSats: w.parent.value,
-				relativeSatoshis
-			});
+			engine.layout!.checkConversionLayout(
+				layout,
+				{
+					terms: JSON.parse(JSON.stringify(w.terms)),
+					isInitiator: side.ctx.isInitiator,
+					isOpener: side.ctx.isOpener,
+					parentValueSats: w.parent.value,
+					relativeSatoshis
+				},
+				regtestNetwork()
+			);
 			return layout;
 		};
 		const failure = (run: () => unknown): string => {
