@@ -1,4 +1,5 @@
 import { lightning, mssmt, proof, TapError } from 'doberge';
+import { holdToNetwork } from './lightning-backup';
 import {
 	isConversionRequest,
 	NO_CONVERSION_QUOTE
@@ -19,6 +20,7 @@ import type { IAuxiliaryDualFunding } from './lightning-engine';
 import {
 	declares,
 	engineApi,
+	networkOfNode,
 	openingScripts,
 	requireAssetLightningSupport,
 	requireAssetNode,
@@ -67,7 +69,7 @@ export interface AssetLightningHostOptions<F = unknown> {
 	 * Handed to the engine untouched, as `attachment.fixedOutputFees`.
 	 */
 	fixedOutputFees?: F;
-	/** Explicit private regtest policy for jointly funded asset channels. */
+	/** The policy of asset channels that two wallets fund together, on mainnet and regtest alone. */
 	dualFunding?: DualFundingPolicy;
 	/**
 	 * The `splitTreeActivationHeight` the wallet's adapter was made with, on
@@ -403,8 +405,8 @@ export const createAssetLightningHost = <F = unknown>(
 						): void => running().checkAssetUpdate(round)
 					}),
 					// All fifteen of the engine's conversion members: with them
-					// it converts, and sets bit 463 itself at generation 6, whose
-					// wallets are regtest only.
+					// it converts, and sets bit 463 itself for a wallet of
+					// generation 6.
 					...(conversions && {
 						assetConversionVersion: 1 as const,
 						conversionFeerateMarginPerKw: conversions.policy.feerateMarginPerKw,
@@ -727,6 +729,13 @@ export const createAssetLightningHost = <F = unknown>(
 				);
 			}
 			const checked = requireAssetNode(bound);
+			const on = networkOfNode(checked);
+			const own = [...new Set(networks.map(({ engine }) => engine))];
+			if (!own.some((name) => name === on))
+				refuse(
+					BeignetLightningErrorCode.Invalid,
+					`hrp ${options.hrp} is for ${own.join(' and ')}, and the node is on ${on}`
+				);
 			if (network?.provenBlocks && !checked.canProveBlocks?.())
 				refuse(BeignetLightningErrorCode.Unsupported, PROOF_REFUSAL);
 			payments.bind(checked);
@@ -775,6 +784,7 @@ export const createAssetLightningHost = <F = unknown>(
 					BeignetLightningErrorCode.Invalid,
 					`hrp ${options.hrp} is not the address prefix of the wallet's network, ${adapter.network}${own ? `: give ${own.hrp}` : ''}`
 				);
+			if (network) holdToNetwork(options.store, network);
 			// Before anything reads the chain, and where this start is refused
 			// below too: the wallet goes on with its sends and receives.
 			const { chain } = adapter;

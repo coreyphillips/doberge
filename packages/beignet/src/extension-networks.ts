@@ -1,5 +1,6 @@
 import type { address } from 'doberge';
-import type { ExtensionFeePolicy } from './extension-types';
+import { AssetRefusal } from './extension-codes';
+import type { ExtensionContext, ExtensionFeePolicy } from './extension-types';
 
 export type AssetExtensionRole = 'wallet' | 'primary';
 
@@ -8,6 +9,8 @@ export interface AssetNetwork {
 	tap: address.TapNetwork;
 	/** Where the strict transfer proof rules begin, on a network that has no height of its own. */
 	activationHeight?: number;
+	/** Below this feerate the engine claims nothing of a closed channel, in sat/vB. */
+	leastClaimRate: number;
 	/**
 	 * The engine's pool of fee coins, which a primary's host has to have. It
 	 * pays the claims of overlay channels alone, and this module makes none.
@@ -20,9 +23,10 @@ export interface AssetNetwork {
  * network with no row is refused. `testnet` may be testnet3 or testnet4,
  * which the engine does not tell apart.
  */
-export const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
+const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 	mainnet: {
 		tap: 'mainnet',
+		leastClaimRate: 1,
 		feeCoins: {
 			maxFeeSatoshis: 25_000n,
 			maxTotalFeeSatoshis: 250_000n,
@@ -34,6 +38,7 @@ export const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 	regtest: {
 		tap: 'regtest',
 		activationHeight: 1,
+		leastClaimRate: 10,
 		feeCoins: {
 			maxFeeSatoshis: 10_000n,
 			maxTotalFeeSatoshis: 100_000_000n,
@@ -42,4 +47,25 @@ export const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 			preparationFeeRatePerVbyte: 1
 		}
 	}
+};
+/** What is another number on a network of tests whose wallet runs by mainnet's rules. */
+const WITH_RULES: Readonly<Record<string, Partial<AssetNetwork> | undefined>> =
+	{
+		regtest: { leastClaimRate: NETWORKS.mainnet.leastClaimRate }
+	};
+
+/** The numbers of a wallet's network, with the daemon's name of it. */
+export const networkOf = ({
+	network: name,
+	mainnetRules
+}: Pick<ExtensionContext, 'network' | 'mainnetRules'>): AssetNetwork & {
+	name: string;
+} => {
+	if (!Object.keys(NETWORKS).includes(name))
+		throw new AssetRefusal('NETWORK_UNSUPPORTED', name);
+	return {
+		...NETWORKS[name],
+		...(mainnetRules === true ? WITH_RULES[name] : undefined),
+		name
+	};
 };

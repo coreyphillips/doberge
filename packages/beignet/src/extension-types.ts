@@ -23,6 +23,11 @@ import type { Trades } from './extension-trades';
 
 export interface ExtensionContext {
 	network: string;
+	/**
+	 * Whether the wallet runs by mainnet's rules: a final one on mainnet, or on
+	 * regtest with Beignet's test option. Absent before Beignet had them.
+	 */
+	mainnetRules?: boolean;
 	engineVersion: string;
 	wallet: Wallet;
 	storage: LightningStoreBackend;

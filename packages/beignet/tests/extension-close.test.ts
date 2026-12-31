@@ -1330,6 +1330,25 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			);
 		});
 
+		it("waits for all that a claim at one satoshi for each vbyte is worth, by mainnet's rules", async () => {
+			const booted = await up({}, { mainnetRules: true });
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			const gone = { phase: 'done', sats: 0 };
+			const coming = (sats: number): object => ({ phase: 'forced', sats });
+			const theirs = { theirs: true } as const;
+			expect(await rest(booted, 2, 410, theirs)).to.deep.equal(gone);
+			expect(await rest(booted, 3, 411, theirs)).to.deep.equal(coming(411));
+			expect(await rest(booted, 4, 410 + 968 + 660)).to.deep.equal(gone);
+			expect(await rest(booted, 5, 411 + 968 + 660)).to.deep.equal(
+				coming(2_039)
+			);
+			// An engine that has them says so of a wallet without them, too.
+			const other = await up({}, { mainnetRules: false });
+			other.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			expect(await rest(other, 2, 1_463, theirs)).to.deep.equal(gone);
+			expect(await rest(other, 3, 1_464, theirs)).to.deep.equal(coming(1_464));
+		});
+
 		it('is over without it too where the engine does not list the feerate of the last commitment', async () => {
 			const booted = await up();
 			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;

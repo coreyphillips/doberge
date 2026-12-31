@@ -103,6 +103,7 @@ import { exerciseUpdate } from './lightning-dual-update-world';
 import { fakeNode } from './lightning-fakes';
 import {
 	dualFundingWallet,
+	jointRecord,
 	madeBy,
 	type Makers
 } from './lightning-joint-hosts';
@@ -336,6 +337,9 @@ class WholeHost {
 		this.make();
 	}
 	private make(): void {
+		// On mainnet a host has started over the store before its first channel.
+		const { name, provenBlocks } = jointRecord();
+		if (provenBlocks) this.store.transaction((tx) => tx.put(NAMED, name));
 		this.host = createAssetLightningHost({
 			store: this.store,
 			hrp: hrp(),
@@ -439,6 +443,13 @@ class WholeHost {
 	}
 }
 
+/** Where a store has the name of its network, on mainnet. */
+const NAMED = 'tap/network/v1';
+/** The rows of a store, without the one that only mainnet's have. */
+const rowsIn = (store: Store): Record<string, string> => {
+	const { [NAMED]: _, ...rows } = allRows(store);
+	return rows;
+};
 const PLAN = ['consent', 'authorize', 'finalize'] as const;
 /** The bytes of the life's own attempts, and of its splice. */
 const [THERE, BACK, CLOSED, UNDONE] = [0x14, 0xc0, 0xc1, 0xc2];
@@ -526,7 +537,7 @@ class Life {
 		if (this.rows() !== before) throw Error(`${name}: a store changed`);
 	}
 	private rows(): string {
-		return digestOf([...this.hosts.keys()].map(allRows));
+		return digestOf([...this.hosts.keys()].map(rowsIn));
 	}
 	/** The parts that the worlds make, each of a whole host. */
 	readonly makers: Makers = {
@@ -621,7 +632,7 @@ class Life {
 		this.asked[name] = [];
 		const value = await run();
 		for (const whole of this.hosts.values()) {
-			const rows = allRows(whole.store);
+			const rows = rowsIn(whole.store);
 			const digest = `${Object.keys(rows).length} ${digestOf(rows)}`;
 			if (this.kept.get(whole) === digest) continue;
 			this.kept.set(whole, digest);
@@ -901,7 +912,7 @@ const switched = async (life: Life): Promise<void> => {
 				);
 			const claim = claimOf(era, child, funding, head, i, from);
 			const at = [channelId, claim.parent.getId(), claim.outputIndex] as const;
-			const frame = assetLightningBackup(store);
+			const { network, ...frame } = assetLightningBackup(store);
 			life.fact(`side ${i} backup`, frame);
 			const sweep = await open(store).recoverOutput(claim);
 			if (!sweep) throw Error('a claim that pays nothing');
@@ -915,10 +926,15 @@ const switched = async (life: Life): Promise<void> => {
 			);
 			// A device that has the backup alone makes a claim of its own.
 			const restored = new lightning.MemoryLightningStore();
-			restoreAssetLightningBackup(restored, frame, {
-				assetConversion: true,
-				now: () => NOW
-			});
+			restoreAssetLightningBackup(
+				restored,
+				{ network, ...frame },
+				{
+					assetConversion: true,
+					network,
+					now: () => NOW
+				}
+			);
 			life.fact(
 				`side ${i} restored`,
 				!!(await open(restored).recoverOutput(claim))

@@ -80,12 +80,11 @@ export interface DualFundingPolicy {
 	 * Declares the conversion surface to an engine whose surfaces list
 	 * `assetConversion:v1`, answers `abandonConversion` from the store,
 	 * before a start too, and hands the engine all fifteen conversion
-	 * members, so a node whose wallet is of generation 6 (regtest only)
-	 * converts channels for this host. Needs `assetSpliceRecovery`; payments
-	 * over a converted channel need `assetSplicePayments` too. Off when left
-	 * out or `false`; any other value but an object is refused. Apps may
-	 * turn it on, on regtest: docs/lightning-limits.md says what it does not
-	 * cover.
+	 * members, so a node whose wallet is of generation 6 converts channels for
+	 * this host. Needs `assetSpliceRecovery`; payments over a converted channel
+	 * need `assetSplicePayments` too. Off when left out or `false`; any other
+	 * value but an object is refused. Apps may turn it on:
+	 * docs/lightning-limits.md says what it does not cover.
 	 */
 	assetConversion?: AssetConversionPolicy | false;
 	/**
@@ -95,8 +94,8 @@ export interface DualFundingPolicy {
 	 * channels, and the peer can start a close too. Needs
 	 * `assetSpliceRecovery`, refused without it, and `assetSplicePayments`,
 	 * without which the service neither lists nor closes these channels.
-	 * Regtest only, and must stay on until every close is imported. Off when
-	 * left out. Not for apps yet.
+	 * Must stay on until every close is imported. Off when left out. Not for
+	 * apps yet.
 	 */
 	assetClose?: boolean;
 	selectSplice?: import('./lightning-dual-splice').SelectWalletSplice;

@@ -37,6 +37,7 @@ import {
 	FUNDED_ASSET,
 	innards,
 	KEY,
+	nodeOn,
 	payable,
 	quotingPeer,
 	routesThrough,
@@ -248,7 +249,7 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 			[host({ hrp: 'tapbc' }), V1, 'mainnet'],
 			[host({ hrp: 'taptb' }), V1, 'signet']
 		] as const) {
-			made.attachment.bind(fakeNode([peer()]));
+			made.attachment.bind(nodeOn(network, [peer()]));
 			const other = await refused(() =>
 				start(made, tree === V1 ? V0 : V1, network)
 			);
@@ -278,7 +279,7 @@ describe('the Lightning entry where the wallet makes the newer proof format', ()
 				expect(await refused(() => start(joint, V1, network))).to.deep.equal({
 					code: E.Unsupported,
 					reason: undefined,
-					text: `${E.Unsupported}: Dual funding requires the dualFunding:v1 engine surface on regtest`
+					text: `${E.Unsupported}: Dual funding requires the dualFunding:v1 engine surface, and a network on which such channels run`
 				});
 				expect(joint.service()).to.equal(undefined);
 			}

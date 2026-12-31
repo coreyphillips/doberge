@@ -290,7 +290,10 @@ export async function recoverCurrentHtlc(
 			? new lightning.MemoryLightningStore()
 			: device.store;
 		if (restored)
-			restoreAssetLightningBackup(store, frame, { now: () => 1_000n });
+			restoreAssetLightningBackup(store, frame, {
+				now: () => 1_000n,
+				network: frame.network
+			});
 		const service = dualFundingWallet(
 			wallet,
 			store,

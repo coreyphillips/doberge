@@ -100,7 +100,7 @@ export const jointNetwork = (hrp: string): JointNetwork | undefined => {
 
 /** Why a host is refused `dualFunding`, where it is made and where it starts. */
 export const JOINT_REFUSAL =
-	'Dual funding requires the dualFunding:v1 engine surface on regtest';
+	'Dual funding requires the dualFunding:v1 engine surface, and a network on which such channels run';
 /** The same on a network whose blocks the engine has to prove, for an engine, a node or a chain that cannot. */
 export const PROOF_REFUSAL =
 	'Dual funding on this network requires the proveBlocks:v1 engine surface, and a chain that takes its answers';

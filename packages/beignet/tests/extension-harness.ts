@@ -17,6 +17,7 @@ import { proof, tapfreighter, type lightning } from 'doberge';
 import { unwrap } from '../src';
 import {
 	createAssetExtension,
+	type AssetExtension,
 	type AssetExtensionOptions
 } from '../src/extension';
 import { lightningStore, type LightningStoreBackend } from '../src/lightning';
@@ -296,6 +297,8 @@ export const boot = async (
 		chain?: FakeChain;
 		channels?: ChannelRow[];
 		network?: string;
+		/** What an engine that has them says of mainnet's rules: the one under test may not know the word. */
+		mainnetRules?: boolean;
 		/** The Beignet the daemon says it runs. Left out, the one beside the module. */
 		engineVersion?: string;
 		online?: boolean;
@@ -328,7 +331,16 @@ export const boot = async (
 		(): ChannelRow[] => channels;
 	const log: LogLine[] = [];
 	const events: Booted['events'] = [];
-	const host = new ExtensionHost([createAssetExtension(options)], {
+	const made = createAssetExtension(options);
+	const { mainnetRules } = given;
+	const extension: AssetExtension = {
+		...made,
+		attach: (context) =>
+			made.attach(
+				mainnetRules === undefined ? context : { ...context, mainnetRules }
+			)
+	};
+	const host = new ExtensionHost([extension], {
 		engineVersion: given.engineVersion ?? assetLightningSupport().engineVersion,
 		log: (level: string, message: string, data?: unknown): void => {
 			log.push({ level, message, data });

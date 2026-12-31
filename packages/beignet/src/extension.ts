@@ -15,7 +15,7 @@ import {
 } from './extension-codes';
 import { ActHistory } from './extension-history';
 import { AssetNames, names } from './extension-names';
-import { NETWORKS, type AssetExtensionRole } from './extension-networks';
+import { networkOf, type AssetExtensionRole } from './extension-networks';
 import {
 	checkOptions,
 	type AssetExtensionOptions,
@@ -119,12 +119,6 @@ const SURFACES = [
 const PRIMARY_SURFACE = 'prepareForward';
 /** With an engine that has not even declared it, a channel closes by force alone. */
 const CLOSE_SURFACE = 'assetClose:v1';
-
-const networkOf = (name: string): ExtensionCore['network'] => {
-	if (!Object.keys(NETWORKS).includes(name))
-		throw new AssetRefusal('NETWORK_UNSUPPORTED', name);
-	return { ...NETWORKS[name], name };
-};
 
 /**
  * Tells an engine by what it names, and everything it lacks at once. Only
@@ -312,7 +306,7 @@ const attach = (
 		ExtensionCore,
 		'network' | 'adapter' | 'trades' | 'host'
 	> => {
-		const network = networkOf(context.network);
+		const network = networkOf(context);
 		refuseOlderRows(storage);
 		requireEngine(settings.role, context.engineVersion);
 		const trades =

@@ -14,6 +14,7 @@ import {
 } from 'doberge';
 import { formatHeight, madeTree } from '../../../tests/unit/joint_format';
 import { isLeft } from '../src/extension-closing';
+import { networkOf } from '../src/extension-networks';
 import { carriedBy } from '../src/extension-reads';
 import {
 	createAssetLightningHost,
@@ -2630,7 +2631,8 @@ describe('a channel conversion era, read by the profile view through one reader 
 			const staysThere = (
 				feerate: number,
 				sats: number,
-				feeratePerKw?: number
+				feeratePerKw?: number,
+				mainnetRules?: boolean
 			): boolean => {
 				const storage = fakeBackend();
 				lightningStore(storage).transaction((tx) => {
@@ -2639,8 +2641,9 @@ describe('a channel conversion era, read by the profile view through one reader 
 					))
 						tx.put(key, value);
 				});
+				const network = networkOf({ network: 'regtest', mainnetRules });
 				return isLeft(
-					{ storage } as unknown as Given[0],
+					{ storage, network } as unknown as Given[0],
 					{
 						getAuxiliaryChannelInfo: () => ({
 							state: 'FORCE_CLOSED',
@@ -2666,6 +2669,11 @@ describe('a channel conversion era, read by the profile view through one reader 
 				// What the listing names goes first.
 				expect(staysThere(feerate, 1_463 + 4_840 + 660, 5_000)).to.equal(true);
 				expect(staysThere(feerate, 1_464 + 4_840 + 660, 5_000)).to.equal(false);
+				// By mainnet's rules a claim pays less, and so less stays there.
+				const claimed = (sats: number): boolean =>
+					staysThere(feerate, sats + fee + 660, undefined, true);
+				expect(claimed(410), String(feerate)).to.equal(true);
+				expect(claimed(411), String(feerate)).to.equal(false);
 			}
 		});
 

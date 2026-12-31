@@ -61,6 +61,11 @@ together under one version.
   network of its wallet has nothing to change. Any other gives the prefix of
   its wallet's network; its open channels stay as they are, since the prefix is
   in nothing that is signed or sent ([networks](docs/beignet.md#networks)).
+- An asset Lightning host compares the network of its engine's node with the one
+  that it was made for (`ERR_BEIGNET_LN_INVALID`), and `assetLightningBackup`
+  writes the network into a backup, where it is not regtest.
+  `restoreAssetLightningBackup` refuses a backup of another network than its new
+  option `network` names, `regtest` when left out.
 - `lightning.prepareConversionFunding()` and `lightning.prepareChannelClose()`
   of `doberge` need `chainParamsHrp` in their request, the address prefix of
   the channel's network, as `lightning.prepareDualFunding()` does. They take

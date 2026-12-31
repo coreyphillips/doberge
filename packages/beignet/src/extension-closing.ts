@@ -167,7 +167,7 @@ export const feerateOf = (
 /**
  * Whether the bitcoin that this side had in a channel, and that has not come
  * back, stays there for good. The engine never claims what is worth less
- * than its claim costs at the least feerate, and does not say so. Nor does
+ * than its claim costs at the least feerate it pays, and does not say so. Nor does
  * it say which side closed alone: the claim is smaller where it was the
  * other one, so what could pay for that claim only is waited for a while.
  */
@@ -182,7 +182,11 @@ export const isLeft = (
 	const script = node.getSweepDestinationScript?.();
 	if (recovery !== 'complete' || info?.state !== 'FORCE_CLOSED' || !script)
 		return false;
-	const least = leastClaimed(script, isSettled(core, close));
+	const least = leastClaimed(
+		script,
+		isSettled(core, close),
+		core.network.leastClaimRate
+	);
 	// The opener paid for the commitment. Where nothing says how much, the
 	// least there is: the rest looks larger then, and is waited for.
 	const cost = (): bigint =>

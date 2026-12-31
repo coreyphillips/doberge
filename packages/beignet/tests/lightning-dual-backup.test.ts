@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { lightning } from '../../../src';
 import {
 	assetLightningBackup,
-	restoreAssetLightningBackup
+	restoreAssetLightningBackup,
+	type AssetLightningBackup
 } from '../src/lightning-backup';
 import type { IAssetOpenContext } from '../src/lightning-engine';
 import { point } from '../src/lightning-dual-funding-data';
@@ -95,5 +96,69 @@ describe('a backup of an enrolled dual-funded asset channel', function () {
 		}
 		const historical = await opening.device(0);
 		assert.deepEqual(assetLightningBackup(historical.store).rows, []);
+	});
+
+	it('names its network where that is not regtest, and goes back there alone', async () => {
+		const NAME = 'tap/network/v1';
+		const opening = await openingFixture();
+		const { store: own } = await opening.device(0, 4);
+		const rowsOf = (store: lightning.LightningStore): string[] =>
+			store.transaction((tx) => tx.keys(''));
+		const unnamed = assetLightningBackup(own);
+		assert.deepEqual(Object.keys(unnamed), ['version', 'rows']);
+		assert.equal(unnamed.rows.length, 1);
+		// What a backup has the name from.
+		own.transaction((tx) => tx.put(NAME, 'mainnet'));
+		const named = assetLightningBackup(own);
+		assert.deepEqual(named, { ...unnamed, network: 'mainnet' });
+		const plain = {
+			version: 1 as const,
+			rows: [{ key: 'tap/recovery/v1/channel/1', value: 'x' }]
+		};
+
+		const refuses = (
+			backup: AssetLightningBackup,
+			network: string | undefined,
+			text: RegExp,
+			store = new lightning.MemoryLightningStore()
+		): void => {
+			const before = rowsOf(store);
+			assert.throws(
+				() =>
+					restoreAssetLightningBackup(
+						store,
+						backup,
+						network === undefined ? {} : { network }
+					),
+				(error: { code?: unknown; message?: unknown }) =>
+					error.code === 'ERR_BEIGNET_LN_INVALID' &&
+					text.test(String(error.message))
+			);
+			assert.deepEqual(rowsOf(store), before);
+		};
+		for (const network of [undefined, 'regtest', 'bitcoin'])
+			refuses(named, network, /the backup is of channels on mainnet/);
+		refuses(unnamed, 'mainnet', /names no network.*are not on mainnet/);
+
+		const restored = new lightning.MemoryLightningStore();
+		const at = { network: 'mainnet', now: (): bigint => 7n };
+		assert.equal(restoreAssetLightningBackup(restored, named, at), 1);
+		assert.deepEqual(assetLightningBackup(restored), named);
+		// Channels that were not funded together may be on any network.
+		for (const network of ['mainnet', 'regtest', undefined]) {
+			const store = new lightning.MemoryLightningStore();
+			assert.equal(
+				restoreAssetLightningBackup(store, plain, network ? { network } : {}),
+				1
+			);
+			assert.deepEqual(assetLightningBackup(store), plain);
+		}
+		// A host has started over this one, and it holds nothing yet.
+		const started = new lightning.MemoryLightningStore();
+		started.transaction((tx) => tx.put(NAME, 'mainnet'));
+		for (const backup of [unnamed, plain])
+			refuses(backup, 'regtest', /one for channels on mainnet/, started);
+		assert.equal(restoreAssetLightningBackup(started, named, at), 1);
+		assert.deepEqual(assetLightningBackup(started), named);
 	});
 });

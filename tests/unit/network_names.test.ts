@@ -36,7 +36,9 @@ const WORDS: Record<string, string> = {
 	// Samples of a store's rows.
 	'src/store/conformance.ts': 'taprt',
 	// The module's own networks, each with its servers.
-	'packages/beignet/src/extension-networks.ts': 'mainnet regtest'
+	'packages/beignet/src/extension-networks.ts': 'mainnet regtest',
+	// The engine's word for the rules that a wallet runs by.
+	'packages/beignet/src/extension-types.ts': 'mainnet'
 };
 const WORD =
 	/tapbc|taptb|taprt|tapsb|mainnet|regtest|signet|simnet|testnet\d?/gi;

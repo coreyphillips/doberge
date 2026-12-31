@@ -1516,7 +1516,8 @@ backup grows by those files, up to the engine's 4 MiB for each such
 conversion, and keeps them for good. Such a backup is version 2. A backup
 with neither kind of row is version 1, as before, and an earlier build
 restores it. A primary's store whose only conversion is one it gave to
-bitcoin backs up as version 2 too.
+bitcoin backs up as version 2 too. Off regtest a backup also names its
+`network`.
 `restoreAssetLightningBackup(store, backup, options)` writes them into a
 store that
 holds no Lightning rows but those an abandon or a revert the engine told
@@ -1527,8 +1528,10 @@ other.
 It restores version 2 only with `options.assetConversion` set to true,
 and refuses it whole otherwise ("the backup holds a converted channel:
 restore it with the assetConversion option"); create the host that uses
-the store with `dualFunding.assetConversion` on. An earlier build refuses
-version 2 whole ("this is not a backup of asset channels"). A build before
+the store with `dualFunding.assetConversion` on. A backup that names a
+`network` is restored only with the same name in `options.network`, and
+refused whole otherwise: its channels are on that network alone. An earlier
+build refuses version 2 whole ("this is not a backup of asset channels"). A build before
 this one, run over a store restored from version 2, does not see its era
 rows: it claims nothing of a converted era, and does not hold a channel
 opened plain as restored, so do not run one there.
