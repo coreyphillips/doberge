@@ -3989,7 +3989,8 @@ of these, of one answer:
   them back with its 7th block. After a force close they are back with the first
   confirmation of the claim that pays them: about a block later where the other
   side closed, and after the channel's delay where this side did. If that block
-  leaves the chain they are in `arriving` again until the next one has them.
+  leaves the chain they are where they were before it, until the next one has
+  them.
 - `onChain.assets`: a row for each asset, as `{ assetId, unit, units,
   sendableUnits, sats, confirmations, reason }`. `sendableUnits` are those in a
   final block that no send, switch or claim holds: final is 6 confirmations, and
