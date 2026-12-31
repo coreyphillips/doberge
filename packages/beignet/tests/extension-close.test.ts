@@ -1,6 +1,7 @@
 import { EAddressType } from 'beignet';
 import { expect } from 'chai';
 import { proof } from 'doberge';
+import { inFormat } from '../../../tests/unit/joint_format';
 import type {
 	AssetExtensionClose,
 	AssetExtensionCloseCheck,
@@ -676,6 +677,27 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				booted.events.some(({ name }) => name === 'assets:state')
 			);
 		});
+
+		it("closes a channel whatever it holds, by mainnet's rules too, for a wallet and for its primary", () =>
+			inFormat('newer', async () => {
+				for (const options of [
+					{},
+					{
+						role: 'primary',
+						primaryPeer: undefined,
+						price: () => ({ unitsPerBitcoin: 100_000_000, time: NOW })
+					}
+				]) {
+					const booted = await up(options, { mainnetRules: true });
+					// Each side has more than all the wallets of a primary may.
+					const units: [bigint, bigint] = [3_000_000n, 3_000_000n];
+					const channelId = asset(booted, 2, { units });
+					expect(await check(booted, channelId)).to.include({ can: true });
+					expect(await start(booted, channelId)).to.deep.equal(
+						waiting(channelId, { units: '3000000' })
+					);
+				}
+			}));
 
 		it("goes by the engine's record, where its answer is lost", async () => {
 			const booted = await up();

@@ -13,7 +13,7 @@ import {
 	type AssetExtensionPrimary
 } from './extension-primary-view';
 import { ROWS } from './extension-rows';
-import { walletsMsat, worthMsat } from './extension-sold';
+import { walletsMsat } from './extension-sold';
 import type { Direction } from './extension-trades';
 import type {
 	ExtensionCore,
@@ -394,13 +394,8 @@ export const primarySide: ExtensionPart = {
 		policy.sellsTo = (peer) => trades.sellsTo(peer.toString('hex'));
 		policy.sells = (sale, beside): boolean => {
 			if (!network.limits) return true;
-			const { channelId } = sale;
-			const held = walletsMsat(core, trades, prices, beside, channelId);
-			if (
-				held + worthMsat(prices, sale) >
-				1000n * BigInt(network.limits.walletsSats)
-			)
-				return false;
+			const all = walletsMsat(core, trades, prices, [...beside, sale]);
+			if (all > 1000n * BigInt(network.limits.walletsSats)) return false;
 			trades.sell(sale);
 			return true;
 		};

@@ -50,7 +50,7 @@ const inChannels = (core: ExtensionCore): PrimarySale[] => {
 };
 
 /** What units are worth at the last price of their asset, however old, in msat. Throws without one. */
-export const worthMsat = (
+const worthMsat = (
 	prices: Prices,
 	{ assetId, units }: Pick<PrimarySale, 'assetId' | 'units'>
 ): bigint => {
@@ -63,22 +63,20 @@ export const worthMsat = (
 /**
  * What the wallets hold together, in msat, each channel by the largest of what
  * is in it, of what its switch gives and of what a live quote may still sell.
- * `beside` are the quotes that are only being made, and `but` is the channel
- * that asks for one. Throws where that cannot be told.
+ * `beside` are the quotes that are only being made. Throws where that cannot be
+ * told.
  */
 export const walletsMsat = (
 	core: ExtensionCore,
 	trades: Trades,
 	prices: Prices,
-	beside: readonly PrimarySale[] = [],
-	but?: string
+	beside: readonly PrimarySale[] = []
 ): bigint => {
 	const most = new Map<string, bigint>();
 	for (const sale of [...inChannels(core), ...trades.sales(), ...beside]) {
-		const { channelId } = sale;
-		if (channelId === but) continue;
 		const worth = worthMsat(prices, sale);
-		if (worth > (most.get(channelId) ?? 0n)) most.set(channelId, worth);
+		if (worth > (most.get(sale.channelId) ?? 0n))
+			most.set(sale.channelId, worth);
 	}
 	return [...most.values()].reduce((sum, each) => sum + each, 0n);
 };
