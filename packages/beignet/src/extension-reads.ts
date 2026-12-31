@@ -4,6 +4,7 @@ import {
 	feerateOf,
 	isLeft,
 	isOver,
+	noteCloses,
 	type AssetExtensionClose
 } from './extension-closing';
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
@@ -581,7 +582,9 @@ const channelSideOf = (
 };
 
 export const stateOf = async (
-	core: ExtensionCore
+	core: ExtensionCore,
+	/** An app waits for the answer. A pass, which asks too, writes the closes down in a step of its own. */
+	isAsked = false
 ): Promise<AssetExtensionState> => {
 	const primary = await core.primaryPeer();
 	const service = core.service();
@@ -590,6 +593,13 @@ export const stateOf = async (
 	// The channels are of one moment, and the wallet's outputs are read after
 	// them: units that come home in between are then found there.
 	const channels = everyChannel(core, node, service);
+	// A close that no pass has seen yet has its time from the first answer on.
+	if (isAsked)
+		try {
+			if (noteCloses(core, node, service, channels)) core.ask();
+		} catch (error) {
+			core.fault(error);
+		}
 	const owed = owedOf(core, node, service, channels);
 	const side = channelSideOf(
 		core,
@@ -634,7 +644,7 @@ export const reads: ExtensionPart = {
 		return {
 			handlers: {
 				'GET /info': () => infoOf(core),
-				'GET /state': () => stateOf(core)
+				'GET /state': () => stateOf(core, true)
 			},
 			steps: [
 				{

@@ -145,7 +145,7 @@ export const isOver = (
 /** What another close can still give this side, or a claim that can be made at once, is here by then. */
 const SETTLED_MS = 2 * 86_400_000;
 /** Whether the row has said for that long that one side closed the channel alone. */
-export const isSettled = (
+const isSettled = (
 	{ settings }: ExtensionCore,
 	close: Close | undefined
 ): boolean =>
@@ -392,7 +392,7 @@ const signedOf = (
  * Null for a channel that is open or that closed during a switch, and for one
  * that a side closed alone and that was over before anybody looked.
  */
-export const closeNow = (
+const closeNow = (
 	core: ExtensionCore,
 	node: IAssetNode,
 	service: AssetLightningService,
@@ -446,6 +446,42 @@ export const closeNow = (
 			reason: over ? null : exitWaitsFor(core, channel.row)
 		};
 	return { ...standing, reason: waitsFor(core, node, service, channel) };
+};
+
+/**
+ * Writes down how each close of these channels stands: the engine's own
+ * record says which close, whoever asked for it. True where any of it is new.
+ */
+export const noteCloses = (
+	core: ExtensionCore,
+	node: IAssetNode,
+	service: AssetLightningService,
+	channels: readonly Channel[]
+): boolean => {
+	let news = false;
+	const acts = new Map(closesOf(core).map((act) => [act.row.id, act]));
+	for (const channel of channels) {
+		const id = hex(channel.row.channelId);
+		const act = acts.get(id);
+		if (act?.open === false) continue;
+		const row = closeNow(core, node, service, channel, act?.row);
+		if (!row) continue;
+		// What stays there is over at once, and is looked at for a while
+		// still: the chain can take another close, or none.
+		const open =
+			row.phase !== 'done' || (channel.left && !isSettled(core, act));
+		if (act) {
+			if (core.history.change(act, { row, open })) news = true;
+			continue;
+		}
+		core.history.add<CloseAct, CloseOwn>(
+			{ kind: 'close', id, ...row },
+			{ peer: channel.row.peerPubkey },
+			open
+		);
+		news = true;
+	}
+	return news;
 };
 
 /** The close of a channel as an app is told of it: null where `closeNow` has none. One that is done stays as it ended. */

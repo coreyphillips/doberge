@@ -1,15 +1,13 @@
 import {
-	closeNow,
 	closeOf,
 	closesOf,
 	estimateOf,
 	hinderedBy,
-	isSettled,
+	noteCloses,
 	paymentsIn,
 	signedCloses,
 	type AssetExtensionClose,
-	type Close,
-	type CloseOwn
+	type Close
 } from './extension-closing';
 import {
 	AssetRefusal,
@@ -17,7 +15,6 @@ import {
 	isOpenQuestion,
 	type AssetExtensionCode
 } from './extension-codes';
-import type { CloseAct } from './extension-history';
 import { idOf } from './extension-params';
 import { everyChannel, stoppedBy, type Channel } from './extension-reads';
 import type {
@@ -98,38 +95,17 @@ class Closes {
 		return start;
 	}
 
-	/**
-	 * Writes down how each close stands: the engine's own record says which
-	 * channels close, whoever asked for it. True where any of it is new.
-	 */
+	/** `noteCloses()` for every channel there is now. */
 	look(): boolean {
 		const live = this.live();
 		if (!live) return false;
-		const { core } = this;
-		let news = false;
-		const acts = new Map(closesOf(core).map((act) => [act.row.id, act]));
-		for (const channel of everyChannel(core, live.node, live.service)) {
-			const id = hex(channel.row.channelId);
-			const act = acts.get(id);
-			if (act?.open === false) continue;
-			const row = closeNow(core, live.node, live.service, channel, act?.row);
-			if (!row) continue;
-			// What stays there is over at once, and is looked at for a while
-			// still: the chain can take another close, or none.
-			const open =
-				row.phase !== 'done' || (channel.left && !isSettled(core, act));
-			if (act) {
-				if (core.history.change(act, { row, open })) news = true;
-				continue;
-			}
-			core.history.add<CloseAct, CloseOwn>(
-				{ kind: 'close', id, ...row },
-				{ peer: channel.row.peerPubkey },
-				open
-			);
-			news = true;
-		}
-		return news;
+		const { node, service } = live;
+		return noteCloses(
+			this.core,
+			node,
+			service,
+			everyChannel(this.core, node, service)
+		);
 	}
 
 	/** What a pass does for them. True while one waits for the other side or for its blocks. */
