@@ -573,17 +573,20 @@ describe('A send of units that the network refuses for its fee', function () {
 		'connection dropped'
 	])
 		it(`stays for any other reason, since it may be out (${reason.split(',')[0]})`, async () => {
-			world.wallet.broadcastTransaction = async (): ReturnType<
-				Wallet['broadcastTransaction']
-			> => err(reason);
-			const { freighter } = world.tap;
-			const { id } = await freighter.queueSend({
-				addresses: [await world.address(40n)],
-				feeRate: 4
-			});
-			await refusedWith(freighter.advance(id), BeignetErrorCode.Wallet);
-			assert.equal((await world.parcel(id))!.state, SendState.Broadcast);
-			await refusedWith(freighter.cancel(id), E.NotCancellable);
+			const handed: string[] = [];
+			world.wallet.broadcastTransaction = async (
+				hex
+			): ReturnType<Wallet['broadcastTransaction']> => {
+				handed.push(hex);
+				return err(reason);
+			};
+			const to = await world.address(40n);
+			await refusedWith(send(to, 4), BeignetErrorCode.Wallet);
+			const { id, state } = await world.sendOf(
+				proof.decodeTx(Buffer.from(handed[0], 'hex'))
+			);
+			assert.equal(state, SendState.Broadcast);
+			await refusedWith(world.tap.freighter.cancel(id), E.NotCancellable);
 			assert.deepEqual(await world.pass().then((all) => all.length), 1);
 		});
 });

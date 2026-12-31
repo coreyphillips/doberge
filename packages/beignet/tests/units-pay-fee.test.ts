@@ -279,9 +279,17 @@ describe('The bitcoin that lies on units pays for sending them', function () {
 	});
 
 	it('never takes a frozen coin, whoever froze it, and says what lies on them', async () => {
-		await sources.coins([20_000, 1], [30_000, 1], [40_000, 1], [50_000, 1]);
+		await sources.coins(
+			[20_000, 1],
+			[30_000, 1],
+			[40_000, 1],
+			[50_000, 1],
+			[60_000, 1]
+		);
 		await freeze(20_000, 'claims');
 		await freeze(30_000);
+		// What holds units is no coin that somebody keeps.
+		await freeze(60_000, 'ts-tap-anchor');
 		assert.deepEqual((await send([1_000], 1)).coins, [40_000]);
 		assert.deepEqual((await send([1_000], 1)).coins, [50_000]);
 		const before = frozen();

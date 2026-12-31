@@ -6302,13 +6302,19 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 		];
 		const state = async (e: Env, id: string): Promise<SendState> =>
 			(await e.freighter.getParcel(id)).state;
-		/** A send of 250 that is refused, so one that spends the 300. */
+		/** A send that is refused: of 250, so that it spends the 300, unless said. */
 		const refused = async (
-			e: Env
+			e: Env,
+			amount = 250n,
+			selection?: SendRequest['selection']
 		): Promise<{ id: string; net: ReturnType<typeof network>; tx: MsgTx }> => {
 			const net = network(e);
 			await refusal(
-				e.freighter.send({ addresses: [await address(e, 250n)], feeRate: 1 })
+				e.freighter.send({
+					addresses: [await address(e, amount)],
+					feeRate: 1,
+					selection
+				})
 			);
 			net.tight = false;
 			const [{ id }] = await e.cfg.stores.parcels.listParcels({
@@ -6438,6 +6444,21 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 			});
 			await e.freighter.advance(second.id, SendState.AnchorSign);
 			expect(await selects(e, 50n)).deep.equal(['100']);
+		});
+
+		it('gives no second one where another that goes on has the first', async () => {
+			const { e, at } = await threeUtxos();
+			await refused(e, 650n, { inputs: [at['100'], at['600']] });
+			const second = await e.freighter.queueSend({
+				addresses: [await address(e, 20n)],
+				feeRate: 1
+			});
+			const { inputs } = await e.freighter.advance(
+				second.id,
+				SendState.AnchorSign
+			);
+			expect(inputs!.map((a) => a.amount)).deep.equal(['100']);
+			expect(await selects(e, 50n)).deep.equal(['300']);
 		});
 
 		it('is out when the next one looks: that pays nothing, and it is finished', async () => {
