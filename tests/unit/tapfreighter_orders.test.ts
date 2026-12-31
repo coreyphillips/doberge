@@ -58,6 +58,14 @@ interface Options {
 	named?: boolean;
 	/** The host cancels a queued transfer that is refused for one that is out. */
 	cancels?: boolean;
+	/** The app shows or queues a second try before it lets go of the first. */
+	ahead?: boolean;
+	/** Some payments go to an address that was paid before, on purpose. */
+	again?: boolean;
+	/** All units are in one output, so each transfer spends what the last left. */
+	single?: boolean;
+	/** How many payments there are at most, 3 unless said. */
+	most?: number;
 }
 
 const idOf = (tx: MsgTx): string => txid(tx).toString('hex');
@@ -416,6 +424,11 @@ interface Payment {
 	to?: TapAddress;
 	tries: string[];
 }
+/**
+ * How it is made: at once, queued and taken some way, shown to its user, who
+ * has yet to confirm it, or only queued.
+ */
+type How = 'sent' | 'queued' | 'shown' | 'waiting';
 
 class Order {
 	readonly log: string[] = [];
@@ -431,6 +444,8 @@ class Order {
 	/** The assets, one or two in the same output at first. */
 	private kinds: { assetId: string; genesis: Genesis; issued: bigint }[] = [];
 	private readonly payments: Payment[] = [];
+	/** What the person has yet to confirm. The app leaves it out of a pass. */
+	private readonly shown = new Set<string>();
 	/** The wallet's ordinary sends, which it sends again at the end. */
 	private readonly ordinary: MsgTx[] = [];
 	private readonly names = new Map<string, string>();
@@ -516,7 +531,13 @@ class Order {
 				issued: BigInt(a.amount)
 			}));
 		for (let i = 0; i < 6; i++) this.purse.receive();
-		const outputs = 1 + this.draws.below(3);
+		const { single, ahead } = this.options;
+		// A second try has units of its own only where there are two.
+		const outputs = single
+			? 1
+			: ahead
+				? 2 + this.draws.below(2)
+				: 1 + this.draws.below(3);
 		for (let i = 1; i < outputs; i++) {
 			const own = await this.address(BigInt(150 + 100 * i), 0, this.freighter);
 			const { id } = await this.freighter.send({
@@ -560,8 +581,10 @@ class Order {
 			return result;
 		} catch (error) {
 			const { code, details, message } = error as TapError;
-			const by = details?.by ? ` by ${this.short(String(details.by))}` : '';
-			this.say(`${what}: ${code ?? message}${by}`);
+			const names = Object.entries(details ?? {})
+				.filter(([name]) => name === 'by' || name === 'cancelled')
+				.map(([name, id]) => ` ${name} ${this.short(String(id))}`);
+			this.say(`${what}: ${code ?? message}${names.join('')}`);
 			return undefined;
 		}
 	}
@@ -573,7 +596,9 @@ class Order {
 	/** What the documents ask of a host at each block. */
 	private async pass(): Promise<void> {
 		await this.act('reconcile', () => this.freighter.reconcile());
-		const all = await this.act('resume', () => this.freighter.resume());
+		const all = await this.act('resume', () =>
+			this.freighter.resume({ filter: ({ id }) => !this.shown.has(id) })
+		);
 		for (const outcome of all ?? [])
 			if (outcome.error !== undefined && this.app.isRunning)
 				await this.answer(outcome);
@@ -638,7 +663,7 @@ class Order {
 	private async pay(
 		payment: Payment,
 		feeRate: number,
-		isQueued: boolean
+		how: How
 	): Promise<void> {
 		const { amount, kind, to, tries } = payment;
 		const selection =
@@ -648,7 +673,7 @@ class Order {
 		const assetId = Buffer.from(this.kinds[kind].assetId, 'hex');
 		const what = `${to ? 'pay' : 'burn'} ${amount} of ${'XY'[kind]} at ${feeRate}${selection ? ` from ${selection.inputs!.length} named` : ''}`;
 		const { freighter } = this;
-		if (!isQueued)
+		if (how === 'sent')
 			return this.leaving(
 				() =>
 					this.act<unknown>(what, () =>
@@ -658,15 +683,18 @@ class Order {
 					),
 				tries
 			);
-		const target = this.draws.pick([
-			SendState.AnchorSign,
-			SendState.StorePreBroadcast,
-			SendState.WaitTxConf
-		]);
+		const stages = [SendState.AnchorSign, SendState.StorePreBroadcast];
+		const target =
+			how === 'waiting'
+				? SendState.StartHandleAddrParcel
+				: this.draws.pick(
+						how === 'shown' ? stages : [...stages, SendState.WaitTxConf]
+					);
 		const run = async (): Promise<void> => {
 			const { id } = to
 				? await freighter.queueSend({ addresses: [to], feeRate, selection })
 				: await freighter.queueBurn({ assetId, amount, feeRate, selection });
+			if (how === 'shown') this.shown.add(id);
 			try {
 				await freighter.advance(id, target);
 			} catch (error) {
@@ -680,14 +708,86 @@ class Order {
 			}
 		};
 		await this.leaving(
-			() => this.act(`queue: ${what}, up to ${nameOf(target)}`, run),
+			() => this.act(`${how}: ${what}, up to ${nameOf(target)}`, run),
 			tries
 		);
+	}
+	/** The tries of a payment that are not cancelled. */
+	private async standing({ tries }: Payment): Promise<SendParcel[]> {
+		return (await this.parcels()).filter(
+			({ id, state }) => tries.includes(id) && state !== SendState.Cancelled
+		);
+	}
+	/** Those of which each try that stands is one that `may` be let go of. */
+	private async open(may: (p: SendParcel) => boolean): Promise<Payment[]> {
+		const found: Payment[] = [];
+		for (const payment of this.payments)
+			if (payment.tries.length < 6 && (await this.standing(payment)).every(may))
+				found.push(payment);
+		return found;
+	}
+	private rate(): number {
+		return this.draws.pick([1, 2, 4, 8]);
+	}
+	private letsGoOf(id: string): Promise<unknown> {
+		return this.act(`the app lets go of ${this.short(id)}`, () =>
+			this.freighter.cancel(id)
+		);
+	}
+	/** What a second try would cost, while the first is refused or only shown. */
+	private async show(): Promise<void> {
+		const open = await this.open(
+			({ id, refusedWith }) => this.shown.has(id) || !!refusedWith
+		);
+		if (!open.length) return;
+		await this.pay(this.draws.pick(open), this.rate(), 'shown');
+		if (this.app.isRunning && this.draws.chance(0.5)) await this.confirm();
+	}
+	/** The person confirms one that is shown. The app lets go of the others first. */
+	private async confirm(): Promise<void> {
+		const live = (await this.parcels()).filter(
+			({ id, state }) => this.shown.has(id) && state < SendState.Broadcast
+		);
+		if (!live.length) return;
+		const { id } = this.draws.pick(live);
+		const payment = this.payments.find(({ tries }) => tries.includes(id))!;
+		for (const p of await this.standing(payment))
+			if (p.id !== id) await this.letsGoOf(p.id);
+		if (!this.app.isRunning) return;
+		if ((await this.standing(payment)).length > 1) {
+			await this.letsGoOf(id);
+			return;
+		}
+		this.shown.delete(id);
+		if (this.draws.chance(0.3)) await this.pass();
+		await this.act(`the person confirms ${this.short(id)}`, () =>
+			this.freighter.advance(id, SendState.WaitTxConf)
+		);
+	}
+	/** The app queues a second try, and then lets go of the first. */
+	private async queueAnother(): Promise<void> {
+		const found: [Payment, string][] = [];
+		for (const payment of await this.open(({ refusedWith }) => !!refusedWith)) {
+			const [first, ...more] = await this.standing(payment);
+			if (first && !more.length) found.push([payment, first.id]);
+		}
+		if (!found.length) return;
+		const [payment, first] = this.draws.pick(found);
+		await this.pay(payment, this.rate(), 'waiting');
+		if (!this.app.isRunning) return;
+		await this.letsGoOf(first);
+		const { state } = (await this.stores.parcels.getParcel(first))!;
+		if (this.app.isRunning && state !== SendState.Cancelled)
+			await this.letsGoOf(payment.tries[payment.tries.length - 1]);
 	}
 
 	/** What can happen, and how often in comparison. */
 	private events(): [number, () => Promise<void> | void][] {
+		const ahead = this.options.ahead ? 5 : 0;
 		return [
+			[ahead, (): Promise<void> => this.show()],
+			[ahead, (): Promise<void> => this.confirm()],
+			[ahead, (): Promise<void> => this.queueAnother()],
 			[
 				5,
 				async (): Promise<void> => {
@@ -704,13 +804,13 @@ class Order {
 						)
 							payment = undefined;
 					if (!payment) {
-						if (this.payments.length >= 3) return;
+						if (this.payments.length >= (this.options.most ?? 3)) return;
 						payment = await this.newPayment(true);
 					}
 					await this.pay(
 						payment,
-						this.draws.pick([1, 2, 4, 8]),
-						this.draws.chance(0.4)
+						this.rate(),
+						this.draws.chance(0.4) ? 'queued' : 'sent'
 					);
 				}
 			],
@@ -782,7 +882,7 @@ class Order {
 						this.act(`consolidate ${'XY'[kind]}`, () =>
 							this.freighter.consolidate({
 								assetId: Buffer.from(this.kinds[kind].assetId, 'hex'),
-								feeRate: this.draws.pick([1, 2, 4, 8])
+								feeRate: this.rate()
 							})
 						)
 					);
@@ -804,7 +904,8 @@ class Order {
 				2,
 				async (): Promise<void> => {
 					const live = (await this.parcels()).filter(
-						({ state }) => state < SendState.Broadcast
+						({ id, state }) =>
+							state < SendState.Broadcast && !this.shown.has(id)
 					);
 					if (!live.length) return;
 					const isOver = this.draws.chance(0.6);
@@ -850,6 +951,12 @@ class Order {
 		return this.kinds.length > 1 && this.draws.chance(0.5) ? 1 : 0;
 	}
 	private async newPayment(isAlsoBurn: boolean): Promise<Payment> {
+		const paid = this.payments.filter(({ to }) => to);
+		if (this.options.again && paid.length && this.draws.chance(0.4)) {
+			const { amount, kind, to } = this.draws.pick(paid);
+			this.payments.push({ amount, kind, to, tries: [] });
+			return this.payments[this.payments.length - 1];
+		}
 		const amount = BigInt(this.draws.pick([30, 120, 260, 400]));
 		const kind = this.kind();
 		const payment: Payment = { amount, kind, tries: [] };
@@ -867,10 +974,11 @@ class Order {
 		await this.prepare();
 		// The first one is refused.
 		this.net.minimum = 5;
+		const isShown = this.options.ahead && this.draws.chance(0.7);
 		await this.pay(
 			await this.newPayment(false),
 			this.draws.pick([1, 2, 4]),
-			this.draws.chance(0.3)
+			isShown ? 'shown' : this.draws.chance(0.3) ? 'queued' : 'sent'
 		);
 		if (!this.app.isRunning) this.start();
 		const events = this.events();
@@ -965,6 +1073,7 @@ class Order {
 describe('A refused transfer in random orders of events', function () {
 	this.timeout(30_000);
 	const host = { cancels: true };
+	const ahead = { ahead: true };
 	const orders: [string, Options, number[]][] = [
 		['a second payment that waits in the queue', {}, [25, 62, 91, 143, 173]],
 		['the same over a stop of the app', { ...host, kills: true }, [2026]],
@@ -973,7 +1082,14 @@ describe('A refused transfer in random orders of events', function () {
 		['a fee coin that is gone', host, [1245]],
 		['the same over a stop of the app', { ...host, kills: true }, [2184]],
 		['and with reorganisations', { ...host, depth: 3, reorgs: 2 }, [5014]],
-		['a stop inside a cancel', { ...host, kills: true }, [2003, 2025]]
+		['a stop inside a cancel', { ...host, kills: true }, [2003, 2025]],
+		['a second try before the first is let go of', ahead, [1023, 1036]],
+		['and with reorganisations', { ...ahead, depth: 3, reorgs: 2 }, [3073]],
+		[
+			'units of one that has lost its place',
+			{ again: true, single: true, most: 5, reorgs: 2 },
+			[2124]
+		]
 	];
 	for (const [what, options, seeds] of orders)
 		for (const seed of seeds)

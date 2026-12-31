@@ -621,6 +621,42 @@ describe('A send of units that the network refuses for its fee', function () {
 		assert.equal(shape(world.server.mempool[0])[0][0], units);
 	});
 
+	it('is let go of once the app has shown a second try to its user: that one is made again', async () => {
+		await split();
+		await world.coin(20_000);
+		await world.coin(20_000);
+		const { freighter } = world.tap;
+		const to = await world.address(40n);
+		const shown = async (feeRate: number): Promise<string> => {
+			const { id } = await freighter.queueSend({ addresses: [to], feeRate });
+			await freighter.advance(id, SendState.StorePreBroadcast);
+			return id;
+		};
+		const id = await shown(1);
+		await refusedWith(freighter.advance(id), WalletErrorCode.FeeTooLow);
+		const second = await shown(20);
+		assert.equal(world.reserved(), 2);
+		await freighter.cancel(id);
+		const { details } = await refusedWith(
+			freighter.advance(second),
+			E.ReservationConflict
+		);
+		assert.deepEqual(details, { cancelled: id });
+		assert.equal((await world.parcel(second))!.state, SendState.Cancelled);
+		assert.equal(world.server.mempool.length, 0);
+		assert.equal(world.reserved(), 0);
+
+		const again = await shown(20);
+		await freighter.advance(again, SendState.WaitTxConf);
+		const [[units]] = shape(world.refused[0]);
+		assert.equal(shape(world.server.mempool[0])[0][0], units);
+		await world.block();
+		await freighter.waitForConfirmation(again);
+		await world.receiver.receive(to);
+		assert.deepEqual(await world.units(), [60n, 40n]);
+		assert.equal(world.reserved(), 0);
+	});
+
 	it('stays when the app queued it itself, is sent again, and can be taken back', async () => {
 		const { freighter } = world.tap;
 		const { id } = await freighter.queueSend({
@@ -701,6 +737,27 @@ describe('A send of units that the network refuses for its fee', function () {
 		await world.tap.freighter.cancel(second.id);
 		await letsGoOf(third.id);
 		assert.deepEqual(await world.units(), [50n, 0n]);
+	});
+
+	it('can be let go of when its units came from one whose place another has taken', async () => {
+		await world.coin(20_000);
+		await refusedWith(
+			send(await world.address(40n), 1),
+			WalletErrorCode.FeeTooLow
+		);
+		const second = await send(await world.address(10n), 4);
+		await world.block();
+		await world.tap.freighter.waitForConfirmation(second.id);
+		const third = await send(await world.address(20n), 20);
+		assert.equal(world.reserved(), 1);
+		world.server.unmine(1);
+		await world.block(world.refused[0]);
+		// What the second one left is on no chain now, which ends a pass.
+		await world.tap.freighter.reconcile().catch(() => undefined);
+		await world.tap.freighter.resume();
+		await letsGoOf(third.id);
+		assert.deepEqual(await world.units(), [60n, 0n]);
+		assert(world.coins().some(({ value }) => value === 20_000));
 	});
 
 	for (const reason of [
