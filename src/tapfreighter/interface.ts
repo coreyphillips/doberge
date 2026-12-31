@@ -88,7 +88,10 @@ export interface TransferWallet {
 	 * send funds again.
 	 */
 	signTransfer(psbt: string): Promise<MsgTx>;
-	/** Rebroadcasting an identical transaction must succeed. */
+	/**
+	 * Rebroadcasting an identical transaction must succeed. Throw
+	 * WalletErrorCode.FeeTooLow when the network refuses it for its fee.
+	 */
 	broadcast(tx: MsgTx): Promise<void>;
 	/** Idempotently release fee inputs owned by this flow, without releasing asset anchors. */
 	releaseFunding?(reservationId: string): Promise<void>;
@@ -197,6 +200,11 @@ export interface SendParcel {
 	}[];
 	/** Why send() or burn() failed and cancelled the parcel. */
 	error?: string;
+	/**
+	 * Set while the last attempt to broadcast it ended with
+	 * WalletErrorCode.FeeTooLow. cancel() takes such a parcel.
+	 */
+	feeRefused?: boolean;
 	/**
 	 * Set on a parcel cancelled at or past Broadcast. Its transaction may come
 	 * out all the same, and reconcile() takes the parcel up again then.

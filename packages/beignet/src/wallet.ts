@@ -4,6 +4,7 @@ import {
 	EBoostType,
 	ECoinSelectPreference,
 	EFeeId,
+	getDustThreshold,
 	toBitcoinJsNetwork
 } from 'beignet';
 import {
@@ -31,6 +32,7 @@ import {
 	unwrap
 } from './keys';
 import { BeignetLightningErrorCode } from './lightning-errors';
+import { estimateVsize, missingFor, payTransfer } from './transfer-fee';
 import { isWitnessProgram } from './witness';
 
 initEccLib(ecc);
@@ -136,57 +138,13 @@ export interface FeeLimits {
 	maxFee?: number;
 }
 
-/** Witness bytes of a signed input, item count included, by what it spends. */
-const KEY_SPEND_WITNESS = 1 + 1 + 64;
-const P2WPKH_WITNESS = 1 + 1 + 73 + 1 + 33;
-/** scriptSig bytes of a signed P2PKH input: a signature and a public key. */
-const P2PKH_SCRIPT_SIG = 1 + 73 + 1 + 33;
-/** scriptSig bytes of a P2SH-P2WPKH input: one push of the witness program. */
-const NESTED_SCRIPT_SIG = 1 + 22;
-
-/**
- * The virtual size the transaction will have once every input is signed,
- * from what each input spends. An ECDSA signature is counted at its longest,
- * so the estimate is never below the real size and at most a vbyte per
- * ECDSA input above it.
- */
-const estimateVsize = (psbt: Psbt): number => {
-	const base = (
-		psbt.data.globalMap.unsignedTx as unknown as { toBuffer(): Buffer }
-	).toBuffer().length;
-	let scriptSigs = 0;
-	let witnesses = 0;
-	psbt.data.inputs.forEach((input, i) => {
-		const script =
-			input.witnessUtxo?.script ??
-			(input.nonWitnessUtxo &&
-				Transaction.fromBuffer(input.nonWitnessUtxo).outs[
-					psbt.txInputs[i].index
-				]?.script);
-		if (script?.length === 34 && script[0] === 0x51)
-			witnesses += KEY_SPEND_WITNESS;
-		else if (script?.length === 22 && script[0] === 0)
-			witnesses += P2WPKH_WITNESS;
-		else if (script?.length === 23 && script[0] === 0xa9) {
-			scriptSigs += NESTED_SCRIPT_SIG;
-			witnesses += P2WPKH_WITNESS;
-		} else {
-			scriptSigs += P2PKH_SCRIPT_SIG;
-			// An input without a witness still has an item count.
-			witnesses += 1;
-		}
-	});
-	// The marker and flag bytes come with the first witness.
-	return Math.ceil(((base + scriptSigs) * 4 + 2 + witnesses) / 4);
-};
-
 const positive = (value: number, name: string): number => {
 	if (typeof value !== 'number' || !(value > 0))
 		throw new TapError(BeignetErrorCode.Fee, `${name} must be positive`);
 	return value;
 };
 
-/** Adds inputs through buildPsbt, preserving the foreign anchor template. */
+/** Funds and signs with the coins and keys of a Beignet wallet, beside asset anchors that it does not list. */
 type AnchorWallet = tapgarden.WalletAnchor & tapfreighter.TransferWallet;
 export class BeignetWallet implements AnchorWallet {
 	private readonly network;
@@ -358,9 +316,10 @@ export class BeignetWallet implements AnchorWallet {
 		// The lock still matters: it keeps an ordinary send from selecting the
 		// same coins before they are frozen below.
 		return this.wallet.withSendLock(async () => {
-			// Beignet rejects fees above half the send amount. Fund a larger
-			// temporary output, then return the excess to wallet change before
-			// signing. That bypasses Beignet's check, so maxFee replaces it below.
+			// The selection is asked for more than the outputs need, and the
+			// excess comes back in the change. Nothing in Beignet needs that any
+			// more. It decides which coins a mint, the funding of a channel, a
+			// switch and a reclaim take.
 			const total = outputs.reduce((sum, output) => sum + sat(output.value), 0);
 			const padding = Math.max(
 				0,
@@ -527,48 +486,23 @@ export class BeignetWallet implements AnchorWallet {
 					});
 				});
 				if (changeIndex < 0) {
-					if (refund < 0)
-						throw nativeWitnessOnly
-							? short()
-							: new TapError(
-									BeignetErrorCode.Funding,
-									'insufficient funds for additional anchor fees'
-								);
 					// Charge for a new output only when there is enough refundable value
 					// to create it. An exact-funding transaction needs no extra output fee.
 					const changeValue = refund - Math.ceil(44 * feeRate);
-					if (changeValue >= 546) {
-						const change = unwrap(await this.wallet.getChangeAddress());
-						const script = address.toOutputScript(change.address, this.network);
-						if (script.length === 34 && script[0] === 0x51) {
-							const root = unwrap(await this.wallet.getBip32Interface());
-							psbt.addOutput({
-								script,
-								value: changeValue,
-								tapInternalKey: root
-									.derivePath(change.path)
-									.publicKey.subarray(1)
-							});
-						} else psbt.addOutput({ script, value: changeValue });
-					}
+					if (changeValue >= 546)
+						await this.addChange(
+							psbt,
+							unwrap(await this.wallet.getChangeAddress()),
+							changeValue
+						);
 				}
 				// anchorValue counts the asset inputs, which are not in this PSBT.
 				const fee =
 					psbt.txInputs.reduce((sum, _, i) => sum + spentValue(psbt, i), 0) +
 					anchorValue -
 					psbt.txOutputs.reduce((sum, o) => sum + o.value, 0);
-				if (fee > this.maxFee)
-					throw new TapError(
-						BeignetErrorCode.Fee,
-						`fee of ${fee} sat is above the ${this.maxFee} sat limit`
-					);
-				// The caller's own ceiling for this transaction. Nothing is frozen
-				// yet, so refusing here leaves no reservation behind.
-				if (maxFee !== undefined && BigInt(fee) > maxFee)
-					throw new TapError(
-						WalletErrorCode.FeeAboveLimit,
-						`fee of ${fee} sat is above the ${maxFee} sat limit`
-					);
+				const refusal = this.feeRefusal(fee, maxFee);
+				if (refusal) throw refusal;
 				return { psbt, fee };
 			};
 			// Which coins. A channel's fresh funding takes the fewest that
@@ -595,29 +529,165 @@ export class BeignetWallet implements AnchorWallet {
 						? ECoinSelectPreference.consolidate
 						: this.wallet.coinSelectPreference
 				);
-			if (reservationId === undefined || tag === undefined) return funded;
-			const { psbt, fee } = funded;
-			const reservation: FundingReservation = {
-				id: reservationId,
-				coins: psbt.txInputs.map(inputPoint)
-			};
-			for (const coin of reservation.coins) {
-				const claim = unwrap(
-					await this.wallet.freezeUtxoIfUnfrozen({ ...outpoint(coin), tag })
-				);
-				if (!claim.created && !this.ownsFeeCoin(coin, tag))
+			if (reservationId !== undefined)
+				await this.reserveFunding(funded.psbt, reservationId);
+			return funded;
+		});
+	}
+	/**
+	 * The wallet's part of a transfer whose fee comes from the sats that its
+	 * asset anchors hold beyond its outputs, and from coins only where those
+	 * are short: confirmed ones, and any only where the confirmed do not do.
+	 */
+	private async fundFromAnchors(
+		outputs: proof.TxOut[],
+		anchorSats: readonly bigint[],
+		feeRate: number,
+		/** Undefined for a preview: nothing is frozen. */
+		reservationId: string | undefined,
+		maxFee: bigint | undefined
+	): Promise<{ psbt: Psbt; fee: number }> {
+		// A second attempt chooses anew.
+		if (reservationId !== undefined) await this.releaseFunding(reservationId);
+		return this.wallet.withSendLock(async () => {
+			for (const { pkScript, value } of outputs)
+				if (
+					sat(value) <
+					getDustThreshold(address.fromOutputScript(pkScript, this.network))
+				)
 					throw new TapError(
 						BeignetErrorCode.Funding,
-						'fee input is reserved by another owner'
+						`an output of ${value} sats is dust`
 					);
+			const change = unwrap(await this.wallet.getChangeAddress());
+			const transfer = {
+				over:
+					anchorSats.reduce((sum, value) => sum + sat(value), 0) -
+					outputs.reduce((sum, { value }) => sum + sat(value), 0),
+				anchors: anchorSats.map(() => tapsend.DUMMY_SCRIPT),
+				outputs: outputs.map(({ pkScript }) => pkScript),
+				change: address.toOutputScript(change.address, this.network),
+				dust: getDustThreshold(change.address),
+				feeRate
+			};
+			const frozen = this.wallet.listFrozenUtxos();
+			const coins = this.wallet.listUtxos().map((utxo) => ({
+				utxo,
+				value: utxo.value,
+				script: address.toOutputScript(utxo.address, this.network),
+				tags: frozen
+					.filter((f) => f.tx_hash === utxo.tx_hash && f.tx_pos === utxo.tx_pos)
+					.map((f) => f.freezeTag)
+			}));
+			const free = coins.filter(({ tags }) => !tags.length);
+			const ways = [free.filter(({ utxo }) => utxo.height > 0), free].map(
+				(from) => payTransfer(transfer, from)
+			);
+			const way =
+				ways.find((w) => w && !this.feeRefusal(w.fee, maxFee)) ?? ways[1];
+			if (!way) {
+				const missing = missingFor(transfer, free);
+				const kept = coins
+					.filter(({ tags }) => tags.some((tag) => tag !== TAG))
+					.reduce((sum, { value }) => sum + value, 0);
+				throw new TapError(
+					BeignetErrorCode.Funding,
+					`the fee of this transfer needs one more coin of ${missing} sats` +
+						(kept ? `, and ${kept} sats are on coins that are frozen` : ''),
+					{
+						details: {
+							missingSatoshis: BigInt(missing),
+							keptSatoshis: BigInt(kept)
+						}
+					}
+				);
 			}
-			psbt.addUnknownKeyValToGlobal({
-				key: FUNDING_KEY,
-				value: Buffer.from(JSON.stringify(reservation))
-			});
-			this.checkFunding(psbt);
-			return { psbt, fee };
+			const refusal = this.feeRefusal(way.fee, maxFee);
+			if (refusal) throw refusal;
+			const psbt = new Psbt({ network: this.network });
+			if (way.coins.length) {
+				// Beignet describes the inputs, here for an output that is not used.
+				const value = way.coins.reduce((sum, coin) => sum + coin.value, -1);
+				const described = unwrap(
+					await this.wallet.transaction.createUnsignedPsbt({
+						transactionData: {
+							...STAGED_SEND_DEFAULTS,
+							tags: [],
+							inputs: way.coins.map(({ utxo }) => utxo),
+							outputs: [{ address: change.address, value, index: 0 }],
+							fee: 1,
+							changeAddress: change.address
+						},
+						shuffleOutputs: false
+					})
+				);
+				described.txInputs.forEach((input, i) =>
+					psbt.addInput({ ...input, ...described.data.inputs[i] })
+				);
+			}
+			for (const { pkScript, value } of outputs)
+				psbt.addOutput({ script: pkScript, value: sat(value) });
+			if (way.change) await this.addChange(psbt, change, way.change);
+			if (reservationId !== undefined)
+				await this.reserveFunding(psbt, reservationId);
+			return { psbt, fee: way.fee };
 		});
+	}
+	/** Adds an output to one of the wallet's own addresses, with its internal key where it is a taproot one. */
+	private async addChange(
+		psbt: Psbt,
+		to: { address: string; path: string },
+		value: number
+	): Promise<void> {
+		const script = address.toOutputScript(to.address, this.network);
+		if (script.length === 34 && script[0] === 0x51) {
+			const root = unwrap(await this.wallet.getBip32Interface());
+			psbt.addOutput({
+				script,
+				value,
+				tapInternalKey: root.derivePath(to.path).publicKey.subarray(1)
+			});
+		} else psbt.addOutput({ script, value });
+	}
+	/** Why a fee is not paid: the adapter's limit, or the caller's own. Asked before anything is frozen for it. */
+	private feeRefusal(fee: number, maxFee?: bigint): TapError | undefined {
+		if (fee > this.maxFee)
+			return new TapError(
+				BeignetErrorCode.Fee,
+				`fee of ${fee} sat is above the ${this.maxFee} sat limit`
+			);
+		if (maxFee !== undefined && BigInt(fee) > maxFee)
+			return new TapError(
+				WalletErrorCode.FeeAboveLimit,
+				`fee of ${fee} sat is above the ${maxFee} sat limit`
+			);
+		return undefined;
+	}
+	/** Freezes the coins that `psbt` spends, and names them in it. */
+	private async reserveFunding(
+		psbt: Psbt,
+		reservationId: string
+	): Promise<void> {
+		const tag = fundingTag(reservationId);
+		const reservation: FundingReservation = {
+			id: reservationId,
+			coins: psbt.txInputs.map(inputPoint)
+		};
+		for (const coin of reservation.coins) {
+			const claim = unwrap(
+				await this.wallet.freezeUtxoIfUnfrozen({ ...outpoint(coin), tag })
+			);
+			if (!claim.created && !this.ownsFeeCoin(coin, tag))
+				throw new TapError(
+					BeignetErrorCode.Funding,
+					'fee input is reserved by another owner'
+				);
+		}
+		psbt.addUnknownKeyValToGlobal({
+			key: FUNDING_KEY,
+			value: Buffer.from(JSON.stringify(reservation))
+		});
+		this.checkFunding(psbt);
 	}
 	private p2trOutputs(
 		psbt: Psbt,
@@ -764,6 +834,14 @@ export class BeignetWallet implements AnchorWallet {
 		reservationId: string | undefined,
 		limits: tapfreighter.FundingLimits
 	): Promise<{ psbt: Psbt; fee: number }> {
+		if (limits.nativeWitnessOnly !== true)
+			return this.fundFromAnchors(
+				outputs,
+				anchorSats,
+				feeRate,
+				reservationId,
+				limits.maxFee
+			);
 		return this.fundOutputs(
 			outputs,
 			feeRate,
@@ -771,7 +849,7 @@ export class BeignetWallet implements AnchorWallet {
 			Math.ceil(60 * anchorSats.length * feeRate),
 			reservationId,
 			limits.maxFee,
-			limits.nativeWitnessOnly === true ? 'funding' : undefined
+			'funding'
 		);
 	}
 	/**
@@ -1117,8 +1195,15 @@ export class BeignetWallet implements AnchorWallet {
 				!proof
 					.txid(proof.decodeTx(Buffer.from(known.value.hex, 'hex')))
 					.equals(proof.txid(tx))
-			)
+			) {
+				if (/(min relay|mempool min) fee not met/i.test(result.error.message))
+					throw new TapError(
+						WalletErrorCode.FeeTooLow,
+						'the network takes no transaction with such a low fee now',
+						{ cause: result.error }
+					);
 				unwrap(result);
+			}
 		}
 		unwrap(
 			await this.wallet.removeSpentUtxos(proof.encodeTx(tx).toString('hex'))
@@ -1155,7 +1240,9 @@ export class BeignetWallet implements AnchorWallet {
 		const inputs = new Set(psbt.txInputs.map(inputPoint));
 		if (
 			!Array.isArray(reservation.coins) ||
-			!reservation.coins.length ||
+			// Without a coin only asset anchors pay.
+			(!reservation.coins.length &&
+				psbt.data.inputs.some((input) => !input.tapMerkleRoot)) ||
 			reservation.coins.some(
 				(coin) => !inputs.has(coin) || !this.ownsFeeCoin(coin, tag)
 			)

@@ -7,6 +7,8 @@ export const TapfreighterErrorCode = {
 	/**
 	 * Assets the send needs are reserved by another send that has not
 	 * finished. Retrying once that send completes or is cancelled may succeed.
+	 * With `details.by`, that send was cancelled and is out after all, so it
+	 * pays already, and resume() finishes it.
 	 */
 	ReservationConflict: 'ERR_TAPFREIGHTER_RESERVATION_CONFLICT',
 	MissingDerivation: 'ERR_TAPFREIGHTER_MISSING_DERIVATION',

@@ -216,6 +216,12 @@ const issuanceOf = (
 const fail = (code: TapErrorCode, detail?: string): never => {
 	throw new TapError(code, detail);
 };
+const paysAlready = (by: string): TapError =>
+	new TapError(
+		E.ReservationConflict,
+		`the cancelled transfer ${by} is out after all, and this one could pay a second time`,
+		{ details: { by } }
+	);
 const recordKey = (
 	a: Pick<OwnedAssetRecord, 'assetId' | 'scriptKey' | 'anchorOutPoint'>
 ): string => `${a.assetId}:${a.scriptKey}:${a.anchorOutPoint}`;
@@ -651,7 +657,9 @@ export class Freighter {
 	}
 	/**
 	 * Sends through broadcast. Call waitForConfirmation to finish proof
-	 * delivery. A send that fails before Broadcast is cancelled before it throws.
+	 * delivery. A send that fails before Broadcast is cancelled before it
+	 * throws, and so is one that the network refuses for its fee
+	 * (WalletErrorCode.FeeTooLow), so that it can be sent at a higher rate.
 	 */
 	async send(req: SendRequest): Promise<SendParcel> {
 		return this.dispatch((await this.queueSend(req)).id);
@@ -710,7 +718,7 @@ export class Freighter {
 			return this.enqueue(p);
 		});
 	}
-	/** Consolidates through broadcast, cancelling one that fails before Broadcast. */
+	/** Consolidates through broadcast, and cancels one that fails as send() does. */
 	async consolidate(req: ConsolidateRequest): Promise<SendParcel> {
 		return this.dispatch((await this.queueConsolidate(req)).id);
 	}
@@ -753,7 +761,7 @@ export class Freighter {
 		}
 		return ids;
 	}
-	/** Burns through broadcast, cancelling a burn that fails before Broadcast. */
+	/** Burns through broadcast, and cancels one that fails as send() does. */
 	async burn(req: BurnRequest): Promise<SendParcel> {
 		return this.dispatch((await this.queueBurn(req)).id);
 	}
@@ -777,13 +785,15 @@ export class Freighter {
 	 * and its assets and fee inputs are released for other sends. Cancelling
 	 * a cancelled parcel repeats only the idempotent releases.
 	 *
-	 * A parcel past that is taken only if advancing it fails with one of two
+	 * A parcel past that is taken only if advancing it fails with one of three
 	 * codes. ERR_VM_SPLIT_TREE_V1_REQUIRED: an earlier version made it, its
 	 * transaction is not out, and it is not sent any more.
 	 * ERR_TAPFREIGHTER_PARCEL_OVERTAKEN: another transfer of this wallet
-	 * spent the same units and is confirmed. Such a cancel is not the end of
-	 * it: a chain server that has just started, or is a block behind, does not
-	 * show a transaction that is out. reconcile() looks for it.
+	 * spent the same units and is confirmed. ERR_WALLET_FEE_TOO_LOW: the
+	 * network refused it for its fee, and the chain does not show it. Such a
+	 * cancel is not the end of it: a chain server that has just started, or is
+	 * a block behind, does not show a transaction that is out, and one that
+	 * refused it can still hand it on. reconcile() looks for it.
 	 */
 	cancel(id: string): Promise<SendParcel> {
 		return this.locked(() => this.abandon(id, true), `send:${id}`);
@@ -875,10 +885,11 @@ export class Freighter {
 					await this.save(p);
 					break;
 				case SendState.VirtualCommitmentSelect:
-					// Under this parcel's lock and not the wallet's, since it takes
+					// Under this parcel's lock and not the wallet's, since these take
 					// other parcels' locks. A parcel at this stage holds no
 					// reservation, so no parcel expiring leases waits on this one.
 					await this.expireLeases(p);
+					await this.lookForCancelled(p);
 					await this.selectOutsideVerification(p);
 					break;
 				case SendState.VirtualSign:
@@ -942,7 +953,8 @@ export class Freighter {
 	/**
 	 * Runs under the parcel's send lock. The stored state decides, not one a
 	 * failed stage left in memory: broadcast only ever runs once Broadcast is
-	 * stored. With strict unset, a parcel at or past Broadcast is kept.
+	 * stored. With strict unset, a parcel at or past Broadcast is kept, unless
+	 * `cause` is that the network has just refused it for its fee.
 	 */
 	private async abandon(
 		id: string,
@@ -952,22 +964,31 @@ export class Freighter {
 		const p = await this.getParcel(id);
 		if (p.state !== SendState.Cancelled) {
 			if (p.state >= SendState.Broadcast) {
-				if (!strict) return p;
-				if (!(await this.cancellable(p)))
+				if (!strict && !isTapError(cause, WalletErrorCode.FeeTooLow)) return p;
+				if (strict && !(await this.cancellable(p)))
 					fail(E.NotCancellable, `${id} state ${p.state}`);
 				p.mayBeOut = true;
 			}
 			// Cancelled is stored before anything is released. A crash in
-			// between leaves a cancelled parcel whose releases cancel() can
-			// repeat, never a live parcel whose coins another send could take.
+			// between leaves a cancelled parcel whose releases cancel() and
+			// reconcile() repeat, never a live parcel whose coins another send
+			// could take.
 			p.state = SendState.Cancelled;
 			if (cause !== undefined)
 				p.error = cause instanceof Error ? cause.message : String(cause);
 			await this.save(p);
 		}
-		await this.locked(() => this.reservations().releaseAssets(id));
-		await this.cfg.wallet.releaseFunding?.(`send:${id}`);
+		await this.locked(() => this.release(id));
 		return p;
+	}
+	/**
+	 * Gives back what a cancelled parcel holds. The units come last: while they
+	 * are reserved, reconcile() sees that a stop came between. Runs under the
+	 * wallet lock.
+	 */
+	private async release(id: string): Promise<void> {
+		await this.cfg.wallet.releaseFunding?.(`send:${id}`);
+		await this.reservations().releaseAssets(id);
 	}
 	/** A send must be able to release whatever it reserves. */
 	private reservations(): ReservingAssetStore {
@@ -1136,12 +1157,15 @@ export class Freighter {
 	 * mark goes when its proof verifies. Anchors held by a parcel short of
 	 * Complete are left alone, and so are anchors with a reserved record:
 	 * whoever reserved it, a parcel or a channel funding, is spending that
-	 * anchor and will record it. Hosts can run this at startup and on each new
-	 * block. Returns the records it changed.
+	 * anchor and will record it. Units that a cancelled parcel still holds,
+	 * after a stop inside cancel(), are given back. Hosts can run this at
+	 * startup and on each new block. Returns the records it changed.
 	 *
 	 * Before that it looks for the transaction of every parcel cancelled at or
 	 * past Broadcast. One that is out after all goes back to WaitTxConf,
-	 * whoever holds its units now, and resume() follows it to its end.
+	 * whoever holds its units now, and resume() follows it to its end. One
+	 * that the network refused for its fee is looked for until another
+	 * transfer over its units is minConfirmations deep.
 	 */
 	async reconcile(): Promise<OwnedAssetRecord[]> {
 		const changed = new Map<string, OwnedAssetRecord>();
@@ -1163,6 +1187,10 @@ export class Freighter {
 			const skip = await this.heldAnchors();
 			for (const a of all)
 				if (a.reservedBy !== undefined) skip.add(a.anchorOutPoint);
+			for (const id of new Set(all.flatMap((a) => a.reservedBy ?? []))) {
+				const holder = await this.stores.parcels.getParcel(id);
+				if (holder?.state === SendState.Cancelled) await this.release(id);
+			}
 			// Each anchor read, and whether an activation height applies to its
 			// block. Where one does, every record at the anchor is looked at, and
 			// elsewhere the first stands for them all.
@@ -1203,9 +1231,17 @@ export class Freighter {
 		let out = false;
 		for (const [index, { pkScript }] of tx.txOut.entries())
 			out ||= await this.cfg.chain.isAnchorUnspent({ hash, index }, pkScript);
-		if (!out) return [];
+		if (!out) {
+			if (p.feeRefused && (await this.overtakenBy(p))) {
+				delete p.mayBeOut;
+				await this.save(p);
+			}
+			return [];
+		}
 		p.state = SendState.WaitTxConf;
 		delete p.mayBeOut;
+		delete p.feeRefused;
+		delete p.error;
 		await this.save(p);
 		const inputs = reservable(p);
 		return this.locked(async () => {
@@ -1289,6 +1325,25 @@ export class Freighter {
 					),
 				`send:${x.id}`
 			);
+		}
+	}
+	/**
+	 * Looks once more for every cancelled transfer over units that this parcel
+	 * could take. One that is out after all is followed to its end, and this
+	 * one is refused instead of paying a second time. Runs under this parcel's
+	 * lock.
+	 */
+	private async lookForCancelled(p: SendParcel): Promise<void> {
+		const cancelled = await this.parcelsWhere({ mayBeOutOnly: true });
+		if (!cancelled.length) return;
+		const wanted = new Set(
+			(await this.candidates(this.needs(p))).map((a) => a.anchorOutPoint)
+		);
+		for (const { id, inputs } of cancelled) {
+			if (!inputs?.some((a) => wanted.has(a.anchorOutPoint))) continue;
+			await this.locked(() => this.putBack(id), `send:${id}`);
+			if ((await this.getParcel(id)).state !== SendState.Cancelled)
+				throw paysAlready(id);
 		}
 	}
 	/**
@@ -1463,19 +1518,43 @@ export class Freighter {
 							})
 						).length - 1
 					);
+			const cancelled = await this.parcelsWhere({ mayBeOutOnly: true });
 			for (const [id, need] of needs) {
 				let total = 0n;
-				const pool = eligible.filter((a) => matches(id, a) && !has(a));
-				for (const a of orderCandidates(
-					pool,
-					need,
-					strategy,
-					(r) => passive.get(r.anchorOutPoint) ?? 0
-				)) {
-					if (!(await usable(a))) continue;
+				const ordered = (
+					which: (a: OwnedAssetRecord) => boolean
+				): OwnedAssetRecord[] =>
+					orderCandidates(
+						eligible.filter((a) => matches(id, a) && !has(a) && which(a)),
+						need - total,
+						strategy,
+						(r) => passive.get(r.anchorOutPoint) ?? 0
+					);
+				const take = (a: OwnedAssetRecord): void => {
 					selected.push(a);
 					total += BigInt(a.amount);
+				};
+				// A cancelled transfer that may be out is kept from being paid
+				// beside this one: one of its units goes into this, unless another
+				// that goes on spends one.
+				for (const { id: by, inputs } of cancelled) {
+					const its = (a: OwnedAssetRecord): boolean =>
+						!!inputs?.some((i) => i.anchorOutPoint === a.anchorOutPoint);
+					if (selected.some(its) || candidates.some((a) => its(a) && heldBy(a)))
+						continue;
+					for (const a of ordered(its)) {
+						if (await usable(a)) {
+							take(a);
+							break;
+						}
+						// Spent since the last look, so perhaps by that transfer.
+						if (!a.spentExternally && !mixed.has(a.anchorOutPoint))
+							throw paysAlready(by);
+					}
+				}
+				for (const a of ordered(() => true)) {
 					if (total >= need) break;
+					if (await usable(a)) take(a);
 				}
 				if (total < need) {
 					const sum = (of: (a: OwnedAssetRecord) => boolean): bigint =>
@@ -1701,9 +1780,11 @@ export class Freighter {
 	}
 	/** Whether cancel() takes a parcel at or past Broadcast. */
 	private async cancellable(p: SendParcel): Promise<boolean> {
+		if (p.state > SendState.WaitTxConf) return false;
 		return (
 			(await this.excludedBy(p)) !== undefined ||
-			(await this.outdated(p)) === 'unsent'
+			(await this.outdated(p)) === 'unsent' ||
+			(!!p.feeRefused && !(await this.spentAnchor(this.packets(p))))
 		);
 	}
 	/** The first anchor that `packets` spend and the chain lists as spent. */
@@ -1917,7 +1998,8 @@ export class Freighter {
 	 *
 	 * One that is outdated is not sent, and once it is out not again: a
 	 * second time could only help it confirm. One that another overtook is
-	 * not sent either.
+	 * not sent either. One that the network refuses for its fee is marked
+	 * until it takes it.
 	 */
 	private async broadcast(p: SendParcel): Promise<void> {
 		const tx = decodeTx(unhex(p.signedTx ?? fail(E.InvalidState)));
@@ -1941,9 +2023,19 @@ export class Freighter {
 			} catch (err) {
 				await this.protect(p, tx).catch(() => undefined);
 				const other = await this.excludedBy(p).catch(() => undefined);
-				throw other ? overtaken(other) : err;
+				if (other) throw overtaken(other);
+				await this.markFee(p, isTapError(err, WalletErrorCode.FeeTooLow));
+				throw err;
 			}
+		await this.markFee(p, false);
 		await this.protect(p, tx);
+	}
+	/** Stores whether the last attempt to broadcast a transfer was refused for its fee. */
+	private async markFee(p: SendParcel, refused: boolean): Promise<void> {
+		if (refused === !!p.feeRefused) return;
+		if (refused) p.feeRefused = true;
+		else delete p.feeRefused;
+		await this.save(p);
 	}
 	private async protect(p: SendParcel, tx: MsgTx): Promise<void> {
 		if (!this.cfg.wallet.protectAnchor) return;

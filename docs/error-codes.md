@@ -469,7 +469,7 @@ the module that throws it. Branch on the code, not the message.
 | `ERR_TAPFREIGHTER_PARCEL_NOT_FOUND` | `ParcelNotFound` |  |
 | `ERR_TAPFREIGHTER_INVALID_STATE` | `InvalidState` |  |
 | `ERR_TAPFREIGHTER_INSUFFICIENT_BALANCE` | `InsufficientBalance` | The wallet's spendable assets cannot cover the send, reserved ones included. |
-| `ERR_TAPFREIGHTER_RESERVATION_CONFLICT` | `ReservationConflict` | Assets the send needs are reserved by another send that has not finished. Retrying once that send completes or is cancelled may succeed. |
+| `ERR_TAPFREIGHTER_RESERVATION_CONFLICT` | `ReservationConflict` | Assets the send needs are reserved by another send that has not finished. Retrying once that send completes or is cancelled may succeed. With `details.by`, that send was cancelled and is out after all, so it pays already, and resume() finishes it. |
 | `ERR_TAPFREIGHTER_MISSING_DERIVATION` | `MissingDerivation` |  |
 | `ERR_TAPFREIGHTER_PROOF_NOT_FOUND` | `ProofNotFound` |  |
 | `ERR_TAPFREIGHTER_AMBIGUOUS_PROOF` | `AmbiguousProof` | More than one anchor holds the asset ID and script key, so an export must name one. |
@@ -631,3 +631,4 @@ the module that throws it. Branch on the code, not the message.
 | --- | --- | --- |
 | `ERR_WALLET_FUNDING_LOST` | `FundingLost` | Thrown by signGenesis or signTransfer when the funded PSBT can never be signed, such as when a fee input was spent or its reservation was lost. The flow discards the PSBT and funds again. Throw anything else for a failure that may pass, such as a signer that is offline. |
 | `ERR_WALLET_FEE_ABOVE_LIMIT` | `FeeAboveLimit` | The funded transaction would pay more than the `maxFee` the caller set on the mint, send, burn or consolidation, or the wallet did not report its fee so the ceiling could not be checked. Thrown by fundGenesis or fundTransfer, and by the flow itself, before anything is signed. The fee inputs are released, and the batch or parcel stays where it was until it is cancelled. |
+| `ERR_WALLET_FEE_TOO_LOW` | `FeeTooLow` | Thrown by broadcast when the network relays nothing at such a low fee now. send(), burn() and consolidate() take the transfer back, and it can be made again at a higher rate. One that was queued stays, to be sent again or cancelled. |

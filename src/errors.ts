@@ -62,5 +62,12 @@ export const WalletErrorCode = {
 	 * fee inputs are released, and the batch or parcel stays where it was
 	 * until it is cancelled.
 	 */
-	FeeAboveLimit: 'ERR_WALLET_FEE_ABOVE_LIMIT'
+	FeeAboveLimit: 'ERR_WALLET_FEE_ABOVE_LIMIT',
+	/**
+	 * Thrown by broadcast when the network relays nothing at such a low fee
+	 * now. send(), burn() and consolidate() take the transfer back, and it can
+	 * be made again at a higher rate. One that was queued stays, to be sent
+	 * again or cancelled.
+	 */
+	FeeTooLow: 'ERR_WALLET_FEE_TOO_LOW'
 } as const;
