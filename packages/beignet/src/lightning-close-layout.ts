@@ -44,26 +44,6 @@ export function closeDustLimit(script: Buffer): bigint {
 	return 354n;
 }
 
-/**
- * What a claim of this side's output of a commitment takes beside the script
- * that it pays, in vbytes: of the other side's commitment, and of its own.
- */
-const CLAIM_VBYTES = { theirs: 95, own: 104 };
-/**
- * The least that a commitment has to give this side, without units, for the
- * engine ever to claim it into `script`. `own`: it is this side's commitment.
- * `rate`: the least that the engine pays for a claim, in sat/vB. Beignet
- * exports the same as `chain.leastClaimedOutput` after 0.47.14, for a store of
- * the wallet's own, which an extension has not.
- */
-export const leastClaimed = (
-	script: Buffer,
-	own: boolean,
-	rate: number
-): bigint =>
-	BigInt(rate * (CLAIM_VBYTES[own ? 'own' : 'theirs'] + script.length)) +
-	closeDustLimit(script);
-
 export const isTaproot = (script: Buffer): boolean =>
 	script.length === 34 && script[0] === 0x51 && script[1] === 0x20;
 

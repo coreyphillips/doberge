@@ -50,15 +50,11 @@ describe("a regtest wallet with mainnet's rules, by @doberge/beignet/extension",
 			splitTreeActivationHeight: 1,
 			minConfirmations: 6
 		});
-		for (const name of ['provesBlocks', 'leastClaimRate', 'silentMs'] as const)
+		for (const name of ['provesBlocks', 'silentMs'] as const)
 			expect(regtest[name], name).to.equal(mainnet[name]);
 		for (const mainnetRules of [false, undefined]) {
 			const own = networkOf({ network: 'regtest', mainnetRules });
-			expect(own).to.include({
-				activationHeight: 1,
-				provesBlocks: false,
-				leastClaimRate: 10
-			});
+			expect(own).to.include({ activationHeight: 1, provesBlocks: false });
 			expect(own).to.not.have.any.keys(
 				'splitTreeActivationHeight',
 				'minConfirmations',

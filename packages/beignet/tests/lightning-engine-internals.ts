@@ -12,6 +12,7 @@ const finalNetworks = ():
 	| {
 			bindFinalNetwork(holder: object, identity: string): void;
 			finalNetworkNamed(name: string): object | undefined;
+			turnOnMainnetRules(holder: object): void;
 	  }
 	| undefined => {
 	try {
@@ -30,15 +31,25 @@ const finalNetworks = ():
 export const regtestNetwork = (): object | undefined =>
 	finalNetworks()?.finalNetworkNamed('regtest');
 /**
- * Names regtest on a test's stand-in for a final wallet's store, signer or
- * chain backend, as the engine names the wallet's network on its own.
+ * Names the network on a test's stand-in for a final wallet's store, signer or
+ * chain backend, as the engine names the wallet's network on its own. With
+ * `mainnetRules` a wallet on regtest runs by mainnet's rules.
  */
-export const onRegtest = <T extends object>(standIn: T): T => {
+export const ofFinalWallet = <T extends object>(
+	standIn: T,
+	network: 'mainnet' | 'regtest',
+	mainnetRules = false
+): T => {
+	const engine = finalNetworks();
 	// What a wallet seals as its identity: generation, node and network.
-	const identity = JSON.stringify([6, 'node', 'regtest']);
-	finalNetworks()?.bindFinalNetwork(standIn, identity);
+	const identity = JSON.stringify([6, 'node', network]);
+	engine?.bindFinalNetwork(standIn, identity);
+	if (mainnetRules && network === 'regtest')
+		engine?.turnOnMainnetRules(standIn);
 	return standIn;
 };
+export const onRegtest = <T extends object>(standIn: T): T =>
+	ofFinalWallet(standIn, 'regtest');
 
 export interface Features {
 	hasBit(bit: number): boolean;
