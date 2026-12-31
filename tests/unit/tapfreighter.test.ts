@@ -292,6 +292,21 @@ const lateServer = (
 	return server;
 };
 
+/** The questions about the outputs of `tx` since the call. */
+const askedFor = (
+	e: Awaited<ReturnType<typeof env>>,
+	tx: MsgTx
+): (() => number) => {
+	const { chain } = e.cfg;
+	const unspent = chain.isAnchorUnspent.bind(chain);
+	let asked = 0;
+	chain.isAnchorUnspent = async (point, script): Promise<boolean> => {
+		if (point.hash.equals(txid(tx))) asked++;
+		return unspent(point, script);
+	};
+	return (): number => asked;
+};
+
 describe('tapfreighter flows', () => {
 	it('normalizes odd-y BIP86 outputs to the canonical script key accepted by tapd', () => {
 		const raw = Buffer.from(
@@ -2861,6 +2876,49 @@ describe('tapfreighter cancellation', () => {
 		expect([...held]).deep.equal([`send:${live.id}`]);
 	});
 
+	for (const [what, state] of [
+		['is out', SendState.WaitTxConf],
+		['was shown to its user', SendState.StorePreBroadcast]
+	] as const)
+		it(`gives back the coin of a send that ${what}, though another took its units, after a stop inside the cancel`, async () => {
+			const e = await env();
+			const held = trackFunding(e);
+			const { wallet } = e.cfg;
+			const { broadcast, releaseFunding } = wallet;
+			let refused: MsgTx | undefined;
+			wallet.broadcast = async (tx): Promise<never> => {
+				refused = tx;
+				throw new TapError(WalletErrorCode.FeeTooLow);
+			};
+			await rejection(
+				e.freighter.send({ addresses: [await address(e, 400n)], feeRate: 1 })
+			);
+			wallet.broadcast = broadcast;
+			const [first] = await e.cfg.stores.parcels.listParcels();
+			const { id } = await e.freighter.queueSend({
+				addresses: [await address(e, 400n)],
+				feeRate: 2
+			});
+			await e.freighter.advance(id, state);
+			expect([...held]).deep.equal([`send:${id}`]);
+			const { broadcasts } = e.wallet;
+			if (state === SendState.WaitTxConf) broadcasts.pop();
+			broadcasts.push(refused!);
+			await e.freighter.reconcile();
+			await e.freighter.waitForConfirmation(first.id);
+			wallet.releaseFunding = async (): Promise<never> => {
+				throw new Error('killed');
+			};
+			await rejection(e.freighter.cancel(id));
+			wallet.releaseFunding = releaseFunding;
+			expect((await e.freighter.getParcel(id)).state).equal(
+				SendState.Cancelled
+			);
+			expect(await reserved(e)).deep.equal([]);
+			await new Freighter(e.cfg).reconcile();
+			expect(held.size).equal(0);
+		});
+
 	it('cancels a failed send even when the asset store cannot release', async () => {
 		const e = await env();
 		const store = e.cfg.stores.assets;
@@ -4090,17 +4148,6 @@ describe('tapfreighter with units left in the older proof format', () => {
 						throw new Error('bad-txns-inputs-missingorspent');
 					await send(tx);
 				};
-			};
-			/** The questions about the outputs of `tx` since the call. */
-			const askedFor = (e: Env, tx: MsgTx): (() => number) => {
-				const { chain } = e.cfg;
-				const unspent = chain.isAnchorUnspent.bind(chain);
-				let asked = 0;
-				chain.isAnchorUnspent = async (point, script): Promise<boolean> => {
-					if (point.hash.equals(txid(tx))) asked++;
-					return unspent(point, script);
-				};
-				return (): number => asked;
 			};
 			for (const [kind, queue] of kinds) {
 				it(`follows ${kind} to its end once it shows after all`, async () => {
@@ -6277,15 +6324,23 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 	});
 
 	describe('a transfer that the network refuses for its fee', () => {
-		/** Refuses what is sent while it is `tight`, and keeps it. */
-		const network = (e: Env): { tight: boolean; refused: MsgTx[] } => {
-			const net = { tight: true, refused: [] as MsgTx[] };
+		/** Says `no` to what is sent while it is `tight`, and keeps it. */
+		const network = (
+			e: Env
+		): { tight: boolean; refused: MsgTx[]; no: TapError } => {
+			const net = {
+				tight: true,
+				refused: [] as MsgTx[],
+				no: new TapError(WalletErrorCode.FeeTooLow, 'below the minimum', {
+					details: { minimum: 5 }
+				})
+			};
 			const { wallet } = e.cfg;
 			const send = wallet.broadcast.bind(wallet);
 			wallet.broadcast = async (tx): Promise<void> => {
 				if (!net.tight) return send(tx);
 				net.refused.push(tx);
-				throw new TapError(WalletErrorCode.FeeTooLow, 'below the minimum');
+				throw net.no;
 			};
 			return net;
 		};
@@ -6307,20 +6362,48 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 			e: Env,
 			amount = 250n,
 			selection?: SendRequest['selection']
-		): Promise<{ id: string; net: ReturnType<typeof network>; tx: MsgTx }> => {
+		): Promise<{
+			id: string;
+			net: ReturnType<typeof network>;
+			tx: MsgTx;
+			to: TapAddress;
+		}> => {
 			const net = network(e);
+			const to = await address(e, amount);
 			await refusal(
-				e.freighter.send({
-					addresses: [await address(e, amount)],
-					feeRate: 1,
-					selection
-				})
+				e.freighter.send({ addresses: [to], feeRate: 1, selection })
 			);
 			net.tight = false;
 			const [{ id }] = await e.cfg.stores.parcels.listParcels({
 				mayBeOutOnly: true
 			});
-			return { id, net, tx: net.refused[0] };
+			return { id, net, tx: net.refused[0], to };
+		};
+		const pays = async (
+			e: Env,
+			amount: bigint,
+			to?: TapAddress
+		): Promise<SendParcel> =>
+			e.freighter.send({
+				addresses: [to ?? (await address(e, amount))],
+				feeRate: 2
+			});
+		const queued = async (e: Env, amount: bigint): Promise<string> =>
+			(
+				await e.freighter.queueSend({
+					addresses: [await address(e, amount)],
+					feeRate: 2
+				})
+			).id;
+		/** Puts `tx` in the place of the last one that is out, and gives that back. */
+		const instead = (e: Env, tx: MsgTx): MsgTx => {
+			const { broadcasts } = e.wallet;
+			return broadcasts.splice(broadcasts.length - 1, 1, tx)[0];
+		};
+		const balance = async (e: Env): Promise<bigint> => {
+			const { assetId: id } = await flowAsset(e);
+			const all = await e.freighter.listBalances();
+			return all.find((b) => b.assetId === id)?.balance ?? 0n;
 		};
 
 		it('is taken back by send(), burn() and consolidate(), with all that is needed to finish it', async () => {
@@ -6345,6 +6428,9 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 					(x) => !before.includes(x.id)
 				);
 				expect(more).deep.equal([]);
+				expect(error.details).deep.equal({ minimum: 5, id: p.id });
+				expect(error.cause).equal(net.no);
+				expect(net.no.details).deep.equal({ minimum: 5 });
 				expect(p).deep.include({
 					state: SendState.Cancelled,
 					mayBeOut: true,
@@ -6366,12 +6452,10 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 			const e = await env();
 			const net = network(e);
 			const { anchorOutPoint } = await flowAsset(e);
-			const queued = async (): Promise<string> => {
-				const { id } = await e.freighter.queueSend({
-					addresses: [await address(e, 400n)],
-					feeRate: 1
-				});
-				await refusal(e.freighter.advance(id));
+			const waiting = async (): Promise<string> => {
+				const id = await queued(e, 400n);
+				const { details } = await refusal(e.freighter.advance(id));
+				expect(details).deep.include({ id });
 				expect(await state(e, id)).equal(SendState.Broadcast);
 				expect(await holders(e)).deep.equal([id]);
 				return id;
@@ -6380,12 +6464,12 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 				(id: string): Promise<unknown> => new Freighter(e.cfg).cancel(id),
 				(): Promise<unknown> => e.freighter.releaseLease(anchorOutPoint)
 			]) {
-				const id = await queued();
+				const id = await waiting();
 				await free(id);
 				expect(await state(e, id)).equal(SendState.Cancelled);
 				expect(await holders(e)).deep.equal([undefined]);
 			}
-			const id = await queued();
+			const id = await waiting();
 			// Any other failure, and nobody can tell whether it is out.
 			const { broadcast } = e.cfg.wallet;
 			e.cfg.wallet.broadcast = async (): Promise<void> => {
@@ -6402,28 +6486,27 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 			await e.freighter.waitForConfirmation(id);
 		});
 
-		it('is not taken back once the chain shows its units as spent, or shows nothing', async () => {
-			const e = await env();
-			const net = network(e);
-			const { id } = await e.freighter.queueSend({
-				addresses: [await address(e, 400n)],
-				feeRate: 1
+		for (const code of [WalletErrorCode.FeeTooLow, WalletErrorCode.InputGone])
+			it(`is not taken back once the chain shows its units as spent, or shows nothing (${code})`, async () => {
+				const e = await env();
+				const net = network(e);
+				net.no = new TapError(code);
+				const id = await queued(e, 400n);
+				await refusal(e.freighter.advance(id), code);
+				const server = lateServer(e);
+				await refusal(e.freighter.cancel(id), E.NotCancellable);
+				server.gone = true;
+				expect(
+					((await rejection(e.freighter.cancel(id))) as Error).message
+				).equal('the server is gone');
+				expect(await state(e, id)).equal(SendState.Broadcast);
+				expect(await holders(e)).deep.equal([id]);
+				Object.assign(server, { gone: false, late: false });
+				net.tight = false;
+				await e.freighter.waitForConfirmation(id);
 			});
-			await refusal(e.freighter.advance(id));
-			const server = lateServer(e);
-			await refusal(e.freighter.cancel(id), E.NotCancellable);
-			server.gone = true;
-			expect(
-				((await rejection(e.freighter.cancel(id))) as Error).message
-			).equal('the server is gone');
-			expect(await state(e, id)).equal(SendState.Broadcast);
-			expect(await holders(e)).deep.equal([id]);
-			Object.assign(server, { gone: false, late: false });
-			net.tight = false;
-			await e.freighter.waitForConfirmation(id);
-		});
 
-		it('gives one of its units to the next transfer of the asset, by each strategy, until another holds them', async () => {
+		it('gives one of its units to the next transfer of the asset, by each strategy', async () => {
 			const { e, at } = await threeUtxos();
 			expect(await selects(e, 50n)).deep.equal(['100']);
 			const { id } = await refused(e);
@@ -6438,27 +6521,117 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 			expect(await selects(e, 50n, { inputs: [at['100']] })).deep.equal([
 				'100'
 			]);
-			const second = await e.freighter.queueSend({
-				addresses: [await address(e, 20n)],
-				feeRate: 1
-			});
-			await e.freighter.advance(second.id, SendState.AnchorSign);
-			expect(await selects(e, 50n)).deep.equal(['100']);
 		});
 
-		it('gives no second one where another that goes on has the first', async () => {
+		it('gives another of them where a second one has the first', async () => {
 			const { e, at } = await threeUtxos();
 			await refused(e, 650n, { inputs: [at['100'], at['600']] });
-			const second = await e.freighter.queueSend({
-				addresses: [await address(e, 20n)],
-				feeRate: 1
-			});
+			const second = await queued(e, 20n);
 			const { inputs } = await e.freighter.advance(
-				second.id,
+				second,
 				SendState.AnchorSign
 			);
 			expect(inputs!.map((a) => a.amount)).deep.equal(['100']);
+			// The second one can be let go of, and then nothing would keep the
+			// first from being paid beside this one.
+			expect(await selects(e, 50n)).deep.equal(['600']);
+		});
+
+		it('is passed by only where another one that has its units is out', async () => {
+			const { e } = await threeUtxos();
+			const { id, net } = await refused(e);
+			const waits = async (): Promise<void> => {
+				const { message, details } = await refusal(
+					selects(e, 50n),
+					E.ReservationConflict
+				);
+				expect(message).include(id);
+				// Not for good: it goes on once the other one has ended.
+				expect(details).equal(undefined);
+			};
+			const second = await queued(e, 20n);
+			await e.freighter.advance(second, SendState.AnchorSign);
+			await waits();
+			const third = await queued(e, 50n);
+			await refusal(e.freighter.advance(third), E.ReservationConflict);
+			expect(await state(e, third)).equal(SendState.VirtualCommitmentSelect);
+			net.tight = true;
+			await refusal(e.freighter.advance(second));
+			await waits();
+			net.tight = false;
+			await e.freighter.advance(second, SendState.WaitTxConf);
+			expect(await selects(e, 50n)).deep.equal(['100']);
+			// It left the mempool, and the network takes it no more.
+			e.wallet.broadcasts.pop();
+			net.tight = true;
+			await refusal(e.freighter.advance(second));
+			await waits();
+			await e.freighter.cancel(second);
 			expect(await selects(e, 50n)).deep.equal(['300']);
+			net.tight = false;
+			const { inputs } = await e.freighter.advance(third, SendState.WaitTxConf);
+			expect(inputs!.map((a) => a.amount)).deep.equal(['300']);
+		});
+
+		it('is not paid once more until another one that has its units is six blocks deep', async () => {
+			const { e } = await threeUtxos();
+			const { id, to } = await refused(e);
+			const other = await pays(e, 290n);
+			expect(other.inputs!.map((a) => a.amount)).deep.equal(['300']);
+			const waits = async (): Promise<void> => {
+				const { message, details } = await refusal(
+					pays(e, 250n, to),
+					E.ReservationConflict
+				);
+				expect(message).include(id);
+				expect(details).equal(undefined);
+			};
+			await waits();
+			expect(await selects(e, 50n)).deep.equal(['100']);
+			await e.freighter.waitForConfirmation(other.id);
+			await waits();
+			(e.cfg.chain as Chain).mine(4);
+			await waits();
+			(e.cfg.chain as Chain).mine();
+			expect((await pays(e, 250n, to)).state).equal(SendState.WaitTxConf);
+		});
+
+		it('is paid once more with what the one that has its units left', async () => {
+			const { e } = await threeUtxos();
+			const { to } = await refused(e);
+			const other = await pays(e, 20n);
+			await refusal(pays(e, 250n, to), E.ReservationConflict);
+			await e.freighter.waitForConfirmation(other.id);
+			const { inputs } = await pays(e, 250n, to);
+			expect(inputs!.map((a) => a.amount)).deep.equal(['280']);
+		});
+
+		it('is not paid once more after a reorganisation has put it in the place of another', async () => {
+			const { e } = await threeUtxos();
+			const { id, to, tx } = await refused(e);
+			const other = await pays(e, 20n);
+			await e.freighter.waitForConfirmation(other.id);
+			await e.freighter.reconcile();
+			(e.cfg.chain as Chain).reorgOut(instead(e, tx));
+			const { details } = await refusal(
+				pays(e, 250n, to),
+				E.ReservationConflict
+			);
+			expect(details).deep.equal({ by: id });
+			await e.freighter.waitForConfirmation(id);
+			await e.receiver.receive(to);
+		});
+
+		it('is not burned once more either', async () => {
+			const { e } = await threeUtxos();
+			const net = network(e);
+			const units = Buffer.from((await flowAsset(e)).assetId, 'hex');
+			const burns = (): Promise<SendParcel> =>
+				e.freighter.burn({ assetId: units, amount: 250n, feeRate: 2 });
+			await refusal(burns());
+			net.tight = false;
+			await pays(e, 20n);
+			await refusal(burns(), E.ReservationConflict);
 		});
 
 		it('is out when the next one looks: that pays nothing, and it is finished', async () => {
@@ -6478,6 +6651,136 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 			expect(done).deep.include({ id, state: SendState.Complete });
 			// Now it is another payment.
 			expect((await again()).state).equal(SendState.WaitTxConf);
+		});
+
+		/** Finds the first one, of `id`, while the second waits in the queue. */
+		const finds: [string, (e: Env, second: string) => Promise<unknown>][] = [
+			['by itself', async (): Promise<void> => undefined],
+			['after a pass', (e): Promise<unknown> => e.freighter.reconcile()],
+			[
+				'after a stop of the app',
+				async (e, second): Promise<void> => {
+					// The first is stored as out, and nothing more was done.
+					const { assets } = e.cfg.stores;
+					const { reserveAssets } = assets;
+					assets.reserveAssets = async (): Promise<never> => {
+						throw new Error('killed');
+					};
+					await rejection(e.freighter.advance(second));
+					assets.reserveAssets = reserveAssets;
+				}
+			]
+		];
+		for (const [when, find] of finds)
+			it(`is out when one that was queued since goes on (${when}): that is taken back, for good`, async () => {
+				const { e } = await threeUtxos();
+				const { id, tx, to } = await refused(e);
+				const second = await e.freighter.queueSend({
+					addresses: [to],
+					feeRate: 2
+				});
+				const passive = (await e.minter.listAssets()).find(
+					(a) => a.name === 'passive'
+				)!;
+				const another = await e.freighter.queueBurn({
+					assetId: Buffer.from(passive.assetId, 'hex'),
+					amount: 3n,
+					feeRate: 2
+				});
+				e.wallet.broadcasts.push(tx);
+				await find(e, second.id);
+				expect(await state(e, second.id)).lessThan(SendState.VirtualSign);
+				const { transferFunds } = e.wallet;
+				const host = new Freighter(e.cfg);
+				const said = (await host.resume()).find((x) => x.id === second.id)!;
+				for (let i = 0; i < 2; i++) await host.resume();
+				// It is paid once.
+				expect(await balance(e)).equal(750n);
+				expect(await state(e, id)).equal(SendState.Complete);
+				await e.receiver.receive(to);
+				expect(await state(e, second.id)).equal(SendState.Cancelled);
+				expect(said.state).equal(SendState.Cancelled);
+				expect(isTapError(said.error, E.ReservationConflict)).equal(true);
+				expect((said.error as TapError).details).deep.equal({ by: id });
+				// The transfer of another asset is no second payment, and the only
+				// one that was funded.
+				expect(await state(e, another.id)).equal(SendState.Complete);
+				expect(e.wallet.transferFunds).equal(transferFunds + 1);
+			});
+
+		it('is out when a pass looks for it while the next one chooses its units', async () => {
+			const { e } = await threeUtxos();
+			const { id, tx, to } = await refused(e);
+			const { parcels } = e.cfg.stores;
+			const listParcels = parcels.listParcels.bind(parcels);
+			const asked = askedFor(e, tx);
+			let pass: Promise<unknown> | undefined;
+			parcels.listParcels = async (filter): Promise<SendParcel[]> => {
+				// The next one has looked for it, and asks once more to choose.
+				if (filter?.mayBeOutOnly && asked()) {
+					parcels.listParcels = listParcels;
+					e.wallet.broadcasts.push(tx);
+					pass = e.freighter.reconcile();
+					while ((await state(e, id)) === SendState.Cancelled)
+						await new Promise((done) => setImmediate(done));
+				}
+				return listParcels(filter);
+			};
+			const { transferFunds } = e.wallet;
+			const { details } = await refusal(
+				pays(e, 250n, to),
+				E.ReservationConflict
+			);
+			expect(details).deep.equal({ by: id });
+			expect(e.wallet.transferFunds).equal(transferFunds);
+			await pass;
+			expect(e.wallet.broadcasts.pop()).equal(tx);
+		});
+
+		it('is out when one that was shown to its user meanwhile is confirmed', async () => {
+			const { e } = await threeUtxos();
+			const { id, tx } = await refused(e);
+			const shares = await queued(e, 20n);
+			await e.freighter.advance(shares, SendState.StorePreBroadcast);
+			const second = await refusal(pays(e, 50n), E.ReservationConflict);
+			expect(second.details).equal(undefined);
+			await e.freighter.cancel(shares);
+			// Another that has its units goes out, so that the next takes others.
+			await pays(e, 20n);
+			const shown = await queued(e, 50n);
+			await e.freighter.advance(shown, SendState.StorePreBroadcast);
+			instead(e, tx);
+			await e.freighter.reconcile();
+			const { details } = await refusal(
+				e.freighter.advance(shown),
+				E.ReservationConflict
+			);
+			expect(details).deep.equal({ by: id });
+			expect(await state(e, shown)).equal(SendState.Cancelled);
+			expect(e.wallet.broadcasts.pop()).equal(tx);
+		});
+
+		it('is out when one that has its unit and was shown to its user is confirmed: that takes its place', async () => {
+			const { e } = await threeUtxos();
+			const { id, tx, to } = await refused(e);
+			const { id: shown } = await e.freighter.queueSend({
+				addresses: [to],
+				feeRate: 2
+			});
+			await e.freighter.advance(shown, SendState.StorePreBroadcast);
+			e.wallet.broadcasts.push(tx);
+			await e.freighter.reconcile();
+			expect(await state(e, id)).equal(SendState.WaitTxConf);
+			// The server drops it for the one that pays more.
+			e.wallet.broadcasts.pop();
+			await e.freighter.waitForConfirmation(shown);
+			const { details } = await refusal(
+				e.freighter.advance(id),
+				E.ParcelOvertaken
+			);
+			expect(details).deep.equal({ by: shown });
+			await e.receiver.receive(to);
+			expect(await balance(e)).equal(750n);
 		});
 
 		it('may be out where its units are spent and it does not show: the next one waits for another look', async () => {
@@ -6504,12 +6807,15 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 				feeRate: 1
 			});
 			await e.freighter.advance(id, SendState.WaitTxConf);
-			const mark = async (): Promise<boolean | undefined> =>
-				(await e.freighter.getParcel(id)).feeRefused;
+			const mark = async (): Promise<string | undefined> =>
+				(await e.freighter.getParcel(id)).refusedWith;
 			e.wallet.broadcasts.pop();
 			net.tight = true;
 			await refusal(e.freighter.advance(id));
-			expect(await mark()).equal(true);
+			expect(await mark()).equal(WalletErrorCode.FeeTooLow);
+			net.no = new TapError(WalletErrorCode.InputGone);
+			await refusal(e.freighter.advance(id), WalletErrorCode.InputGone);
+			expect(await mark()).equal(WalletErrorCode.InputGone);
 			net.tight = false;
 			const { chain } = e.cfg;
 			const { waitForConfirmation } = chain;
@@ -6521,7 +6827,10 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 			chain.waitForConfirmation = waitForConfirmation;
 			const done = await e.freighter.waitForConfirmation(id);
 			// A version that does not know the mark leaves it on.
-			await e.cfg.stores.parcels.putParcel({ ...done, feeRefused: true });
+			await e.cfg.stores.parcels.putParcel({
+				...done,
+				refusedWith: WalletErrorCode.FeeTooLow
+			});
 			await refusal(e.freighter.cancel(id), E.NotCancellable);
 		});
 
@@ -6541,6 +6850,82 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 				expect((await e.freighter.cancel(id)).mayBeOut).equal(true);
 				expect(await holders(e)).deep.equal([undefined]);
 			}
+		});
+
+		it('can be taken back when its coin is gone, and only by the host', async () => {
+			const { e, at } = await threeUtxos();
+			const net = network(e);
+			net.no = new TapError(WalletErrorCode.InputGone);
+			for (const free of [
+				(id: string): Promise<unknown> => e.freighter.cancel(id),
+				(): Promise<unknown> => e.freighter.releaseLease(at['300'])
+			]) {
+				const { details } = await refusal(
+					pays(e, 250n),
+					WalletErrorCode.InputGone
+				);
+				const id = details!.id as string;
+				expect(await state(e, id)).equal(SendState.Broadcast);
+				net.tight = false;
+				await e.freighter.advance(id, SendState.WaitTxConf);
+				const tx = e.wallet.broadcasts.pop()!;
+				net.tight = true;
+				const [{ error }] = await e.freighter.resume();
+				expect(error).deep.include({
+					code: WalletErrorCode.InputGone,
+					details: { id }
+				});
+				await free(id);
+				expect(await holders(e)).deep.equal([undefined]);
+				// The coin may be back, and the transaction with it.
+				e.wallet.broadcasts.push(tx);
+				await e.freighter.reconcile();
+				expect(await state(e, id)).equal(SendState.WaitTxConf);
+				e.wallet.broadcasts.pop();
+				await e.freighter.resume();
+				await free(id);
+			}
+		});
+
+		it('is finished after a reorganisation that puts it in the place of the next one', async () => {
+			const { e } = await threeUtxos();
+			const { id, tx, to } = await refused(e);
+			const next = await pays(e, 250n, to);
+			await e.freighter.waitForConfirmation(next.id);
+			await e.freighter.reconcile();
+			expect(await balance(e)).equal(750n);
+			(e.cfg.chain as Chain).reorgOut(instead(e, tx));
+			// What the next one left is on no chain, and may end the pass for now.
+			await e.freighter.reconcile().catch(() => undefined);
+			expect(await state(e, id)).equal(SendState.WaitTxConf);
+			await e.freighter.waitForConfirmation(id);
+			await e.freighter.reconcile();
+			expect(await balance(e)).equal(750n);
+			await e.receiver.receive(to);
+		});
+
+		it('is looked for until another that has its units is six blocks deep, and so is one that was overtaken', async () => {
+			const { e } = await threeUtxos();
+			const { id, tx } = await refused(e);
+			const next = await pays(e, 20n);
+			const other = instead(e, tx);
+			await e.freighter.reconcile();
+			await e.freighter.waitForConfirmation(id);
+			await refusal(e.freighter.advance(next.id), E.ParcelOvertaken);
+			await e.freighter.cancel(next.id);
+			const mayBeOut = async (): Promise<string[]> =>
+				(await e.cfg.stores.parcels.listParcels({ mayBeOutOnly: true })).map(
+					(p) => p.id
+				);
+			(e.cfg.chain as Chain).mine(4);
+			await e.freighter.reconcile();
+			expect(await mayBeOut()).deep.equal([next.id]);
+			(e.cfg.chain as Chain).mine();
+			await e.freighter.reconcile();
+			expect(await mayBeOut()).deep.equal([]);
+			const asked = askedFor(e, other);
+			await e.freighter.reconcile();
+			expect(asked()).equal(0);
 		});
 	});
 });

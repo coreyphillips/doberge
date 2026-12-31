@@ -122,6 +122,11 @@ export class TestServer {
 				this.mempool.splice(this.mempool.indexOf(tx), 1);
 		return height;
 	}
+	/** Takes the last `n` blocks off, as a reorganisation does before it adds others. */
+	unmine(n: number): void {
+		this.headers.splice(-n);
+		this.blocks.splice(-n);
+	}
 	block(height: number): readonly proof.MsgTx[] {
 		return this.blocks[height];
 	}

@@ -4,6 +4,7 @@ import { address, networks, Transaction } from 'bitcoinjs-lib';
 import {
 	asset,
 	courier,
+	isTapError,
 	proof,
 	TapError,
 	tapfreighter,
@@ -49,9 +50,9 @@ class World {
 	private paid = 0;
 
 	constructor(
-		private readonly heights: Pick<
+		private readonly options: Pick<
 			tapfreighter.FreighterConfig,
-			'activationHeight' | 'splitTreeActivationHeight'
+			'activationHeight' | 'splitTreeActivationHeight' | 'minConfirmations'
 		>
 	) {
 		const keys = new TestKeys(Buffer.alloc(32, 33));
@@ -63,7 +64,7 @@ class World {
 			stores: tapfreighter.memoryFreighterStores(),
 			network: 'regtest',
 			courier: (): tapfreighter.FlowCourier => this.courier,
-			...heights
+			...options
 		});
 		while (this.server.tip < 10) this.server.mine();
 	}
@@ -93,7 +94,7 @@ class World {
 			courier: () => this.courier,
 			timeoutMs: 0,
 			pollIntervalMs: 1,
-			...this.heights
+			...this.options
 		});
 		(this.receiver as unknown as { cfg: { chain: unknown } }).cfg.chain =
 			this.tap.chain;
@@ -109,14 +110,13 @@ class World {
 		const id = display(proof.txid(tx));
 		let fee = -tx.txOut.reduce((sum, { value }) => sum + value, 0n);
 		for (const { prevOut } of tx.txIn) {
-			const spender = await chain.spender(prevOut);
-			if (spender)
-				return err(
-					display(proof.txid(spender.transaction)) === id
-						? 'txn-already-known'
-						: 'bad-txns-inputs-missingorspent'
-				);
-			const from = await chain.getTransaction(display(prevOut.hash));
+			const from = await chain
+				.getTransaction(display(prevOut.hash))
+				.catch(() => undefined);
+			const spender = from && (await chain.spender(prevOut));
+			if (spender && display(proof.txid(spender.transaction)) === id)
+				return err('txn-already-known');
+			if (!from || spender) return err('bad-txns-inputs-missingorspent');
 			fee += from.txOut[prevOut.index].value;
 		}
 		const needs = Transaction.fromHex(hex).virtualSize() * this.minimum;
@@ -130,7 +130,7 @@ class World {
 		return ok(id);
 	}
 	/** The wallet looks at its addresses, as it does at each block. */
-	private async scan(): Promise<void> {
+	async scan(): Promise<void> {
 		const { addresses, changeAddresses } = this.wallet.data;
 		const type = this.wallet.addressType;
 		const found = unwrap(
@@ -146,6 +146,12 @@ class World {
 		if (instead.length) mempool.length = 0;
 		this.server.mine(...mempool, ...instead);
 		await this.scan();
+	}
+	/** A block, and as many after it as the wallet waits for. */
+	async bury(...instead: proof.MsgTx[]): Promise<void> {
+		await this.block(...instead);
+		const { minConfirmations = 1 } = this.options;
+		for (let depth = 1; depth < minConfirmations; depth++) await this.block();
 	}
 	/** Somebody pays the wallet. */
 	async coin(value: number): Promise<void> {
@@ -193,11 +199,11 @@ class World {
 			lock,
 			network,
 			anchorValue: sats,
-			...this.heights
+			...this.options
 		});
 		await minter.queue({ name: 'units', type: asset.AssetType.Normal, amount });
 		const { batchId } = await minter.finalize({ feeRate: 1 });
-		await this.block();
+		await this.bury();
 		await minter.waitForConfirmation(batchId);
 		const [minted] = await this.tap.freighter.listAssets();
 		this.genesis = asset.decodeAsset(Buffer.from(minted.asset, 'hex')).genesis;
@@ -422,12 +428,17 @@ describe('A send of units over a stop of the app', function () {
 describe('A send of units that the network refuses for its fee', function () {
 	this.timeout(60_000);
 	let world: World;
-	beforeEach(async () => {
-		world = new World({});
+	const begin = async (
+		options: ConstructorParameters<typeof World>[0] = {},
+		sats = 5_550n
+	): Promise<void> => {
+		await world?.stop();
+		world = new World(options);
 		await world.start();
-		await world.mint(100n, 5_550n);
+		await world.mint(100n, sats);
 		world.minimum = 3;
-	});
+	};
+	beforeEach(() => begin());
 	afterEach(() => world.stop());
 
 	const send = (
@@ -439,15 +450,21 @@ describe('A send of units that the network refuses for its fee', function () {
 	const first = (): Promise<tapfreighter.SendParcel> =>
 		world.sendOf(world.refused[0]);
 
-	for (const refusal of ['min relay fee not met', 'mempool min fee not met'])
+	for (const refusal of [
+		'min relay fee not met',
+		'mempool min fee not met',
+		'mempool full'
+	])
 		it(`is taken back, and goes out at a higher rate (${refusal})`, async () => {
 			world.refusal = refusal;
 			const to = await world.address(40n);
 			const error = await refusedWith(send(to, 1), WalletErrorCode.FeeTooLow);
 			// None of the server's text, which can hold the whole transaction.
 			assert(!error.message.includes(refusal) && error.message.length < 200);
-			assert.match(String(error.cause), new RegExp(refusal));
+			const { cause } = error.cause as TapError;
+			assert.match(String(cause), new RegExp(refusal));
 			const refused = await first();
+			assert.deepEqual(error.details, { id: refused.id });
 			assert.equal(refused.state, SendState.Cancelled);
 			assert.equal(refused.error, error.message);
 			assert.deepEqual(await world.units(), [100n, 0n]);
@@ -461,8 +478,13 @@ describe('A send of units that the network refuses for its fee', function () {
 			await world.tap.freighter.waitForConfirmation(second.id);
 			await world.receiver.receive(to);
 			assert.deepEqual(await world.units(), [60n, 40n]);
-			// It can never come out now, so nobody asks for it any more.
-			assert.equal((await first()).mayBeOut, true);
+			// No reorganisation is expected to go six blocks back, so then it can
+			// never come out, and nobody asks for it any more.
+			for (let depth = 1; depth < 6; depth++) {
+				await world.pass();
+				assert.equal((await first()).mayBeOut, true);
+				await world.block();
+			}
 			await world.pass();
 			assert.equal((await first()).mayBeOut, undefined);
 			const { asked } = world.server;
@@ -475,7 +497,7 @@ describe('A send of units that the network refuses for its fee', function () {
 	it('and gets the block all the same: it is finished as any other, and the second one ends', async () => {
 		await world.coin(20_000);
 		const [to, other] = [await world.address(40n), await world.address(30n)];
-		await refusedWith(send(to, 1), WalletErrorCode.FeeTooLow);
+		const refused = await refusedWith(send(to, 1), WalletErrorCode.FeeTooLow);
 		const second = await send(other, 100);
 		assert.equal(world.reserved(), 1);
 		assert.equal(world.server.mempool.length, 1);
@@ -483,7 +505,10 @@ describe('A send of units that the network refuses for its fee', function () {
 		// The server kept the first one, and a miner has it from there.
 		await world.block(world.refused[0]);
 		const done = await world.pass();
-		assert.equal((await first()).state, SendState.Complete);
+		// An app that looks here before it pays again sees that it is paid.
+		const { id } = refused.details as { id: string };
+		const { state } = await world.tap.freighter.getParcel(id);
+		assert.equal(state, SendState.Complete);
 		await world.receiver.receive(to);
 		assert.deepEqual(await world.units(), [60n, 40n]);
 		// The second one never can: it says so, and gives back what it held.
@@ -509,6 +534,30 @@ describe('A send of units that the network refuses for its fee', function () {
 		assert.deepEqual(await world.units(), [30n, 70n]);
 	});
 
+	it('and gets the block while the second one is shown to its user: that one ends as well', async () => {
+		await begin({}, 1_000n);
+		await world.coin(20_000);
+		await world.coin(20_000);
+		const to = await world.address(40n);
+		await refusedWith(send(to, 1), WalletErrorCode.FeeTooLow);
+		const { freighter } = world.tap;
+		const { id } = await freighter.queueSend({ addresses: [to], feeRate: 4 });
+		await freighter.advance(id, SendState.AnchorSign);
+		assert.equal(world.reserved(), 1);
+		await world.block(world.refused[0]);
+		await freighter.reconcile();
+		const { id: by } = await first();
+		await freighter.waitForConfirmation(by);
+		const { details } = await refusedWith(
+			freighter.advance(id),
+			E.ParcelOvertaken
+		);
+		assert.deepEqual(details, { by });
+		await freighter.cancel(id);
+		assert.equal(world.reserved(), 0);
+		assert.deepEqual(await world.units(), [60n, 0n]);
+	});
+
 	it('and is out before the next one: that is refused, and the first goes on', async () => {
 		const to = await world.address(40n);
 		await refusedWith(send(to, 1), WalletErrorCode.FeeTooLow);
@@ -522,18 +571,46 @@ describe('A send of units that the network refuses for its fee', function () {
 		assert.equal((await first()).error, undefined);
 	});
 
-	it('the next one spends its units first, whatever else would do', async () => {
+	for (const minConfirmations of [1, 3])
+		it(`and replaces the second one in a reorganisation of ${minConfirmations}: its units are there`, async () => {
+			await begin({ minConfirmations });
+			const to = await world.address(40n);
+			await refusedWith(send(to, 1), WalletErrorCode.FeeTooLow);
+			const second = await send(to, 4);
+			await world.bury();
+			await world.tap.freighter.waitForConfirmation(second.id);
+			await world.pass();
+			assert.deepEqual(await world.units(), [60n, 0n]);
+
+			world.server.unmine(minConfirmations);
+			await world.bury(world.refused[0]);
+			await world.block();
+			const { freighter } = world.tap;
+			for (let i = 0; i < 2; i++) {
+				// What the second one left is on no chain now, which ends a pass.
+				await freighter.reconcile().catch(() => undefined);
+				await freighter.resume();
+			}
+			assert.equal((await first()).state, SendState.Complete);
+			await world.receiver.receive(to);
+			assert.deepEqual(await world.units(), [60n, 40n]);
+		});
+
+	/** Two outputs of units: 55 and 45. */
+	const split = async (): Promise<void> => {
 		world.minimum = 0;
 		const own = await world.address(45n, world.tap.freighter);
-		const split = await send(own, 1);
+		const { id } = await send(own, 1);
 		await world.block();
-		await world.tap.freighter.waitForConfirmation(split.id);
+		await world.tap.freighter.waitForConfirmation(id);
 		await world.tap.freighter.receive(own);
 		assert.deepEqual(await world.units(), [100n, 0n]);
-		await world.coin(20_000);
-		await world.coin(20_000);
-
 		world.minimum = 3;
+	};
+	it('the next one spends its units first, whatever else would do', async () => {
+		await split();
+		await world.coin(20_000);
+		await world.coin(20_000);
 		// 55 units are the smallest output that is enough for 50, and 45 for 10.
 		await refusedWith(
 			send(await world.address(50n), 1),
@@ -567,9 +644,67 @@ describe('A send of units that the network refuses for its fee', function () {
 		await refusedWith(freighter.cancel(again), E.NotCancellable);
 	});
 
+	/** An open send whose coin is gone, and what the host does about it. */
+	const letsGoOf = async (id: string): Promise<void> => {
+		for (let i = 0; i < 6; i++) await world.block();
+		const { error, state } = (await world.pass()).find((x) => x.id === id)!;
+		await world.tap.freighter.cancel(id);
+		assert.equal(state, SendState.WaitTxConf);
+		assert(isTapError(error, WalletErrorCode.InputGone));
+		assert.deepEqual(error.details, { id });
+		assert.equal(world.reserved(), 0);
+		assert.equal((await world.parcel(id))!.mayBeOut, true);
+		const all = await world.tap.freighter.listAssets();
+		assert(all.every(({ reservedBy }) => reservedBy === undefined));
+	};
+	it('can be let go of when an ordinary send has taken its coin meanwhile', async () => {
+		await begin({}, 1_000n);
+		await world.coin(20_000);
+		const to = await world.address(40n);
+		await refusedWith(send(to, 1), WalletErrorCode.FeeTooLow);
+		// The server hands it on after all, and drops it again.
+		const { mempool } = world.server;
+		mempool.push(world.refused[0]);
+		await world.pass();
+		const { id, state } = await first();
+		assert.equal(state, SendState.WaitTxConf);
+		mempool.length = 0;
+		await world.block();
+		await world.spendCoins();
+		await letsGoOf(id);
+		await world.coin(20_000);
+		const next = await send(to, 4);
+		await world.block();
+		await world.tap.freighter.waitForConfirmation(next.id);
+		await world.receiver.receive(to);
+		assert.deepEqual(await world.units(), [60n, 40n]);
+	});
+
+	it('can be let go of when its coin was the change of one that never confirms', async () => {
+		await begin({}, 1_000n);
+		await world.coin(60_000);
+		await split();
+		const to = await world.address(50n);
+		await refusedWith(send(to, 1), WalletErrorCode.FeeTooLow);
+		const second = await send(to, 4);
+		await world.scan();
+		const third = await send(await world.address(20n), 4);
+		const [mine, its] = [third, second].map((p) =>
+			proof.decodeTx(Buffer.from(p.signedTx!, 'hex'))
+		);
+		assert(
+			mine.txIn.some(({ prevOut }) => prevOut.hash.equals(proof.txid(its)))
+		);
+		// The first gets the block, and the other two are gone with that.
+		await world.block(world.refused[0]);
+		await world.pass();
+		await world.tap.freighter.cancel(second.id);
+		await letsGoOf(third.id);
+		assert.deepEqual(await world.units(), [50n, 0n]);
+	});
+
 	for (const reason of [
 		'insufficient fee, rejecting replacement 11, less fees than conflicting txs; 0.00000100 < 0.00000200',
-		'bad-txns-inputs-missingorspent',
 		'connection dropped'
 	])
 		it(`stays for any other reason, since it may be out (${reason.split(',')[0]})`, async () => {
