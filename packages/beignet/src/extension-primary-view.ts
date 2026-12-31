@@ -113,6 +113,18 @@ export interface AssetExtensionPrimary {
 			switchable: string | null;
 			reason: Reason;
 		};
+		/** The channels that hold it and do not close, one that switches back among them. */
+		wallets:
+			| {
+					channelId: string;
+					/** The wallet's node ID. */
+					peer: string;
+					/** All that are in the channel, which is what a way back counts. */
+					units: string;
+					/** This side's, without those that payments carry. They add up to `inChannels`. */
+					own: string;
+			  }[]
+			| null;
 		today: Both<{ used: string | null; left: string | null }> & {
 			reason: Reason;
 		};
@@ -205,6 +217,8 @@ class Held {
 	fullest = 0n;
 	/** The wallets that can switch back, by channel, with the units of each: maybe none. */
 	wallets: { row: ConversionChannelInfo; units: bigint }[] = [];
+	/** Every channel that does not close. */
+	channels: NonNullable<AssetExtensionPrimary['assets'][0]['wallets']> = [];
 	underWay: Both<{ units: bigint; msat: bigint }> = {
 		out: { units: 0n, msat: 0n },
 		in: { units: 0n, msat: 0n }
@@ -308,6 +322,12 @@ const readChannels = (
 		const here = held(units.assetId.toString('hex'));
 		here.live = true;
 		here.inChannels += local;
+		here.channels.push({
+			channelId: row.channelId.toString('hex'),
+			peer: row.peerPubkey,
+			units: String(units.amount),
+			own: String(local)
+		});
 		if (conversion) continue;
 		here.fullest = larger(here.fullest, local + remote);
 		here.wallets.push({ row, units: remote });
@@ -589,6 +609,7 @@ export const primaryView = async (
 							? null
 							: 'RECORDS_UNREADABLE'
 				},
+				wallets: channels ? here.channels : null,
 				today: {
 					...both((direction) => ({
 						used: today ? String(used[direction]) : null,

@@ -4365,6 +4365,11 @@ such a coin again and sends the split, unless something else has taken it.
   percent: from 50 on the coin goes only whole, and at 100 not at all.
   `quotedPieces` is how many of them live quotes count on. `switchable` is what
   one switch can take of them all, six at most.
+- `wallets`: the channels that hold the asset and do not close, one that
+  switches back among them. `peer` is the wallet's node ID, and `units` all that
+  are in the channel, payments under way included, which is what its way back
+  counts. `own` are this side's, and add up to `inChannels`. A channel whose
+  units do not read is in no list, and `RECORDS_UNREADABLE` says so.
 - `coins`: the bitcoin that is `free`; that is `kept` by a payment, a claim or
   a switch, or is of a kind they do not take; that is `unconfirmed`; and that
   lies `withUnits`, which no balance shows. `forSwitch` counts the free coins

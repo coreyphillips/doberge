@@ -94,6 +94,15 @@ const aged = (coin: Coin, percent: number): Coin => {
 	const [one, two] = [file(1).length, file(2).length];
 	return { ...coin, file: file(1 + Math.ceil((bytes - one) / (two - one))) };
 };
+/** A payment under way that carries so many units. */
+const htlc = (id: string, units: string): StoredHtlc => ({
+	id,
+	offeredBy: 'peer',
+	amountMsat: '355000',
+	paymentHash: 'ab'.repeat(32),
+	cltvExpiry: 600,
+	allocations: [{ assetId: ASSET, units }]
+});
 const freeze = async (
 	{ wallet }: Pick<Primary, 'wallet'>,
 	{ tx_hash, tx_pos }: Listed
@@ -632,6 +641,7 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 						switchable: '0',
 						reason: 'ASSETS_STARTING'
 					},
+					wallets: null,
 					today: { out: zero, in: zero, reason: null },
 					quoted: { out: '0', in: '0' },
 					underWay: null
@@ -694,6 +704,60 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 				count: 6,
 				sats: 6_015
 			});
+		});
+
+		it('is what the channel of each wallet holds, and what of that is its own', async () => {
+			const p = await up();
+			await p.offer(offerOf());
+			expect((await assetOf(p)).wallets).to.deep.equal([]);
+			const nodeId = (n: number): string => '02' + `${n}`.repeat(64);
+			const of = (
+				n: number,
+				more: Partial<ChannelRow> = {}
+			): Partial<ChannelRow> => ({
+				...MILLION,
+				peerPubkey: nodeId(n),
+				...more
+			});
+			plain(p, 1, of(1));
+			const quiet = asset(p, 2, { row: of(2) });
+			// Two payments carry units, which are still in the channel.
+			const paying = asset(p, 3, {
+				units: [0n, 63n],
+				htlcs: [htlc('0', '30'), htlc('1', '7')],
+				row: of(3)
+			});
+			const leaving = asset(p, 4, {
+				units: [70n, 30n],
+				row: of(4, {
+					conversion: { state: 'released', direction: 'to-plain' }
+				} as Partial<ChannelRow>)
+			});
+			asset(p, 5, {
+				info: { state: 'FORCE_CLOSED' },
+				row: of(5, { state: 'FORCE_CLOSED' })
+			});
+			const other = asset(p, 6, {
+				assetId: Buffer.from(B, 'hex'),
+				row: of(6)
+			});
+			const shown = await assetOf(p);
+			expect(shown.wallets).to.deep.equal([
+				{ channelId: quiet, peer: nodeId(2), units: '1000', own: '600' },
+				{ channelId: paying, peer: nodeId(3), units: '100', own: '0' },
+				{ channelId: leaving, peer: nodeId(4), units: '100', own: '70' }
+			]);
+			expect(shown.units.inChannels).to.equal('670');
+			expect((await assetOf(p, B)).wallets).to.deep.equal([
+				{ channelId: other, peer: nodeId(6), units: '1000', own: '600' }
+			]);
+			// One whose units do not read is in no list, and is told of.
+			asset(p, 7, { units: null, row: of(7) });
+			const { assets, warnings } = await p.view();
+			expect(assets.map(({ wallets }) => wallets!.length)).to.deep.equal([
+				3, 1
+			]);
+			expect(warnings.map(({ code }) => code)).to.include('RECORDS_UNREADABLE');
 		});
 
 		it('is of many small pieces what one switch can take: the six largest', async () => {
@@ -929,14 +993,6 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 		});
 
 		it('are not taken for home when it is a payment that came home', async () => {
-			const htlc = (id: string, units: string): StoredHtlc => ({
-				id,
-				offeredBy: 'peer',
-				amountMsat: '355000',
-				paymentHash: 'ab'.repeat(32),
-				cltvExpiry: 600,
-				allocations: [{ assetId: ASSET, units }]
-			});
 			const p = await closed({ htlcs: [htlc('0', '30'), htlc('1', '7')] });
 			expect(await places(p)).to.deep.equal(['0', '600', '0']);
 			const payment = await coinOf(1, 30n);
