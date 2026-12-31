@@ -320,9 +320,12 @@ class Life {
 	}
 	private async isOffered(): Promise<void> {
 		const units = this.r.pick([150n, 100n, 40n]);
-		const { local, payments } = this.rounds[this.signed];
-		const coming = this.payments.filter(({ id }) => id < 0);
-		if (this.c.total - local - sum(payments) - sum(coming) < units) return;
+		const coming = sum(this.payments.filter(({ id }) => id < 0));
+		// The other side has them by both rounds: the module goes by the one here.
+		for (const at of [this.signed, this.kept]) {
+			const { local, payments } = this.rounds[at];
+			if (this.c.total - local - sum(payments) - coming < units) return;
+		}
 		const { quoteId, paymentHash, preimage } = await asks(this.c, units);
 		this.add(
 			{ out: false, id: -1, hash: paymentHash, units, preimage },
