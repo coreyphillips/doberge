@@ -257,7 +257,7 @@ export const assetLightningBackup = (
  */
 export const holdToNetwork = (
 	store: lightning.LightningStore,
-	{ name, provenBlocks }: Pick<JointNetwork, 'name' | 'provenBlocks'>
+	{ name }: Pick<JointNetwork, 'name'>
 ): void => {
 	const named = store.transaction((tx) => tx.get(NETWORK));
 	if (named === name) return;
@@ -265,7 +265,7 @@ export const holdToNetwork = (
 		invalid(
 			`the store holds channels on ${named}, and this host is on ${name}`
 		);
-	if (!provenBlocks) return;
+	if (!networkNamed(name)?.provenBlocks) return;
 	if (assetLightningBackup(store).rows.some(jointRow))
 		invalid(
 			`the store holds channels and names no network, so they are not on ${name}`

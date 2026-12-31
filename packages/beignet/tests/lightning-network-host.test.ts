@@ -427,17 +427,21 @@ describe('the network of an asset Lightning host', () => {
 			more: Options = { dualFunding }
 		): Promise<string | undefined> =>
 			inSetting({ network: name }, async () => {
+				const back = statesMainnet(MAINNET_SURFACES);
 				const made = entry.createAssetLightningHost({
 					store: store!,
 					hrp: address.TapHrp[name],
 					...askedHeight(),
 					...more
 				});
-				made.attachment.bind(fakeNode());
+				made.attachment.bind(
+					Object.assign(fakeNode(), { canProveBlocks: () => true })
+				);
 				const refused = refusal(() => made.start(fakeWallet(), start));
 				expect(!!made.service(), refused).to.equal(!refused);
 				await tick();
 				made.close();
+				back();
 				return refused;
 			});
 		const main = watchedStore();
@@ -457,10 +461,17 @@ describe('the network of an asset Lightning host', () => {
 			`${E.Invalid}: the store holds channels on mainnet, and this host is on regtest`
 		);
 		expect([...main.rows]).to.deep.equal(held);
-		// Regtest writes none, as before, and without such channels nobody does.
-		const others = [watchedStore(), watchedStore()];
+		// Regtest writes none, as before, also where its blocks have to be proved,
+		// and without such channels nobody does.
+		const others = [watchedStore(), watchedStore(), watchedStore()];
 		expect(await starts('regtest', others[0].store)).to.equal(undefined);
 		expect(await starts('mainnet', others[1].store, {})).to.equal(undefined);
+		expect(
+			await starts('regtest', others[2].store, {
+				dualFunding,
+				requireProvenBlocks: true
+			})
+		).to.equal(undefined);
 		for (const { rows, store } of others) {
 			expect([...rows.keys()].filter((key) => key.includes(NAME))).to.be.empty;
 			expect(entry.assetLightningBackup(store!)).to.deep.equal({
