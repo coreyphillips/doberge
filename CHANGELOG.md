@@ -190,11 +190,11 @@ together under one version.
   channel could only wait, in most cases for a force close
   ([what is refused](docs/beignet.md#a-cooperative-close)).
 - A splice of a channel that holds units goes on where another transaction has
-  spent one of its coins, once both sides have signed the units. It stood still,
-  and the channel took no payment until somebody closed it by force. Now both
-  sides sign it to the end, also after a restart. It cannot confirm while that
-  transaction stands, and the channel pays and is paid with the funding that it
-  has. Both sides need this version
+  spent one of its coins, once both sides have signed the units. It stood still
+  for good. Now both sides sign it to the end, also after a restart, and Beignet
+  offers it to the network again at each block. It cannot confirm while that
+  transaction stands. Until it confirms, the channel takes no payment, and a
+  force close ends it. Both sides need this version
   ([what such a channel still does](docs/lightning-limits.md#limits-still-open)).
   The extension makes no splices, so nothing changes there.
 - The payouts of a closed channel that are home are looked at once a block, and

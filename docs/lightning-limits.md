@@ -529,9 +529,7 @@ may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel))
 - **The primary's coins.** A primary funds each conversion from its own
   confirmed native SegWit coins and holds them until the conversion ends.
   It gives no quote for one that its units or its coins do not cover then
-  (`primary-short`). A peer that asks for quotes at feerates of its choice
-  can learn from that about how much bitcoin a primary has that is nearly
-  out of it.
+  (`primary-short`).
   It should keep a confirmed coin apart from its conversions and its claim
   fee coins: without one, a cancel its held coins cannot pay is refused,
   and the channel waits for the conversion to confirm or for a force close.
@@ -673,18 +671,21 @@ For any wallet:
   sends too: a splice's until a close of its channel is 6 blocks deep, an
   opening's for good. What this library reserved for an opening or a splice with
   units, the units and the coins beside them, stays reserved either way.
+- **No payment while a splice waits.** From its start until its funding is 3
+  blocks deep a splice keeps the channel `SPLICING`, and this library neither
+  pays nor is paid over a channel in that state. `spliceWait` in Beignet's
+  `GET /channels` says
+  [what a splice waits for](https://github.com/coreyphillips/beignet/blob/v0.47.15/src/cli/README.md#channels-1).
 - **A splice whose coin another transaction has spent.** Once both sides have
   signed the units of a splice, neither can give it up. If one of its coins is
-  spent elsewhere after that, both sign it to the end all the same. It cannot
-  confirm while the other transaction stands. The channel pays and is paid with
-  the funding that it has, but it takes no other splice, no conversion and no
-  cooperative close, and only a force close ends it. What this library reserved
-  for it stays reserved, as above. With a peer on version 0.1.0 of this library
-  the channel takes no payment either. Nor does it where the coin was spent
-  after one side had signed the units and before the other had: that side refuses
-  then, `spliceWait` in Beignet's `GET /channels` does not show it, and a force
-  close ends it. For the rest `spliceWait` says
-  [what a splice waits for](https://github.com/coreyphillips/beignet/blob/v0.47.15/src/cli/README.md#channels-1).
+  spent elsewhere after that, both sign it to the end all the same, and Beignet
+  offers it again at each block. It cannot confirm while the other transaction
+  stands. Until it confirms, the channel takes no payment, no other splice, no
+  conversion and no cooperative close, and a force close ends it. What this
+  library reserved for it stays reserved, as above. Where the owner of the coin
+  had not signed the units yet, it refuses to. The channel is then listed as
+  before, without a `spliceWait`, but a payment over it waits and keeps its units
+  until a force close.
 - **A splice that the end of a connection stops for good** (beignet#2480). When
   the connection ends while the commitment signature of the side that signs first
   is still on its way, a splice of a channel that holds units is never finished.

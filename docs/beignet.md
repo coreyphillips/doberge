@@ -4508,9 +4508,7 @@ none. So the limits have to be large enough for as many wallets as should
 trade within the same ten minutes, and the cap for twice that: for three that
 switch, three times and six times what such a channel buys. `quoted` shows
 what is held now. A wallet that finds no room is told whether less, some
-minutes or the next day would help. No refusal names a number, but with some 23
-requests a wallet that has a channel with units can work out what the day has
-left, and so what others trade.
+minutes or the next day would help. No refusal names a number.
 
 **What it can lose.**
 
