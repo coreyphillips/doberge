@@ -726,6 +726,15 @@ For any wallet:
   can read `complete`, and be forgotten, before that HTLC's outcome
   reaches the wallet, which it then does at the node's next restart
   (beignet#2377).
+- **Units on their way back, in the extension.** `arriving` of its `/state`
+  goes by the last round that this wallet signed, and by its own records of
+  the claims. So it goes on saying units that never come where the wallet
+  closed on an old state of its own, as one that was restored from an old copy
+  can: the other side takes them then. An app goes by `since`. Units that
+  another copy of the same wallet has spent read as on their way until the
+  close is recovered, 6 blocks deep. Nothing looks again at the block of a
+  close that both sides signed once its units are in, with its 7th block, so a
+  reorganisation deeper than that is not seen.
 - **A stuck conversion's broadcast** (beignet#2321).
   After a conversion ends stuck, the node reports its transaction's
   broadcast as failed, 12 blocks later. It is benign: nothing is lost. If

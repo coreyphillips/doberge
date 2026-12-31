@@ -3948,10 +3948,10 @@ day ago.
   named below, or `bitcoin`. It is null without a channel, and also where it
   cannot be told: `send.maxUnits` is then null too, and the wallet may well
   hold an asset. `channel.state` is `opening`, `open`, `waiting`, `closing`
-  or `failed`. `assetBalance` has the units in the channel, `onChain` those
-  outside it, `send` and `receive` what one payment can carry now,
-  `conversion` the switch while one is under way, and `close` how the channel
-  closes.
+  or `failed`. `assetBalance` has the units in the channel, `arriving` those
+  on their way back from one that closes, `onChain` those on chain, `send` and
+  `receive` what one payment can carry now, `conversion` the switch while one is
+  under way, and `close` how the channel closes. `now` is the wallet's own time.
 - `GET /assets`: the assets the primary offers, at most 100, each with its
   name and its price. `bid` is what the primary gives for one bitcoin and
   `ask` what it takes for one, in base units, as exact decimal numbers, and
@@ -3970,9 +3970,37 @@ shown in base units. What was learned is kept, also while the primary is away
 and once it no longer offers the asset. Anyone can use the name of another, so
 show the `shortId` beside it: the first and the last six characters of the ID.
 
-The units of a channel that closes stay in `assetBalance` until all of them
-are back on chain, so the two are not to be added up. A channel without units
-closes until its bitcoin is out of it. While one channel
+**Each unit of the wallet is in one place**, so these can be added up:
+
+- `assetBalance.totalUnits`, unless `countedElsewhere` says that the channel
+  closes. It then still says what the channel had, and those units are counted
+  in the next two.
+- `arriving`: a row for each channel that closes and of which units have still
+  to come, as `{ channelId, assetId, unit, units, since, reason }`. `since` is
+  when this wallet first saw the close. A close that both sides signed gives
+  them back with its 7th block. After a force close they are back with the first
+  confirmation of the claim that pays them: about a block later where the other
+  side closed, and after the channel's delay where this side did. If that block
+  leaves the chain they are in `arriving` again until the next one has them.
+- `onChain.assets`: a row for each asset, as `{ assetId, unit, units,
+  sendableUnits, sats, confirmations, reason }`. `sendableUnits` are those in a
+  final block that no send, switch or claim holds: final is 6 confirmations, and
+  1 on a regtest without mainnet's rules. `confirmations` is that of the
+  youngest output that is not final, and null once all are. `sats` is the
+  bitcoin on these outputs, which is not in the wallet's bitcoin balance.
+- The payments out that the history lists as `sending`, `units` and `feeUnits`.
+  Where the channel closes under one, that row stands for its units until the
+  chain has decided the payment, which takes 6 blocks from its claim on. Then
+  they are in `arriving` or `onChain`, or the payment is `paid`. Meanwhile the
+  claim's `sats` can be in `onChain` already.
+
+What is not known is null, never 0, and `reason` says why: `RECORDS_UNREADABLE`,
+`CHAIN_NO_ANSWER` where the node knows no block yet, and `CHANNEL_CLOSING` in
+`arriving` for a channel that closed before its switch was done, until the chain
+has taken one side of it. Say so when units have not come two weeks after
+`since`: in [rare cases](lightning-limits.md#limits-still-open) they never do.
+
+A channel without units closes until its bitcoin is out of it. While one channel
 that holds an asset is open, another that closes is not shown. Nor is one that
 closes without units beside an open bitcoin channel, or one that closed before
 its switch was done, or while it was held for one, beside any open channel.
@@ -4645,9 +4673,11 @@ such a coin again and sends the split, unless something else has taken it.
 - `units`: each unit is in one place. `inChannels` are this side's in channels
   that do not close. `coming` are sent here, or on their way back from a
   channel that closes, until they are in a block, or have 7 blocks after a
-  close that both signed. `onChain` is the rest, and `free` the part of it that
-  a switch can take, by coin in `pieces`, the largest first. A coin with a
-  second asset, or one whose history is missing, is not among them. `histories`
+  close that both signed. Those of a payment that was under way when its channel
+  closed are among them once it has ended this side's way. `onChain` is the
+  rest, and `free` the part of it that a switch can take, by coin in `pieces`,
+  the largest first. A coin with a second asset, or one whose history is
+  missing, is not among them. `histories`
   says of each piece how much of what a switch can carry its history takes, in
   percent: from 50 on the coin goes only whole, and at 100 not at all.
   `quotedPieces` is how many of them live quotes count on. `switchable` is what

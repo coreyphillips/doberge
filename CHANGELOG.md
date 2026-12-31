@@ -186,6 +186,19 @@ together under one version.
   `POST /send` refused with `PAYMENT_NOT_ADMITTED`, "try again in a moment",
   however often it was tried. `receive` says `PEER_CHANNEL_BITCOIN_SHORT` in the
   same way ([what `/state` says](docs/beignet.md#the-extension-an-app-loads)).
+- **Units that a close brings home are counted once.** `/state` of the
+  extension counted them in the channel until the last of them was back, beside
+  the same units on chain. The new `arriving` has those that are on their way
+  back, channel by channel and since when, and `onChain` has them from the first
+  confirmation of the claim that pays them. Those of a payment that was under
+  way are in neither until the chain has decided it: its row in the history
+  stands for them. A row of `onChain.assets` also says how many of the units can
+  be sent (`sendableUnits`), the bitcoin with them (`sats`), and the
+  `confirmations` so far. No field is gone or means something else. An app that
+  adds up a balance leaves `assetBalance` out where the new `countedElsewhere`
+  is true, and adds `arriving`. In `GET /primary`, `coming` now has the payments
+  too that ended the primary's way in a channel that closed
+  ([what `/state` says](docs/beignet.md#the-extension-an-app-loads)).
 
 ## 0.1.0, 30 December 2026
 
