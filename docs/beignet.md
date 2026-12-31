@@ -1742,8 +1742,8 @@ side decides. The fee is the wallet's to check, and the rest the primary's.
 
 | What is limited | How much | The code |
 | --- | --- | --- |
-| one switch to an asset | 100,000 to 200,000 sats, its fee included | `SWITCH_BELOW_LIMIT`, `SWITCH_ABOVE_LIMIT` |
-| what all the wallets of one primary hold of its asset together, with what the switches and quotes that are under way would add | 1,000,000 sats' worth | `PRIMARY_FULL` |
+| one switch to an asset | 100,000 to 1,000,000 sats, its fee included | `SWITCH_BELOW_LIMIT`, `SWITCH_ABOVE_LIMIT` |
+| what all the wallets of one primary hold of its asset together, with what the switches and quotes that are under way would add | 5,000,000 sats' worth | `PRIMARY_FULL` |
 | how many assets one primary sells | one | `ONE_ASSET_ONLY` |
 | which asset it can be | one without a group that was issued since 2 December 2026: its block has the height 978,493 or more, and a time from 1,796,229,686 on | `ASSET_NOT_TAKEN` |
 | which wallets can switch to it | those that the operator of the primary has named | `WALLET_NOT_NAMED` |

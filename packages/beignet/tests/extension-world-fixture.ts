@@ -90,12 +90,15 @@ export const world = async (
 			...(holds === 'bitcoin' && { odd: [roomRecord(300_000n)] })
 		}),
 		msat,
+		size = LISTED.fundingSatoshis,
 		units = [500_000n, 100_000n],
 		given
 	}: {
 		peer?: Parameters<typeof quotingPeer>[3];
 		/** The bitcoin of each side. */
 		msat?: [bigint, bigint];
+		/** What the channel holds in sats. Another one is for a quote alone. */
+		size?: bigint;
 		/** The units of each side, where the channel holds the asset. */
 		units?: [bigint, bigint];
 		/** What the wallet's daemon is. */
@@ -114,6 +117,7 @@ export const world = async (
 	const { wallet, channels, chain, node } = booted;
 	const listed = {
 		...LISTED,
+		fundingSatoshis: size,
 		...(msat && { localBalanceMsat: msat[0], remoteBalanceMsat: msat[1] })
 	};
 	wallet.feeEstimates = { ...wallet.feeEstimates, timestamp: Date.now() };

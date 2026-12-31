@@ -132,7 +132,8 @@ describe('the whole life of jointly funded channels', function () {
 		expect(Object.values(mainnet.prefixes)).to.deep.equal(
 			Object.values(regtest.prefixes)
 		);
-		expect(Object.keys(mainnet.clear)).to.deep.equal(
+		// Both sides are asked at once: which answers first varies.
+		expect(Object.keys(mainnet.clear)).to.have.members(
 			Object.keys(regtest.clear)
 		);
 		for (const [name, value] of Object.entries(regtest.clear))

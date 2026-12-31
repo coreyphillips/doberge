@@ -421,8 +421,8 @@ may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel))
   converted there. Nothing converts on signet or a testnet, and how an app's
   existing wallet reaches a channel it can convert is not covered yet.
 - **Small amounts on mainnet.** With the extension one conversion to an asset
-  takes 100,000 to 200,000 sats there, its fee included, and all the wallets of a
-  primary hold 1,000,000 sats' worth of its asset at the most. A primary sells
+  takes 100,000 to 1,000,000 sats there, its fee included, and all the wallets of
+  a primary hold 5,000,000 sats' worth of its asset at the most. A primary sells
   one asset, without a group and issued since 2 December 2026, to the wallets
   that its operator has named. None of this stands in the way of a conversion
   back to bitcoin, a payment or a close. Only a primary that has changed its

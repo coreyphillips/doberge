@@ -110,8 +110,8 @@ together under one version.
   mainnet stays refused, as before, but with the code `ENGINE_UNSUPPORTED` where
   it was `NETWORK_UNSUPPORTED`. It also needs a new wallet that was made for
   assets. Another mainnet wallet stays the bitcoin wallet that it is
-  (`WALLET_UNSUPPORTED`). One switch to an asset takes 100,000 to 200,000 sats
-  there, all the wallets of a primary hold 1,000,000 sats' worth of it at the
+  (`WALLET_UNSUPPORTED`). One switch to an asset takes 100,000 to 1,000,000 sats
+  there, all the wallets of a primary hold 5,000,000 sats' worth of it at the
   most, and a primary sells one asset, without a group and issued since 2
   December 2026, to the wallets that its operator has named. A switch back, a
   payment and a close are never refused for any of these. Only a primary that has

@@ -62,8 +62,8 @@ const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 		// network stays open for the units that are in channels.
 		limits: {
 			leastSats: 100_000,
-			mostSats: 200_000,
-			walletsSats: 1_000_000,
+			mostSats: 1_000_000,
+			walletsSats: 5_000_000,
 			// The first block under the proof rules that hold now.
 			issuedFrom: {
 				height: proof.networkSplitTreeActivationHeight('mainnet')!,
