@@ -3,6 +3,7 @@ import { tapfreighter } from 'doberge';
 import type {
 	AssetExtensionHistory,
 	AssetExtensionInfo,
+	AssetExtensionOnChain,
 	AssetExtensionOptions,
 	AssetExtensionReceive,
 	AssetExtensionReceiveQuote,
@@ -250,21 +251,24 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 		c.ends[htlc.id] = 'timed-out';
 		await phase(c, htlc.paymentHash, 'failed');
 	};
-	/** The first confirmation of a claim: the host makes the record of its output. */
+	/** The first confirmation of a claim: the host makes the record of its output, and then writes down the block. */
 	const home = async (
 		c: Case,
 		index: number,
 		coin: Coin,
 		height = c.tip
 	): Promise<void> => {
-		claim(c.wallet, c.channelId, index, coin, height);
 		await put(c.wallet, coin, { spentExternally: false });
+		claim(c.wallet, c.channelId, index, coin, height);
 	};
 	/** Its block goes: the host marks the record, and the claim is in none. */
 	const gone = async (c: Case, index: number, coin: Coin): Promise<void> => {
-		claim(c.wallet, c.channelId, index, coin);
+		moved(c, index, coin);
 		await put(c.wallet, coin, { spentExternally: true });
 	};
+	/** Another block is at its height, and nobody can tell more: where a node proves blocks the host leaves the record. */
+	const moved = (c: Case, index: number, coin: Coin): void =>
+		claim(c.wallet, c.channelId, index, coin);
 
 	describe('are in the channel, on their way or home, and in the row of a payment while the chain decides it', () => {
 		it('where this wallet closes alone, with a payment out under way', async () => {
@@ -284,6 +288,8 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			claim(c.wallet, c.channelId, 0, balance);
 			claim(c.wallet, c.channelId, 1, payment);
 			await at(c, 'claimed', { arriving: 600 });
+			await put(c.wallet, balance);
+			await at(c, 'its block not written down yet', { arriving: 600 });
 			await home(c, 0, balance);
 			await at(c, 'the balance home', { arriving: 150, onChain: 450 });
 			await home(c, 1, payment);
@@ -292,6 +298,10 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			await at(c, 'its block gone', { arriving: 450, onChain: 150 });
 			await home(c, 0, balance);
 			await at(c, 'in the next block', { onChain: 600 });
+			moved(c, 0, balance);
+			await at(c, 'its block replaced', { arriving: 450, onChain: 150 });
+			await home(c, 0, balance);
+			await at(c, 'in another one', { onChain: 600 });
 			Object.assign(c.wallet.channel.info, { closeRecovered: true });
 			await at(c, 'over', { onChain: 600 });
 			// So deep that nobody looks for it, and still it goes.
@@ -327,13 +337,23 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			await at(c, 'open', { channel: 450, sending: 150 });
 			says(c, 'FORCE_CLOSED');
 			await at(c, 'closed', { arriving: 450, sending: 150 });
-			for (const [index, units] of [450n, 150n, 40n].entries())
-				await home(c, index, await coinOf(index + 1, units, 1_000n, TIP));
+			const coins = await Promise.all(
+				[450n, 150n, 40n].map((units, i) => coinOf(i + 1, units, 1_000n, TIP))
+			);
+			for (const [index, coin] of coins.entries()) await home(c, index, coin);
 			await at(c, 'all home', { onChain: 450, sending: 150 });
 			// Their bitcoin is the wallet's from the first confirmation on.
-			const { onChain } = await c.wallet.get<AssetExtensionState>('/state');
-			expect(onChain.assets).to.have.length(1);
-			expect(onChain.assets![0]).to.include({ units: '450', sats: 3_000 });
+			const row = async (): Promise<AssetExtensionOnChain> => {
+				const { onChain } = await c.wallet.get<AssetExtensionState>('/state');
+				expect(onChain.assets).to.have.length(1);
+				return onChain.assets![0];
+			};
+			expect(await row()).to.include({ units: '450', sats: 3_000 });
+			moved(c, 1, coins[1]);
+			await at(c, 'one block replaced', { onChain: 450, sending: 150 });
+			expect(await row()).to.include({ units: '450', sats: 2_000 });
+			await home(c, 1, coins[1]);
+			expect(await row()).to.include({ units: '450', sats: 3_000 });
 			c.tip = TIP + 5;
 			await at(c, 'six confirmations', { onChain: 450, sending: 150 });
 			await fails(c, out);

@@ -949,6 +949,16 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 			});
 			return Object.assign(p, { channelId });
 		};
+		/** The first confirmation of a claim: the host makes the record of its output, and then writes down the block. */
+		const home = async (
+			p: Primary,
+			channelId: string,
+			index: number,
+			coin: Coin
+		): Promise<void> => {
+			await put(p, coin);
+			claim(p, channelId, index, coin, 1);
+		};
 
 		it('are coming until their claim is in a block, again while that block is gone, and once spent are home for good', async () => {
 			const p = await closed();
@@ -957,8 +967,9 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 			claim(p, p.channelId, 0, paid);
 			expect(await places(p)).to.deep.equal(['0', '600', '0']);
 			expect((await assetOf(p)).units.pieces).to.deep.equal([]);
-			// The first confirmation: the host makes the record of its output.
 			await put(p, paid);
+			expect(await places(p)).to.deep.equal(['0', '600', '0']);
+			await home(p, p.channelId, 0, paid);
 			expect(await places(p)).to.deep.equal(['0', '0', '600']);
 			expect((await assetOf(p)).units.pieces).to.deep.equal(['600']);
 			expect((await p.view()).coins.withUnits).to.deep.equal({
@@ -970,6 +981,17 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 			expect(await places(p)).to.deep.equal(['0', '600', '0']);
 			await put(p, paid, { spentExternally: false });
 			expect(await places(p)).to.deep.equal(['0', '0', '600']);
+			// Where a node proves blocks the host leaves the record, while nobody
+			// can tell whether the claim is in another one.
+			claim(p, p.channelId, 0, paid);
+			expect(await places(p)).to.deep.equal(['0', '600', '0']);
+			expect((await assetOf(p)).units).to.deep.include({
+				free: '0',
+				pieces: [],
+				switchable: '0'
+			});
+			await home(p, p.channelId, 0, paid);
+			expect(await places(p)).to.deep.equal(['0', '0', '600']);
 			// A switch took them: they are in a channel, or a wallet has them.
 			await put(p, paid, { spent: true });
 			expect(await places(p)).to.deep.equal(['0', '0', '0']);
@@ -978,14 +1000,40 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 		it('are not taken for home when it is a payment that came home', async () => {
 			const p = await closed({ htlcs: [htlc('0', '30'), htlc('1', '7')] });
 			expect(await places(p)).to.deep.equal(['0', '600', '0']);
-			const payment = await coinOf(1, 30n);
-			claim(p, p.channelId, 2, payment);
-			await put(p, payment);
+			await home(p, p.channelId, 2, await coinOf(1, 30n));
 			expect(await places(p)).to.deep.equal(['0', '600', '30']);
-			const balance = await coinOf(2, 600n);
-			claim(p, p.channelId, 0, balance);
-			await put(p, balance);
+			await home(p, p.channelId, 0, await coinOf(2, 600n));
 			expect(await places(p)).to.deep.equal(['0', '0', '630']);
+		});
+
+		it('are counted once where the last of them comes home, and the channel is over, while the answer is made', async () => {
+			const { prototype } = tapfreighter.Freighter;
+			const { listUtxos } = prototype;
+			for (const when of ['before', 'after'] as const) {
+				const p = await closed();
+				const paid = await coinOf(1, 600n);
+				const comes = async (): Promise<void> => {
+					await home(p, p.channelId, 0, paid);
+					Object.assign(p.node.channels[0].info, { closeRecovered: true });
+				};
+				let asked = 0;
+				prototype.listUtxos = async function () {
+					if (asked++) return listUtxos.call(this);
+					if (when === 'before') await comes();
+					const coins = await listUtxos.call(this);
+					if (when === 'after') await comes();
+					return coins;
+				};
+				try {
+					expect(await places(p), when).to.deep.equal(
+						when === 'before' ? ['0', '0', '600'] : ['0', '600', '0']
+					);
+				} finally {
+					prototype.listUtxos = listUtxos;
+				}
+				expect(asked).to.be.above(0);
+				expect(await places(p)).to.deep.equal(['0', '0', '600']);
+			}
 		});
 
 		it('have those of a payment that went out from its end on, and of one that came in once a signed claim shows its preimage', async () => {
@@ -1015,14 +1063,13 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 				expect(await places(p), end).to.deep.equal(['0', '600', '0']);
 			for (end of ['failed', 'closed', 'timed-out'])
 				expect(await places(p), end).to.deep.equal(['0', '630', '0']);
-			const payment = await coinOf(1, 30n);
-			claim(p, p.channelId, 1, payment);
-			await put(p, payment);
+			await home(p, p.channelId, 1, await coinOf(1, 30n));
 			expect(await places(p)).to.deep.equal(['0', '600', '30']);
 			// Of the other side's commitment the claim itself shows it.
-			claim(p, p.channelId, 2, { ...received, transaction: taking.toHex() });
+			const shows = { ...received, transaction: taking.toHex() };
+			claim(p, p.channelId, 2, shows);
 			expect(await places(p)).to.deep.equal(['0', '607', '30']);
-			await put(p, received);
+			await home(p, p.channelId, 2, shows);
 			expect(await places(p)).to.deep.equal(['0', '600', '37']);
 			// Of this side's own the first of two transactions does.
 			const q = await closed({ htlcs: [into] });
@@ -1044,9 +1091,7 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 				row: { ...MILLION, state: 'FORCE_CLOSED' }
 			});
 			asset(p, 3, { units: [5n, 0n], row: MILLION });
-			const paid = await coinOf(1, 600n);
-			claim(p, other, 0, paid);
-			await put(p, paid);
+			await home(p, other, 0, await coinOf(1, 600n));
 			expect(await places(p)).to.deep.equal(['5', '600', '600']);
 		});
 
