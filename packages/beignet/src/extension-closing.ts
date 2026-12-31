@@ -153,8 +153,8 @@ const isSettled = (
 	settings.now() - close.row.updatedAt > SETTLED_MS;
 /**
  * The feerate of the commitments of a channel that holds an asset, in
- * sat/kw. Before Beignet 0.47.12 the engine does not list it, and only the
- * host's record of a switch has it.
+ * sat/kw. Where the engine has lost the channel's last state it lists none,
+ * and only the host's record of a switch has one.
  */
 export const feerateOf = (
 	{ storage }: Pick<ExtensionCore, 'storage'>,

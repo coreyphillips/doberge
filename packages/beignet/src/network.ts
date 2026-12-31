@@ -124,7 +124,7 @@ export const JOINT_REFUSAL =
 /** The same on a network whose blocks the engine has to prove, for an engine, a node or a chain that cannot. */
 export const PROOF_REFUSAL =
 	'Dual funding on this network requires the proveBlocks:v1 engine surface, and a chain that takes its answers';
-/** The same for an engine that does not run such channels there itself, or not yet. */
+/** The same for an engine that does not run such channels there itself. */
 export const GATE_REFUSAL =
 	'Dual funding on this network requires an engine whose own gate for it is open, which it says by the mainnetFinalWallets:v1 surface';
 /**

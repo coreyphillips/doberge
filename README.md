@@ -13,8 +13,8 @@ Lightning channels.
 > the device that runs the channel is lost: neither a backup nor the recovery
 > phrase brings them home. A channel that both sides fund, and so the switch of
 > a channel between bitcoin and an asset, runs on regtest. On mainnet it is
-> early: it has [limits](docs/beignet.md#channels-on-mainnet), and needs a Beignet
-> that is open for it, which none was by 30 December 2026. Read the
+> early: it has [limits](docs/beignet.md#channels-on-mainnet), and needs Beignet
+> 0.47.15 or later. Read the
 > [known limitations](#known-limitations) first, and
 > [those of asset channels](docs/lightning-limits.md).
 >
@@ -408,7 +408,7 @@ turns bytes into bytes, such as `@noble/hashes`, may come in several copies
 and does no harm.
 `--beignet <version>` selects the engine for the smoke test. The default is
 the one the adapter is tested on, its minimum supported version.
-The adapter's peer range is `beignet >=0.47.11 <0.48.0`, and it
+The adapter's peer range is `beignet >=0.47.15 <0.48.0`, and it
 peers on exactly its own version of `doberge`, so take the two from one
 release, or the two tarballs from one run.
 

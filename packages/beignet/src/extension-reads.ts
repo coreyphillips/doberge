@@ -117,9 +117,8 @@ export interface AssetExtensionState {
 		receivableUnits: string | null;
 		/**
 		 * How many more payments this side's bitcoin in the channel carries, one
-		 * after the other. Null where that is not known: before Beignet 0.47.12
-		 * for a channel that was opened with units, and while `availableUnits`
-		 * says none for the channel's sake.
+		 * after the other. Null where that is not known, and while
+		 * `availableUnits` says none for the channel's sake.
 		 */
 		sendablePayments: number | null;
 		/** The wallet's units of this asset on chain, which are not in the channel. */
@@ -241,7 +240,7 @@ export interface ChannelRow {
 	/** It holds an asset. */
 	auxiliary?: boolean;
 	conversion?: IConversionStatus;
-	/** Of its commitments. Absent before Beignet 0.47.12, and where the engine lost the last state. */
+	/** Of its commitments. Absent where the engine lost the last state. */
 	feeratePerKw?: number;
 	/**
 	 * What the transaction that closes it for this side alone waits for, until a

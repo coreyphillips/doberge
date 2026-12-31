@@ -3,7 +3,12 @@
 Notable changes to `doberge` and `@doberge/beignet`, which are released
 together under one version.
 
-## Unreleased
+## 0.2.0, (day)
+
+- **This version needs Beignet 0.47.15 or later.** Update the three packages
+  together: `npm install @doberge/beignet doberge beignet@0.47`.
+
+### Assets on chain
 
 - **The bitcoin that lies on units pays for sending them.** A send, a burn or a
   consolidation takes a coin of the wallet only for what the spent outputs do
@@ -34,12 +39,6 @@ together under one version.
 - A transfer whose coin is spent elsewhere, or on no chain any more, can be
   cancelled. It held its units for good. Each try to send it now fails with the
   new code `ERR_WALLET_INPUT_GONE`, where it had `ERR_BEIGNET_WALLET`.
-- `reconcile()` gives back what a cancelled transfer still holds where the app
-  stopped inside the cancel, its coin too. Both were left reserved until
-  `cancel(id)` was called again.
-- Where a reorganisation puts one transfer in the place of another, what later
-  ones had made of the lost one's units is out of the balance too. It stayed in,
-  and `reconcile()` and each send failed because of it.
 - **A chain server that does not answer takes no units out of the balance any
   more.** A block header that could not be read counted as a block that was
   replaced. So the payouts of a closed channel, the units that a recovery had
@@ -47,112 +46,27 @@ together under one version.
   until the server answered again, and a mint, a send and the files of a splice
   were checked or built anew. Now nothing changes without an answer, and the
   next pass asks again ([chain trust](docs/beignet.md#chain-trust)).
-- The error of a call that needs such an answer has the new code
-  `ERR_TAPGARDEN_CHAIN_NO_ANSWER`, itself or as one of its causes, and
-  `tapgarden.isNoAnswer(error)` looks for it. The codes that `BeignetChain`
-  gave before are the same. A `ChainBridge` of your own rejects `verifyHeader`
-  with that code where it could not find out. Any other error still says that
-  the block is not on the best chain. The errors in a report of
-  `recovery.resume()` keep their `cause` for it.
-- A failed read of a script's history is an error too. Beignet's wallet answers
-  it with an empty list, so a transaction counted as absent, and an output as
-  unspent. One such answer could end an open for good that a peer began and the
-  engine had lost.
-- The payouts of a closed channel that are home are looked at once a block, and
-  no longer every 3 seconds.
-- An asset Lightning host gives its node to the wallet's chain when it starts.
-  A node that proves blocks (`proveBlocks:v1` among the engine's surfaces) then
-  says whether a block is real, and **the chain server is no longer taken at its
-  word**. A payout, a send, a switch or a reservation ends for good only by a
-  block that is proved that deep. Blocks that were proved are kept in the host's
-  store, so that a long proof is not checked anew at every start. Without such a
-  node all of this stays as it was ([chain trust](docs/beignet.md#chain-trust)).
-- `ChainLookup`, and so `ChainBridge`, has a new optional member,
-  `provenBlocks`, for a bridge that can prove blocks. An asset Lightning host
-  reads from `confirmed` and `spender` of such a bridge what is over for good,
-  and `start()` refuses one that lacks either (`ERR_BEIGNET_LN_UNSUPPORTED`).
-- `proof.verifyTxMerkleProof` takes no 64 bytes that read as a transaction for
-  a pair of hashes.
-- A primary that was restored from a backup takes a conversion's outputs out of
-  its balance when a deep reorganisation has ended that conversion for good. It
-  kept them where its asset store had them from before the loss, and, with
-  blocks that its node proves, also where the restore had brought them in.
-- The extension can keep a primary's bitcoin in coins of the right size.
-  `POST /primary/coins { keep: { wallets, sats } }` says for how many wallets,
-  and the module splits the largest coin into those that their switches, their
-  ways back and the claims of payments take. `coins.keep` of `GET /primary` says
-  what that needs, what is missing, for how many wallets there is enough, and
-  why nothing is split. It is off until it is asked for. Then it makes three
-  splits in 24 hours at the most, for 3% of the free bitcoin at the most. It
-  never joins coins and never replaces a split
-  ([its coins](docs/beignet.md#what-a-primary-trades-and-what-that-risks)).
-- `GET /primary` of the extension has `wallets` for each asset: the channels
-  that hold it, each with the node ID of its wallet, all the units in it, and
-  how many of them are the primary's own.
-- Asset Lightning: `start()` refuses a wallet whose network is not the one of
-  the `hrp` that its host was made with (`ERR_BEIGNET_LN_INVALID`). Before
-  this only the proof formats of the two were compared, so a host for mainnet
-  started with a wallet on signet, for one. A host that takes `hrp` from the
-  network of its wallet has nothing to change. Any other gives the prefix of
-  its wallet's network; its open channels stay as they are, since the prefix is
-  in nothing that is signed or sent ([networks](docs/beignet.md#networks)).
-- The extension says what a switch or a close waits for when it is the chain
-  server. `CHAIN_NO_ANSWER` stands where a block could not be checked, and
-  `CHAIN_SILENT` where the newest block that the wallet knows is more than a day
-  old: as the `reason` of a switch and of a close, with the new field `since`,
-  and in `failing` of `GET /info`, where the new step `blocks` has it from the
-  first start on. No switch to an asset begins meanwhile. An app that knew
-  `WALLET_ERROR` alone for a server that is down gets the new code in its place
-  ([the chain server](docs/beignet.md#when-the-chain-server-does-not-answer)).
+- `reconcile()` gives back what a cancelled transfer still holds where the app
+  stopped inside the cancel, its coin too. Both were left reserved until
+  `cancel(id)` was called again.
+- Where a reorganisation puts one transfer in the place of another, what later
+  ones had made of the lost one's units is out of the balance too. It stayed in,
+  and `reconcile()` and each send failed because of it.
+
+### The extension
+
 - **The switch of a channel can run on mainnet, early and for small amounts.**
-  It needs a Beignet that is open for it (`mainnetFinalWallets:v1` among its
-  surfaces), and no Beignet that is out yet is: with those that there are
-  mainnet stays refused, as before, but with the code `ENGINE_UNSUPPORTED` where
-  it was `NETWORK_UNSUPPORTED`. It also needs a new wallet that was made for
-  assets. Another mainnet wallet stays the bitcoin wallet that it is
-  (`WALLET_UNSUPPORTED`). One switch to an asset takes 100,000 to 1,000,000 sats
-  there, all the wallets of a primary hold 5,000,000 sats' worth of it at the
-  most, and a primary sells one asset, without a group and issued since 2
-  December 2026, to the wallets that its operator has named. A switch back, a
+  It needs a new wallet that was made for it, which Beignet makes there from
+  0.47.15 on. The channels of such a wallet live on one disk, and the recovery
+  words bring none of them back. Another mainnet wallet stays the bitcoin wallet
+  that it is (`WALLET_UNSUPPORTED`). One switch to an asset takes 100,000 to
+  1,000,000 sats there, all the wallets of a primary hold 5,000,000 sats' worth of
+  it at the most, and a primary sells one asset, without a group and issued since
+  2 December 2026, to the wallets that its operator has named. A switch back, a
   payment and a close are never refused for any of these. Only a primary that has
   changed its asset does not pay in the former one any more. An app that ships
   this on mainnet cannot leave it out later: read
   [channels on mainnet](docs/beignet.md#channels-on-mainnet) first.
-- The extension has the limits in `limits` of `GET /info` and of a switch, with
-  `givesAbout`, what would leave the wallet now, and the new codes
-  `SWITCH_BELOW_LIMIT`, `SWITCH_ABOVE_LIMIT`, `SWITCH_FEE_HIGH`, `PRIMARY_FULL`,
-  `ONE_ASSET_ONLY`, `ASSET_NOT_TAKEN` and `WALLET_NOT_NAMED`.
-- `POST /primary/wallets` names the wallets that a primary sells to in a switch,
-  on every network. `GET /primary` has the list as `named`, and what the wallets
-  hold together as `walletsSats` and `mostWalletsSats`.
-- A host takes `dualFunding.assetConversion.limits`, and the policy of a primary
-  `sellsTo` and `sells`. `ASSET_CONVERSION_REASONS` has five new words:
-  `below-limit`, `above-limit`, `asset-not-taken`, `primary-full` and
-  `not-named`. An earlier version reads them as `declined`.
-- A regtest wallet that was started with Beignet's `mainnetRulesOnRegtest` has
-  the same rules in the extension: proved blocks, both sets of proof rules, 6
-  confirmations on chain and the limits. Any other regtest wallet keeps the rules
-  that it had.
-- After a channel was closed by one side alone, the `reason` of the close also
-  says when its transaction waits for a coin of the wallet (`EXIT_COIN_SHORT`)
-  or for lower fees (`EXIT_FEES_HIGH`), with an engine that tells.
-- `GET /info` of the extension also says `open` and `provesBlocks`, and a switch
-  its `satPerVbyte`.
-- The step `payouts` of `failing` names what a closed channel pays out and could
-  not be looked at. Until now the host kept that to itself.
-- An asset Lightning host compares the network of its engine's node with the one
-  that it was made for (`ERR_BEIGNET_LN_INVALID`). On mainnet the backup of a
-  host with `dualFunding` also names its `network`, and
-  `restoreAssetLightningBackup` refuses a backup of another network than its new
-  option `network` names, `regtest` when left out.
-- `lightning.prepareConversionFunding()` and `lightning.prepareChannelClose()`
-  of `doberge` need `chainParamsHrp` in their request, the address prefix of
-  the channel's network, as `lightning.prepareDualFunding()` does. They take
-  regtest's `taprt` alone, and what they make there is the same byte for byte.
-  `lightning.dualFundingNetwork(hrp)` says whether these channels run on the
-  network of a prefix.
-- `BeignetKeys` refuses a wallet of a network that it does not know with
-  `ERR_BEIGNET_NETWORK`, where it derived the keys of a test network before.
 - The extension can close a channel that holds an asset together with the other
   side. `GET /close` says whether that is possible, what comes back and what it
   costs, and `POST /close` asks for it. It is the way out for a wallet that has
@@ -163,29 +77,9 @@ together under one version.
   ([closing the channel](docs/beignet.md#closing-the-channel)).
 - **What people will notice.** The daemon's own `POST /channel/close`, and any
   button of an app that uses it, now closes a channel that holds an asset too,
-  where it refused before. Up to Beignet 0.47.13 it checks none of what
-  `GET /close` does, so an app should ask there. Units that a wallet still has
-  lie on chain afterwards, where the extension cannot send them yet: offer the
-  switch back to bitcoin first.
-- A channel that held an asset and has no units left counts as closing in
-  `/state` until its bitcoin is out of it, or is too little to pay for its own
-  claim. Before, `/state` named no channel from the moment one side had closed it
-  alone, while the wallet's bitcoin still lay there for up to the channel's
-  delay.
-- `AssetLightningService.checkClose(channelId)` makes the checks of
-  `closeChannel()` that need no wallet, and changes nothing.
-- A Beignet later than 0.47.13 asks the host for these checks itself, before it
-  closes a channel by its own `POST /channel/close` or because the peer asked for
-  it. A close that this wallet cannot finish is then not on its record. Before, it
-  was, and the channel could only wait, in most cases for a force close
-  ([what is refused](docs/beignet.md#a-cooperative-close)).
-- `sendablePayments` in `/state` of the extension says how many more payments
-  the wallet's bitcoin carries in a channel that was switched, where it was null
-  before. With none left `send` says `CHANNEL_BITCOIN_SHORT`, and no quote is
-  given. Until now `/state` still named `maxUnits`, a quote was given, and
-  `POST /send` refused with `PAYMENT_NOT_ADMITTED`, "try again in a moment",
-  however often it was tried. `receive` says `PEER_CHANNEL_BITCOIN_SHORT` in the
-  same way ([what `/state` says](docs/beignet.md#the-extension-an-app-loads)).
+  where it refused before. It names no cost, so an app should ask `GET /close`
+  first. Units that a wallet still has lie on chain afterwards, where the
+  extension cannot send them yet: offer the switch back to bitcoin first.
 - **Units that a close brings home are counted once.** `/state` of the
   extension counted them in the channel until the last of them was back, beside
   the same units on chain. Each unit is in one place of its answer now, so one
@@ -201,6 +95,96 @@ together under one version.
   that ended the primary's way in a channel that closed, and the bitcoin beside
   units leaves out a claim that is in no block
   ([what `/state` says](docs/beignet.md#the-extension-an-app-loads)).
+- A channel that held an asset and has no units left counts as closing in
+  `/state` until its bitcoin is out of it, or is too little to pay for its own
+  claim. Before, `/state` named no channel from the moment one side had closed it
+  alone, while the wallet's bitcoin still lay there for up to the channel's
+  delay.
+- `sendablePayments` in `/state` of the extension says how many more payments
+  the wallet's bitcoin carries in a channel that was switched, where it was null
+  before. With none left `send` says `CHANNEL_BITCOIN_SHORT`, and no quote is
+  given. Until now `/state` still named `maxUnits`, a quote was given, and
+  `POST /send` refused with `PAYMENT_NOT_ADMITTED`, "try again in a moment",
+  however often it was tried. `receive` says `PEER_CHANNEL_BITCOIN_SHORT` in the
+  same way ([what `/state` says](docs/beignet.md#the-extension-an-app-loads)).
+- After a channel was closed by one side alone, the `reason` of the close also
+  says when its transaction waits for a coin of the wallet (`EXIT_COIN_SHORT`)
+  or for lower fees (`EXIT_FEES_HIGH`).
+- The extension says what a switch or a close waits for when it is the chain
+  server. `CHAIN_NO_ANSWER` stands where a block could not be checked, and
+  `CHAIN_SILENT` where the newest block that the wallet knows is more than a day
+  old: as the `reason` of a switch and of a close, with the new field `since`,
+  and in `failing` of `GET /info`, where the new step `blocks` has it from the
+  first start on. No switch to an asset begins meanwhile. An app that knew
+  `WALLET_ERROR` alone for a server that is down gets the new code in its place
+  ([the chain server](docs/beignet.md#when-the-chain-server-does-not-answer)).
+- The extension has the limits in `limits` of `GET /info` and of a switch, with
+  `givesAbout`, what would leave the wallet now, and the new codes
+  `SWITCH_BELOW_LIMIT`, `SWITCH_ABOVE_LIMIT`, `SWITCH_FEE_HIGH`, `PRIMARY_FULL`,
+  `ONE_ASSET_ONLY`, `ASSET_NOT_TAKEN` and `WALLET_NOT_NAMED`.
+- `GET /info` of the extension also says `open` and `provesBlocks`, and a switch
+  its `satPerVbyte`.
+- The step `payouts` of `failing` names what a closed channel pays out and could
+  not be looked at. Until now the host kept that to itself.
+- A regtest wallet that was started with Beignet's `mainnetRulesOnRegtest` has
+  the same rules in the extension: proved blocks, both sets of proof rules, 6
+  confirmations on chain and the limits. Any other regtest wallet keeps the rules
+  that it had.
+
+### A primary
+
+- The extension can keep a primary's bitcoin in coins of the right size.
+  `POST /primary/coins { keep: { wallets, sats } }` says for how many wallets,
+  and the module splits the largest coin into those that their switches, their
+  ways back and the claims of payments take. `coins.keep` of `GET /primary` says
+  what that needs, what is missing, for how many wallets there is enough, and
+  why nothing is split. It is off until it is asked for. Then it makes three
+  splits in 24 hours at the most, for 3% of the free bitcoin at the most. It
+  never joins coins and never replaces a split
+  ([its coins](docs/beignet.md#what-a-primary-trades-and-what-that-risks)).
+- `GET /primary` of the extension has `wallets` for each asset: the channels
+  that hold it, each with the node ID of its wallet, all the units in it, and
+  how many of them are the primary's own.
+- `POST /primary/wallets` names the wallets that a primary sells to in a switch,
+  on every network. `GET /primary` has the list as `named`, and what the wallets
+  hold together as `walletsSats` and `mostWalletsSats`.
+- A primary that was restored from a backup takes a conversion's outputs out of
+  its balance when a deep reorganisation has ended that conversion for good. It
+  kept them where its asset store had them from before the loss, and, with
+  blocks that its node proves, also where the restore had brought them in.
+
+### A Lightning host of your own
+
+- An asset Lightning host gives its node to the wallet's chain when it starts.
+  A node that proves blocks (`proveBlocks:v1` among the engine's surfaces) then
+  says whether a block is real, and **the chain server is no longer taken at its
+  word**. A payout, a send, a switch or a reservation ends for good only by a
+  block that is proved that deep. Blocks that were proved are kept in the host's
+  store, so that a long proof is not checked anew at every start. Without such a
+  node all of this stays as it was ([chain trust](docs/beignet.md#chain-trust)).
+- A host takes `dualFunding.assetConversion.limits`, and the policy of a primary
+  `sellsTo` and `sells`. `ASSET_CONVERSION_REASONS` has five new words:
+  `below-limit`, `above-limit`, `asset-not-taken`, `primary-full` and
+  `not-named`. An earlier version reads them as `declined`.
+- Asset Lightning: `start()` refuses a wallet whose network is not the one of
+  the `hrp` that its host was made with (`ERR_BEIGNET_LN_INVALID`). Before
+  this only the proof formats of the two were compared, so a host for mainnet
+  started with a wallet on signet, for one. A host that takes `hrp` from the
+  network of its wallet has nothing to change. Any other gives the prefix of
+  its wallet's network; its open channels stay as they are, since the prefix is
+  in nothing that is signed or sent ([networks](docs/beignet.md#networks)).
+- An asset Lightning host compares the network of its engine's node with the one
+  that it was made for (`ERR_BEIGNET_LN_INVALID`). On mainnet the backup of a
+  host with `dualFunding` also names its `network`, and
+  `restoreAssetLightningBackup` refuses a backup of another network than its new
+  option `network` names, `regtest` when left out.
+- `AssetLightningService.checkClose(channelId)` makes the checks of
+  `closeChannel()` that need no wallet, and changes nothing.
+- Beignet asks the host for these checks itself, before it closes a channel by
+  its own `POST /channel/close` or because the peer asked for it. A close that
+  this wallet cannot finish is then not on its record. Before, it was, and the
+  channel could only wait, in most cases for a force close
+  ([what is refused](docs/beignet.md#a-cooperative-close)).
 - A splice of a channel that holds units goes on where another transaction has
   spent one of its coins, once both sides have signed the units. It stood still,
   and the channel took no payment until somebody closed it by force. Now both
@@ -209,6 +193,36 @@ together under one version.
   has. Both sides need this version
   ([what such a channel still does](docs/lightning-limits.md#limits-still-open)).
   The extension makes no splices, so nothing changes there.
+- The payouts of a closed channel that are home are looked at once a block, and
+  no longer every 3 seconds.
+
+### The library and its chain
+
+- The error of a call that needs an answer of the chain server and gets none has
+  the new code `ERR_TAPGARDEN_CHAIN_NO_ANSWER`, itself or as one of its causes, and
+  `tapgarden.isNoAnswer(error)` looks for it. The codes that `BeignetChain`
+  gave before are the same. A `ChainBridge` of your own rejects `verifyHeader`
+  with that code where it could not find out. Any other error still says that
+  the block is not on the best chain. The errors in a report of
+  `recovery.resume()` keep their `cause` for it.
+- A failed read of a script's history is an error too. Beignet's wallet answers
+  it with an empty list, so a transaction counted as absent, and an output as
+  unspent. One such answer could end an open for good that a peer began and the
+  engine had lost.
+- `ChainLookup`, and so `ChainBridge`, has a new optional member,
+  `provenBlocks`, for a bridge that can prove blocks. An asset Lightning host
+  reads from `confirmed` and `spender` of such a bridge what is over for good,
+  and `start()` refuses one that lacks either (`ERR_BEIGNET_LN_UNSUPPORTED`).
+- `lightning.prepareConversionFunding()` and `lightning.prepareChannelClose()`
+  of `doberge` need `chainParamsHrp` in their request, the address prefix of
+  the channel's network, as `lightning.prepareDualFunding()` does. They take
+  regtest's `taprt` and mainnet's `tapbc`, and what they make on regtest is the
+  same byte for byte. `lightning.dualFundingNetwork(hrp)` says whether these
+  channels run on the network of a prefix.
+- `BeignetKeys` refuses a wallet of a network that it does not know with
+  `ERR_BEIGNET_NETWORK`, where it derived the keys of a test network before.
+- `proof.verifyTxMerkleProof` takes no 64 bytes that read as a transaction for
+  a pair of hashes.
 
 ## 0.1.0, 30 December 2026
 
@@ -266,7 +280,9 @@ them is a build made from this repository before 0.1.0.
   closed: **update both sides, then close it together**, and every unit comes
   back good. Before that a close which would lose units is refused
   (`ERR_BEIGNET_LN_CLOSE`, reason `peer-outdated`) or not joined. A force
-  close gives back its bitcoin and loses the units while both sides hold some.
+  close gives back its bitcoin, this wallet's in one output with the lost units,
+  which nothing here can spend yet, and loses the units while both sides hold
+  some.
   Ask for no close before both sides are updated: one that the earlier version
   finishes loses the units of both. If one is under way and not finished,
   update both sides right after each other and keep both running until it is

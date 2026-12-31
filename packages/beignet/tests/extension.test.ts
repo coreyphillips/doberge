@@ -620,6 +620,26 @@ describe('@doberge/beignet/extension', function () {
 		}
 	});
 
+	it('an engine that would start a wallet with units in its channel without this module is refused too', async function () {
+		const NEEDED = 'finalProviderRequired:v1';
+		const undo = statesApi((own) => ({
+			...own,
+			surfaces: own.surfaces.filter((name) => name !== NEEDED)
+		}));
+		try {
+			for (const options of [wallet(), primary()]) {
+				const booted = await up(options);
+				const [slot] = booted.host.describe();
+				expect(slot.state).to.equal('failed');
+				expect(slot.error).to.match(
+					new RegExp(`Beignet \\d+\\.\\d+\\.\\d+ lacks ${NEEDED}\\.$`)
+				);
+			}
+		} finally {
+			undo();
+		}
+	});
+
 	it('a node it cannot work with ends the start of the daemon, as nobody would look after its channels', async function () {
 		if (!engineFits()) this.skip();
 		const booted = await up(wallet(), { attachOnly: true });

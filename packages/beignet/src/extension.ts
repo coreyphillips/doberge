@@ -107,7 +107,7 @@ export type {
 export type { AssetExtension } from './extension-types';
 
 /** The package's own. */
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 
 /** The reads come last: their step tells the app what the steps before it changed. */
 const PARTS: readonly ExtensionPart[] = [
@@ -127,7 +127,9 @@ const SURFACES = [
 	'assetSplice:v1',
 	'assetSpliceRecovery:v1',
 	'assetSplicePayments:v1',
-	'assetConversion:v1'
+	'assetConversion:v1',
+	// A wallet whose channel holds an asset does not start without a module.
+	'finalProviderRequired:v1'
 ];
 const PRIMARY_SURFACE = 'prepareForward';
 /** With an engine that has not even declared it, a channel closes by force alone. */

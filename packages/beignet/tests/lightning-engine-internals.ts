@@ -4,24 +4,15 @@ import { createRequire } from 'module';
 import { tmpdir } from 'os';
 import path from 'path';
 
-/**
- * The engine's networks of final wallets: undefined on an engine before
- * 0.47.12, whose final wallets are all on regtest.
- */
-const finalNetworks = ():
-	| {
-			bindFinalNetwork(holder: object, identity: string): void;
-			finalNetworkNamed(name: string): object | undefined;
-			turnOnMainnetRules(holder: object): void;
-	  }
-	| undefined => {
-	try {
-		const load = createRequire(__filename);
-		const lib = path.dirname(load.resolve('beignet/lightning'));
-		return load(path.join(lib, 'storage/final-wallet-network.js'));
-	} catch {
-		return undefined;
-	}
+/** The engine's networks of final wallets, which no entry of it exports. */
+const finalNetworks = (): {
+	bindFinalNetwork(holder: object, identity: string): void;
+	finalNetworkNamed(name: string): object | undefined;
+	turnOnMainnetRules(holder: object): void;
+} => {
+	const load = createRequire(__filename);
+	const lib = path.dirname(load.resolve('beignet/lightning'));
+	return load(path.join(lib, 'storage/final-wallet-network.js'));
 };
 /**
  * The engine's regtest, for its functions that take the wallet's network as
@@ -29,7 +20,7 @@ const finalNetworks = ():
  * not pick one for a caller that leaves it out.
  */
 export const regtestNetwork = (): object | undefined =>
-	finalNetworks()?.finalNetworkNamed('regtest');
+	finalNetworks().finalNetworkNamed('regtest');
 /**
  * Names the network on a test's stand-in for a final wallet's store, signer or
  * chain backend, as the engine names the wallet's network on its own. With
@@ -43,9 +34,8 @@ export const ofFinalWallet = <T extends object>(
 	const engine = finalNetworks();
 	// What a wallet seals as its identity: generation, node and network.
 	const identity = JSON.stringify([6, 'node', network]);
-	engine?.bindFinalNetwork(standIn, identity);
-	if (mainnetRules && network === 'regtest')
-		engine?.turnOnMainnetRules(standIn);
+	engine.bindFinalNetwork(standIn, identity);
+	if (mainnetRules && network === 'regtest') engine.turnOnMainnetRules(standIn);
 	return standIn;
 };
 export const onRegtest = <T extends object>(standIn: T): T =>

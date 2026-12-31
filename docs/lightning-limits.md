@@ -416,10 +416,10 @@ may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel))
 ### What holds
 
 - **On regtest, and early on mainnet.** Both ends need a new wallet of
-  generation 6. Beignet makes one on regtest, and on mainnet only once a release
-  of it is open for that: none was by 30 December 2026, and no channel had been
-  converted there. Nothing converts on signet or a testnet, and how an app's
-  existing wallet reaches a channel it can convert is not covered yet.
+  generation 6. Beignet makes one on regtest and, from 0.47.15, on mainnet. No
+  channel had been converted on mainnet by 30 December 2026. Nothing converts on
+  signet or a testnet, and how an app's existing wallet reaches a channel it can
+  convert is not covered yet.
 - **Small amounts on mainnet.** With the extension one conversion to an asset
   takes 100,000 to 1,000,000 sats there, its fee included, and all the wallets of
   a primary hold 5,000,000 sats' worth of its asset at the most. A primary sells
@@ -447,13 +447,8 @@ may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel))
   once a payment puts the primary at its reserve, the channel converts.
   `canConvert` says beforehand which side lacks how much, and
   `quoteConversion` refuses such a channel (`below-reserve`) before the
-  primary is asked. To bitcoin both count the opener's commitment fee at the
-  least feerate, since the node does not tell that of an asset channel, so a
-  side barely at its reserve can pass them and still be refused by the engine
-  at the start. Its quote then stays unused, and starts the conversion once a
-  payment has settled, while it lives. On such a channel under 54,600 sats it
-  can be the primary's node alone that refuses: the start then resolves and
-  ends, and its quote is used.
+  primary is asked. Both count the opener's commitment fee at the feerate that
+  the node lists for the channel.
   The same rule holds an asset splice: one whose result would
   leave either side below its reserve at the new capacity, as a splice
   that adds funds can while the peer holds less than a hundredth of it, is
@@ -552,39 +547,19 @@ may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel))
   `splitTreeActivationHeight` at block 1, so in the format mainnet has needed
   since that block: an opening, conversions both ways, the primary's cancel, a
   revert, force closes, a breach and the cooperative close. tapd v0.8.9
-  verified the proofs of each. Use Beignet 0.47.11 or later: the run needed
-  fixes that earlier releases lack. 0.47.9 added the plain channel that opens
-  ready to convert, the reserve rule and the hold of a refused adoption.
-  0.47.10 ended two limits: each chain read that failed while the node checked
-  an old conversion again was reported as an error, now one report after three
-  in a row (beignet#2383), and the coins of an opening or a splice that ended
-  were kept from funding again, but for one case ([below](#limits-still-open),
-  beignet#2311). 0.47.11 ends two more: a payment into a channel, or an
-  invoice over it, refused while the channel's last splice was being checked
-  again (beignet#2398), and a final wallet that could refuse to start after a
-  reboot (beignet#2399). Start each existing final wallet once on 0.47.11
-  before its machine reboots, so that it takes the new record. The engine can
-  no longer tell a clone or a snapshot of the whole volume from the original:
-  never start one beside it, and never go back to one.
-- **Going back, and moving to 0.47.9 or later.** While a channel of the private
-  splice profile, converted or not, is open and has taken a payment or a
-  splice, do not go back to an earlier build of this library or of
-  Beignet: close the channel first, and wait until its units are home. An
-  earlier build of this library cannot read a payment this one took or a
-  splice it finalized, nor claim a converted channel's outputs above its
-  seed, and an earlier Beignet cannot read an update round that 0.47.8 or
-  later ran. A channel held by a refused adoption
-  must be force closed, or leave the hold, before going back from Beignet
-  0.47.9: an
-  earlier Beignet cannot read the hold's rows, and refuses every wallet
-  send, open and splice, and that channel's force close, until the wallet
-  runs 0.47.9 again. Funds stay safe. A dual-funded opening that Beignet
-  0.47.10 ended before this side signed it stays on record as ended, and an
-  earlier Beignet does not know that it ended: do not go back from 0.47.10
-  on a wallet with such an opening. Before moving to 0.47.9 or later, let a
-  released conversion adopt and pending asset splices end: from 0.47.9 the
-  engine refuses at adoption a conversion whose opener is below its reserve
-  after the fee, and holds the channel.
+  verified the proofs of each.
+- **A wallet from before Beignet 0.47.11.** Start each such wallet once on the
+  new Beignet before its machine reboots, so that it takes a new record. Without
+  it the wallet can refuse to start after the reboot (beignet#2399).
+- **Never two copies of a wallet.** The engine cannot tell a clone or a snapshot
+  of the whole volume from the original: never start one beside it, and never go
+  back to one.
+- **Going back.** While a channel of the private splice profile, converted or
+  not, is open and has taken a payment or a splice, do not go back to an earlier
+  version of this library or of Beignet: close the channel first, and wait until
+  its units are home. An earlier one may not be able to read what this one wrote.
+  On mainnet, send the wallet's coins to another wallet as well: a Beignet before
+  0.47.15 refuses to start a wallet that was made for this there.
 
 ### What blocks
 
@@ -596,9 +571,9 @@ may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel))
   splice, conversion or cooperative close. It stays held, and its units
   come home by its force close, but for the deep reorganisation after
   payments below.
-- **A refused adoption holds the channel.** From Beignet 0.47.9, a
-  conversion whose adoption the engine refuses once its transaction is in
-  a block holds the channel: the node lists it `ERRORED`, with
+- **A refused adoption holds the channel.** A conversion whose adoption the
+  engine refuses once its transaction is in a block holds the channel: the node
+  lists it `ERRORED`, with
   `htlcUsable: false` and `conversion.held: true`, and
   `conversionStatus(channelId)` reads `held: true` with `hold: 'refused'`.
   So does the service's `channels()` row of a channel of the profile
@@ -609,8 +584,6 @@ may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel))
   held until it is force closed,
   its transaction leaves the chain, or a restart finds the adoption's
   rules passing. Force close it through the node to bring its funds home.
-  An upgrade can cause it (see "Going back"). Before 0.47.9 such a channel
-  stayed listed `NORMAL` on its spent funding.
 - **A seed mismatch stops payments for good.** Once both sides have paid
   over a converted channel, the wallet checks the engine's record of the
   channel's first state against its own. If they differ, it refuses that
@@ -670,8 +643,8 @@ For any wallet:
   disagrees with the candidate or chain", and for a conversion says so to
   the host's `onError` (`ERR_BEIGNET_LN_CONVERSION_REFUSED`), a verify's
   refusal as well as a confirm's. The newer check asks a verify again at
-  once. From Beignet 0.47.8 the engine asks a confirm again at once too, a
-  bounded number of times, and reports it to the node's `onError` only when
+  once. The engine asks a confirm again at once too, a bounded number of
+  times, and reports it to the node's `onError` only when
   it does not ask again at once; a later check then asks. It is benign:
   nothing is lost, and the conversion or splice is taken at a later ask. An
   app need not show this text to its user.
@@ -686,41 +659,35 @@ For any wallet:
   `htlcUsable: true` though the channel takes no payment; if it came at
   the adoption, the other side's payments over the channel stall. Nothing
   is lost: force close the channel.
-- **Coins of an opening or splice that ended** (beignet#2311). From Beignet
-  0.47.10 the coins of a dual-funded opening or a splice that ended without
-  confirming can fund another channel, splice or conversion again. An
-  opening's come back when the peer drops it, or this side force closes it,
-  before this side's signature left; a splice's when it is aborted before
-  then, and in any case once a close of its channel is 6 blocks deep. One
-  case is left. Once this side's signature has left, and only another input
-  of the transaction was spent elsewhere, nothing proves the transaction
-  dead, so its coins stay held, for ordinary sends too: a splice's until a
-  close of its channel is 6 blocks deep, an opening's for good. Before
-  0.47.10 they could not fund a channel again once this side was asked to
-  sign ("Opening signer transcript changed").
+- **Coins of an opening or splice that ended** (beignet#2311). The coins of a
+  dual-funded opening or a splice that ended without confirming can fund another
+  channel, splice or conversion again. An opening's come back when the peer
+  drops it, or this side force closes it, before this side's signature left; a
+  splice's when it is aborted before then, and in any case once a close of its
+  channel is 6 blocks deep. One case is left: this side's signature has left,
+  and another transaction has spent one of the other inputs. Under mainnet's
+  rules Beignet frees the coins of its own openings and splices once that spend
+  is 6 blocks deep. On a regtest without those rules they stay held, for ordinary
+  sends too: a splice's until a close of its channel is 6 blocks deep, an
+  opening's for good. What this library reserved for an opening or a splice with
+  units, the units and the coins beside them, stays reserved either way.
 - **A splice whose coin another transaction has spent.** Once both sides have
   signed the units of a splice, neither can give it up. If one of its coins is
   spent elsewhere after that, both sign it to the end all the same. It cannot
   confirm while the other transaction stands. The channel pays and is paid with
   the funding that it has, but it takes no other splice, no conversion and no
-  cooperative close, and only a force close ends it. With a peer on an earlier
-  version of this library the channel takes no payment either.
+  cooperative close, and only a force close ends it. With a peer on version
+  0.1.0 of this library the channel takes no payment either.
 - **The listing after a force close.** After a force close of an asset
   channel of the private splice profile, a converted one among them, the
   channel lists `recovery: 'complete'` once
   the engine reads the close recovered: every output of this wallet's on
   it spent 6 blocks deep and each asset payout imported. It reads so at
   once after a restart. `forgetChannel()` then drops the row, as it does a
-  cooperative close's once imported, and the row stays dropped. This needs
-  an engine that carries beignet#2360, Beignet 0.47.9 and later. With an
-  earlier engine the channel lists `recovery: 'pending'` even once every
-  unit is home, as does a side with no free units whose close had an HTLC
-  carrying units, and `forgetChannel()` refuses the row of every force
-  close, a side's with no units too. Nothing is lost: the units are claimed
-  and in the balance. On any engine a close the engine never reads
-  recovered stays `pending` for good: one with an output nobody spends,
-  such as a received HTLC the payer never times out, and one of this
-  wallet's own revoked commitments. An app should not read a `pending` that
+  cooperative close's once imported, and the row stays dropped. A close the
+  engine never reads recovered stays `pending` for good: one with an output
+  nobody spends, such as a received HTLC the payer never times out, and one of
+  this wallet's own revoked commitments. An app should not read a `pending` that
   lasts on such a channel as funds still coming home. A channel closed on a
   conversion's candidate before the conversion locked can list `complete`,
   and be forgotten, before this wallet's own outputs on the candidate, such
@@ -950,20 +917,19 @@ cooperatively ([how it works](./beignet.md#a-cooperative-close)). The extension
 turns it on for every app ([its routes](./beignet.md#closing-the-channel)). It
 does not cover these:
 
-- **A close `closeChannel` did not start.** One the peer starts, or one asked
-  of the engine directly, as the daemon's `POST /channel/close` does, is
-  checked first by a Beignet later than 0.47.13 only. With an earlier one, an
-  opener that cannot pay, or a taproot address this wallet has no key for,
-  leaves the channel closing, and only a force close ends it.
+- **A peer on an earlier Beignet.** This side checks every close first, also one
+  that the peer starts, or that is asked of the engine directly, as the daemon's
+  `POST /channel/close` does. A Beignet before 0.47.14 does not. If the peer has
+  one and cannot finish the close, the channel stays closing, and only a force
+  close ends it.
 - **The fee.** It is fixed when the close is signed, and is not raised after.
 - **A host without `assetSplicePayments`.** The service neither lists these
   channels nor closes them, by force either. The peer can still start a close,
   and the wallet brings its units back. Force close such a channel through the
   node.
-- **A wallet restored from a backup.** It cannot close cooperatively.
-  `closeChannel` says so first, and a Beignet later than 0.47.13 before any
-  other close too. A close that was signed but not yet imported when the backup
-  is used is not brought home.
+- **A wallet restored from a backup.** It cannot close cooperatively, and says so
+  before any close begins. A close that was signed but not yet imported when the
+  backup is used is not brought home.
 - **Turning the option off early.** It must stay on until every close is
   imported.
 - **A deep reorganisation.** A close that leaves the chain after 6 blocks is

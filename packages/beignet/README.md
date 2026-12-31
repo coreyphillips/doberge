@@ -22,7 +22,7 @@ Taproot Assets. The adapter has three entries:
 > phrase brings them home. A channel that both sides fund, and so the switch of
 > a channel between bitcoin and an asset, runs on regtest. On mainnet it is
 > early: it has [limits](https://github.com/coreyphillips/doberge/blob/main/docs/beignet.md#channels-on-mainnet),
-> and needs a Beignet that is open for it, which none was by 30 December 2026.
+> and needs Beignet 0.47.15 or later.
 > Read [what asset channels do not do](https://github.com/coreyphillips/doberge/blob/main/docs/lightning-limits.md)
 > first.
 
@@ -36,7 +36,7 @@ npm install @doberge/beignet doberge beignet@0.47
 ```
 
 `doberge` and `beignet` are peer dependencies: the adapter works on the
-host's own `Wallet` instance. It takes Beignet 0.47.11 or a later 0.47, and
+host's own `Wallet` instance. It takes Beignet 0.47.15 or a later 0.47, and
 exactly its own version of `doberge`, so update the two together.
 
 npm 12 does not build Beignet's SQLite module by itself. For a daemon or a
