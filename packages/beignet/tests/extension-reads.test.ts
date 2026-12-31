@@ -140,6 +140,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 				unit: null,
 				channel: null,
 				assetBalance: null,
+				sending: [],
 				arriving: [],
 				onChain: { assets: [], reason: null },
 				...both(NOTHING),
@@ -168,6 +169,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 				unit: 'bitcoin',
 				channel: { channelId, state: 'open', held: false, closing: false },
 				assetBalance: null,
+				sending: [],
 				arriving: [],
 				onChain: { assets: [], reason: null },
 				...both(NOTHING),
@@ -199,6 +201,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 				channel: { channelId, state: 'open', held: false, closing: false },
 				// How many payments its bitcoin carries, the engine does not say.
 				assetBalance: balance('600', { onChainUnits: '70' }),
+				sending: [],
 				arriving: [],
 				onChain: { assets: [unproved('70')], reason: null },
 				send: { maxUnits: '600', reason: null },
@@ -528,6 +531,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 						availableUnits: '0',
 						receivableUnits: '0'
 					}),
+					sending: [],
 					arriving: [],
 					onChain: { assets: [], reason: null },
 					...both(none('CHANNEL_HELD')),
@@ -596,6 +600,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 				unit: null,
 				channel: null,
 				assetBalance: null,
+				sending: [],
 				arriving: [],
 				onChain: { assets: [unproved('600')], reason: null },
 				...both(NOTHING)
@@ -627,6 +632,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 							receivableUnits: '0',
 							countedElsewhere: true
 						}),
+						sending: [],
 						arriving: [],
 						...both(none('CHANNEL_CLOSING')),
 						othersClosing: 0
@@ -696,6 +702,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 				unit: null,
 				channel: null,
 				assetBalance: null,
+				sending: [],
 				arriving: [],
 				onChain: { assets: [], reason: null },
 				...both({ maxUnits: null, reason: 'SEVERAL_CHANNELS' }),
@@ -729,6 +736,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 					unit: null,
 					channel: { channelId, state: 'open', held: false, closing: false },
 					assetBalance: balance(null, { reason: 'RECORDS_UNREADABLE' }),
+					sending: [],
 					arriving: [],
 					onChain: { assets: [], reason: null },
 					...both({ maxUnits: null, reason: 'RECORDS_UNREADABLE' }),
@@ -920,6 +928,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 									closing: true
 								},
 								assetBalance: null,
+								sending: [],
 								arriving: [
 									{
 										channelId,

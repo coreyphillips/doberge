@@ -5,9 +5,6 @@ import type {
 	AssetExtensionInfo,
 	AssetExtensionOnChain,
 	AssetExtensionOptions,
-	AssetExtensionReceive,
-	AssetExtensionReceiveQuote,
-	AssetExtensionSend,
 	AssetExtensionSendQuote,
 	AssetExtensionState
 } from '../src/extension';
@@ -31,64 +28,45 @@ import {
 	HELD,
 	invoiceFor,
 	offerUnits,
-	openWallet,
 	settle,
 	standIns,
 	START,
-	WAITS,
-	type Wallet
+	WAITS
 } from './extension-payments-fixture';
 import {
 	claim,
 	coinOf,
+	firstOfTwo,
 	put,
+	showing,
 	storesOf,
 	type Coin
 } from './extension-primary-fixture';
+import {
+	asks,
+	EXPIRY,
+	gone,
+	home,
+	moved,
+	openCase,
+	over,
+	pays,
+	phase,
+	placesOf,
+	preimageOf,
+	randomOf,
+	round,
+	says,
+	stored,
+	TIP,
+	type Case,
+	type Places
+} from './extension-units-fixture';
 import { keptClose, takenIn } from './lightning-close-service-fixture';
 import { FUNDED_ASSET } from './lightning-fakes';
-import { profileStore } from './lightning-profile-fixture';
 
-/** An invoice of 149 units, whose payment takes 150 with its fee. */
-const FACE = 1_499_900n;
-/** The tip when the tests begin. */
-const TIP = 500;
 const UNIT = unnamed(HELD);
 const ATTEMPT = 'a1'.repeat(32);
-
-/** Where the units are, as an app adds them up. */
-interface Places {
-	/** In a channel that still pays. */
-	channel: number;
-	arriving: number;
-	onChain: number;
-	/** In the rows of payments that say `sending`. */
-	sending: number;
-}
-const placesOf = async (wallet: Booted): Promise<Places> => {
-	const {
-		assetBalance,
-		arriving = [],
-		onChain
-	} = await wallet.get<Partial<AssetExtensionState>>('/state');
-	const { rows } = await wallet.get<AssetExtensionHistory>('/history');
-	const sum = (units: (string | null)[]): number =>
-		units.reduce((all, each) => all + Number(each), 0);
-	return {
-		channel: assetBalance?.countedElsewhere
-			? 0
-			: Number(assetBalance?.totalUnits ?? 0),
-		arriving: sum(arriving.map(({ units }) => units)),
-		onChain: sum(onChain!.assets!.map(({ units }) => units)),
-		sending: sum(
-			rows.flatMap((row) =>
-				row.kind === 'send' && row.phase === 'sending'
-					? [row.units, row.feeUnits]
-					: []
-			)
-		)
-	};
-};
 
 describe('the units that a close brings home, in @doberge/beignet/extension', function () {
 	this.timeout(60000);
@@ -108,37 +86,9 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 		running = [];
 	});
 
-	/** A wallet with 600 units in its channel, and what the chain and the engine say of it. */
-	interface Case {
-		wallet: Wallet;
-		channelId: string;
-		tip: number;
-		/** What the engine says of the end of a payment out, by its number in the channel. */
-		ends: Record<string, string>;
-		/** The units in the channel, of both sides. */
-		total: bigint;
-		/** The number of its last round. */
-		round: bigint;
-	}
 	const open = async (units = 600n): Promise<Case> => {
-		const wallet = await openWallet({ channel: { units: [units, 400n] } });
-		running.push(wallet);
-		const c: Case = {
-			wallet,
-			channelId: wallet.channel.info.channelId.toString('hex'),
-			tip: TIP,
-			ends: {},
-			total: units + 400n,
-			round: 1n
-		};
-		Object.assign(wallet.node, {
-			getCurrentBlockHeight: () => c.tip,
-			getChannelManager: () => ({
-				assetPaymentsOfferedEnd: (_: Buffer, id: bigint) => ({
-					end: c.ends[String(id)] ?? 'offered'
-				})
-			})
-		});
+		const c = await openCase(units);
+		running.push(c.wallet);
 		return c;
 	};
 	/** The places now, and again after the daemon was stopped and started. What is left out is 0. */
@@ -147,7 +97,7 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 		step: string,
 		places: Partial<Places>
 	): Promise<void> => {
-		const all = { channel: 0, arriving: 0, onChain: 0, sending: 0, ...places };
+		const all = { channel: 0, sending: 0, arriving: 0, onChain: 0, ...places };
 		expect(await placesOf(c.wallet), step).to.deep.equal(all);
 		c.wallet = await again(c.wallet);
 		running.push(c.wallet);
@@ -155,122 +105,34 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			all
 		);
 	};
-	const says = ({ wallet }: Case, state: string): void => {
-		Object.assign(wallet.channel.info, { state });
-		Object.assign(wallet.channels[0], { state });
-	};
-	/** The host has written down a round that leaves this side `local` units, beside these payments. */
-	const round = (c: Case, local: bigint, ...htlcs: StoredHtlc[]): void => {
-		const { info } = c.wallet.channel;
-		const next = (side: string): bigint =>
-			BigInt(htlcs.filter(({ offeredBy }) => offeredBy === side).length);
-		const inside = htlcs.reduce(
-			(all, { allocations }) => all + BigInt(allocations![0].units),
-			0n
-		);
-		c.round += 1n;
-		profileStore(hostStore(c.wallet.rows), {
-			channelId: info.channelId,
-			initiator: true,
-			fundingSatoshis: Number(
-				(info.localBalanceMsat + info.remoteBalanceMsat) / 1000n
-			),
-			assets: [{ assetId: FUNDED_ASSET, local: 1n, peer: c.total - 1n }],
-			head: {
-				stateNumber: c.round,
-				balances: [
-					{ assetId: FUNDED_ASSET, local, peer: c.total - local - inside }
-				],
-				htlcs,
-				next: { local: next('local'), peer: next('peer') }
-			}
-		});
-	};
-	const stored = (
-		offeredBy: 'local' | 'peer',
-		id: number,
-		paymentHash: string,
-		units: bigint
-	): StoredHtlc => ({
-		id: String(id),
-		offeredBy,
-		amountMsat: '355000',
-		paymentHash,
-		cltvExpiry: 600,
-		allocations: [{ assetId: HELD, units: String(units) }]
-	});
-
-	/** Sends 150 units, the fee included: the payment of that number in the channel. */
-	const pays = async (c: Case, id = 0): Promise<StoredHtlc> => {
-		const { bolt11, paymentHash } = invoiceFor(c.wallet, FACE, 0x41 + id);
-		const { quoteId, totalUnits } =
-			await c.wallet.post<AssetExtensionSendQuote>('/send/quote', {
-				request: bolt11
-			});
-		const { phase } = await c.wallet.post<AssetExtensionSend>('/send', {
-			quoteId,
-			maxUnits: totalUnits
-		});
-		expect([phase, totalUnits]).to.deep.equal(['sending', '150']);
-		return stored('local', id, paymentHash, 150n);
-	};
-	/** The primary offers 40 units for an invoice. `arrive` makes them the wallet's for good. */
+	/** The primary offers units for an invoice. `arrive` makes them the wallet's for good. */
 	const paidIn = async (
-		c: Case
-	): Promise<{ htlc: StoredHtlc; arrive(): Promise<void> }> => {
-		const quote = await c.wallet.post<AssetExtensionReceiveQuote>(
-			'/receive/quote',
-			{ assetId: HELD, amountUnits: '40' }
-		);
-		const { paymentHash } = await c.wallet.post<AssetExtensionReceive>(
-			'/receive',
-			{ quoteId: quote.quoteId }
-		);
-		const asked = { quoteId: quote.quoteId, paymentHash };
-		const [id] = offerUnits(c.wallet, asked, [40n]);
+		c: Case,
+		units = 40n
+	): Promise<{
+		htlc: StoredHtlc;
+		preimage: Buffer;
+		arrive(): Promise<void>;
+	}> => {
+		const { preimage, ...asked } = await asks(c, units);
+		const [id] = offerUnits(c.wallet, asked, [units]);
 		return {
-			htlc: stored('peer', Number(id), paymentHash, 40n),
+			htlc: stored('peer', Number(id), asked.paymentHash, units),
+			preimage,
 			async arrive(): Promise<void> {
-				settle(c.wallet, asked, id, 40n);
-				await phase(c, paymentHash, 'paid');
+				settle(c.wallet, asked, id, units);
+				await phase(c, asked.paymentHash, 'paid');
 			}
 		};
 	};
-	/** Waits until the row of a payment says so. */
-	const phase = ({ wallet }: Case, hash: string, word: string): Promise<void> =>
-		wallet.until(async () => {
-			const { rows } = await wallet.get<AssetExtensionHistory>('/history');
-			return rows.some(
-				(row) =>
-					'paymentHash' in row && row.paymentHash === hash && row.phase === word
-			);
-		}, `a payment that is ${word}`);
 	/** The chain has given a payment out back, as deep as the engine wants it. */
 	const fails = async (c: Case, htlc: StoredHtlc): Promise<void> => {
 		end(c.wallet, undefined, [BigInt(htlc.id)]);
 		c.ends[htlc.id] = 'timed-out';
 		await phase(c, htlc.paymentHash, 'failed');
 	};
-	/** The first confirmation of a claim: the host makes the record of its output, and then writes down the block. */
-	const home = async (
-		c: Case,
-		index: number,
-		coin: Coin,
-		height = c.tip
-	): Promise<void> => {
-		await put(c.wallet, coin, { spentExternally: false });
-		claim(c.wallet, c.channelId, index, coin, height);
-	};
-	/** Its block goes: the host marks the record, and the claim is in none. */
-	const gone = async (c: Case, index: number, coin: Coin): Promise<void> => {
-		moved(c, index, coin);
-		await put(c.wallet, coin, { spentExternally: true });
-	};
-	/** Another block is at its height, and nobody can tell more: where a node proves blocks the host leaves the record. */
-	const moved = (c: Case, index: number, coin: Coin): void =>
-		claim(c.wallet, c.channelId, index, coin);
 
-	describe('are in the channel, on their way or home, and in the row of a payment while the chain decides it', () => {
+	describe('are in the channel, in a payment out, on their way or home, by one answer', () => {
 		it('where this wallet closes alone, with a payment out under way', async () => {
 			const c = await open();
 			await at(c, 'open', { channel: 600 });
@@ -279,140 +141,261 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			round(c, 450n, htlc);
 			await at(c, 'in a round', { channel: 450, sending: 150 });
 			says(c, 'FORCE_CLOSED');
-			await at(c, 'closed', { arriving: 450, sending: 150 });
-			// Its time is up, and the first of its two transactions is deep enough.
-			// The engine says so before the row does.
+			await at(c, 'closed', { sending: 150, arriving: 450 });
+			const parent = firstOfTwo(
+				c.wallet,
+				c.channelId,
+				await coinOf(9, 150n, 330n, c.tip, EXPIRY)
+			);
+			await at(c, 'its time is up', { sending: 150, arriving: 450 });
+			// The first of its two transactions is deep enough. The engine says so
+			// before the row in the history does.
 			c.ends[htlc.id] = 'timed-out';
-			await at(c, 'about to be given back', { arriving: 450, sending: 150 });
+			await at(c, 'about to be given back', { arriving: 600 });
 			await fails(c, htlc);
 			await at(c, 'given back', { arriving: 600 });
 			const balance = await coinOf(1, 450n, 5_000n, c.tip);
 			const payment = await coinOf(2, 150n, 330n, c.tip);
 			claim(c.wallet, c.channelId, 0, balance);
-			claim(c.wallet, c.channelId, 1, payment);
+			claim(c.wallet, c.channelId, 1, payment, undefined, parent);
 			await at(c, 'claimed', { arriving: 600 });
 			await put(c.wallet, balance);
 			await at(c, 'its block not written down yet', { arriving: 600 });
 			await home(c, 0, balance);
 			await at(c, 'the balance home', { arriving: 150, onChain: 450 });
-			await home(c, 1, payment);
+			await home(c, 1, payment, parent);
 			await at(c, 'both home', { onChain: 600 });
-			await gone(c, 0, balance);
-			await at(c, 'its block gone', { arriving: 450, onChain: 150 });
-			await home(c, 0, balance);
-			await at(c, 'in the next block', { onChain: 600 });
-			moved(c, 0, balance);
-			await at(c, 'its block replaced', { arriving: 450, onChain: 150 });
-			await home(c, 0, balance);
-			await at(c, 'in another one', { onChain: 600 });
-			Object.assign(c.wallet.channel.info, { closeRecovered: true });
+			for (const goes of [gone, moved]) {
+				await goes(c, 0, balance);
+				await at(c, `${goes.name}`, { arriving: 450, onChain: 150 });
+				await home(c, 0, balance);
+				await at(c, 'in the next block', { onChain: 600 });
+			}
+			over(c);
 			await at(c, 'over', { onChain: 600 });
 			// So deep that nobody looks for it, and still it goes.
-			await gone(c, 1, payment);
-			await at(c, 'gone after that', { arriving: 150, onChain: 450 });
-			await home(c, 1, payment);
-			await at(c, 'home for good', { onChain: 600 });
+			for (const goes of [gone, moved]) {
+				await goes(c, 0, balance);
+				await at(c, `${goes.name} after that`, { arriving: 450, onChain: 150 });
+				await home(c, 0, balance);
+				await at(c, 'home for good', { onChain: 600 });
+			}
 			await put(c.wallet, balance, { spent: true });
 			await at(c, 'sent on', { onChain: 150 });
 		});
 
 		it('where this wallet closes alone, with a payment in under way', async () => {
 			const c = await open();
-			const { htlc, arrive } = await paidIn(c);
+			const { htlc, preimage, arrive } = await paidIn(c);
 			round(c, 600n, htlc);
 			await at(c, 'offered', { channel: 600 });
 			says(c, 'FORCE_CLOSED');
 			await at(c, 'closed', { arriving: 600 });
-			// The transaction that shows its preimage is deep enough.
+			const parent = firstOfTwo(
+				c.wallet,
+				c.channelId,
+				showing(await coinOf(9, 40n), preimage)
+			);
+			await at(c, 'its preimage shown', { arriving: 640 });
 			await arrive();
 			await at(c, 'paid', { arriving: 640 });
 			await home(c, 0, await coinOf(1, 600n));
 			await at(c, 'the balance home', { arriving: 40, onChain: 600 });
-			await home(c, 1, await coinOf(2, 40n));
+			await home(c, 1, await coinOf(2, 40n), parent);
 			await at(c, 'both home', { onChain: 640 });
 		});
 
-		it('where the other side closes alone, which pays every claim at once and ends no payment before its claim is deep', async () => {
+		it('where the other side closes alone, which pays every claim at once, long before the engine has a payment as ended', async () => {
 			const c = await open();
 			const out = await pays(c);
-			const { htlc, arrive } = await paidIn(c);
+			const { htlc, preimage, arrive } = await paidIn(c);
 			round(c, 450n, out, htlc);
 			await at(c, 'open', { channel: 450, sending: 150 });
 			says(c, 'FORCE_CLOSED');
-			await at(c, 'closed', { arriving: 450, sending: 150 });
-			const coins = await Promise.all(
-				[450n, 150n, 40n].map((units, i) => coinOf(i + 1, units, 1_000n, TIP))
-			);
-			for (const [index, coin] of coins.entries()) await home(c, index, coin);
-			await at(c, 'all home', { onChain: 450, sending: 150 });
-			// Their bitcoin is the wallet's from the first confirmation on.
+			await at(c, 'closed', { sending: 150, arriving: 450 });
+			const balance = await coinOf(1, 450n, 1_000n, TIP);
+			const payment = await coinOf(2, 150n, 1_000n, TIP, EXPIRY);
+			const paid = showing(await coinOf(3, 40n, 1_000n, TIP), preimage);
+			claim(c.wallet, c.channelId, 2, paid);
+			await at(c, 'one claimed', { sending: 150, arriving: 490 });
+			for (const [index, coin] of [balance, payment, paid].entries())
+				await home(c, index, coin);
+			await at(c, 'all home', { onChain: 640 });
+			// All of it can be sent, whatever the rows of the payments say.
 			const row = async (): Promise<AssetExtensionOnChain> => {
 				const { onChain } = await c.wallet.get<AssetExtensionState>('/state');
 				expect(onChain.assets).to.have.length(1);
 				return onChain.assets![0];
 			};
 			expect(await row()).to.include({
-				units: '450',
-				sendableUnits: '450',
+				units: '640',
+				sendableUnits: '640',
 				sats: 3_000
 			});
-			moved(c, 1, coins[1]);
-			await at(c, 'one block replaced', { onChain: 450, sending: 150 });
-			expect(await row()).to.include({ units: '450', sats: 2_000 });
-			await home(c, 1, coins[1]);
-			expect(await row()).to.include({ units: '450', sats: 3_000 });
+			moved(c, 1, payment);
+			await at(c, 'one block replaced', { sending: 150, onChain: 490 });
+			expect(await row()).to.include({ units: '490', sats: 2_000 });
+			await home(c, 1, payment);
 			c.tip = TIP + 5;
-			await at(c, 'six confirmations', { onChain: 450, sending: 150 });
+			await at(c, 'six confirmations', { onChain: 640 });
 			await fails(c, out);
 			await arrive();
 			await at(c, 'both decided', { onChain: 640 });
 		});
 
-		it('and no row hides units for good: past the depth at which a payment ends they show', async () => {
-			const c = await open();
-			round(c, 450n, await pays(c));
-			says(c, 'FORCE_CLOSED');
-			const payment = await coinOf(1, 150n, 1_000n, TIP);
-			await home(c, 0, payment);
-			c.tip = TIP + 5;
-			await at(c, 'at that depth', { arriving: 450, sending: 150 });
-			c.tip = TIP + 6;
-			await at(c, 'past it', { arriving: 450, onChain: 150, sending: 150 });
+		it('where a payment has failed and the other side has not revoked the round before, in the channel and after a close there', async () => {
+			for (const last of [true, false]) {
+				const c = await open();
+				const htlc = await pays(c);
+				round(c, 450n, htlc);
+				await at(c, 'in a round', { channel: 450, sending: 150 });
+				// The engine lists it until the other side revokes, and its row says so.
+				round(c, 600n);
+				await at(c, 'failed', { channel: 600 });
+				says(c, 'FORCE_CLOSED');
+				await at(c, 'closed', { arriving: 600 });
+				if (last) await home(c, 0, await coinOf(1, 600n, 5_000n, c.tip));
+				else {
+					// The round before confirms, with the payment on it.
+					await home(c, 3, await coinOf(1, 450n, 5_000n, c.tip));
+					await at(c, 'the balance home', { arriving: 150, onChain: 450 });
+					c.tip = EXPIRY + 1;
+					await at(c, 'its time up', { arriving: 150, onChain: 450 });
+					await home(c, 2, await coinOf(2, 150n, 355n, c.tip, EXPIRY));
+				}
+				await at(c, 'home', { onChain: 600 });
+				c.tip += 6;
+				await at(c, 'deep', { onChain: 600 });
+				await fails(c, htlc);
+				await at(c, 'ended', { onChain: 600 });
+			}
 		});
 
-		it('where the balance and two payments are of one size', async () => {
-			const c = await open(450n);
+		it('where the balance and two payments are of one size, whichever comes home first', async () => {
+			for (const early of [true, false]) {
+				const c = await open(450n);
+				const first = await pays(c);
+				round(c, 300n, first);
+				const second = await pays(c, 1);
+				round(c, 150n, first, second);
+				await at(c, 'open', { channel: 150, sending: 300 });
+				says(c, 'FORCE_CLOSED');
+				await at(c, 'closed', { sending: 300, arriving: 150 });
+				const balance = await coinOf(3, 150n, 1_000n, TIP);
+				if (early) {
+					await home(c, 3, balance);
+					c.tip = TIP + 40;
+					await at(c, 'the balance home', { sending: 300, onChain: 150 });
+				}
+				const at1 = early ? { onChain: 150 } : { arriving: 150 };
+				const on = (units: number): Partial<Places> => ({
+					...at1,
+					onChain: (at1.onChain ?? 0) + units
+				});
+				c.tip = EXPIRY + 1;
+				await home(c, 1, await coinOf(1, 150n, 1_000n, c.tip, EXPIRY));
+				await at(c, 'one back', { ...on(150), sending: 150 });
+				await fails(c, first);
+				await at(c, 'which is decided', { ...on(150), sending: 150 });
+				await home(c, 2, await coinOf(2, 150n, 1_000n, c.tip, EXPIRY));
+				await at(c, 'both back', on(300));
+				await fails(c, second);
+				await at(c, 'both decided', on(300));
+				await home(c, 3, balance);
+				await at(c, 'all home', { onChain: 450 });
+			}
+		});
+
+		it('where the other side takes one of two payments of one size, and the second comes back', async () => {
+			const c = await open(1_000n);
 			const first = await pays(c);
-			round(c, 300n, first);
 			const second = await pays(c, 1);
-			round(c, 150n, first, second);
-			await at(c, 'open', { channel: 150, sending: 300 });
+			round(c, 700n, first, second);
 			says(c, 'FORCE_CLOSED');
-			await at(c, 'closed', { arriving: 150, sending: 300 });
-			const [a, b, balance] = await Promise.all(
-				[1, 2, 3].map((n) => coinOf(n, 150n, 1_000n, TIP))
-			);
-			await home(c, 1, a);
-			await at(c, 'one home', { onChain: 150, sending: 300 });
-			await home(c, 2, b);
-			await at(c, 'two home', { onChain: 150, sending: 300 });
-			await fails(c, first);
-			await at(c, 'one decided', { onChain: 300, sending: 150 });
+			await home(c, 3, await coinOf(1, 700n, 5_000n, c.tip));
+			await at(c, 'the balance home', { sending: 300, onChain: 700 });
+			end(c.wallet, preimageOf(0), [0n]);
+			await phase(c, first.paymentHash, 'paid');
+			await at(c, 'one taken', { sending: 150, onChain: 700 });
+			c.tip = EXPIRY + 1;
+			await home(c, 2, await coinOf(2, 150n, 355n, c.tip, EXPIRY));
+			await at(c, 'the other back', { onChain: 850 });
 			await fails(c, second);
-			await at(c, 'both decided', { arriving: 150, onChain: 300 });
-			await home(c, 0, balance);
-			await at(c, 'all home', { onChain: 450 });
+			await at(c, 'ended', { onChain: 850 });
+		});
+
+		it('where the claims of two payments and the balance are alike, by what each claim is of', async () => {
+			// Of this wallet's own commitment the first of two transactions tells it.
+			const c = await open(300n);
+			round(c, 150n, await pays(c));
+			says(c, 'FORCE_CLOSED');
+			await at(c, 'closed', { sending: 150, arriving: 150 });
+			await home(
+				c,
+				1,
+				await coinOf(1, 150n),
+				firstOfTwo(
+					c.wallet,
+					c.channelId,
+					await coinOf(9, 150n, 330n, 1, EXPIRY)
+				)
+			);
+			await at(c, 'the payment home', { arriving: 150, onChain: 150 });
+			await home(c, 0, await coinOf(2, 150n));
+			await at(c, 'both home', { onChain: 300 });
+
+			// One that came in shows its preimage. An engine gives its claim a lock time too.
+			const d = await open(300n);
+			const out = await pays(d);
+			const { htlc, preimage } = await paidIn(d, 150n);
+			round(d, 150n, out, htlc);
+			says(d, 'FORCE_CLOSED');
+			const paid = showing(await coinOf(1, 150n, 1_000n, TIP, TIP), preimage);
+			await home(d, 1, paid);
+			await at(d, 'one in home', { sending: 150, arriving: 150, onChain: 150 });
+			await home(d, 0, await coinOf(2, 150n));
+			await at(d, 'the balance home', { sending: 150, onChain: 300 });
 		});
 
 		it('where a payment under way is on no commitment, and comes home inside the balance', async () => {
 			const c = await open();
 			const htlc = await pays(c);
 			says(c, 'FORCE_CLOSED');
-			await at(c, 'closed', { arriving: 450, sending: 150 });
+			await at(c, 'closed', { sending: 150, arriving: 450 });
 			await home(c, 0, await coinOf(1, 600n, 1_000n, TIP));
-			await at(c, 'home', { onChain: 450, sending: 150 });
+			await at(c, 'home', { onChain: 600 });
 			await fails(c, htlc);
 			await at(c, 'decided', { onChain: 600 });
+		});
+
+		it('where a payment has no row in the history, and where nobody can tell how one ended', async () => {
+			const c = await open();
+			const hash = 'd4'.repeat(32);
+			round(c, 450n, stored('local', 0, hash, 150n));
+			await at(c, 'sent past the module', { channel: 450, sending: 150 });
+			says(c, 'FORCE_CLOSED');
+			await at(c, 'closed', { sending: 150, arriving: 450 });
+			c.ends['0'] = 'timed-out';
+			await at(c, 'back', { arriving: 600 });
+
+			const d = await open();
+			const htlc = await pays(d);
+			round(d, 450n, htlc);
+			calls.put('payment', (real, which) => ({
+				...(real(which) as object),
+				status: 'pending',
+				engineHasNoRecord: true
+			}));
+			d.wallet.node.emit('block:processed', d.tip);
+			await phase(d, htlc.paymentHash, 'uncertain');
+			await at(d, 'uncertain', { channel: 450, sending: 150 });
+			says(d, 'FORCE_CLOSED');
+			await at(d, 'uncertain and closed', { sending: 150, arriving: 450 });
+			await home(d, 1, await coinOf(1, 150n, 355n, TIP, EXPIRY));
+			await at(d, 'its claim home', { arriving: 450, onChain: 150 });
+			await home(d, 0, await coinOf(2, 450n));
+			over(d);
+			await at(d, 'over', { onChain: 600 });
 		});
 
 		it('where a payment that failed is made again elsewhere', async () => {
@@ -433,7 +416,11 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			c.wallet.node.channels.unshift(...c.wallet.node.channels.splice(-1));
 			c.wallet.channels.unshift(...c.wallet.channels.splice(-1));
 			expect(c.wallet.channels[0].channelId).to.deep.equal(next);
-			const { bolt11 } = invoiceFor({ clock: { ms: START } }, FACE, 0x41);
+			const { bolt11 } = invoiceFor(
+				{ clock: { ms: START } },
+				1_499_900n,
+				preimageOf(0)[0]
+			);
 			const { quoteId, totalUnits } =
 				await c.wallet.post<AssetExtensionSendQuote>('/send/quote', {
 					request: bolt11
@@ -442,28 +429,45 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			// What the first try took is on its way still.
 			await at(c, 'the second try', {
 				channel: 350,
-				arriving: 600,
-				sending: 150
+				sending: 150,
+				arriving: 600
 			});
 		});
 
 		it('where the other side closes on an old state: what comes home comes off, and it can be more', async () => {
 			const c = await open();
-			says(c, 'FORCE_CLOSED');
-			await home(c, 0, await coinOf(1, 500n));
-			await at(c, 'the balance of then', { arriving: 100, onChain: 500 });
-			await home(c, 1, await coinOf(2, 400n));
-			await at(c, 'and the penalty', { onChain: 900 });
-		});
-
-		it('where it does so with a payment under way, whose row stands for no more than came beyond the balance', async () => {
-			const c = await open();
 			round(c, 450n, await pays(c));
 			says(c, 'FORCE_CLOSED');
 			await home(c, 0, await coinOf(1, 500n, 1_000n, TIP));
-			await at(c, 'the balance of then', { onChain: 450, sending: 150 });
+			await at(c, 'the balance of then', { sending: 100, onChain: 500 });
 			await home(c, 1, await coinOf(2, 400n, 1_000n, TIP));
-			await at(c, 'and the penalty', { onChain: 750, sending: 150 });
+			await at(c, 'and the penalty', { onChain: 900 });
+		});
+
+		it('where another transaction closes the channel after a reorganisation, and the claims of the first are in no block for good', async () => {
+			for (const goes of [gone, moved]) {
+				const c = await open();
+				says(c, 'FORCE_CLOSED');
+				c.tip = TIP + 2;
+				const theirs = await coinOf(1, 600n, 5_000n, c.tip);
+				await home(c, 0, theirs);
+				await at(c, 'home', { onChain: 600 });
+				await goes(c, 0, theirs);
+				await at(c, `the blocks ${goes.name}`, { arriving: 600 });
+				c.tip = TIP + 150;
+				const ours = await coinOf(2, 600n, 5_000n, c.tip);
+				await home(c, 1, ours);
+				await at(c, 'home by the other', { onChain: 600 });
+				c.tip += 6;
+				over(c);
+				await at(c, 'over', { onChain: 600 });
+				// Of the claims that are in no block no more comes than is missing.
+				await goes(c, 1, ours);
+				await at(c, 'gone again', { arriving: 600 });
+				await home(c, 1, ours);
+				c.tip += 5_000;
+				await at(c, 'a month later', { onChain: 600 });
+			}
 		});
 
 		it('where both sides close, from the asking on until the host has taken them in', async () => {
@@ -506,7 +510,7 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 				const coin = await coinOf(1, 600n);
 				const comes = async (): Promise<void> => {
 					await home(c, 0, coin);
-					Object.assign(c.wallet.channel.info, { closeRecovered: true });
+					over(c);
 				};
 				let asked = 0;
 				prototype.listUtxos = async function () {
@@ -519,9 +523,9 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 				try {
 					expect(await placesOf(c.wallet), when).to.deep.equal({
 						channel: 0,
+						sending: 0,
 						arriving: when === 'before' ? 0 : 600,
-						onChain: when === 'before' ? 600 : 0,
-						sending: 0
+						onChain: when === 'before' ? 600 : 0
 					});
 				} finally {
 					prototype.listUtxos = listUtxos;
@@ -538,8 +542,54 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			await home(c, 0, coin);
 			await put(c.wallet, coin, { spentExternally: true });
 			await at(c, 'spent elsewhere', { arriving: 600 });
-			Object.assign(c.wallet.channel.info, { closeRecovered: true });
+			over(c);
 			await at(c, 'over', {});
+		});
+	});
+
+	describe('what payments out carry', () => {
+		it('has a row for each asset, over every channel, beside what the channel has', async () => {
+			const c = await open();
+			const state = (): Promise<AssetExtensionState> =>
+				c.wallet.get<AssetExtensionState>('/state');
+			expect((await state()).sending).to.deep.equal([]);
+			round(c, 450n, await pays(c));
+			const row = { assetId: HELD, unit: UNIT };
+			const { sending, assetBalance } = await state();
+			expect(sending).to.deep.equal([{ ...row, units: '150' }]);
+			expect(assetBalance).to.include({ totalUnits: '450' });
+			const hash = 'd4'.repeat(32);
+			asset(c.wallet, 0x55, {
+				units: [60n, 0n],
+				htlcs: [
+					stored('local', 0, hash, 7n),
+					stored('peer', 0, 'd5'.repeat(32), 5n)
+				],
+				info: { state: 'FORCE_CLOSED' },
+				row: { state: 'FORCE_CLOSED' }
+			});
+			expect((await state()).sending).to.deep.equal([{ ...row, units: '157' }]);
+		});
+
+		it('is known of an open channel also where nobody can say what is home', async () => {
+			const c = await open();
+			round(c, 450n, await pays(c));
+			asset(c.wallet, 0x55, {
+				htlcs: [stored('local', 0, 'd4'.repeat(32), 7n)],
+				info: { state: 'FORCE_CLOSED' },
+				row: { state: 'FORCE_CLOSED' }
+			});
+			await put(c.wallet, await coinOf(1, 5n));
+			const view = viewOf(c.wallet.rows);
+			for (const { key } of view.list('t/asset/')) view.set(key, '{');
+			const { sending, arriving, onChain } =
+				await c.wallet.get<AssetExtensionState>('/state');
+			expect(onChain.assets).to.equal(null);
+			// The row of the one that closes stands for all of it, its payment too.
+			expect(arriving.map(({ units }) => units)).to.deep.equal([null]);
+			expect(sending).to.deep.equal([
+				{ assetId: HELD, unit: UNIT, units: '150' }
+			]);
 		});
 	});
 
@@ -762,6 +812,125 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 						expect(await coming(), name).to.deep.equal([]);
 					}
 					calls.undo();
+				}
+			});
+
+			it('is right after any order of claims, of blocks that go, and of the one side of it and the other', async () => {
+				for (let seed = 1; seed <= 60; seed++) {
+					const { below, chance, pick } = randomOf(seed);
+					const direction = pick(['to-asset', 'to-plain'] as const);
+					const role = pick(['taker', 'giver'] as const);
+					const gives = {
+						nothing: direction === 'to-asset' ? 0n : 600n,
+						everything:
+							direction === 'to-asset'
+								? role === 'taker'
+									? 5_000n
+									: 200n
+								: role === 'taker'
+									? 0n
+									: 5_600n
+					};
+					const chain = { height: TIP, down: false };
+					const booted = await up({ chain });
+					const channelId = cut(booted, direction);
+					let side = pick(['nothing', 'everything'] as const);
+					let claims: { index: number; coin: Coin; isHome: boolean }[] = [];
+					let made = 0;
+					const taken = async (): Promise<void> => {
+						claims = [];
+						const all = gives[side];
+						const parts = chance(0.5) ? [all] : [all - 100n, 100n];
+						for (const units of all ? parts : []) {
+							const coin = await coinOf(++made, units);
+							claim(booted, channelId, made, coin);
+							claims.push({ index: made, coin, isHome: false });
+						}
+					};
+					const comes = async (each: (typeof claims)[0]): Promise<void> => {
+						each.isHome = true;
+						await put(booted, each.coin, { spentExternally: false });
+						claim(booted, channelId, each.index, each.coin, chain.height);
+					};
+					const goes = async (each: (typeof claims)[0]): Promise<void> => {
+						if (!each.isHome) return;
+						each.isHome = false;
+						claim(booted, channelId, each.index, each.coin);
+						// Where the node proves blocks the host cannot mark it.
+						if (chance(0.5))
+							await put(booted, each.coin, { spentExternally: true });
+					};
+					const look = async (step: string, isSure: boolean): Promise<void> => {
+						if (chance(0.1)) await booted.rebuild();
+						const { arriving, onChain } = await state(booted);
+						const name = `${step}, seed ${seed}: ${direction}, ${role}, ${side}`;
+						if (!isSure) {
+							expect(arriving, name).to.have.length(1);
+							expect(arriving[0].reason, name).to.equal('CHANNEL_CLOSING');
+							return;
+						}
+						const all = [...arriving, ...onChain.assets!];
+						expect(
+							all.reduce((sum, { units }) => sum + BigInt(units!), 0n),
+							name
+						).to.equal(gives[side]);
+						const late = claims.filter(({ isHome }) => !isHome);
+						expect(
+							arriving.map(({ units }) => units),
+							name
+						).to.deep.equal(
+							late.length
+								? [
+										String(
+											late.reduce(
+												(sum, { coin }) => sum + BigInt(coin.record.amount),
+												0n
+											)
+										)
+									]
+								: []
+						);
+					};
+					saying(host(role));
+					await look('closed', false);
+					await taken();
+					for (let block = 0; block < 5; block++) {
+						chain.height++;
+						for (const each of claims)
+							if (!each.isHome && chance(0.5)) await comes(each);
+						await look('a block', false);
+						if (!chance(0.3)) continue;
+						for (const each of claims) if (chance(0.7)) await goes(each);
+						if (chance(0.5)) {
+							for (const each of claims) await goes(each);
+							side = side === 'nothing' ? 'everything' : 'nothing';
+							await taken();
+						}
+						await look('blocks gone', false);
+					}
+					chain.height += 6;
+					saying({ ...host(role), traded: side });
+					await look('decided', true);
+					for (const each of claims)
+						if (!each.isHome) {
+							await comes(each);
+							await look('one more home', true);
+						}
+					saying({
+						...host(role),
+						traded: side,
+						close: gives[side] ? 'asset' : 'bitcoin'
+					});
+					await look('over', true);
+					const late = claims[below(2)];
+					if (late) {
+						await goes(late);
+						await look('a block gone after that', true);
+						await comes(late);
+						await look('home for good', true);
+					}
+					calls.undo();
+					await booted.stop();
 				}
 			});
 

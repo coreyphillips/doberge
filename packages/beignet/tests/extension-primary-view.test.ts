@@ -1,4 +1,4 @@
-import { crypto, networks, payments, Transaction } from 'bitcoinjs-lib';
+import { crypto, networks, payments } from 'bitcoinjs-lib';
 import { expect } from 'chai';
 import { address, proof, type courier, tapfreighter, TapError } from 'doberge';
 import { unwrap } from '../src';
@@ -31,11 +31,13 @@ import {
 	coinOf,
 	coins,
 	DAY,
+	firstOfTwo,
 	NOON,
 	offerOf,
 	primaryUp,
 	put,
 	RATE,
+	showing,
 	storesOf,
 	type Coin,
 	type Listed,
@@ -85,6 +87,11 @@ const htlc = (id: string, units: string): StoredHtlc => ({
 	paymentHash: 'ab'.repeat(32),
 	cltvExpiry: 600,
 	allocations: [{ assetId: ASSET, units }]
+});
+const PREIMAGE = Buffer.alloc(32, 0x5a);
+const paidWith = (preimage: Buffer, payment: StoredHtlc): StoredHtlc => ({
+	...payment,
+	paymentHash: crypto.sha256(preimage).toString('hex')
 });
 const freeze = async (
 	{ wallet }: Pick<Primary, 'wallet'>,
@@ -990,6 +997,10 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 				pieces: [],
 				switchable: '0'
 			});
+			expect((await p.view()).coins.withUnits).to.deep.equal({
+				count: 0,
+				sats: 0
+			});
 			await home(p, p.channelId, 0, paid);
 			expect(await places(p)).to.deep.equal(['0', '0', '600']);
 			// A switch took them: they are in a channel, or a wallet has them.
@@ -998,12 +1009,33 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 		});
 
 		it('are not taken for home when it is a payment that came home', async () => {
-			const p = await closed({ htlcs: [htlc('0', '30'), htlc('1', '7')] });
+			const p = await closed({
+				htlcs: [paidWith(PREIMAGE, htlc('0', '30')), htlc('1', '7')]
+			});
 			expect(await places(p)).to.deep.equal(['0', '600', '0']);
-			await home(p, p.channelId, 2, await coinOf(1, 30n));
+			const received = showing(await coinOf(1, 30n), PREIMAGE);
+			await home(p, p.channelId, 2, received);
 			expect(await places(p)).to.deep.equal(['0', '600', '30']);
 			await home(p, p.channelId, 0, await coinOf(2, 600n));
 			expect(await places(p)).to.deep.equal(['0', '0', '630']);
+		});
+
+		it('are not those of a claim whose block is gone for good, nor is its bitcoin counted', async () => {
+			const p = await closed();
+			const first = await coinOf(1, 600n);
+			await home(p, p.channelId, 0, first);
+			// Another transaction closes the channel, and its claim is the one that counts.
+			claim(p, p.channelId, 0, first);
+			await home(p, p.channelId, 1, await coinOf(2, 600n, 2_000n));
+			for (const closeRecovered of [false, true]) {
+				Object.assign(p.node.channels[0].info, { closeRecovered });
+				expect(await places(p)).to.deep.equal(['0', '0', '600']);
+				expect((await assetOf(p)).units.pieces).to.deep.equal(['600']);
+				expect((await p.view()).coins.withUnits).to.deep.equal({
+					count: 1,
+					sats: 2_000
+				});
+			}
 		});
 
 		it('are counted once where the last of them comes home, and the channel is over, while the answer is made', async () => {
@@ -1037,19 +1069,8 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 		});
 
 		it('have those of a payment that went out from its end on, and of one that came in once a signed claim shows its preimage', async () => {
-			const shown = Buffer.alloc(32, 0x5a);
-			const received = await coinOf(2, 7n);
-			const taking = Transaction.fromHex(received.transaction);
-			taking.setWitness(0, [
-				Buffer.alloc(64, 1),
-				shown,
-				Buffer.alloc(80, 2),
-				Buffer.alloc(65, 3)
-			]);
-			const into: StoredHtlc = {
-				...htlc('0', '7'),
-				paymentHash: crypto.sha256(shown).toString('hex')
-			};
+			const received = showing(await coinOf(2, 7n), PREIMAGE);
+			const into = paidWith(PREIMAGE, htlc('0', '7'));
 			const p = await closed({
 				htlcs: [{ ...htlc('0', '30'), offeredBy: 'local' }, into]
 			});
@@ -1063,23 +1084,17 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 				expect(await places(p), end).to.deep.equal(['0', '600', '0']);
 			for (end of ['failed', 'closed', 'timed-out'])
 				expect(await places(p), end).to.deep.equal(['0', '630', '0']);
-			await home(p, p.channelId, 1, await coinOf(1, 30n));
+			await home(p, p.channelId, 1, await coinOf(1, 30n, 1_000n, 0, 600));
 			expect(await places(p)).to.deep.equal(['0', '600', '30']);
 			// Of the other side's commitment the claim itself shows it.
-			const shows = { ...received, transaction: taking.toHex() };
-			claim(p, p.channelId, 2, shows);
+			claim(p, p.channelId, 2, received);
 			expect(await places(p)).to.deep.equal(['0', '607', '30']);
-			await home(p, p.channelId, 2, shows);
+			await home(p, p.channelId, 2, received);
 			expect(await places(p)).to.deep.equal(['0', '600', '37']);
 			// Of this side's own the first of two transactions does.
 			const q = await closed({ htlcs: [into] });
 			expect(await places(q)).to.deep.equal(['0', '600', '0']);
-			hostStore(q.rows).transaction((tx) =>
-				tx.put(
-					`dual-opening/htlc-child/${q.channelId}/${taking.getId()}`,
-					JSON.stringify({ transaction: taking.toHex(), files: [] })
-				)
-			);
+			firstOfTwo(q, q.channelId, received);
 			expect(await places(q)).to.deep.equal(['0', '607', '0']);
 		});
 

@@ -45,6 +45,7 @@ import {
 	type DualFundingPolicy
 } from '../src/lightning-dual-funding-data';
 import {
+	claimedOutputs,
 	PayoutWallet,
 	takenPayments,
 	type PendingPayout
@@ -3577,6 +3578,11 @@ describe('payments over a converted channel (#2151 T5b3)', function () {
 						tx.get(payoutKey(s.channelId, child.getId(), 0))
 					);
 					expect(row, name + ' the payout record').to.be.a('string');
+					// The first of the two tells which payment it was.
+					const itsRow = claimedOutputs(s.store, s.channelId).find(
+						({ anchorOutPoint }) => anchorOutPoint === result!.getId() + ':0'
+					);
+					expect(itsRow, name).to.deep.include({ ranOut: offered });
 					const record = JSON.parse(row!) as PendingPayout;
 					expect(record.fundingLineage, name).to.deep.equal(
 						context.fundingLineage
