@@ -4319,7 +4319,9 @@ spread. A channel that closes counts until the primary's own part of it is home.
 A quote for a switch that would pass the limit is refused, and the wallet reads
 `PRIMARY_FULL`. Payments and prices can take the wallets over it: then nobody
 can switch to the asset until they are below it again. When the price of an asset
-that a wallet holds is not known, `walletsSats` is null, and nobody can either.
+that a wallet holds is not known, or a channel's records do not read,
+`walletsSats` is null, and nobody can either. That is also so for a moment after
+a switch to an asset, until this node has its units on record.
 
 **The price.** `price(assetId)` answers `{ rate, time }`, null for none, or a
 promise of it. `rate` is a number, the asset's smallest units for one

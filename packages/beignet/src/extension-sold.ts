@@ -30,19 +30,26 @@ const inChannels = (core: ExtensionCore): PrimarySale[] => {
 		({ row, view, conversion }) => {
 			const channelId = hex(row.channelId);
 			const sales: PrimarySale[] = [];
-			if (row.auxiliary)
-				for (const { assetId, amount, local } of view?.assets ?? unreadable())
+			if (row.auxiliary) {
+				const held = view?.assets ?? [];
+				// None on record: its ledger does not read, or the engine has taken a
+				// switch over and this host has not yet.
+				if (!held.length) unreadable();
+				for (const { assetId, amount, local } of held)
 					sales.push({
 						channelId,
 						assetId: hex(assetId),
 						units: amount - (local ?? unreadable())
 					});
+			}
 			const { host, direction, state } =
 				(conversion && service.conversionStatus(row.channelId)) || {};
 			if (state === 'unreadable') unreadable();
-			if (direction === 'to-asset' && host?.role === 'giver' && host.trade) {
-				const { assetId, units } = host.trade;
-				sales.push({ channelId, assetId: hex(assetId), units });
+			if (direction === 'to-asset' && host?.role === 'giver') {
+				if (host.trade) {
+					const { assetId, units } = host.trade;
+					sales.push({ channelId, assetId: hex(assetId), units });
+				} else if (host.state !== 'abandoned') unreadable();
 			}
 			return sales;
 		}

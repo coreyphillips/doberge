@@ -2,17 +2,22 @@ import { expect } from 'chai';
 import { proof, rfq } from 'doberge';
 import { inFormat } from '../../../tests/unit/joint_format';
 import type {
+	AssetExtensionCloseCheck,
 	AssetExtensionInfo,
 	AssetExtensionPrimary,
 	AssetExtensionSwitchCheck,
 	AssetExtensionWarning
 } from '../src/extension';
 import { Trades } from '../src/extension-trades';
+import { conversionTermsKey } from '../src/lightning-dual-conversion-store';
+import { AssetLightningService } from '../src/lightning-service';
 import {
 	allRows,
 	asset,
 	boot,
 	engineFits,
+	hostStore,
+	knownTx,
 	plain,
 	PRIMARY,
 	viewOf,
@@ -33,9 +38,11 @@ import {
 	type Primary
 } from './extension-primary-fixture';
 import { FEE, world, type World } from './extension-world-fixture';
+import { closing, keptClose, takenIn } from './lightning-close-service-fixture';
 import { ASSET_HEX, NOW } from './lightning-conversion-fixture';
 import { COINS, ctxOf, retained, sign } from './lightning-conversion-signing';
-import { KEY } from './lightning-fakes';
+import { fakeProfileChannel, KEY } from './lightning-fakes';
+import { profileStore } from './lightning-profile-fixture';
 
 /*
  * What the limits of a network refuse and what they never do, on a regtest
@@ -541,7 +548,16 @@ describe('the limits of @doberge/beignet/extension', function () {
 				expect(await p.view()).to.include({ walletsSats: ALL });
 			});
 
-			it('are full with a switch that was signed weeks ago and is not over', async () => {
+			/** A primary that signed the switch of a wallet weeks ago, of 579 units that are worth 1,000 sats each. */
+			const signed = async (): Promise<{
+				p: Primary;
+				assetId: string;
+				/** The channel, as the engine has it on record. */
+				channelId: Buffer;
+				attempt: string;
+				/** What the engine lists of the switch from here on. */
+				stands: (state: string, more?: Partial<ChannelRow>) => void;
+			}> => {
 				const clock = { now: Number(NOW) * 1000 };
 				const p = await up({ ...RULES, clock, prices: new Map() });
 				const trades = new Trades(viewOf(p.rows), () => clock.now, 600);
@@ -550,7 +566,6 @@ describe('the limits of @doberge/beignet/extension', function () {
 					COINS
 				);
 				await sign(x.giver);
-				// 579 units, each worth 1,000 sats.
 				const [{ assetId }] = x.w.terms.units.issuances;
 				for (const n of [0x61, 0x62, 0x63])
 					await put(p, await coinOf(n, 9_000_000n), { assetId });
@@ -558,21 +573,42 @@ describe('the limits of @doberge/beignet/extension', function () {
 				p.prices.set(assetId, { rate: RATE / 1000, time: clock.now });
 				await p.offer(offerOf({ assetId }));
 				expect(await p.view()).to.include({ walletsSats: 0 });
+				const channelId = Buffer.from(ctxOf(x.w.giver).channelId, 'hex');
+				const attempt = x.w.attempt.toString('hex');
+				return {
+					p,
+					assetId,
+					channelId,
+					attempt,
+					stands: (state, more = {}) =>
+						void p.channels.splice(0, p.channels.length, {
+							...row(MOST),
+							channelId,
+							peerPubkey: WALLET,
+							state: 'NORMAL',
+							conversion: { state, attempt, direction: 'to-asset' },
+							...more
+						} as ChannelRow)
+				};
+			};
+			/** Nobody can tell what the wallets hold, and nobody gets more. The rest goes on. */
+			const untold = async (p: Primary, assetId?: string): Promise<void> => {
+				const view = await p.view();
+				expect(view).to.include({ walletsSats: null, mostWalletsSats: ALL });
+				expect(codes(view)).to.include('RECORDS_UNREADABLE');
+				for (const gives of [LEAST, MOST])
+					expect(await word(p, gives, assetId)).to.equal('no-price');
+			};
+
+			it('are full with a switch that was signed weeks ago and is not over', async () => {
+				const { p, assetId, stands } = await signed();
 				for (const state of ['pending', 'released', 'funded']) {
-					p.channels.splice(0);
-					p.channels.push({
-						...row(MOST),
-						channelId: Buffer.from(ctxOf(x.w.giver).channelId, 'hex'),
-						peerPubkey: WALLET,
-						state: 'NORMAL',
-						conversion: {
-							state,
-							attempt: x.w.attempt.toString('hex'),
-							direction: 'to-asset'
-						}
-					} as ChannelRow);
+					stands(state);
 					expect(await p.view(), state).to.include({ walletsSats: 579_000 });
 				}
+				// Nor when its channel closes meanwhile.
+				stands('funded', { state: 'FORCE_CLOSED' });
+				expect(await p.view()).to.include({ walletsSats: 579_000 });
 				// With 224 in another channel there is room for these 197 and no more.
 				units(p, 224, { assetId: Buffer.from(assetId, 'hex') });
 				expect(await word(p, MOST, assetId)).to.equal(undefined);
@@ -580,24 +616,185 @@ describe('the limits of @doberge/beignet/extension', function () {
 				expect(await word(p, LEAST, assetId)).to.equal('primary-full');
 			});
 
-			it('count a channel that closes until what is this side\u{2019}s own there is home', async () => {
+			it('are not told between a switch and its units on record, and nobody gets more in that time', async () => {
+				// The engine has the units first, and then asks the host to take them over.
+				for (const state of ['CHANNEL_READY', 'FORCE_CLOSED']) {
+					const { p, assetId, channelId, stands } = await signed();
+					const channel = fakeProfileChannel(1, WALLET);
+					Object.assign(channel.info, {
+						channelId,
+						temporaryChannelId: channelId,
+						state: state === 'CHANNEL_READY' ? 'NORMAL' : state
+					});
+					p.node.channels.push(channel);
+					stands('adopted', { auxiliary: true, state });
+					await untold(p, assetId);
+					profileStore(hostStore(p.rows), {
+						channelId,
+						initiator: false,
+						fundingSatoshis: 1_000_000,
+						assets: [
+							{ assetId: Buffer.from(assetId, 'hex'), local: 0n, peer: 579n }
+						]
+					});
+					expect(await p.view(), state).to.include({ walletsSats: 579_000 });
+					expect(await word(p, MOST, assetId)).to.equal(undefined);
+				}
+			});
+
+			it('are not told while the units of one channel do not read, or of all', async () => {
+				for (const without of [1, 5]) {
+					const p = await up();
+					for (let n = 0; n < 5; n++)
+						units(p, 197_000, n < without ? { units: null } : {});
+					await untold(p);
+					await goesOn(p);
+				}
+			});
+
+			it('are not told while this side\u{2019}s own part of the units does not read', async () => {
 				const p = await up();
-				const channelId = units(p, 803_001, {
-					info: { state: 'FORCE_CLOSED' },
-					row: { ...row(MOST), state: 'FORCE_CLOSED' }
+				units(p, 5);
+				const { channels } = AssetLightningService.prototype;
+				AssetLightningService.prototype.channels = function (
+					this: AssetLightningService
+				): ReturnType<typeof channels> {
+					return channels.call(this).map((view) => ({
+						...view,
+						assets: view.assets.map(({ local: _, ...rest }) => rest)
+					}));
+				};
+				try {
+					await untold(p);
+				} finally {
+					AssetLightningService.prototype.channels = channels;
+				}
+				expect(await p.view()).to.include({ walletsSats: 5 });
+			});
+
+			it('are not told while a switch, or what was agreed for it, does not read, and only switches to the asset wait', async () => {
+				const { p, assetId, attempt, stands } = await signed();
+				stands('unreadable', {
+					conversion: { state: 'unreadable' } as ChannelRow['conversion']
 				});
-				expect(await p.view()).to.include({ walletsSats: 803_001 });
-				expect(await word(p)).to.equal('primary-full');
-				viewOf(p.rows).set(
-					`ln/tap/recovery/v1/job/${channelId}/${'5a'.repeat(32)}`,
-					JSON.stringify({ version: 1, status: 'complete', outputs: [] })
+				await untold(p, assetId);
+				stands('funded');
+				expect(await p.view()).to.include({ walletsSats: 579_000 });
+				hostStore(p.rows).transaction((tx) =>
+					tx.put(conversionTermsKey(attempt), '{}')
 				);
-				p.node.emit('block:processed', ++p.chain.height);
-				await p.until(
-					async () => (await p.view()).walletsSats === 0,
-					'the end of the close'
-				);
-				expect(await word(p)).to.equal(undefined);
+				await untold(p, assetId);
+				const other = { assetId: Buffer.from(assetId, 'hex') };
+				for (const request of [
+					p.toBitcoin(units(p, 5, other), assetId),
+					p.toBePaid(1_000, assetId),
+					p.toPay(1_000, assetId)
+				])
+					expect(await p.word(request)).to.equal(undefined);
+				// It is over without a trade.
+				stands('withdrawn');
+				expect(await p.view()).to.include({ walletsSats: 0 });
+			});
+
+			describe('count a channel at every step of its end, until this side\u{2019}s own part is home,', () => {
+				/** The one wallet of a primary holds most of what all may. */
+				const ending = async (): Promise<{
+					p: Primary;
+					channelId: string;
+					/** What the engine says of the channel from here on, and what the module says of its close, a block later too. */
+					step: (
+						state: string,
+						phase: string | undefined,
+						more?: Partial<ChannelRow>
+					) => Promise<void>;
+					/** All of it is home with the next block. */
+					over: () => Promise<void>;
+				}> => {
+					const p = await up();
+					p.chain.blocks = {};
+					const channelId = units(p, 803_001);
+					const id = Buffer.from(channelId, 'hex');
+					const phase = async (): Promise<string | undefined> =>
+						(
+							await p.get<AssetExtensionCloseCheck>(
+								`/close?channelId=${channelId}`
+							)
+						).close?.phase;
+					const block = async (): Promise<void> => {
+						p.node.emit('block:processed', ++p.chain.height);
+						// Long enough for a pass to run.
+						await new Promise((resolve) => setTimeout(resolve, 60));
+					};
+					return {
+						p,
+						channelId,
+						step: async (state, said, more = {}): Promise<void> => {
+							const open = state === 'NORMAL';
+							Object.assign(
+								p.channels.find(({ channelId: at }) => at.equals(id))!,
+								{ state: open ? 'CHANNEL_READY' : state, ...more }
+							);
+							p.node.channels.find(({ info }) =>
+								info.channelId.equals(id)
+							)!.info.state = state;
+							for (const _ of [1, 2]) {
+								expect(await p.view(), state).to.include({
+									walletsSats: 803_001
+								});
+								expect(await word(p), state).to.equal('primary-full');
+								expect(await phase(), state).to.equal(said);
+								await block();
+							}
+						},
+						over: async (): Promise<void> => {
+							await block();
+							expect(await phase()).to.equal('done');
+							expect(await p.view()).to.include({ walletsSats: 0 });
+							expect(await word(p)).to.equal(undefined);
+						}
+					};
+				};
+
+				it('where both sides close it', async () => {
+					const { p, channelId, step, over } = await ending();
+					await step('NORMAL', undefined);
+					// One has asked for it, both have agreed on it, and both have signed.
+					await step('SHUTTING_DOWN', 'waiting');
+					await step('NEGOTIATING_CLOSING', 'waiting');
+					const close = closing([330n, 330n, 8_986n, 9_670n]);
+					const attempt = keptClose(hostStore(p.rows), channelId, close);
+					const txid = knownTx(
+						proof.decodeTx(Buffer.from(close.transaction, 'base64'))
+					);
+					await step('CLOSED', 'confirming');
+					p.chain.blocks![txid] = p.chain.height + 1;
+					for (let n = 0; n < 4; n++) await step('CLOSED', 'confirming');
+					takenIn(hostStore(p.rows), channelId, attempt, txid);
+					await over();
+				});
+
+				it('where one side does so alone, also in the middle of a close of both', async () => {
+					for (const [before, said] of [
+						[],
+						['SHUTTING_DOWN', 'waiting'],
+						['CLOSED', 'confirming']
+					]) {
+						const { p, channelId, step, over } = await ending();
+						if (before) await step(before, said);
+						// No block has it yet, for want of a coin or for the fees of now.
+						for (const waitsFor of ['coin', 'fee', 'block'])
+							await step('FORCE_CLOSED', 'forced', {
+								exit: { waitsFor, since: p.clock.now }
+							});
+						for (let n = 0; n < 4; n++)
+							await step('FORCE_CLOSED', 'forced', { exit: undefined });
+						viewOf(p.rows).set(
+							`ln/tap/recovery/v1/job/${channelId}/${'5a'.repeat(32)}`,
+							JSON.stringify({ version: 1, status: 'complete', outputs: [] })
+						);
+						await over();
+					}
+				});
 			});
 
 			it('are warned of from four fifths on', async () => {
