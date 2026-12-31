@@ -4,9 +4,18 @@
  */
 const assert = require('assert/strict');
 const { randomBytes } = require('crypto');
-const { asset, address, proof, tapgarden, tapfreighter } = require('doberge');
-const { unwrap } = require('@doberge/beignet');
 const {
+	asset,
+	address,
+	proof,
+	tapgarden,
+	tapfreighter,
+	WalletErrorCode
+} = require('doberge');
+const { unwrap } = require('@doberge/beignet');
+const { EAddressType } = require('beignet');
+const {
+	activationHeights,
 	makeWallet,
 	connectAdapter,
 	mine,
@@ -59,6 +68,96 @@ const tapReceived = async (encoded) =>
 				event.status === 'ADDR_EVENT_STATUS_COMPLETED' || event.status === 4
 		);
 	});
+
+/**
+ * Units on more bitcoin than their new outputs need pay for being sent: the
+ * transaction spends their output alone. The change is a taproot output, which
+ * tapd wants shown to hold no units. It spends what it got.
+ */
+async function runWithoutCoin() {
+	const wallet = await makeWallet(
+		'interop-without-coin',
+		undefined,
+		true,
+		EAddressType.p2tr
+	);
+	const adapter = connectAdapter(wallet);
+	try {
+		const minter = new tapgarden.Minter({
+			keyRing: adapter.keys,
+			signer: adapter.keys,
+			wallet: adapter.anchor,
+			chain: adapter.chain,
+			stores: adapter.stores,
+			lock: adapter.lock,
+			network: adapter.network,
+			...activationHeights,
+			anchorValue: 5550n,
+			proofPublisher: adapter.courier(COURIER_URI)
+		});
+		await minter.queue({
+			name: `ts-carrier-${Date.now()}`,
+			type: asset.AssetType.Normal,
+			amount: 1000n
+		});
+		const { batchId } = await minter.finalize({ feeRate: 1 });
+		await mine();
+		await minter.waitForConfirmation(batchId);
+		const [minted] = await minter.listAssets();
+		const target = await tapd('/v1/taproot-assets/addrs', {
+			asset_id: minted.assetId,
+			amt: '100',
+			asset_version: 'ASSET_VERSION_V0',
+			address_version: 'ADDR_VERSION_V1',
+			proof_courier_addr: COURIER_URI
+		});
+		const send = (feeRate) =>
+			adapter.freighter.send({
+				addresses: [address.decodeAddress(target.encoded)],
+				feeRate
+			});
+		// bitcoind relays nothing at that rate, and the units are free again.
+		await assert.rejects(send(0.05), {
+			code: WalletErrorCode.FeeTooLow
+		});
+		const { id, signedTx } = await send(1);
+		const { txIn, txOut } = proof.decodeTx(bytes(signedTx));
+		assert.equal(txIn.length, 1);
+		assert.deepEqual(
+			txOut.map(({ value }) => value),
+			[1000n, 1000n, 3294n]
+		);
+		await mine(6);
+		assert.equal(
+			(await adapter.freighter.advance(id)).state,
+			tapfreighter.SendState.Complete
+		);
+		await tapReceived(target.encoded);
+
+		const back = await adapter.freighter.createAddress({
+			genesis: asset.decodeAsset(bytes(minted.asset)).genesis,
+			amount: 100n,
+			version: 1,
+			proofCourierAddr: COURIER_URI
+		});
+		await tapd('/v1/taproot-assets/send', {
+			tap_addrs: [address.encodeAddress(back)],
+			// sat/kw: 2 sat/vB.
+			fee_rate: 500
+		});
+		await mine(6);
+		await until('doberge receive of what tapd was sent', () =>
+			adapter.freighter.receive(back)
+		);
+		const [{ balance }] = await adapter.freighter.listBalances();
+		assert.equal(balance, 1000n);
+		console.log(
+			'Interop: Beignet/doberge sent to tapd without a coin of the wallet, and tapd sent the units back.'
+		);
+	} finally {
+		await wallet.stop();
+	}
+}
 
 async function runInterop() {
 	const wallet = await makeWallet('interop-wallet');
@@ -392,6 +491,7 @@ async function runInterop() {
 	} finally {
 		await wallet.stop();
 	}
+	await runWithoutCoin();
 }
 
 if (require.main === module)
