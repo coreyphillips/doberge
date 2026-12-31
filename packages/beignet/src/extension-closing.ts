@@ -1,4 +1,4 @@
-import { proof, tapgarden } from 'doberge';
+import { proof } from 'doberge';
 import {
 	AssetRefusal,
 	closeCodeFor,
@@ -20,15 +20,9 @@ import {
 	leastClaimed,
 	type CloseShare
 } from './lightning-close-layout';
-import {
-	closedOutputs,
-	importedChannels,
-	keptCloses
-} from './lightning-close-store';
-import { closedConversionOutputs } from './lightning-conversion-closed';
+import { importedChannels, keptCloses } from './lightning-close-store';
 import { openerCostSats } from './lightning-conversion-terms';
 import { unbytes } from './lightning-dual-funding-data';
-import { claimedOutputs } from './lightning-dual-payout';
 import type {
 	AssetOpenPair,
 	IAssetNode,
@@ -42,9 +36,9 @@ import type {
 import { lightningStore } from './lightning-store';
 
 /*
- * How a channel that holds an asset closes, and what of it has still to come
- * back. `/state`, the routes of a close and its row in the history read it
- * here, so they say the same.
+ * How a channel that holds an asset closes. `/state`, the routes of a close
+ * and its row in the history read it here, so they say the same. Where its
+ * units are meanwhile, `extension-units.ts` says.
  */
 
 export type ClosePhase =
@@ -151,7 +145,7 @@ export const isOver = (
 /** What another close can still give this side, or a claim that can be made at once, is here by then. */
 const SETTLED_MS = 2 * 86_400_000;
 /** Whether the row has said for that long that one side closed the channel alone. */
-export const isSettled = (
+const isSettled = (
 	{ settings }: ExtensionCore,
 	close: Close | undefined
 ): boolean =>
@@ -398,7 +392,7 @@ const signedOf = (
  * Null for a channel that is open or that closed during a switch, and for one
  * that a side closed alone and that was over before anybody looked.
  */
-export const closeNow = (
+const closeNow = (
 	core: ExtensionCore,
 	node: IAssetNode,
 	service: AssetLightningService,
@@ -454,6 +448,42 @@ export const closeNow = (
 	return { ...standing, reason: waitsFor(core, node, service, channel) };
 };
 
+/**
+ * Writes down how each close of these channels stands: the engine's own
+ * record says which close, whoever asked for it. True where any of it is new.
+ */
+export const noteCloses = (
+	core: ExtensionCore,
+	node: IAssetNode,
+	service: AssetLightningService,
+	channels: readonly Channel[]
+): boolean => {
+	let news = false;
+	const acts = new Map(closesOf(core).map((act) => [act.row.id, act]));
+	for (const channel of channels) {
+		const id = hex(channel.row.channelId);
+		const act = acts.get(id);
+		if (act?.open === false) continue;
+		const row = closeNow(core, node, service, channel, act?.row);
+		if (!row) continue;
+		// What stays there is over at once, and is looked at for a while
+		// still: the chain can take another close, or none.
+		const open =
+			row.phase !== 'done' || (channel.left && !isSettled(core, act));
+		if (act) {
+			if (core.history.change(act, { row, open })) news = true;
+			continue;
+		}
+		core.history.add<CloseAct, CloseOwn>(
+			{ kind: 'close', id, ...row },
+			{ peer: channel.row.peerPubkey },
+			open
+		);
+		news = true;
+	}
+	return news;
+};
+
 /** The close of a channel as an app is told of it: null where `closeNow` has none. One that is done stays as it ended. */
 export const closeOf = (
 	core: ExtensionCore,
@@ -486,55 +516,4 @@ export const closeOf = (
 		at: act?.row.at ?? null,
 		now: core.settings.now()
 	};
-};
-
-/**
- * The units of a closing channel that are on their way back: this side's,
- * less those that are home. What pays them is a claim, the close that both
- * sides signed, or the switch to bitcoin that the channel closed on, and the
- * wallet's own record of that output decides: home while it is among
- * `onChain`, and once the wallet has spent it since. The host marks the record
- * while its block is off the chain, which takes it out of `onChain`, and then
- * its units are on their way again.
- */
-export const comingOf = async (
-	{ adapter, storage }: ExtensionCore,
-	service: AssetLightningService,
-	{ row, view }: Channel,
-	onChain: readonly tapgarden.UtxoView[]
-): Promise<bigint> => {
-	const [{ assetId, local = 0n }] = view!.assets;
-	const store = lightningStore(storage, ROWS.lightning);
-	const { attempt, direction } = row.conversion ?? {};
-	const paid = [
-		...claimedOutputs(store, hex(row.channelId)),
-		...closedOutputs(store, hex(row.channelId)),
-		...(attempt && direction === 'to-plain'
-			? closedConversionOutputs(store, attempt.toLowerCase())
-			: [])
-	];
-	// `local` is without the units that payments carried, and each of those
-	// has a claim of its own.
-	const carried = (service.profileChannel(row.channelId)?.fundings ?? [])
-		.flatMap(({ htlcs }) => htlcs)
-		.flatMap(({ allocations }) => allocations)
-		.map(({ units }) => units);
-	let coming = local;
-	for (const { anchorOutPoint, scriptKey } of paid) {
-		const record = await tapgarden.findAsset(
-			adapter.stores.assets,
-			hex(assetId),
-			scriptKey,
-			anchorOutPoint
-		);
-		const listed = onChain.some(
-			({ outPoint, assets }) =>
-				outPoint === anchorOutPoint &&
-				assets.some((each) => each.scriptKey === scriptKey)
-		);
-		if (!record || !(listed || record.spent)) continue;
-		const units = BigInt(record.amount);
-		if (units === local || !carried.includes(units)) coming -= units;
-	}
-	return coming > 0n ? coming : 0n;
 };

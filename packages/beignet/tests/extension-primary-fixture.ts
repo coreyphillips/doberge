@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { EAddressType } from 'beignet';
+import { Transaction } from 'bitcoinjs-lib';
 import { proof, rfq, store, type tapgarden } from 'doberge';
 import { unwrap } from '../src';
 import type {
@@ -18,6 +19,7 @@ import type {
 } from '../src/lightning-engine';
 import {
 	boot,
+	hostStore,
 	PRIMARY,
 	viewOf,
 	type Booted,
@@ -68,17 +70,23 @@ export interface Coin {
 export const coinOf = async (
 	n: number,
 	units: bigint,
-	sats = 1_000n
+	sats = 1_000n,
+	/** Of its block. */
+	height?: number,
+	/** Of its transaction: the expiry of a payment out that ran out, where it is the claim of one. */
+	lockTime = 0
 ): Promise<Coin> => {
 	const { file, record } = await mintedCoin();
 	const last = proof.fileLastProof(proof.decodeFile(file));
 	const [{ pkScript }] = last.anchorTx.txOut;
 	const moved: proof.Proof = {
 		...last,
+		...(height === undefined ? {} : { blockHeight: height }),
 		anchorTx: {
 			...last.anchorTx,
+			txIn: last.anchorTx.txIn.map((each) => ({ ...each, sequence: n })),
 			txOut: [{ value: sats, pkScript }],
-			lockTime: n
+			lockTime
 		},
 		inclusionProof: { ...last.inclusionProof, outputIndex: 0 }
 	};
@@ -106,6 +114,59 @@ export const put = async (
 	await assets.putAsset({ ...coin.record, ...more });
 	await proofs.putProofFile(assetId, scriptKey, coin.file, anchorOutPoint);
 	return coin;
+};
+/** The coin by the claim of a payment that came in, which shows its preimage. */
+export const showing = (coin: Coin, preimage: Buffer): Coin => {
+	const claiming = Transaction.fromHex(coin.transaction);
+	claiming.setWitness(0, [
+		Buffer.alloc(64, 1),
+		preimage,
+		Buffer.alloc(80, 2),
+		Buffer.alloc(65, 3)
+	]);
+	return { ...coin, transaction: claiming.toHex() };
+};
+/** The row of a claim of a closed channel, as the host signs it, and with the block it is in once there is one. */
+export const claim = (
+	{ rows }: Pick<Primary, 'rows'>,
+	channelId: string,
+	index: number,
+	{ transaction, record }: Pick<Coin, 'transaction' | 'record'>,
+	height?: number,
+	/** The transaction that it spends. */
+	parent = 'cc'.repeat(32)
+): void =>
+	hostStore(rows).transaction((tx) =>
+		tx.put(
+			`dual-opening/payout/${channelId}/${parent}/${index}`,
+			JSON.stringify({
+				transaction,
+				files: [],
+				script: record.scriptKeyDescriptor,
+				anchor: record.anchorKeyDescriptor,
+				...(height === undefined
+					? {}
+					: { confirmed: { height, header: '00'.repeat(80) } })
+			})
+		)
+	);
+/**
+ * The row of the first of the two transactions that take a payment from this
+ * side's own commitment. Answers its ID: the claim of the units spends it.
+ */
+export const firstOfTwo = (
+	{ rows }: Pick<Primary, 'rows'>,
+	channelId: string,
+	{ transaction }: Pick<Coin, 'transaction'>
+): string => {
+	const txid = Transaction.fromHex(transaction).getId();
+	hostStore(rows).transaction((tx) =>
+		tx.put(
+			`dual-opening/htlc-child/${channelId}/${txid}`,
+			JSON.stringify({ transaction, files: [] })
+		)
+	);
+	return txid;
 };
 export interface Listed {
 	tx_hash: string;

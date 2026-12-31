@@ -26,7 +26,7 @@ import assert from 'node:assert/strict';
 import { Transaction } from 'bitcoinjs-lib';
 import { lightning } from '../../../src';
 import { retainSplice, spliceKey } from '../src/lightning-dual-splice-proposal';
-import { claimedOutputs } from '../src/lightning-dual-payout';
+import { claimedOutputs, claimsWait } from '../src/lightning-dual-payout';
 import type { IAssetOpeningPayout } from '../src/lightning-engine';
 import type { AssetLightningWallet } from '../src/lightning-service';
 import type { LocalPlan } from '../src/lightning-dual-funding-data';
@@ -374,9 +374,12 @@ describe('recovering the agreed issuance from commitment zero', () => {
 			assert.deepEqual(outputs, [
 				{
 					anchorOutPoint: sweep.getId() + ':0',
-					scriptKey: suffix.asset.scriptKey.toString('hex')
+					scriptKey: suffix.asset.scriptKey.toString('hex'),
+					confirmed: true,
+					ranOut: false
 				}
 			]);
+			assert.equal(claimsWait(store, id), false);
 			assert.deepEqual(claimedOutputs(store, '2e'.repeat(32)), []);
 			assert.equal(suffix.asset.amount, 410n);
 			assert(!suffix.asset.scriptKey.equals(ownedScript(local.changeScript)));
@@ -409,6 +412,9 @@ describe('recovering the agreed issuance from commitment zero', () => {
 			while (!(await orphan()) && Date.now() < limit)
 				await new Promise((r) => setTimeout(r, 25));
 			assert(await orphan());
+			// Which a spend by another copy of the wallet does not say.
+			assert.equal(claimedOutputs(store, id)[0].confirmed, false);
+			assert.equal(claimsWait(store, id), true);
 			state = 'confirmed';
 			await env.wallet.broadcast(coreSweep);
 			const renewed = Date.now() + 6500;

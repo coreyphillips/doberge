@@ -96,6 +96,11 @@ export type {
 } from './extension-reads';
 export type { AssetExtensionSwitch } from './extension-standing';
 export type {
+	AssetExtensionArriving,
+	AssetExtensionOnChain,
+	AssetExtensionSending
+} from './extension-units';
+export type {
 	AssetExtensionSwitchCheck,
 	AssetExtensionSwitchQuote
 } from './extension-switch';

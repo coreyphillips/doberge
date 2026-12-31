@@ -1,11 +1,6 @@
 import type { Wallet } from 'beignet';
-import {
-	TapError,
-	proof,
-	tapgarden,
-	tapfreighter,
-	type address
-} from 'doberge';
+import { TapError, tapgarden, tapfreighter, type address } from 'doberge';
+import { provenAnchor } from './anchor-proof';
 import {
 	BeignetErrorCode,
 	BeignetKeys,
@@ -103,24 +98,8 @@ const anchorValue = async (
 	stores: tapfreighter.FreighterStores,
 	utxo: tapgarden.UtxoView
 ): Promise<bigint> => {
-	for (const a of utxo.assets) {
-		const file = await stores.proofs.getProofFile(
-			a.assetId,
-			a.scriptKey,
-			utxo.outPoint
-		);
-		if (!file) continue;
-		const { proofs } = proof.decodeFile(file);
-		const last = proof.decodeProof(proofs[proofs.length - 1].proofBytes);
-		const op = proof.proofOutPoint(last);
-		const out = last.anchorTx.txOut[op.index];
-		if (
-			out &&
-			`${Buffer.from(op.hash).reverse().toString('hex')}:${op.index}` ===
-				utxo.outPoint
-		)
-			return out.value;
-	}
+	const anchor = await provenAnchor(stores.proofs, utxo);
+	if (anchor) return anchor.sats;
 	throw new TapError(
 		BeignetErrorCode.Chain,
 		`no stored proof for anchor ${utxo.outPoint}`
