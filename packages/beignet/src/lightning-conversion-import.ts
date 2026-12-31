@@ -229,9 +229,9 @@ const importRow = async (
 		return skip('transactionStatus');
 	// 1. Ended? Any input of the candidate, the parent included, spent by
 	// another transaction buried at the depth: the candidate can no longer
-	// confirm while that spender stands, so the row is ended, with the
-	// spender kept for step 6's re-read. A spender not yet buried, or the
-	// candidate itself, ends nothing.
+	// confirm while that spender stands, so its outputs leave the balance and
+	// the row is ended, with the spender kept for step 6's re-read. A spender not
+	// yet buried, or the candidate itself, ends nothing.
 	const tip = await chain.currentHeight();
 	for (const input of tx.txIn) {
 		const spent = await chain.spender(input.prevOut);
@@ -249,6 +249,7 @@ const importRow = async (
 				height: spent.height,
 				input: point(input.prevOut)
 			};
+			await wallet.lock('wallet', () => takeOut(io, row, txid));
 			store.transaction((t) => {
 				if (t.get(doneKey) === undefined) t.put(doneKey, JSON.stringify(ended));
 			});
@@ -298,6 +299,32 @@ const importRow = async (
 	const imports = await checkedImports(io, row, tx, c, depth);
 	// 4. and 5. The asset store, then the import row, under the wallet lock.
 	await wallet.lock('wallet', () => writeImport(io, row, doneKey, imports, b));
+};
+
+/**
+ * The row's outputs that the asset store holds live, quarantined before the row
+ * ends: nothing brings the candidate that made them back. The store has them
+ * from a copy made after the conversion's confirm, or from an import whose row
+ * went alone, where nobody could tell of its block. A row that reopens imports
+ * again, which puts them back.
+ */
+const takeOut = async (
+	{ wallet }: RevertPass,
+	row: ConversionOutputRow,
+	txid: Buffer
+): Promise<void> => {
+	const at = new Set(
+		row.expected.map((e) => `${display(txid)}:${e.outputIndex}/${e.assetId}`)
+	);
+	const held = await wallet.stores.assets.listAssets();
+	await quarantine(
+		wallet,
+		held.filter(
+			(r) =>
+				at.has(`${r.anchorOutPoint}/${r.assetId}`) &&
+				!(r.watchOnly || r.spent || r.spentExternally)
+		)
+	);
 };
 
 /** Step 3: the keys, then the files; any difference the candidate text. */

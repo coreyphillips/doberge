@@ -1938,6 +1938,83 @@ describe('a restored primary brings home the outputs a conversion gave it (#2151
 			}
 		});
 
+		it('takes out what the store has of it from before the loss (#232)', async () => {
+			for (const s of [await toBitcoinOf(1, '4'), await toAssetOf('4')]) {
+				await bury(s);
+				const r = await restoredOf(s, storesOf(s, 'intact'), {
+					name: s.name + ' restored intact, its candidate replaced'
+				});
+				const before = await contents(r.stores);
+				const { owned } = await outcomeOf(s, r.stores);
+				expect(owned, r.name).not.to.deep.equal([]);
+				r.answers.status = 'unconfirmed';
+				r.answers.spends.set(s.x.w.giver.funding.coins[0].outpoint, {
+					transaction: conflictOf(s.x.tx, 4),
+					height: (await s.x.env.chain.currentHeight()) - 5
+				});
+				for (let i = 0; i < 2; i++) await pass(r);
+				expect(importsOf(r)[importKey(s)], r.name).to.deep.include({
+					outcome: 'ended'
+				});
+				// These alone, and once.
+				expect(r.suspended, r.name).to.deep.equal([owned]);
+				const now = await contents(r.stores);
+				expect(now.records, r.name).to.deep.equal(
+					before.records.map((x) =>
+						owned.some((o) => key(o) === key(x))
+							? { ...x, spentExternally: true }
+							: x
+					)
+				);
+			}
+		});
+
+		it('takes out what an earlier pass brought in, where only another block was at its height before, and does not end while that fails; it comes back with the candidate', async () => {
+			for (const s of [await toBitcoinOf(1, '4'), await toAssetOf('4')]) {
+				await bury(s);
+				const { chain } = s.x.env;
+				const r = await restoredOf(s, storesOf(s, 'before'), {
+					name: s.name + ' restored behind, its candidate replaced'
+				});
+				await pass(r);
+				const live = await outcomeOf(s, r.stores);
+				expect(live.owned, r.name).not.to.deep.equal([]);
+				await withoutAnswer(chain, () => pass(r), 'other block');
+				expect(importsOf(r), r.name).to.deep.equal({});
+				expect(await outcomeOf(s, r.stores), r.name).to.deep.equal(live);
+
+				const input = s.x.w.giver.funding.coins[0].outpoint;
+				r.answers.status = 'unconfirmed';
+				r.answers.spends.set(input, {
+					transaction: conflictOf(s.x.tx, 5),
+					height: (await chain.currentHeight()) - 5
+				});
+				const suspend = r.stores.suspendAssetOutputs!;
+				r.stores.suspendAssetOutputs = async (): Promise<boolean> => false;
+				await pass(r);
+				r.stores.suspendAssetOutputs = suspend;
+				expect(importsOf(r), r.name).to.deep.equal({});
+				expect(said(r), r.name).to.deep.equal([T.quarantine]);
+				await pass(r);
+				expect(importsOf(r)[importKey(s)], r.name).to.deep.include({
+					outcome: 'ended'
+				});
+				const { owned } = await outcomeOf(s, r.stores);
+				expect(
+					owned.map((x) => x.spentExternally),
+					r.name
+				).to.deep.equal(live.owned.map(() => true));
+
+				r.answers.spends.delete(input);
+				delete r.answers.status;
+				await pass(r);
+				await pass(r);
+				expect((await outcomeOf(s, r.stores)).owned, r.name).to.deep.equal(
+					live.owned
+				);
+			}
+		});
+
 		it('where blocks are proved it ends once a proof puts the spender at the depth, whatever height the chain server gives', async () => {
 			const s = await toBitcoinOf(1, '0');
 			await bury(s);
