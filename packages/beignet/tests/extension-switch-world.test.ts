@@ -1,93 +1,31 @@
 import { expect } from 'chai';
-import { rfq } from 'doberge';
-import type {
-	AssetExtensionOptions,
-	AssetExtensionState,
-	AssetExtensionSwitch,
-	AssetExtensionSwitchQuote
-} from '../src/extension';
-import { conversionTermsDigest } from '../src/lightning-conversion-terms';
-import type { DualConversionHost } from '../src/lightning-dual-conversion';
 import {
 	conversionAttemptKey,
 	conversionDigestKey
 } from '../src/lightning-dual-conversion-store';
-import type {
-	IAssetConversionContext,
-	IAssetConversionParentFacts,
-	IConversionStartResult,
-	IConversionStatus
-} from '../src/lightning-engine';
 import {
 	asset,
-	boot,
 	engineFits,
 	hostStore,
-	plain,
-	PRIMARY,
-	SOME_TXID,
 	unnamed,
 	type Booted,
 	type ChannelRow
 } from './extension-harness';
 import { DAY } from './extension-switch-fixture';
 import {
-	ASSET,
-	ASSET_HEX,
-	facts,
-	NOMINAL,
-	OTHER_ASSET,
-	roomRecord,
-	termsContext,
-	TXID
-} from './lightning-conversion-fixture';
-import { quotingPeer, type Started } from './lightning-fakes';
+	ATTEMPT,
+	FEE,
+	goesOn,
+	LISTED,
+	NEXT,
+	phases,
+	WHOLE,
+	world as worldOf,
+	type World
+} from './extension-world-fixture';
+import { ASSET, ASSET_HEX, OTHER_ASSET } from './lightning-conversion-fixture';
 
-/*
- * One whole switch each way over the real host. The peer answers its quote
- * requests at one unit for a sat, and the engine's part is a listing and what
- * its start asks the host.
- */
-
-const ATTEMPT = 'a1'.repeat(32);
-/** The transaction of the switch, as it is shown. */
-const NEXT = SOME_TXID;
-/** The fee at 6 sats a vbyte, one and a half times the fast estimate. */
-const FEE = 4_500;
-/** The channel: 600,000 sats of the wallet's, 400,000 of its primary's. */
-const LISTED = {
-	fundingSatoshis: 1_000_000n,
-	localBalanceMsat: 600_000_000n,
-	remoteBalanceMsat: 400_000_000n,
-	isOpener: true,
-	feeratePerKw: 253,
-	htlcCount: 0,
-	fundingTxid: TXID,
-	fundingOutputIndex: 1
-};
-
-interface World {
-	booted: Booted;
-	clock: { ms: number };
-	/** The quote requests the peer was sent. */
-	asked: rfq.QuoteRequest[];
-	/** The quotes the engine was asked to start. */
-	starts: string[];
-	engine: {
-		/** Why it starts nothing. */
-		refuses?: Error;
-		/** What it reads of the channel at a start, where that has changed since the quote. */
-		reads?: Partial<IAssetConversionParentFacts>;
-		/** Tells the host that the one it started is over. */
-		ends?(): Promise<void>;
-	};
-	quote(to: string): Promise<AssetExtensionSwitchQuote>;
-	start(quoteId: string): Promise<AssetExtensionSwitch>;
-	status(quoteId: string): Promise<AssetExtensionSwitch>;
-	state(): Promise<AssetExtensionState>;
-	/** Puts the engine's word on the switch in the listing, as a block does. */
-	block(height: number, conversion?: Partial<IConversionStatus>): Promise<void>;
-}
+/* One whole switch each way over the real host. */
 
 describe('a switch over the real host, in @doberge/beignet/extension', function () {
 	this.timeout(60000);
@@ -98,172 +36,13 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 	afterEach(async () => {
 		for (const booted of running.splice(0)) await booted.stop();
 	});
-
 	const world = async (
-		holds: 'bitcoin' | 'asset',
-		peer: Parameters<typeof quotingPeer>[3] = (request) => ({
-			rate: NOMINAL,
-			fill:
-				request.transferType === rfq.TransferType.ReceivePayment
-					? 2_000_000n
-					: 2_000_000_000n,
-			...(holds === 'bitcoin' && { odd: [roomRecord(300_000n)] })
-		}),
-		/** The bitcoin of each side beside the units. */
-		msat?: [bigint, bigint]
+		...given: Parameters<typeof worldOf>
 	): Promise<World> => {
-		const clock = { ms: Date.now() };
-		const booted = await boot({
-			role: 'wallet',
-			primaryPeer: () => PRIMARY,
-			now: () => clock.ms
-		} as AssetExtensionOptions);
-		running.push(booted);
-		const { wallet, channels, chain, node } = booted;
-		wallet.feeEstimates = { ...wallet.feeEstimates, timestamp: Date.now() };
-		if (holds === 'bitcoin') plain(booted, 2, LISTED);
-		else
-			asset(booted, 2, {
-				assetId: ASSET,
-				units: [500_000n, 100_000n],
-				msat,
-				row: {
-					...LISTED,
-					...(msat && {
-						localBalanceMsat: msat[0],
-						remoteBalanceMsat: msat[1]
-					})
-				}
-			});
-		const asked = quotingPeer(
-			booted as unknown as Started,
-			undefined,
-			undefined,
-			peer
-		);
-		const starts: string[] = [];
-		const engine: World['engine'] = {};
-		Object.assign(node, {
-			startConversion: async (
-				channelId: Buffer,
-				{ reference }: { reference: Buffer }
-			): Promise<IConversionStartResult> => {
-				starts.push(reference.toString('hex'));
-				if (engine.refuses) throw engine.refuses;
-				const context = termsContext({
-					channelId: channelId.toString('hex'),
-					peer: PRIMARY,
-					attempt: Buffer.from(ATTEMPT, 'hex'),
-					direction: holds === 'bitcoin' ? 'to-asset' : 'to-plain',
-					parent: {
-						txid: TXID,
-						outputIndex: 1,
-						stateNumber: '1',
-						type: holds === 'bitcoin' ? 'plain' : 'asset',
-						channelType: '00'
-					},
-					facts: facts(engine.reads)
-				});
-				const { attempt, ...start } = context;
-				const host = booted.supply()!.auxiliaryChannels
-					.dualFunding as unknown as DualConversionHost;
-				const terms = JSON.stringify(
-					await host.conversionTerms(start, { reference })
-				);
-				const digest = conversionTermsDigest(terms);
-				expect(
-					await host.verifyConversionTerms(
-						{ ...start, attempt },
-						JSON.parse(terms),
-						digest
-					)
-				).to.equal(true);
-				engine.ends = (): Promise<void> =>
-					host.abandonConversion(
-						context as IAssetConversionContext,
-						'what the peer wrote'
-					);
-				const { direction } = start;
-				channels[0].conversion = {
-					state: 'pending',
-					attempt: ATTEMPT,
-					direction,
-					isInitiator: true
-				};
-				return {
-					started: true,
-					channelId: start.channelId,
-					attempt: ATTEMPT,
-					termsDigest: digest.toString('hex'),
-					direction
-				};
-			}
-		});
-		await booted.until(
-			async () => (await booted.get<{ ready: boolean }>('/info')).ready
-		);
-		return {
-			booted,
-			clock,
-			asked,
-			starts,
-			engine,
-			quote: (to) => booted.post('/switch/quote', { to }),
-			start: (quoteId) => booted.post('/switch/start', { quoteId }),
-			status: (quoteId) => booted.get(`/switch/status?id=${quoteId}`),
-			state: () => booted.get('/state'),
-			block: async (height, conversion): Promise<void> => {
-				const row = channels[0];
-				row.conversion = { ...row.conversion!, ...conversion };
-				chain.height = height;
-				node.emit('block:processed', height);
-			}
-		};
+		const made = await worldOf(...given);
+		running.push(made.booted);
+		return made;
 	};
-
-	/** The rest of a switch that both sides have agreed to, to its last block. */
-	const goesOn = async (
-		{ booted, block, status, state }: World,
-		quoteId: string,
-		/** The channel as it is once the switch is done. */
-		after: () => void
-	): Promise<void> => {
-		const until = (what: Partial<AssetExtensionSwitch>): Promise<void> =>
-			booted.until(async () => {
-				const row = await status(quoteId);
-				return Object.entries(what).every(
-					([name, value]) => row[name as keyof AssetExtensionSwitch] === value
-				);
-			}, JSON.stringify(what));
-		booted.chain.blocks = { [NEXT]: 0 };
-		await block(121, { state: 'released', candidateTxid: NEXT });
-		await until({ phase: 'confirming', txid: NEXT, confirmations: 0 });
-		booted.chain.blocks = { [NEXT]: 122 };
-		await block(122, { state: 'funded' });
-		await until({ phase: 'confirming', confirmations: 1 });
-		await block(123);
-		await until({ confirmations: 2 });
-		expect((await state()).conversion).to.deep.equal(await status(quoteId));
-		after();
-		await block(124, { state: 'adopted' });
-		await until({ phase: 'done', confirmations: 3 });
-	};
-	const phases = ({ booted }: World): unknown[] =>
-		booted.events
-			.filter(({ name }) => name === 'assets:switch')
-			.map(({ data }) => {
-				const { phase, confirmations } = data as AssetExtensionSwitch;
-				return confirmations === null ? phase : [phase, confirmations];
-			});
-	const WHOLE = [
-		'starting',
-		'agreeing',
-		'confirming',
-		['confirming', 0],
-		['confirming', 1],
-		['confirming', 2],
-		['done', 3]
-	];
 
 	it('runs from the quote to its last block, to an asset', async () => {
 		const wallet = await world('bitcoin');
@@ -286,6 +65,7 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			feeFromBalanceSats: 0,
 			keepsSats: 18_998,
 			receiveUnits: '300000',
+			limits: null,
 			expiresAt: (Math.floor(clock.ms / 1000) + 120) * 1000,
 			now: clock.ms,
 			warnings: []
@@ -303,11 +83,13 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			receiveUnits: '300000',
 			feeSats: FEE,
 			feeFromBalanceSats: 0,
+			satPerVbyte: 6,
 			txid: null,
 			confirmations: null,
 			needed: 3,
 			held: false,
 			reason: null,
+			since: null,
 			at: clock.ms,
 			now: clock.ms
 		});
@@ -472,7 +254,7 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 		// A hundredth of the channel, a commitment with one payment, and less
 		// than what a payment carries.
 		const [has, other] = [11_302_999n, 988_697_001n];
-		const wallet = await world('asset', undefined, [has, other]);
+		const wallet = await world('asset', { msat: [has, other] });
 		wallet.engine.reads = {
 			balanceMsat: { opener: String(has), acceptor: String(other) }
 		};
@@ -582,9 +364,9 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 	});
 
 	it('is refused until the next midnight when its peer gave the channel the quotes of the day', async () => {
-		const { booted, clock } = await world('bitcoin', () => ({
-			reject: { code: 1, message: 'daily-limit' }
-		}));
+		const { booted, clock } = await world('bitcoin', {
+			peer: () => ({ reject: { code: 1, message: 'daily-limit' } })
+		});
 		const { code, details } = await booted.refused('/switch/quote', {
 			to: ASSET_HEX
 		});
@@ -596,9 +378,9 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 	});
 
 	it('is refused by a code when its peer gives no quote, and never in its words', async () => {
-		const { booted } = await world('bitcoin', () => ({
-			reject: { code: 0, message: 'what the peer wrote' }
-		}));
+		const { booted } = await world('bitcoin', {
+			peer: () => ({ reject: { code: 0, message: 'what the peer wrote' } })
+		});
 		const refused = await booted.refused('/switch/quote', { to: ASSET_HEX });
 		expect(refused.code).to.equal('PRIMARY_DECLINED');
 		expect(JSON.stringify([refused, booted.log])).to.not.include(

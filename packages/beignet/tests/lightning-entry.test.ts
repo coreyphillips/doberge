@@ -1139,6 +1139,58 @@ describe('the asset Lightning host', () => {
 		}
 	});
 
+	it('takes the limits of a conversion to an asset whole or not at all, and reads them once', function (this: Mocha.Context): void {
+		if (!statedSurfaces()?.includes('assetConversion:v1')) this.skip();
+		// Of 0 sats: a host that takes part in no conversion to an asset.
+		const limits = {
+			leastSats: 0,
+			mostSats: 0,
+			issuedFrom: { height: 0, time: 0 }
+		};
+		const hostOf = (given: unknown): entry.AssetLightningHost<unknown> =>
+			spliceHost({
+				assetSpliceRecovery: true,
+				assetConversion: { limits: given }
+			});
+		for (const given of [
+			null,
+			0,
+			[],
+			{},
+			{ ...limits, leastSats: undefined },
+			{ ...limits, leastSats: 1 },
+			{ ...limits, mostSats: -1 },
+			{ ...limits, mostSats: 1.5 },
+			{ ...limits, mostSats: '200000' },
+			{ ...limits, mostSats: 200_000n },
+			{ ...limits, issuedFrom: undefined },
+			{ ...limits, issuedFrom: null },
+			{ ...limits, issuedFrom: { height: 0 } },
+			{ ...limits, issuedFrom: { time: 0 } },
+			{ ...limits, issuedFrom: { height: -1, time: 0 } },
+			{ ...limits, issuedFrom: { height: 0, time: NaN } }
+		])
+			expect(() => hostOf(given))
+				.to.throw('dualFunding.assetConversion.limits must give')
+				.with.property('code', 'ERR_BEIGNET_LN_INVALID');
+		const keptBy = (given?: typeof limits): unknown => {
+			const host = hostOf(given);
+			host.attachment.bind(fakeNode());
+			const service = host.start(fakeWallet(), { fetchProvenance });
+			if (given) {
+				given.mostSats = 9;
+				given.issuedFrom.height = 9;
+			}
+			const { options } = service as unknown as {
+				options: { conversions: DualConversionHost };
+			};
+			service.close();
+			return options.conversions.policy.limits;
+		};
+		expect(keptBy()).to.equal(undefined);
+		expect(keptBy(structuredClone(limits))).to.deep.equal(limits);
+	});
+
 	it('C3: hands the engine all fifteen of its conversion members, each a function: conversionTerms, verifyConversionTerms, abandonConversion, proposeConversion, describeConversion, prepareConversion, signConversionExits, verifyConversionExits, retainConversionExits, signConversionFunding, verifyConversionFunding, confirmConversionFunding, retractConversionFunding, revertConversionFunding and signConversionCancel', function (this: Mocha.Context): void {
 		if (!statedSurfaces()?.includes('assetConversion:v1')) this.skip();
 		for (const payments of [false, true]) {

@@ -14,6 +14,7 @@ import type { LightningStoreBackend } from '../src/lightning-store';
 import { engineFits, newSqliteRows, viewOf } from './extension-harness';
 import {
 	ASSET,
+	CHANNEL,
 	conversionAccepted,
 	conversionSide,
 	NOW,
@@ -68,9 +69,11 @@ describe('the trades of a primary', function () {
 	let book: lightning.QuoteBook;
 	/** How long a quote may be good here, in seconds: over a midnight, and another. */
 	const LONGEST = 172_800;
+	/** Whether the network limits what the wallets hold. */
+	let limited: boolean;
 	/** The module starts, over the rows there are. */
 	const start = (): void => {
-		trades = new Trades(rows, () => clock.ms, LONGEST);
+		trades = new Trades(rows, () => clock.ms, LONGEST, limited);
 		book = new lightning.QuoteBook(trades.counted(), {
 			now: () => BigInt(Math.floor(trades.clock() / 1000))
 		});
@@ -93,6 +96,7 @@ describe('the trades of a primary', function () {
 			}
 		};
 		broken = [];
+		limited = false;
 		clock = { ms: START, steady: 0 };
 		performance.now = (): number => clock.steady;
 		start();
@@ -677,6 +681,79 @@ describe('the trades of a primary', function () {
 			trades.resume();
 			await sign(x.giver);
 			expect(count()).to.deep.equal({ out: 579n, in: 0n });
+		});
+
+		describe('where the wallets hold no more than a limit together', () => {
+			beforeEach(() => {
+				limited = true;
+				start();
+				trades.name([OTHER, TAKER_HEX]);
+			});
+			/** The quote of the switch was counted with so many units. */
+			const counted = (units: bigint, quoteId = '31'.repeat(32)): void =>
+				trades.sell({ channelId: CHANNEL, quoteId, assetId: A, units });
+			const OTHER = '03' + 'cd'.repeat(32);
+
+			it('go on where they sell no more than their quote was counted with', async () => {
+				counted(579n);
+				const x = await agreed();
+				expect(trades.sales()).to.deep.equal([
+					{
+						channelId: CHANNEL,
+						assetId: x.w.terms.units.issuances[0].assetId,
+						units: 579n
+					}
+				]);
+				await sign(x.giver);
+				expect(count()).to.deep.equal({ out: 579n, in: 0n });
+				// The quote holds nothing for the rest of its time once it is given up.
+				await x.w.giver.host.abandonConversion(ctxOf(x.w.giver), 'gone');
+				expect(trades.sales()).to.deep.equal([]);
+			});
+
+			it('do not begin where they sell more, since the wallet was paid or nobody counted the quote, nor for a wallet that is on the list no more', async () => {
+				const more = 'takes more than its quote was counted with';
+				for (const [change, refused] of [
+					[(): void => counted(578n), more],
+					[(): void => counted(579n, '32'.repeat(32)), more],
+					[
+						(): void => {
+							counted(579n);
+							trades.name([OTHER]);
+						},
+						'has not named the wallet'
+					]
+				] as const) {
+					change();
+					expect(await rejected(agreed())).to.contain(refused);
+					expect(rows.list(`ln/${conversionAttemptKey('')}`)).to.deep.equal([]);
+				}
+				expect(today()).to.deep.equal({});
+			});
+
+			it('are not signed for a wallet that is on the list no more, and go on once they are', async () => {
+				counted(579n);
+				const x = await agreed();
+				for (const names of [[OTHER], null]) {
+					trades.name(names);
+					expect(await rejected(sign(x.giver))).to.contain(
+						'has not named the wallet'
+					);
+					expect(stateOfSwitch(x)).to.equal('retained');
+				}
+				trades.name([TAKER_HEX]);
+				await sign(x.giver);
+				trades.name([OTHER]);
+				await sign(x.giver);
+				expect(count()).to.deep.equal({ out: 579n, in: 0n });
+			});
+
+			it('back to bitcoin are for every wallet, uncounted', async () => {
+				trades.name(null);
+				const x = await agreed({ toAsset: false });
+				await sign(x.giver);
+				expect(count()).to.deep.equal({ out: 0n, in: 410n });
+			});
 		});
 
 		describe('that end after the signature', () => {

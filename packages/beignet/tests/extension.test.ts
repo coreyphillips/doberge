@@ -31,7 +31,7 @@ import {
 	type Booted,
 	type Refusal
 } from './extension-harness';
-import { statesApi } from './lightning-close-service-fixture';
+import { MAINNET_SURFACES, statesApi } from './lightning-close-service-fixture';
 import { FUNDED, FUNDED_ASSET } from './lightning-fakes';
 
 const PACKAGE = path.join(__dirname, '..');
@@ -156,6 +156,7 @@ describe('@doberge/beignet/extension', function () {
 				...either,
 				['GET', '/primary', 'readonly'],
 				['POST', '/primary/offers', 'admin alone'],
+				['POST', '/primary/wallets', 'admin alone'],
 				['POST', '/primary/stop', 'admin alone'],
 				['POST', '/primary/resume', 'admin alone'],
 				['POST', '/primary/address', 'admin alone'],
@@ -514,10 +515,53 @@ describe('@doberge/beignet/extension', function () {
 				);
 			});
 
-		it('a network the host refuses, though it has numbers for it', async () => {
-			expect(await refusal(wallet(), { network: 'mainnet' })).to.match(
-				/do not run on this network.*mainnet/
-			);
+		it('mainnet, by an engine that does not name both of its surfaces, and in a wallet that was not made for assets', async () => {
+			const network = 'mainnet';
+			const [PROVES, OPEN] = MAINNET_SURFACES;
+			for (const options of [wallet(), primary()])
+				for (const mainnetRules of [true, false, undefined]) {
+					const refused = async (names: readonly string[]): Promise<string> => {
+						const rows = newRows();
+						const why = await refusal(options, {
+							network,
+							rows,
+							mainnetRules,
+							names
+						});
+						// No key was made, and nothing was written down.
+						expect(allRows(rows)).to.deep.equal({});
+						return why;
+					};
+					for (const [names, lacks] of [
+						[[], `${PROVES}, ${OPEN}`],
+						[[OPEN], PROVES],
+						// An engine whose own gate is shut.
+						[[PROVES], OPEN]
+					] as const)
+						expect(await refused(names)).to.match(
+							new RegExp(`Beignet \\d+\\.\\d+\\.\\d+ lacks ${lacks}\\.$`)
+						);
+					if (!mainnetRules)
+						expect(await refused(MAINNET_SURFACES)).to.include(
+							'This wallet was not made for assets, and only a new one can hold them.'
+						);
+				}
+		});
+
+		it('nothing on mainnet in a wallet that was made for assets, over an engine whose own gate is open', async () => {
+			for (const options of [wallet(), primary()]) {
+				const booted = await up(options, {
+					network: 'mainnet',
+					mainnetRules: true
+				});
+				expect(booted.host.describe()[0].state).to.equal('ready');
+				expect(await booted.get('/info')).to.include({
+					ready: true,
+					network: 'mainnet',
+					open: true,
+					provesBlocks: true
+				});
+			}
 		});
 
 		it('a daemon that runs another Beignet than the one beside the module', async () => {

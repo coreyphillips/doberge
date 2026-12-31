@@ -3,8 +3,10 @@ import {
 	AssetRefusal,
 	closeCodeFor,
 	isFenced,
+	isOpenQuestion,
 	type AssetExtensionCode
 } from './extension-codes';
+import { blindBy, payoutBlindBy } from './extension-blocks';
 import type { CloseAct, KeptAct } from './extension-history';
 import type { Channel, ChannelRow } from './extension-reads';
 import { ROWS } from './extension-rows';
@@ -78,8 +80,10 @@ export interface AssetExtensionClose {
 	/** The blocks it has, up to `needed`. */
 	confirmations: number | null;
 	needed: number;
-	/** What a `waiting` one waits for. Null while the two nodes agree on it. */
+	/** What it waits for: of a `waiting` one, null while the two nodes agree on it, and later while blocks come as they should. */
 	reason: AssetExtensionCode | null;
+	/** When that began to be the reason, in milliseconds. */
+	since: number | null;
 	/** When this wallet first saw it, in milliseconds. */
 	at: number | null;
 	/** The wallet's own time when it answered: the clock of an app may be off. */
@@ -91,7 +95,7 @@ export interface CloseOwn {
 	peer: string;
 }
 export type Close = KeptAct<CloseAct, CloseOwn>;
-type Standing = Omit<CloseAct, 'kind' | 'id' | 'at' | 'updatedAt'>;
+type Standing = Omit<CloseAct, 'kind' | 'id' | 'at' | 'updatedAt' | 'since'>;
 
 const hex = (bytes: Buffer): string => bytes.toString('hex');
 
@@ -167,7 +171,7 @@ export const feerateOf = (
 /**
  * Whether the bitcoin that this side had in a channel, and that has not come
  * back, stays there for good. The engine never claims what is worth less
- * than its claim costs at the least feerate, and does not say so. Nor does
+ * than its claim costs at the least feerate it pays, and does not say so. Nor does
  * it say which side closed alone: the claim is smaller where it was the
  * other one, so what could pay for that claim only is waited for a while.
  */
@@ -182,7 +186,11 @@ export const isLeft = (
 	const script = node.getSweepDestinationScript?.();
 	if (recovery !== 'complete' || info?.state !== 'FORCE_CLOSED' || !script)
 		return false;
-	const least = leastClaimed(script, isSettled(core, close));
+	const least = leastClaimed(
+		script,
+		isSettled(core, close),
+		core.network.leastClaimRate
+	);
 	// The opener paid for the commitment. Where nothing says how much, the
 	// least there is: the rest looks larger then, and is waited for.
 	const cost = (): bigint =>
@@ -296,7 +304,7 @@ export const hinderedBy = (
 		if (isFenced(error)) throw error;
 		const code = closeCodeFor(error);
 		// Only the log can say which record it was.
-		if (code === 'RECORDS_UNREADABLE' || code === 'WALLET_ERROR')
+		if (code === 'RECORDS_UNREADABLE' || isOpenQuestion(code))
 			core.fault(error);
 		return code;
 	}
@@ -316,6 +324,34 @@ const waitsFor = (
 		hinderedBy(core, node, service, channel) ??
 		(estimateOf(node, channel)?.short === false ? null : 'CLOSE_FEE_SHORT')
 	);
+};
+
+/** The engine's words for what the transaction of a close by one side alone waits for beside its block. */
+const EXITS = new Map<string | undefined, AssetExtensionCode>([
+	['coin', 'EXIT_COIN_SHORT'],
+	['fee', 'EXIT_FEES_HIGH'],
+	// The server does not take it with the coin that pays more for it.
+	['package', 'EXIT_FEES_HIGH'],
+	['server', 'CHAIN_NO_ANSWER']
+]);
+/**
+ * How long the server may take to show the transaction, in milliseconds. The
+ * engine has the same word for one that did not yet, at the start of every
+ * such close, as for one that refuses it, and tries again at each block.
+ */
+const SHOWN_MS = 600_000;
+/** What such a close waits for. Null while only its blocks are missing. */
+const exitWaitsFor = (
+	core: ExtensionCore,
+	{ channelId, exit }: ChannelRow
+): AssetExtensionCode | null => {
+	const blind = payoutBlindBy(core, hex(channelId));
+	const early =
+		exit?.waitsFor === 'server' && core.settings.now() - exit.since < SHOWN_MS;
+	// Nobody can say how a close stands by an old block.
+	return early || blind === 'CHAIN_SILENT'
+		? blind
+		: (EXITS.get(exit?.waitsFor) ?? blind);
 };
 
 /** The transactions that both sides may have signed to close a channel, and the values of their outputs. */
@@ -400,7 +436,8 @@ export const closeNow = (
 			txid,
 			sats,
 			feeSats,
-			confirmations: over ? CLOSE_BLOCKS : blocks
+			confirmations: over ? CLOSE_BLOCKS : blocks,
+			reason: over ? null : blindBy(core)
 		};
 	}
 	if (state === 'FORCE_CLOSED')
@@ -411,7 +448,8 @@ export const closeNow = (
 			sats:
 				left || kept?.sats === 0
 					? 0
-					: Number(held.info.localBalanceMsat / 1000n)
+					: Number(held.info.localBalanceMsat / 1000n),
+			reason: over ? null : exitWaitsFor(core, channel.row)
 		};
 	return { ...standing, reason: waitsFor(core, node, service, channel) };
 };
@@ -432,6 +470,7 @@ export const closeOf = (
 	if (!now) return null;
 	const { phase, assetId, units, sats, feeSats } = now;
 	const { txid, confirmations, needed, reason } = now;
+	const written = reason !== null && act?.row.reason === reason;
 	return {
 		channelId,
 		phase,
@@ -443,6 +482,7 @@ export const closeOf = (
 		confirmations,
 		needed,
 		reason,
+		since: written ? act.row.since : null,
 		at: act?.row.at ?? null,
 		now: core.settings.now()
 	};

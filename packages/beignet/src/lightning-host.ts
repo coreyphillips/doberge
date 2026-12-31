@@ -1,8 +1,10 @@
 import { lightning, mssmt, proof, TapError } from 'doberge';
+import { holdToNetwork } from './lightning-backup';
 import {
 	isConversionRequest,
 	NO_CONVERSION_QUOTE
 } from './lightning-conversion-quote';
+import { areLimits } from './lightning-conversion-limits';
 import { rejecting } from './lightning-conversion-reasons';
 import {
 	DEFAULT_CONVERSION_MARGIN_PER_KW,
@@ -19,6 +21,7 @@ import type { IAuxiliaryDualFunding } from './lightning-engine';
 import {
 	declares,
 	engineApi,
+	networkOfNode,
 	openingScripts,
 	requireAssetLightningSupport,
 	requireAssetNode,
@@ -47,6 +50,7 @@ import {
 	type AssetLightningWallet
 } from './lightning-service';
 import {
+	GATE_REFUSAL,
 	JOINT_REFUSAL,
 	jointNetwork,
 	networkNamed,
@@ -67,7 +71,7 @@ export interface AssetLightningHostOptions<F = unknown> {
 	 * Handed to the engine untouched, as `attachment.fixedOutputFees`.
 	 */
 	fixedOutputFees?: F;
-	/** Explicit private regtest policy for jointly funded asset channels. */
+	/** The policy of asset channels that two wallets fund together, on mainnet and regtest alone. */
 	dualFunding?: DualFundingPolicy;
 	/**
 	 * The `splitTreeActivationHeight` the wallet's adapter was made with, on
@@ -79,6 +83,12 @@ export interface AssetLightningHostOptions<F = unknown> {
 	 * without it, or the other way round.
 	 */
 	splitTreeActivationHeight?: number;
+	/**
+	 * Whether a host with `dualFunding` takes only an engine that proves
+	 * blocks, as on mainnet, where it always does. For a wallet of tests that
+	 * runs by mainnet's rules: Beignet's `mainnetRulesOnRegtest`.
+	 */
+	requireProvenBlocks?: boolean;
 	/** Seconds a paid or expired invoice is kept. A day by default. */
 	invoiceRetentionSeconds?: number;
 	/**
@@ -194,6 +204,11 @@ export interface AssetLightningHost<F = unknown> {
 	sponsorStatus(): SponsorStatus | undefined;
 	/** The running service, if one is. */
 	service(): AssetLightningService | undefined;
+	/**
+	 * The payouts of closed channels whose last look at the chain failed: the
+	 * channel of each, and what it failed with. The host looks again by itself.
+	 */
+	failedPayouts(): readonly { channelId: string; error: unknown }[];
 	/** Closes the service and the quote transport. For when the node stops. */
 	close(): void;
 }
@@ -257,7 +272,9 @@ export const createAssetLightningHost = <F = unknown>(
 	const dualPolicy = options.dualFunding;
 	// The one time that the network of the channels is looked up. All that
 	// this host makes gets it from here.
-	const network = dualPolicy && jointNetwork(options.hrp);
+	const network =
+		dualPolicy &&
+		jointNetwork(options.hrp, options.requireProvenBlocks === true);
 	if (
 		dualPolicy &&
 		(!engineApi()?.surfaces.includes('dualFunding:v1') || !network)
@@ -268,6 +285,8 @@ export const createAssetLightningHost = <F = unknown>(
 		!engineApi()?.surfaces.includes('proveBlocks:v1')
 	)
 		refuse(BeignetLightningErrorCode.Unsupported, PROOF_REFUSAL);
+	if (network?.gate && !engineApi()?.surfaces.includes(network.gate))
+		refuse(BeignetLightningErrorCode.Unsupported, GATE_REFUSAL);
 	if (
 		dualPolicy?.selectSplice &&
 		!engineApi()?.surfaces.includes('assetSplice:v1')
@@ -339,8 +358,17 @@ export const createAssetLightningHost = <F = unknown>(
 			BeignetLightningErrorCode.Unsupported,
 			'Asset conversion requires assetSpliceRecovery and the assetConversion:v1 engine surface'
 		);
+	const limits = conversionPolicy?.limits;
+	if (limits !== undefined && !areLimits(limits))
+		refuse(
+			BeignetLightningErrorCode.Invalid,
+			'dualFunding.assetConversion.limits must give leastSats and mostSats, and issuedFrom with a height and a time in seconds, each as a whole number'
+		);
 	const conversion = conversionPolicy && {
-		feerateMarginPerKw: margin ?? DEFAULT_CONVERSION_MARGIN_PER_KW
+		feerateMarginPerKw: margin ?? DEFAULT_CONVERSION_MARGIN_PER_KW,
+		...(limits && {
+			limits: { ...limits, issuedFrom: { ...limits.issuedFrom } }
+		})
 	};
 	const conversions =
 		network &&
@@ -403,8 +431,8 @@ export const createAssetLightningHost = <F = unknown>(
 						): void => running().checkAssetUpdate(round)
 					}),
 					// All fifteen of the engine's conversion members: with them
-					// it converts, and sets bit 463 itself at generation 6, whose
-					// wallets are regtest only.
+					// it converts, and sets bit 463 itself for a wallet of
+					// generation 6.
 					...(conversions && {
 						assetConversionVersion: 1 as const,
 						conversionFeerateMarginPerKw: conversions.policy.feerateMarginPerKw,
@@ -727,6 +755,13 @@ export const createAssetLightningHost = <F = unknown>(
 				);
 			}
 			const checked = requireAssetNode(bound);
+			const on = networkOfNode(checked);
+			const own = [...new Set(networks.map(({ engine }) => engine))];
+			if (!own.some((name) => name === on))
+				refuse(
+					BeignetLightningErrorCode.Invalid,
+					`hrp ${options.hrp} is for ${own.join(' and ')}, and the node is on ${on}`
+				);
 			if (network?.provenBlocks && !checked.canProveBlocks?.())
 				refuse(BeignetLightningErrorCode.Unsupported, PROOF_REFUSAL);
 			payments.bind(checked);
@@ -775,6 +810,7 @@ export const createAssetLightningHost = <F = unknown>(
 					BeignetLightningErrorCode.Invalid,
 					`hrp ${options.hrp} is not the address prefix of the wallet's network, ${adapter.network}${own ? `: give ${own.hrp}` : ''}`
 				);
+			if (network) holdToNetwork(options.store, network);
 			// Before anything reads the chain, and where this start is refused
 			// below too: the wallet goes on with its sends and receives.
 			const { chain } = adapter;
@@ -899,6 +935,7 @@ export const createAssetLightningHost = <F = unknown>(
 			return started;
 		},
 		service: () => service,
+		failedPayouts: () => dual?.failedPayouts() ?? [],
 		close(): void {
 			service?.close();
 			payments.close();

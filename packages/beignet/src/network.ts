@@ -21,6 +21,8 @@ export interface NetworkRecord {
 	readonly heights: Readonly<proof.ActivationHeights>;
 	/** Whether a host on it needs an engine that proves blocks: elsewhere one that does not will do. */
 	readonly provenBlocks?: true;
+	/** What an engine names once its own gate for such channels is open, on a network where it has one. */
+	readonly gate?: string;
 }
 const record = (row: Omit<NetworkRecord, 'heights'>): NetworkRecord =>
 	Object.freeze({
@@ -34,7 +36,8 @@ const NETWORKS: readonly NetworkRecord[] = Object.freeze([
 		wallet: 'bitcoin',
 		hrp: 'tapbc',
 		coinType: 0,
-		provenBlocks: true
+		provenBlocks: true,
+		gate: 'mainnetFinalWallets:v1'
 	}),
 	record({
 		name: 'testnet3',
@@ -88,22 +91,42 @@ export type JointNetwork = NetworkRecord & lightning.DualFundingNetwork;
 /**
  * The network of `hrp` for such a host, or undefined where no such channel
  * runs. A host asks once, where it is made, and hands the answer to all
- * that it makes: nothing below it asks again.
+ * that it makes: nothing below it asks again. With `provenBlocks` its blocks
+ * have to be proved, as on a network that says so by itself.
  */
-export const jointNetwork = (hrp: string): JointNetwork | undefined => {
+export const jointNetwork = (
+	hrp: string,
+	provenBlocks = false
+): JointNetwork | undefined => {
 	const [network, other] = networksWith(hrp);
 	const opened = lightning.dualFundingNetwork(hrp);
 	return network && !other && opened
-		? Object.freeze({ ...network, ...opened })
+		? Object.freeze({
+				...network,
+				...(provenBlocks && { provenBlocks }),
+				...opened
+			})
 		: undefined;
 };
 
+/** What an engine has to name for such a host on `network`, beside what every one of them needs. */
+export const surfacesOn = ({
+	provenBlocks,
+	gate
+}: Pick<NetworkRecord, 'gate'> & { provenBlocks?: boolean }): string[] => [
+	...(provenBlocks ? ['proveBlocks:v1'] : []),
+	...(gate ? [gate] : [])
+];
+
 /** Why a host is refused `dualFunding`, where it is made and where it starts. */
 export const JOINT_REFUSAL =
-	'Dual funding requires the dualFunding:v1 engine surface on regtest';
+	'Dual funding requires the dualFunding:v1 engine surface, and a network on which such channels run';
 /** The same on a network whose blocks the engine has to prove, for an engine, a node or a chain that cannot. */
 export const PROOF_REFUSAL =
 	'Dual funding on this network requires the proveBlocks:v1 engine surface, and a chain that takes its answers';
+/** The same for an engine that does not run such channels there itself, or not yet. */
+export const GATE_REFUSAL =
+	'Dual funding on this network requires an engine whose own gate for it is open, which it says by the mainnetFinalWallets:v1 surface';
 /**
  * Whether the wallet is on the network of its host's channels. A `step` that
  * does nothing for a wallet of another says so, once for its kind: such a

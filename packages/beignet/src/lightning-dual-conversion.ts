@@ -86,6 +86,12 @@ import {
 	type ConversionProposal
 } from './lightning-conversion-propose';
 import {
+	requireAmount,
+	requireIssuance,
+	takesAsset,
+	type AssetConversionLimits
+} from './lightning-conversion-limits';
+import {
 	conversionReason,
 	listedReason,
 	refusalText,
@@ -99,6 +105,7 @@ import {
 	conversionLedgerAt,
 	conversionTermsDigest,
 	conversionTermsOf,
+	takerGives,
 	type ConversionLedger
 } from './lightning-conversion-terms';
 import {
@@ -532,7 +539,10 @@ export class DualConversionHost {
 	constructor(
 		private readonly store: lightning.LightningStore,
 		private readonly network: JointNetwork,
-		readonly policy: { readonly feerateMarginPerKw: number },
+		readonly policy: {
+			readonly feerateMarginPerKw: number;
+			readonly limits?: AssetConversionLimits;
+		},
 		private readonly onError?: (error: unknown) => void
 	) {}
 
@@ -746,6 +756,7 @@ export class DualConversionHost {
 						CONVERSION_TERMS_TEXTS.confirmed
 					);
 			}
+			this.requireWithin(ctx, terms);
 			return terms;
 		} catch (error) {
 			this.kept.set(String(ctx?.channelId), refusalText(error));
@@ -772,7 +783,8 @@ export class DualConversionHost {
 	 * conversion quote of `ctx.peer` for this channel and direction, unused,
 	 * unexpired, and, where this side took it, only while this side starts;
 	 * the terms are the ones the quote, the facts and this side's ledger
-	 * build; and a giver to an asset brings units of its own no further than
+	 * build, and take no other amount for units than this host's limits take;
+	 * and a giver to an asset brings units of its own no further than
 	 * the most its quote noted for the channel, and holds all the units it
 	 * gives (a snapshot: a later step reserves them).
 	 */
@@ -837,6 +849,7 @@ export class DualConversionHost {
 			);
 			if (built !== bytes)
 				refuse(BeignetLightningErrorCode.ConversionRefused, x.differ);
+			this.requireWithin(ctx, terms);
 			// What the trade reads later, kept on the record: the book lets
 			// the quote go within minutes, and to bitcoin the ledger moves on.
 			const rate = lightning.quoteAssetRate(
@@ -1233,6 +1246,15 @@ export class DualConversionHost {
 					: undefined,
 				isAnchorUnspent: wallet.chain.isAnchorUnspent.bind(wallet.chain)
 			});
+			// The plan has verified the histories, the blocks of their first
+			// proofs among them.
+			if (conversionDirection(ctx.direction) === 'to-asset')
+				requireIssuance(
+					this.policy.limits,
+					layout.request.inputs.flatMap(({ assets = [] }) =>
+						assets.map(({ provenance }) => provenance)
+					)
+				);
 			this.store.transaction((tx) => {
 				const record =
 					requireLiveConversion(tx, attempt) ??
@@ -1944,6 +1966,19 @@ export class DualConversionHost {
 		return this.readAssets(this.ready().wallet);
 	}
 
+	/** Whether this host's limits take the asset, by the units of it in `records`. */
+	takes(
+		records: readonly tapgarden.OwnedAssetRecord[],
+		assetId: Buffer
+	): Promise<boolean> {
+		return takesAsset(
+			this.policy.limits,
+			this.ready().wallet.stores.proofs,
+			records,
+			assetId.toString('hex')
+		);
+	}
+
 	/**
 	 * Refuses when this wallet could not fund the conversion of `terms` now
 	 * without the coins of units `except` (`giverCovers`).
@@ -2410,6 +2445,18 @@ export class DualConversionHost {
 		return { local, layout };
 	}
 
+	/** Refuses terms to an asset that take more or less of their taker than this host's limits do. */
+	private requireWithin(
+		{
+			direction,
+			facts
+		}: Pick<IAssetConversionTermsContext, 'direction' | 'facts'>,
+		terms: IAssetConversionTerms
+	): void {
+		if (direction === 'to-asset')
+			requireAmount(this.policy.limits, takerGives(facts, terms));
+	}
+
 	/** To bitcoin, the ledger the build reads; to an asset, none. */
 	private ledgerFor(
 		ctx: Pick<IAssetConversionContext, 'channelId' | 'direction'>
@@ -2701,20 +2748,15 @@ const takenUnits = (
 	return (giverHere ? held?.peer : held?.local) ?? 0n;
 };
 
-/** What `terms` take from this side, their taker: to an asset sats, a part of one counted whole, to bitcoin units. */
+/** What `terms` take from this side, their taker: to an asset sats, to bitcoin units. */
 const givenBy = (
-	ctx: Pick<IAssetConversionTermsContext, 'isOpener' | 'facts'>,
+	{ facts }: Pick<IAssetConversionTermsContext, 'facts'>,
 	terms: IAssetConversionTerms,
 	ledger: ConversionLedger | undefined
-): bigint => {
-	if (ledger)
-		return takenUnits(ledger, terms.units.issuances[0].assetId, false);
-	const mine = ctx.isOpener ? 'opener' : 'acceptor';
-	const msat =
-		BigInt(ctx.facts.balanceMsat[mine]) -
-		BigInt(terms.firstCommitment.balanceMsat[mine]);
-	return (msat + 999n) / 1000n;
-};
+): bigint =>
+	ledger
+		? takenUnits(ledger, terms.units.issuances[0].assetId, false)
+		: takerGives(facts, terms);
 
 const sameParent = (
 	a: IAssetConversionContext['parent'] | undefined,

@@ -8,7 +8,12 @@ import {
 	inSetting,
 	type JointNetworkName
 } from '../../../tests/unit/joint_network';
-import { createAssetLightningHost, lightningStore } from '../src/lightning';
+import {
+	createAssetLightningHost,
+	lightningStore,
+	type AssetConversionLimits
+} from '../src/lightning';
+import { CONVERSION_LIMIT_TEXTS } from '../src/lightning-conversion-limits';
 import { allRows } from './lightning-close-world';
 import { NOW } from './lightning-conversion-fixture';
 import { spoken } from './lightning-conversion-era-world';
@@ -23,8 +28,10 @@ import {
 } from './lightning-fakes';
 import {
 	formOf,
+	limitedSwitch,
 	networkLife,
 	type NetworkLife,
+	type Refused,
 	type Told
 } from './lightning-network-life';
 
@@ -138,6 +145,40 @@ describe('the whole life of jointly funded channels', function () {
 		for (const tag of Object.values(mainnet.told.tags))
 			expect(tags).not.to.include(tag);
 	});
+
+	const { below, above, asset } = CONVERSION_LIMIT_TEXTS;
+	/** What a host's limits become, and what it says then of a switch at their edges, with how far that is on its record. */
+	const PAST: [
+		change: (limits: AssetConversionLimits) => Partial<AssetConversionLimits>,
+		refused?: Refused
+	][] = [
+		[(): object => ({})],
+		[
+			(): object => ({ leastSats: 582_001, mostSats: 582_001 }),
+			{ text: below }
+		],
+		[(): object => ({ mostSats: 581_999 }), { text: above }],
+		[
+			({ issuedFrom: { height, time } }): object => ({
+				issuedFrom: { height: height + 1, time }
+			}),
+			{ text: asset, state: 'proposed' }
+		],
+		[
+			({ issuedFrom: { height, time } }): object => ({
+				issuedFrom: { height, time: time + 1 }
+			}),
+			{ text: asset, state: 'proposed' }
+		]
+	];
+	for (const side of ['taker', 'giver'] as const)
+		it(`goes to no asset past a limit that its ${side}'s host alone has, by one sat, one block or one second`, async () => {
+			for (const [n, [change, refused]] of PAST.entries())
+				expect(
+					await limitedSwitch(side, change, 0xd0 + n),
+					String(n)
+				).to.deep.equal(refused);
+		});
 
 	it('is left alone by a host without the option, which starts and says nothing', async function () {
 		const { clear } = await lifeOn('regtest', this);

@@ -28,6 +28,9 @@ export interface ChainOptions {
 	headerCacheDepth?: number;
 }
 
+/** How far below the tip the block is that shows whether blocks can be proved now. */
+const RECENT = 6;
+
 const { ChainNoAnswer } = tapgarden.TapgardenErrorCode;
 /**
  * The error of a server that did not answer, or whose answer fails its check:
@@ -250,6 +253,23 @@ export class BeignetChain implements tapfreighter.TransferChain {
 				'header is not at the expected best-chain height'
 			);
 		}
+	}
+	/**
+	 * Has a block a little below `tip` proved, and rejects as `verifyHeader`
+	 * does where nobody can. Where no blocks are proved it asks nothing.
+	 */
+	async proveRecent(tip: number): Promise<void> {
+		if (!this.provenBlocks) return;
+		const height = Math.max(0, tip - RECENT);
+		const header = Buffer.from(await this.readHeader(height), 'hex');
+		await this.verifyHeader(proof.decodeBlockHeader(header), height);
+	}
+	/** When the block that is the wallet's tip was mined, as it says itself, in milliseconds. Undefined before the wallet knows one. */
+	tipTime(): number | undefined {
+		const { hex = '' } = this.wallet.electrum.getBlockHeader() ?? {};
+		return /^[0-9a-f]{160}$/i.test(hex)
+			? proof.decodeBlockHeader(Buffer.from(hex, 'hex')).timestamp * 1000
+			: undefined;
 	}
 	async meanBlockTimestamp(height: number): Promise<number> {
 		const heights: number[] = [];

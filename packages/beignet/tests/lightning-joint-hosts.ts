@@ -1,6 +1,4 @@
 import type { lightning } from 'doberge';
-import { createRequire } from 'module';
-import type { mainnetDualFunding } from '../../../src/lightning/dual-funding-network';
 import { hrp, switchAlso } from '../../../tests/unit/joint_network';
 import { DualCloseHost } from '../src/lightning-dual-close';
 import { DualConversionHost } from '../src/lightning-dual-conversion';
@@ -13,7 +11,7 @@ import type {
 	AssetLightningWallet
 } from '../src/lightning-service';
 import { jointNetwork, type JointNetwork } from '../src/network';
-import { statesApi } from './lightning-close-service-fixture';
+import { statesMainnet } from './lightning-close-service-fixture';
 
 /*
  * The parts of a host that run a jointly funded channel, as the tests make
@@ -32,21 +30,12 @@ export interface Makers {
 	) => DualFundingWallet;
 	conversion: (
 		store: lightning.LightningStore,
-		policy: { readonly feerateMarginPerKw: number },
+		policy: DualConversionHost['policy'],
 		onError?: (error: unknown) => void
 	) => DualConversionHost;
 	close: (store: lightning.LightningStore) => DualCloseHost;
 }
-// The adapter runs the built core, and the fixtures its source.
-switchAlso(
-	(
-		createRequire(__filename)(
-			'../../../dist/lightning/dual-funding-network.js'
-		) as { mainnetDualFunding: typeof mainnetDualFunding }
-	).mainnetDualFunding
-);
-// A host on mainnet needs an engine that proves blocks, which none that is
-// released does: while the tests are there, the engine's statement names it.
+// While the tests are on mainnet, the engine's statement names what a host needs there.
 let states: (() => void) | undefined;
 switchAlso({
 	get enabled() {
@@ -55,12 +44,7 @@ switchAlso({
 	set enabled(on) {
 		if (on === !!states) return;
 		states?.();
-		states = on
-			? statesApi((own) => ({
-					...own,
-					surfaces: [...own.surfaces, 'proveBlocks:v1']
-				}))
-			: undefined;
+		states = on ? statesMainnet() : undefined;
 	}
 });
 /** The record of the tests' network, which a host hands to all that it makes. */

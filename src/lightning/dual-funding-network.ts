@@ -23,8 +23,13 @@ const MAINNET: DualFundingNetwork = Object.freeze({
 	tag: 'Mainnet'
 });
 
-/** The switch of these channels on mainnet. No option reaches it. */
-export const mainnetDualFunding = { enabled: false };
+/**
+ * The gate of these channels on mainnet. No option reaches it. It stays open:
+ * with a release that shuts it, or one from before it was open, a wallet whose
+ * channel holds units, switches or closes does not start, and nobody watches
+ * the channel. Going back to such a release needs the channel in bitcoin first.
+ */
+export const mainnetDualFunding = { enabled: true };
 
 /**
  * The record of the network whose addresses begin with `hrp`, or undefined

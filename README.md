@@ -12,7 +12,9 @@ Lightning channels.
 > afford to lose. The units in an open Lightning channel have no way back once
 > the device that runs the channel is lost: neither a backup nor the recovery
 > phrase brings them home. A channel that both sides fund, and so the switch of
-> a channel between bitcoin and an asset, works on regtest only. Read the
+> a channel between bitcoin and an asset, runs on regtest. On mainnet it is
+> early: it has [limits](docs/beignet.md#channels-on-mainnet), and needs a Beignet
+> that is open for it, which none was by 30 December 2026. Read the
 > [known limitations](#known-limitations) first, and
 > [those of asset channels](docs/lightning-limits.md).
 >
@@ -350,6 +352,7 @@ npm run tsc:check:beignet
 npm run tsc:check:examples
 npm run coverage
 npm run test:beignet
+npm run test:beignet:updated
 npm run check:uri
 ```
 
@@ -357,7 +360,8 @@ Only `build:all` builds. The checks that read `dist/` (`tsc:check:beignet`,
 `tsc:check:examples`, `test:beignet` and `check:uri`) use whatever it last
 produced, so rebuild after changing `src/`. `npm test` runs the TypeScript
 sources; `npm run coverage` runs it under c8 and fails below the floor in
-`.c8rc.json`. See [CONTRIBUTING.md](CONTRIBUTING.md) for regenerating the
+`.c8rc.json`. `test:beignet:updated` runs the tests of jointly funded channels
+again in the proof format that mainnet makes. See [CONTRIBUTING.md](CONTRIBUTING.md) for regenerating the
 checked-in test data.
 
 `tsc` is TypeScript 7, which has no compiler API. The test loader, the scripts

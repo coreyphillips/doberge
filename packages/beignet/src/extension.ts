@@ -4,6 +4,7 @@
  * `createAssetExtension`, and reads the routes: docs/beignet.md.
  */
 import { address, asset, isTapError, proof, store } from 'doberge';
+import { BLOCKS, blocksLook } from './extension-blocks';
 import { closes } from './extension-close';
 import {
 	AssetRefusal,
@@ -11,11 +12,17 @@ import {
 	dayEnds,
 	isFenced,
 	isNotYet,
+	isOpenQuestion,
 	loggable
 } from './extension-codes';
 import { ActHistory } from './extension-history';
 import { AssetNames, names } from './extension-names';
-import { NETWORKS, type AssetExtensionRole } from './extension-networks';
+import {
+	networkOf,
+	requireWallet,
+	type AssetExtensionRole,
+	type AssetNetwork
+} from './extension-networks';
 import {
 	checkOptions,
 	type AssetExtensionOptions,
@@ -49,6 +56,7 @@ import { createAssetLightningHost } from './lightning-host';
 import type { PrimaryPricePolicy } from './lightning-payments';
 import type { AssetLightningStartOptions } from './lightning-service';
 import { lightningStore } from './lightning-store';
+import { networkNamed, surfacesOn } from './network';
 
 export type { AssetExtensionCloseCheck } from './extension-close';
 export type { AssetExtensionClose } from './extension-closing';
@@ -120,18 +128,16 @@ const PRIMARY_SURFACE = 'prepareForward';
 /** With an engine that has not even declared it, a channel closes by force alone. */
 const CLOSE_SURFACE = 'assetClose:v1';
 
-const networkOf = (name: string): ExtensionCore['network'] => {
-	if (!Object.keys(NETWORKS).includes(name))
-		throw new AssetRefusal('NETWORK_UNSUPPORTED', name);
-	return { ...NETWORKS[name], name };
-};
-
 /**
  * Tells an engine by what it names, and everything it lacks at once. Only
  * the copy of Beignet beside this module can be asked, so `version`, the
  * daemon's, has to be that copy's.
  */
-const requireEngine = (role: string, version: string): void => {
+const requireEngine = (
+	role: string,
+	{ tap, provesBlocks }: Pick<AssetNetwork, 'tap' | 'provesBlocks'>,
+	version: string
+): void => {
 	const { engineVersion } = assetLightningSupport();
 	if (engineVersion !== version)
 		throw new AssetRefusal(
@@ -139,7 +145,11 @@ const requireEngine = (role: string, version: string): void => {
 			`the daemon runs Beignet ${version}, and this module has ${engineVersion ?? 'another'} beside it`
 		);
 	const named = engineApi()?.surfaces ?? [];
-	const needed = role === 'primary' ? [...SURFACES, PRIMARY_SURFACE] : SURFACES;
+	const needed = [
+		...SURFACES,
+		...(role === 'primary' ? [PRIMARY_SURFACE] : []),
+		...surfacesOn({ ...networkNamed(tap), provenBlocks: provesBlocks })
+	];
 	const missing = [
 		...assetLightningSupport().missing,
 		...needed.filter((surface) => !named.includes(surface))
@@ -164,6 +174,8 @@ const createAdapter = (
 		courier,
 		tapNetwork: network.tap,
 		activationHeight: network.activationHeight,
+		splitTreeActivationHeight: network.splitTreeActivationHeight,
+		minConfirmations: network.minConfirmations,
 		// One look at the chain: what is not there yet is looked for by the
 		// next pass.
 		pollIntervalMs: 50,
@@ -185,13 +197,15 @@ const createHost = (
 		return createAssetLightningHost({
 			store: trades?.counted() ?? lightningStore(storage, ROWS.lightning),
 			hrp: address.TapHrp[network.tap],
+			splitTreeActivationHeight: network.splitTreeActivationHeight,
+			requireProvenBlocks: network.provesBlocks,
 			fixedOutputFees: network.feeCoins,
 			forwards: trades !== undefined,
 			// A channel gets its units by a switch alone.
 			dualFunding: {
 				assetSpliceRecovery: true,
 				assetSplicePayments: true,
-				assetConversion: {},
+				assetConversion: { limits: network.limits },
 				assetClose: declares(CLOSE_SURFACE),
 				contribution: () => undefined,
 				selectContribution: declined,
@@ -238,10 +252,27 @@ const waits = (results: readonly { error?: unknown }[]): boolean => {
 
 /** What every pass looks after, before what the parts add. */
 const ownSteps = (
-	{ adapter, service }: ExtensionCore,
+	{ adapter, service, host, history, lookAtBlocks }: ExtensionCore,
 	start: () => void
 ): PassStep[] => [
 	{ name: 'start', once: true, run: start },
+	// Before all that rests on a block, and at the first start already: an app
+	// can say so before anybody opens a channel over such a server.
+	{
+		name: BLOCKS,
+		run: () =>
+			lookAtBlocks(() => {
+				try {
+					return [...history.of('switch'), ...history.of('close')].some(
+						({ open }) => open
+					);
+				} catch (error) {
+					if (!(error instanceof AssetRefusal)) throw error;
+					// Of one that does not read nobody can say that it is over.
+					return true;
+				}
+			})
+	},
 	// What the wallet had under way when it stopped.
 	{
 		name: 'freighter',
@@ -265,6 +296,11 @@ const ownSteps = (
 				reports.some(({ pending }) => pending.length)
 			);
 		}
+	},
+	// The host looks at them by itself, and more often. This only says so.
+	{
+		name: 'payouts',
+		run: () => void waits(host.failedPayouts())
 	},
 	{
 		name: 'proofs',
@@ -312,18 +348,21 @@ const attach = (
 		ExtensionCore,
 		'network' | 'adapter' | 'trades' | 'host'
 	> => {
-		const network = networkOf(context.network);
+		const network = networkOf(context);
 		refuseOlderRows(storage);
-		requireEngine(settings.role, context.engineVersion);
+		requireEngine(settings.role, network, context.engineVersion);
+		requireWallet(network, context);
 		const trades =
 			settings.role === 'primary'
-				? new Trades(storage, settings.now, QUOTE_SECONDS)
+				? new Trades(storage, settings.now, QUOTE_SECONDS, !!network.limits)
 				: undefined;
+		// The host first: where it may not run, no key is made for it.
+		const host = createHost(context, network, settings, trades, reported);
 		return {
 			network,
 			adapter: createAdapter(context, network, settings),
 			trades,
-			host: createHost(context, network, settings, trades, reported)
+			host
 		};
 	};
 	/** What the engine or a route's caller reads of an error: a code and its sentence. */
@@ -335,7 +374,7 @@ const attach = (
 			return error;
 		}
 		const code = codeFor(error);
-		if (code === 'WALLET_ERROR') fault(error);
+		if (isOpenQuestion(code)) fault(error);
 		if (code !== 'PRIMARY_DAILY_LIMIT') return new AssetRefusal(code);
 		const retryAt = dayEnds(settings.now());
 		return refusalOf(new AssetRefusal(code, undefined, { retryAt }));
@@ -380,12 +419,14 @@ const attach = (
 			return primary;
 		},
 		dial: (peer) => dial(peer),
+		lookAtBlocks: (again) => look(again),
 		failing: () => pass.failing(),
 		ask: () => pass.ask(),
 		emit: (event, data) => context.emit(event, data),
 		fault
 	};
 	const dial = dialer(core);
+	const look = blocksLook(core);
 
 	const start = (): void => {
 		// One that failed late has left its service behind.

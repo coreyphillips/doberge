@@ -2037,6 +2037,18 @@ export const engineApi = ():
 		: undefined;
 };
 
+/** The name of the network that a node is on, as `NetworkRecord.engine` has it. The node tells it by the prefix of its invoices. */
+export const networkOfNode = (
+	node: Pick<IAssetNode, 'getNodeInfo'>
+): string => {
+	const { network } = node.getNodeInfo();
+	const [name] =
+		Object.entries(native.invoice.Network).find(
+			([, prefix]) => prefix === network
+		) ?? [];
+	return name?.toLowerCase() ?? String(network);
+};
+
 /** Whether the engine names something as a surface, or has at least declared it. */
 export const declares = (name: string): boolean => {
 	const { declared = [], surfaces = [] } = engineApi() ?? {};

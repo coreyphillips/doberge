@@ -513,10 +513,11 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 				'chain/final-output-claims.js'
 			)
 		) as { finalLeafClaim(...given: unknown[]): object | null };
-		const rate =
+		const bids =
 			node.LightningNode.prototype.resolveForceCloseFeeRatePerVbyte.call({
 				feeAdvisor: { getCurrentRate: () => 1 }
 			});
+		expect(bids).to.equal(10);
 		const key = Buffer.alloc(32, 2);
 		const [other, own] = [Buffer.alloc(32, 1), key].map((each) =>
 			crypto.getPublicKey(each)
@@ -533,30 +534,33 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 			delay: 1,
 			ours: false
 		});
-		for (const { output, leaf, delay, ours } of outputs)
-			for (const f of FORMS) {
-				const to = SCRIPTS[f].script;
-				const claimed = (value: bigint): boolean => {
-					const parent = new Transaction();
-					parent.addInput(Buffer.alloc(32, 9), 0);
-					parent.addOutput(output, Number(value));
-					return !!finalLeafClaim(
-						parent,
-						0,
-						output,
-						leaf,
-						key,
-						to,
-						rate,
-						delay
-					);
-				};
-				const least = leastClaimed(to, ours);
-				expect(
-					[claimed(least - 1n), claimed(least)],
-					`${f}, ${delay}`
-				).to.deep.equal([false, true]);
-			}
+		// The second is the least by mainnet's rules, where it claims at what
+		// blocks ask.
+		for (const rate of [bids, 1])
+			for (const { output, leaf, delay, ours } of outputs)
+				for (const f of FORMS) {
+					const to = SCRIPTS[f].script;
+					const claimed = (value: bigint): boolean => {
+						const parent = new Transaction();
+						parent.addInput(Buffer.alloc(32, 9), 0);
+						parent.addOutput(output, Number(value));
+						return !!finalLeafClaim(
+							parent,
+							0,
+							output,
+							leaf,
+							key,
+							to,
+							rate,
+							delay
+						);
+					};
+					const least = leastClaimed(to, ours, rate);
+					expect(
+						[claimed(least - 1n), claimed(least)],
+						`${f}, ${delay}, ${rate}`
+					).to.deep.equal([false, true]);
+				}
 	});
 
 	describe('what each side gets', () => {

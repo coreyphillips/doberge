@@ -312,10 +312,13 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 		const asked = await receive(wallet);
 		const { rows: all } = await page(wallet);
 		expect(ids(all)).to.deep.equal([asked.quoteId, id(2), id(1)]);
-		// Rows of a version that did not write where the fee came from.
+		// Rows of a version that wrote neither where the fee came from, nor its
+		// rate, nor how long a reason had stood.
 		expect(all[2]).to.deep.equal({
 			...switched(1),
 			feeFromBalanceSats: null,
+			satPerVbyte: null,
+			since: null,
 			unit: unnamed(HELD)
 		});
 		expect(all[1]).to.include({ phase: 'returned', assetId: null });

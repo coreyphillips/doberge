@@ -1,11 +1,13 @@
 import {
 	AssetRefusal,
 	dayEnds,
+	isOpenQuestion,
 	SWITCH_CODES,
 	switchCodeFor,
 	type AssetExtensionCode
 } from './extension-codes';
 import type { SwitchAct } from './extension-history';
+import { blindBy } from './extension-blocks';
 import { feeRateOf, idOf, targetOf } from './extension-params';
 import { within } from './extension-pass';
 import { stateOf } from './extension-reads';
@@ -31,9 +33,10 @@ import type {
 import { Again, blocksOf } from './extension-wait';
 import { CONVERSION_FEERATE_MIN_PER_KW } from './lightning-conversion-quote';
 import type { AssetConversionNeeds } from './lightning-conversion-reasons';
-import type {
-	AssetConversionCheck,
-	AssetConversionQuoteView
+import {
+	givesAbout,
+	type AssetConversionCheck,
+	type AssetConversionQuoteView
 } from './lightning-conversion-start';
 import { conversionFeeSats } from './lightning-conversion-terms';
 import { listedChannel } from './lightning-dual-conversion';
@@ -50,10 +53,23 @@ interface Warning {
 	needs?: NonNullable<AssetExtensionSwitchCheck['needs']>;
 }
 
+/** The least and the most that one switch to an asset takes, the fee included. */
+interface Bounds {
+	leastSats: number;
+	mostSats: number;
+}
+
 /** `GET /switch`: whether the channel could switch now, as far as the wallet can tell without asking its primary. */
 export interface AssetExtensionSwitchCheck {
 	can: boolean;
 	reason: AssetExtensionCode | null;
+	/** To an asset, what this network allows. Null where nothing limits it, as on every way back. */
+	limits: Bounds | null;
+	/**
+	 * To an asset, about what would leave the wallet now, the fee included. The
+	 * quote says it exactly. Null where no channel holds bitcoin that could.
+	 */
+	givesAbout: { sats: number } | null;
 	/** The bitcoin that is missing for it, at least, and on whose side of the channel. */
 	needs: { side: 'wallet' | 'primary'; sats: number } | null;
 	/** When a quote that is in the way has ended, in milliseconds. */
@@ -67,6 +83,8 @@ export interface AssetExtensionSwitchCheck {
 export interface AssetExtensionSwitchQuote {
 	/** The ID of the quote, and of the switch that is started with it. */
 	quoteId: string;
+	/** To an asset, what this network allows `gives` to be. Null where nothing limits it, as on every way back. */
+	limits: Bounds | null;
 	/** What leaves the wallet, the fee included. */
 	gives: NonNullable<SwitchAct['gives']>;
 	/** 0 sats where the units are worth less than the fee, or there are none. */
@@ -86,7 +104,10 @@ export interface AssetExtensionSwitchQuote {
 }
 
 /** The last quote as it is kept: a restart ends none. */
-interface Quote extends Omit<AssetExtensionSwitchQuote, 'now' | 'warnings'> {
+interface Quote extends Omit<
+	AssetExtensionSwitchQuote,
+	'now' | 'warnings' | 'limits'
+> {
 	channelId: string;
 	peer: string;
 	to: string;
@@ -103,12 +124,16 @@ const CHECK_MS = 3_000;
 const START_MS = 6_000;
 /** How long a quote is waited for, and the asks before it. */
 const ASK_MS = 20_000;
+/** How long the chain server may take to have a block proved. */
+const CHAIN_MS = 8_000;
 /** How long the wallet's fee estimates may take to be read again. */
 const ESTIMATE_MS = 5_000;
 /** How old an estimate may be. */
 const ESTIMATE_AGE_MS = 1_800_000;
 /** How much above the fast estimate a switch pays: nobody can raise its fee once it is agreed. */
 const FAST = 1.5;
+/** On a network with limits, a fee of more than this part of the amount needs a word of the person's. */
+const FEE_PART = 10;
 /** How long after its end a switch still wants the peer back: each side ends the connection as it takes the switch over. */
 const BACK_MS = 600_000;
 
@@ -131,6 +156,9 @@ const missing = (
 			sats: Number(needs.satoshis)
 		}
 	};
+
+/** The one refusal that this module looks into further. */
+const BELOW: AssetExtensionCode = 'SWITCH_BELOW_LIMIT';
 
 /** Why the host would refuse a start now, by its answer. */
 const refusedBy = (
@@ -170,23 +198,42 @@ class Switches {
 		const found = await this.channel();
 		let refusal = found instanceof AssetRefusal ? found : undefined;
 		let spare: bigint | undefined;
+		let about: ReturnType<typeof givesAbout> | undefined;
+		const limits = this.boundsOf(to);
 		if (!(found instanceof AssetRefusal)) {
 			const answer = await this.asked(found, to);
 			refusal = refusedBy(answer);
 			spare = answer?.ok ? answer.spareSats : undefined;
+			about = this.about(found, to);
+			// The host goes by the lowest fee rate there is, and a quote by today's.
+			if (limits && (answer?.ok || refusal?.extensionCode === BELOW))
+				refusal = refusedBy(about?.check) ?? refusal;
 			const quote = this.counted(found);
 			if (!refusal && quote && !this.fits(quote, to))
 				refusal = this.after(quote);
 		}
+		const blind = blindBy(this.core);
+		const back = to === 'bitcoin';
+		// Such a switch could not end, and would keep the bitcoin from being used.
+		// Units come home by the way back, and they wait with it or without it.
+		if (!refusal && blind && !back) refusal = new AssetRefusal(blind);
 		const { needs = null, retryAt = null } = (refusal?.details ??
 			{}) as Partial<AssetExtensionSwitchCheck>;
 		return {
 			can: !refusal,
 			reason: refusal?.extensionCode ?? null,
+			limits,
+			givesAbout: about ? { sats: Number(about.sats) } : null,
 			needs,
 			retryAt,
 			now: retryAt && this.core.settings.now(),
-			warnings: refusal ? [] : [...this.unpaid(to), ...this.feeShort(spare)]
+			warnings: refusal
+				? []
+				: [
+						...this.unpaid(to),
+						...this.feeShort(spare),
+						...(blind ? [{ code: blind }] : [])
+					]
 		};
 	}
 
@@ -208,10 +255,12 @@ class Switches {
 			waits = false;
 		});
 		if (!quote) throw new AssetRefusal('PEER_GAVE_NO_PRICE');
+		if (named === undefined) this.requireFee(quote);
 		const { quoteId, gives, getsAbout, feeSats, feeFromBalanceSats } = quote;
 		const { keepsSats, receiveUnits, expiresAt } = quote;
 		return {
 			quoteId,
+			limits: this.boundsOf(to),
 			gives,
 			getsAbout,
 			feeSats,
@@ -298,8 +347,8 @@ class Switches {
 	/** Writes down what changed, and tells the app when it is something it shows. */
 	private tell(act: Switch, change: SwitchChange): void {
 		const shown = (): string => {
-			const { id, phase, confirmations, held } = act.row;
-			return JSON.stringify({ id, phase, confirmations, held });
+			const { id, phase, confirmations, held, reason } = act.row;
+			return JSON.stringify({ id, phase, confirmations, held, reason });
 		};
 		const before = shown();
 		this.core.history.change(act, change);
@@ -378,6 +427,47 @@ class Switches {
 		);
 	}
 
+	/** The limits of a switch to `to`. */
+	private boundsOf(to: string): Bounds | null {
+		const { limits } = this.core.network;
+		if (!limits || to === 'bitcoin') return null;
+		const { leastSats, mostSats } = limits;
+		return { leastSats, mostSats };
+	}
+
+	/** Of a channel that holds bitcoin: what a switch to an asset would take now, at the fee rate that a quote goes by. */
+	private about(
+		channelId: string,
+		to: string
+	): ReturnType<typeof givesAbout> | undefined {
+		const { node, network } = this.core;
+		const row = listedChannel(node()!, bytes(channelId));
+		return !row || row.auxiliary || to === 'bitcoin'
+			? undefined
+			: givesAbout(row, this.feeratePerKw(), network.limits);
+	}
+
+	/**
+	 * Refuses a quote whose fee is much for its amount, until the rate of it is
+	 * named: the primary holds to the quote, and a second ask is given the same.
+	 */
+	private requireFee(quote: Quote): void {
+		if (!this.core.network.limits) return;
+		const { gives, getsAbout, feeSats, feeFromBalanceSats } = quote;
+		const { satPerVbyte, expiresAt: retryAt } = quote;
+		const amount =
+			'sats' in gives
+				? gives.sats
+				: // What the units are worth.
+					(getsAbout as { sats: number }).sats + feeSats - feeFromBalanceSats;
+		if (feeSats * FEE_PART > amount)
+			throw new AssetRefusal('SWITCH_FEE_HIGH', undefined, {
+				feeSats,
+				satPerVbyte,
+				retryAt
+			});
+	}
+
 	private after({ expiresAt: retryAt }: Quote): AssetRefusal {
 		return new AssetRefusal('SWITCH_BUSY', undefined, { retryAt });
 	}
@@ -418,7 +508,7 @@ class Switches {
 			});
 		const code = switchCodeFor(error);
 		// Only the log can say which step of the host's it was.
-		if (code === 'SWITCH_FAILED' || code === 'WALLET_ERROR')
+		if (code === 'SWITCH_FAILED' || isOpenQuestion(code))
 			this.core.fault(error);
 		return new AssetRefusal(code, undefined, missing(details?.needs));
 	}
@@ -433,8 +523,9 @@ class Switches {
 		const refusal = refusedBy(await this.asked(id, to));
 		if (refusal) throw refusal;
 		if (given) throw this.after(given);
-		const satPerVbyte = await this.feeRate(named);
 		const back = to === 'bitcoin';
+		if (!back) await this.seesBlocks();
+		const satPerVbyte = await this.feeRate(named);
 		const channelId = bytes(id);
 		// The host refuses a channel that is gone by now, and estimates by what is
 		// there at the call.
@@ -478,6 +569,23 @@ class Switches {
 		};
 		core.storage.set(QUOTE, JSON.stringify(quote));
 		return quote;
+	}
+
+	/** Refuses where no block can be proved now: a switch to an asset could not end. */
+	private async seesBlocks(): Promise<void> {
+		const { core } = this;
+		try {
+			const late = await within(
+				core.lookAtBlocks(() => true),
+				CHAIN_MS,
+				'late'
+			);
+			if (late) throw new AssetRefusal('CHAIN_NO_ANSWER');
+		} catch (error) {
+			// What was found stands in `failing` from the next pass on.
+			core.ask();
+			throw error;
+		}
 	}
 
 	/** In sat/vB. The host refuses the start of one below the wallet's estimate for six blocks. */
@@ -538,11 +646,12 @@ class Switches {
 		to,
 		assetId,
 		feeSats,
+		satPerVbyte,
 		channelId,
 		peer
 	}: Quote): Switch {
 		const act = this.core.history.add<SwitchAct, SwitchOwn>(
-			{ ...NEW_SWITCH, id, to, assetId, feeSats },
+			{ ...NEW_SWITCH, id, to, assetId, feeSats, satPerVbyte },
 			{ channelId, peer },
 			true
 		);
@@ -612,6 +721,16 @@ class Switches {
 		return (over || MOVING.includes(phase)) && this.core.dial(peer);
 	}
 
+	/** The fee rate of a quote that names none, in sat/kw, by the estimate at hand. The lowest there is where that is old. */
+	private feeratePerKw(): number {
+		const { fast, timestamp } = this.core.wallet.feeEstimates;
+		const known = Date.now() - timestamp <= ESTIMATE_AGE_MS;
+		return Math.max(
+			CONVERSION_FEERATE_MIN_PER_KW,
+			known ? Math.ceil(250 * fast * FAST) : 0
+		);
+	}
+
 	/**
 	 * What the wallet's bitcoin in the channel lacks of the fee of a switch back
 	 * to bitcoin, by the estimate at hand: once its units are spent, it cannot
@@ -619,14 +738,7 @@ class Switches {
 	 */
 	private feeShort(spare: bigint | undefined): Warning[] {
 		if (spare === undefined) return [];
-		const { fast, timestamp } = this.core.wallet.feeEstimates;
-		const known = Date.now() - timestamp <= ESTIMATE_AGE_MS;
-		const fee = conversionFeeSats(
-			Math.max(
-				CONVERSION_FEERATE_MIN_PER_KW,
-				known ? Math.ceil(250 * fast * FAST) : 0
-			)
-		);
+		const fee = conversionFeeSats(this.feeratePerKw());
 		return fee > spare
 			? [
 					{

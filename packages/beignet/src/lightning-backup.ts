@@ -15,6 +15,7 @@ import {
 	readConversionAttempt
 } from './lightning-dual-conversion-store';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
+import { networkNamed, type JointNetwork } from './network';
 import { PROVEN_BLOCKS } from './proven-blocks';
 
 /**
@@ -25,6 +26,11 @@ import { PROVEN_BLOCKS } from './proven-blocks';
  */
 export interface AssetLightningBackup {
 	version: 1 | 2;
+	/**
+	 * The network of its jointly funded channels, as this library names it,
+	 * where that is not regtest. It is restored on that network alone.
+	 */
+	network?: string;
 	rows: { key: string; value: string }[];
 }
 
@@ -64,7 +70,16 @@ const CARRIED_V1 = CARRIED.filter((scope) => !VERSION_2.includes(scope));
 /** Whether a row is one only version 2 carries: an era locator or an owned output. */
 const version2Row = (row: { key: string }): boolean =>
 	VERSION_2.some((scope) => row.key.startsWith(scope));
+/** Whether a row is of a channel that two wallets funded together. */
+const jointRow = (row: { key: string }): boolean =>
+	[dualRecoveryPrefix, ...VERSION_2].some((scope) => row.key.startsWith(scope));
 const RESTORED = 'tap/channel/v1/restored';
+/**
+ * The network of a store's jointly funded channels. A host with `dualFunding`
+ * writes it where it first starts, but for regtest: a store without it is
+ * regtest's, or has none.
+ */
+const NETWORK = 'tap/network/v1';
 const MAX_ROWS = 100_000;
 
 /** The kinds of conversion row a pre-start answer writes, each by one 64-hex id. */
@@ -221,7 +236,9 @@ export const assetLightningBackup = (
 			...conversionRecoveryLocators(tx).filter(projected),
 			...conversionOutputRows(tx).filter(projected)
 		];
-		if (!rows.some(version2Row)) return { version: 1, rows };
+		const network = tx.get(NETWORK);
+		const of = network === undefined ? {} : { network };
+		if (!rows.some(version2Row)) return { version: 1, ...of, rows };
 		// The restore's own checks, so a store fault shows at the backup,
 		// never first on the day of the restore: each owned row through its
 		// strict reader, and beside a locator of its channel.
@@ -231,8 +248,31 @@ export const assetLightningBackup = (
 			rows.flatMap((row) => ownedAt(row) ?? []),
 			locators
 		);
-		return { version: 2, rows };
+		return { version: 2, ...of, rows };
 	});
+
+/**
+ * Keeps the store of a host's jointly funded channels to their network, before
+ * anything runs: the name that it has must be `network`'s, and one without a
+ * name may hold no such channel where a host writes it.
+ */
+export const holdToNetwork = (
+	store: lightning.LightningStore,
+	{ name }: Pick<JointNetwork, 'name'>
+): void => {
+	const named = store.transaction((tx) => tx.get(NETWORK));
+	if (named === name) return;
+	if (named !== undefined)
+		invalid(
+			`the store holds channels on ${named}, and this host is on ${name}`
+		);
+	if (!networkNamed(name)?.provenBlocks) return;
+	if (assetLightningBackup(store).rows.some(jointRow))
+		invalid(
+			`the store holds channels and names no network, so they are not on ${name}`
+		);
+	store.transaction((tx) => tx.put(NETWORK, name));
+};
 
 /**
  * Writes the rows of a backup into `store`, which must hold no Lightning
@@ -247,6 +287,10 @@ export const assetLightningBackup = (
  * with `dualFunding.assetConversion` on. Version 1 restores as before,
  * with the option or without it.
  *
+ * A backup that names a `network` restores only with that name as
+ * `options.network`, and one with jointly funded channels and no name never
+ * on a network whose backups have one.
+ *
  * The store is then one to bring assets home with, and nothing more: it
  * knows the channels and holds no state to run one. Each channel is listed
  * by `channels()` as not held by the engine.
@@ -254,9 +298,13 @@ export const assetLightningBackup = (
 export const restoreAssetLightningBackup = (
 	store: lightning.LightningStore,
 	backup: AssetLightningBackup,
-	options: { now?: () => bigint; assetConversion?: boolean } = {}
+	options: {
+		now?: () => bigint;
+		assetConversion?: boolean;
+		network?: string;
+	} = {}
 ): number => {
-	// In this order: the shape and the version, the option, then each row.
+	// In this order: the shape and the version, the options, then each row.
 	// So a version 2 backup without the option is refused with the option's
 	// text whatever its rows hold, and a version 1 backup is checked as
 	// before, with the option or without it.
@@ -270,6 +318,12 @@ export const restoreAssetLightningBackup = (
 	if (backup.version === 2 && options.assetConversion !== true)
 		invalid(
 			'the backup holds a converted channel: restore it with the assetConversion option'
+		);
+	const { network } = backup;
+	const { network: here } = options;
+	if (network !== undefined && network !== here)
+		invalid(
+			`the backup is of channels on ${network}: restore it there, with that network as an option`
 		);
 	// Version 1 never held an era locator or an owned output: one there is
 	// no backup's row.
@@ -301,6 +355,13 @@ export const restoreAssetLightningBackup = (
 	// locator nor an owned output is no backup this build wrote.
 	if (backup.version === 2 && !backup.rows.some(version2Row))
 		invalid('this is not a backup of asset channels');
+	if (
+		network === undefined &&
+		here !== undefined &&
+		networkNamed(here)?.provenBlocks &&
+		backup.rows.some(jointRow)
+	)
+		invalid(`the backup names no network, so its channels are not on ${here}`);
 	const at = (
 		options.now ?? ((): bigint => BigInt(Math.floor(Date.now() / 1000)))
 	)();
@@ -311,12 +372,19 @@ export const restoreAssetLightningBackup = (
 				.keys('')
 				.some(
 					(key) =>
-						!key.startsWith(PROVEN_BLOCKS) && !answeredBeforeStart(tx, key)
+						key !== NETWORK &&
+						!key.startsWith(PROVEN_BLOCKS) &&
+						!answeredBeforeStart(tx, key)
 				)
 		)
 			invalid(
 				'the store already holds Lightning rows: a backup goes into an empty one'
 			);
+		// A host has started over it.
+		const named = tx.get(NETWORK);
+		if (named !== undefined && named !== network)
+			invalid(`the store is one for channels on ${named}`);
+		if (network !== undefined) tx.put(NETWORK, network);
 		for (const row of backup.rows) tx.put(row.key, row.value);
 		tx.put(RESTORED, JSON.stringify({ version: 1, at: at.toString() }));
 		return backup.rows.length;

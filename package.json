@@ -25,6 +25,7 @@
     "build:all": "npm run build && npm run build --workspace=@doberge/beignet",
     "pack:release": "node scripts/pack-release.cjs",
     "test:beignet": "npm test --workspace=@doberge/beignet",
+    "test:beignet:updated": "node scripts/test-updated.cjs",
     "check:uri": "node scripts/check-uri.cjs",
     "check:audit": "node scripts/audit.cjs",
     "tsc:check:beignet": "tsc -p packages/beignet/tsconfig.test.json --noEmit",

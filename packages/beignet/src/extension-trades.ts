@@ -16,7 +16,7 @@ import {
 	quotedConversionCoins
 } from './lightning-dual-conversion-store';
 import type { IAssetConversionTerms } from './lightning-engine';
-import { quotedUnits } from './lightning-payments';
+import { quotedUnits, type PrimarySale } from './lightning-payments';
 import { lightningStore, type LightningStoreBackend } from './lightning-store';
 
 /** `out`: the primary sells units. `in`: it buys them. */
@@ -40,15 +40,19 @@ interface Day {
 interface Quote extends lightning.StoredQuote {
 	/** Of one this node gave: the run it was given in, and is good in. */
 	run?: string;
+	/** Of one for a switch to an asset, where the wallets' units are limited: how many it was counted with. */
+	sells?: string;
 }
 
 const DAYS = `${ROWS.app}day/`;
 const STOPPED = `${ROWS.app}stopped`;
+const NAMED = `${ROWS.app}wallets`;
 /** How far a clock may be set back, in milliseconds, before every quote ends. */
 const STEP_MS = 1_000;
 const QUOTES = 'tap/quotes/';
 const quoteKey = (peer: string, id: string): string => `${QUOTES}${peer}/${id}`;
 const ATTEMPT = new RegExp(`^${conversionAttemptKey('[0-9a-f]{64}')}$`);
+const TERMS = new RegExp(`^${conversionTermsKey('([0-9a-f]{64})')}$`);
 const REVERTS = `${conversionNamespace}revert/`;
 /** The host counts each quote of a switch here as soon as it has read the rate. */
 const PRICED = conversionQuotaKey('');
@@ -59,10 +63,11 @@ const settled = (row?: ConversionRevertRow): boolean =>
 	row?.settle?.status === 'settled';
 
 /**
- * What a primary traded today, whether its operator stopped it, and which of
- * its quotes are good. What was traded and the stop are read from the database
- * at every use and written inside the host's own transactions, so that an act
- * and its count are kept together or not at all.
+ * What a primary traded today, whether its operator stopped it, whom it sells
+ * to, and which of its quotes are good. What was traded, the stop and the names
+ * are read from the database at every use, and what is traded is written inside
+ * the host's own transactions, so that an act and its count are kept together
+ * or not at all.
  *
  * A quote is good in the run it was given in. A run ends with the process, at
  * a stop, and when the clock is set back: by that clock a quote whose time is
@@ -77,6 +82,11 @@ export class Trades {
 	private cleared = '';
 	/** By channel: the run in which a switch of it was priced last. */
 	private readonly priced = new Map<string, string>();
+	/** By channel: what the quote was counted with that is made for it. */
+	private readonly counts = new Map<
+		string,
+		{ quoteId: string; units: bigint }
+	>();
 	/** What the clock said last, and the steady clock then. */
 	private last = -Infinity;
 	private looked = 0;
@@ -85,7 +95,9 @@ export class Trades {
 		private readonly rows: LightningStoreBackend,
 		private readonly now: () => number,
 		/** How long a quote may be good, in seconds. */
-		private readonly longest: number
+		private readonly longest: number,
+		/** Whether the network limits what the wallets hold: units are sold then only as they were counted, and only to the wallets that are named. */
+		private readonly limited = false
 	) {
 		this.store = lightningStore(rows, ROWS.lightning);
 		this.book = new lightning.QuoteBook(this.counted());
@@ -148,10 +160,13 @@ export class Trades {
 		return this.given().map((quote) => ({
 			...tradeOf(quote),
 			forSwitch: isConversionQuote(quote),
-			units: quotedUnits(quote, now, (peer, id) =>
-				this.store.transaction((tx) => conversionQuoteOver(tx, peer, id))
-			)
+			units: this.holds(quote, now)
 		}));
+	}
+	private holds(quote: lightning.StoredQuote, now: bigint): bigint {
+		return quotedUnits(quote, now, (peer, id) =>
+			this.store.transaction((tx) => conversionQuoteOver(tx, peer, id))
+		);
 	}
 	/** The coins of units that live quotes count on. */
 	quotedCoins(): Set<string> {
@@ -160,6 +175,40 @@ export class Trades {
 			this.given(),
 			BigInt(Math.floor(this.clock() / 1000))
 		);
+	}
+
+	/** What the quotes for switches to an asset may sell, as each was counted, until their time is over. One that was used counts until then too. */
+	sales(): PrimarySale[] {
+		const now = BigInt(Math.floor(this.clock() / 1000));
+		return this.given().flatMap((quote: Quote) => {
+			if (!quote.sells || !this.holds(quote, now)) return [];
+			const { channelId } = conversionMarkerOf(requestOf(quote));
+			const { assetId } = tradeOf(quote);
+			return [{ channelId, assetId, units: BigInt(quote.sells) }];
+		});
+	}
+	/** Counts what a quote sells that is about to be given. */
+	sell({ channelId, quoteId, units }: PrimarySale & { quoteId: string }): void {
+		this.counts.set(channelId, { quoteId, units });
+	}
+
+	/** The node IDs of the wallets that units are sold to. Null without a list. Throws when it does not read. */
+	named(): string[] | null {
+		const raw = this.rows.get(NAMED);
+		return raw === null ? null : (JSON.parse(raw) as string[]).map(String);
+	}
+	name(wallets: readonly string[] | null): void {
+		if (wallets) this.rows.set(NAMED, JSON.stringify(wallets));
+		else this.rows.delete(NAMED);
+	}
+	/** Whether units are sold to a wallet: without a list to any, where nothing is limited. */
+	sellsTo(peer: string): boolean {
+		try {
+			return this.named()?.includes(peer) ?? !this.limited;
+		} catch {
+			// A list that does not read names nobody.
+			return false;
+		}
 	}
 
 	/** When the operator stopped the primary, in milliseconds. Null while it runs. */
@@ -193,6 +242,7 @@ export class Trades {
 							if (key.startsWith(QUOTES))
 								value = this.quote(tx.get(key), value);
 							else if (ATTEMPT.test(key)) this.attempt(tx, key, value);
+							else if (TERMS.test(key)) this.terms(tx, key, value);
 							else if (key.startsWith(REVERTS)) this.revert(tx, key, value);
 							else if (key.startsWith(PRICED))
 								this.priced.set(key.slice(PRICED.length), this.run);
@@ -237,13 +287,16 @@ export class Trades {
 				throw new Error('The clock was set back while the quote was priced');
 			// Nor does a stop let one through that was priced before it, when it
 			// was lifted meanwhile.
-			const request = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
-			const priced =
-				isConversionRequest(request) &&
-				this.priced.get(conversionMarkerOf(request).channelId);
+			const request = requestOf(quote);
+			const channelId =
+				isConversionRequest(request) && conversionMarkerOf(request).channelId;
+			const priced = channelId && this.priced.get(channelId);
 			if (priced && priced !== this.run)
 				throw new Error('The primary was stopped while the quote was priced');
 			quote.run = this.run;
+			const count = channelId && this.counts.get(channelId);
+			if (count && count.quoteId === quote.id)
+				quote.sells = String(count.units);
 		} else if (quote.reservations.some(({ circuit }) => !before.has(circuit)))
 			this.requireGood(last);
 		const units = quote.reservations
@@ -269,10 +322,13 @@ export class Trades {
 	): void {
 		const record = JSON.parse(value) as ConversionAttemptRecord;
 		const before = parsed<ConversionAttemptRecord>(tx.get(key))?.state;
-		const { state, role, peer, reference, attempt } = record;
+		const { state, role, peer, reference, attempt, direction } = record;
 		if (role !== 'giver' || state === before) return;
-		if (state === 'verified' || state === 'signed')
+		if (state === 'verified' || state === 'signed') {
 			this.requireGood(parsed<Quote>(tx.get(quoteKey(peer, reference!))));
+			if (direction === 'to-asset' && !this.sellsTo(peer))
+				throw new Error('The operator has not named the wallet');
+		}
 		if (state === 'signed') {
 			// Past this time the quote holds no room under the limits.
 			const { expiresAt } = termsOf(tx, attempt).agreement;
@@ -280,6 +336,28 @@ export class Trades {
 				throw new Error('The quote of the switch ran out while it was signed');
 			this.count(tx, record);
 		} else if (state === 'abandoned') this.uncount(attempt);
+	}
+
+	/** Refuses a start that sells more than its quote was counted with: the wallet can have been paid since. */
+	private terms(
+		tx: lightning.LightningStoreTransaction,
+		key: string,
+		value: string
+	): void {
+		const [, attempt] = TERMS.exec(key)!;
+		const record = parsed<ConversionAttemptRecord>(
+			tx.get(conversionAttemptKey(attempt))
+		);
+		if (!this.limited || record?.role !== 'giver') return;
+		const { direction, units } = switchedBy(
+			record,
+			JSON.parse(value) as IAssetConversionTerms
+		);
+		const quote = parsed<Quote>(
+			tx.get(quoteKey(record.peer, record.reference!))
+		);
+		if (direction === 'out' && BigInt(units) > BigInt(quote?.sells ?? 0))
+			throw new Error('The switch takes more than its quote was counted with');
 	}
 
 	private revert(
@@ -361,10 +439,12 @@ const dayOf = (raw: string | null): Day => {
 	return day;
 };
 
+const requestOf = ({ request }: lightning.StoredQuote): rfq.QuoteRequest =>
+	rfq.decodeRequest(Buffer.from(request, 'hex'));
 const tradeOf = (
 	quote: lightning.StoredQuote
 ): { assetId: string; direction: Direction } => {
-	const request = rfq.decodeRequest(Buffer.from(quote.request, 'hex'));
+	const request = requestOf(quote);
 	return {
 		// The offers name their assets by ID, and so does every quote on one.
 		assetId: lightning.quoteAssetSpecifier(request).assetId!.toString('hex'),

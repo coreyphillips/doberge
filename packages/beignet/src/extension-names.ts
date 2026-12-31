@@ -1,5 +1,5 @@
 import type { rfq } from 'doberge';
-import { AssetRefusal, codeFor } from './extension-codes';
+import { AssetRefusal, codeFor, isOpenQuestion } from './extension-codes';
 import { within } from './extension-pass';
 import { ROWS } from './extension-rows';
 import type { ExtensionCore, ExtensionPart } from './extension-types';
@@ -250,7 +250,7 @@ class Offers {
 
 	/** Not that the primary does not answer: that is no fault of the wallet's. */
 	private log(error: unknown): void {
-		if (codeFor(error) === 'WALLET_ERROR') this.core.fault(error);
+		if (isOpenQuestion(codeFor(error))) this.core.fault(error);
 	}
 }
 

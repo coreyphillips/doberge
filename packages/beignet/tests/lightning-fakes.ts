@@ -1565,7 +1565,10 @@ export const fakeNode = (
 		getNodeId: (): string => KEY.toString('hex'),
 		// The engine names a network by its address prefix.
 		getNodeInfo: (): { network: string } => ({
-			network: native.invoice.Network.REGTEST
+			network:
+				native.invoice.Network[
+					jointNetwork().name === 'mainnet' ? 'MAINNET' : 'REGTEST'
+				]
 		}),
 		getCurrentBlockHeight: (): number => 100,
 		canProveBlocks: (): boolean => jointNetwork().name === 'mainnet',
@@ -1885,6 +1888,19 @@ export const fakeNode = (
 		}
 	};
 	return node;
+};
+/** The same on the network that the engine calls `name`. */
+export const nodeOn = (
+	name: string,
+	...given: Parameters<typeof fakeNode>
+): FakeNode => {
+	const [, prefix = name] =
+		Object.entries(native.invoice.Network).find(
+			([key]) => key === name.toUpperCase()
+		) ?? [];
+	return Object.assign(fakeNode(...given), {
+		getNodeInfo: (): { network: string } => ({ network: prefix })
+	});
 };
 
 /** The parts of an on-chain adapter the service is built over, with no chain. */

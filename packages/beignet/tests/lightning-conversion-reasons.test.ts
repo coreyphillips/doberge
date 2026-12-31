@@ -13,6 +13,7 @@ import {
 } from '../src/lightning';
 import { HELD } from '../src/lightning-asset-era';
 import { closeImportKey } from '../src/lightning-close-store';
+import { CONVERSION_LIMIT_TEXTS } from '../src/lightning-conversion-limits';
 import { CONVERSION_PROPOSE_TEXTS } from '../src/lightning-conversion-propose';
 import { CONVERSION_ROOM_TEXTS } from '../src/lightning-conversion-quote';
 import {
@@ -118,6 +119,15 @@ const engineRefuses = (c: Converting, text: string): void => {
 		throw Error(text);
 	};
 };
+/** The limits of this wallet alone. */
+const limited = (c: Converting): unknown =>
+	Object.assign(c.host.policy, {
+		limits: {
+			leastSats: 100_000,
+			mostSats: 200_000,
+			issuedFrom: { height: 1, time: 0 }
+		}
+	});
 /** The transition proof format of the wallet, and what its peer says of its own. */
 const formats = (
 	c: Converting,
@@ -316,9 +326,14 @@ describe('the reasons of a conversion', () => {
 			'unfit',
 			'not-offered',
 			'proofs-too-big',
+			'below-limit',
+			'above-limit',
+			'asset-not-taken',
 			'peer-outdated',
 			'outdated',
 			'primary-short',
+			'primary-full',
+			'not-named',
 			'held',
 			'records'
 		]);
@@ -523,6 +538,39 @@ describe('the reasons of a conversion', () => {
 					'Asset conversion proofs would exceed the 4 MiB limit'
 				)
 			},
+			// It keeps 14,498 sats and pays a fee, as above.
+			'below-limit': {
+				when: (c) => {
+					Object.assign(c.rows[0], {
+						localBalanceMsat: 100_000_000n,
+						remoteBalanceMsat: 900_000_000n
+					});
+					limited(c);
+				},
+				check: no('below-limit', { side: 'local', satoshis: 15_257n }),
+				quote: {
+					...refused('below-limit', CONVERSION_LIMIT_TEXTS.below),
+					needs: { side: 'local', satoshis: 17_498n }
+				},
+				start: {
+					...refused('below-limit', CONVERSION_LIMIT_TEXTS.below),
+					needs: { side: 'local', satoshis: 15_257n }
+				}
+			},
+			// It would give 582,502 sats. That depends on the fee, which only the
+			// quote and the start know.
+			'above-limit': {
+				when: limited,
+				check: { ok: true },
+				quote: refused('above-limit', CONVERSION_LIMIT_TEXTS.above),
+				start: refused('above-limit', CONVERSION_LIMIT_TEXTS.above)
+			},
+			'asset-not-taken': {
+				when: (c) => rejects(c, 'asset-not-taken'),
+				check: { ok: true },
+				quote: refused('asset-not-taken', NOT_PRICED, Code.NoQuote),
+				start: 'answered'
+			},
 			'peer-outdated': {
 				when: (c) => formats(c, V1, V0),
 				...same(
@@ -541,6 +589,18 @@ describe('the reasons of a conversion', () => {
 				when: (c) => rejects(c, 'primary-short'),
 				check: { ok: true },
 				quote: refused('primary-short', NOT_PRICED, Code.NoQuote),
+				start: 'answered'
+			},
+			'primary-full': {
+				when: (c) => rejects(c, 'primary-full'),
+				check: { ok: true },
+				quote: refused('primary-full', NOT_PRICED, Code.NoQuote),
+				start: 'answered'
+			},
+			'not-named': {
+				when: (c) => rejects(c, 'not-named'),
+				check: { ok: true },
+				quote: refused('not-named', NOT_PRICED, Code.NoQuote),
 				start: 'answered'
 			},
 			// The block of its finished conversion left the chain.
@@ -646,7 +706,8 @@ describe('the reasons of a conversion', () => {
 				CONVERSION_TERMS_TEXTS,
 				CONVERSION_VERIFY_TEXTS,
 				CONVERSION_PROPOSE_TEXTS,
-				CONVERSION_ROOM_TEXTS
+				CONVERSION_ROOM_TEXTS,
+				CONVERSION_LIMIT_TEXTS
 			].flatMap((some) => Object.values<string>(some));
 			expect(texts.length).to.be.greaterThan(40);
 			expect(
@@ -725,6 +786,11 @@ describe('the reasons of a conversion', () => {
 				// Busy for the rest of the day, not for a moment.
 				['daily-limit', 'busy', { wait: 'day' }],
 				['below-reserve', 'below-reserve'],
+				['below-limit', 'below-limit'],
+				['above-limit', 'above-limit'],
+				['asset-not-taken', 'asset-not-taken'],
+				['primary-full', 'primary-full'],
+				['not-named', 'not-named'],
 				// Of the wallet that asks, and of the primary itself.
 				['outdated', 'outdated'],
 				['peer-outdated', 'peer-outdated'],

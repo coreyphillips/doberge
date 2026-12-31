@@ -198,6 +198,74 @@ export const paymentsLeft = (
 	return free > 0n ? Number(free / carrier) : 0;
 };
 
+/**
+ * What a conversion to an asset trades of the msat that its taker has `left`
+ * above what it keeps and the fee: all of it but the fee of one way back
+ * (`WAY_BACK_PART`).
+ */
+const tradedOf = (left: bigint, feeMsat: bigint): bigint =>
+	left - (feeMsat < left / WAY_BACK_PART ? feeMsat : left / WAY_BACK_PART);
+/**
+ * The msat that have to be left so, for the taker to give `sats` with the fee.
+ * Units are whole: with no more it can still give less, by up to one unit's
+ * worth.
+ */
+const leftFor = (sats: bigint, feeMsat: bigint): bigint => {
+	// A part of a sat counts as a whole one.
+	const gives = 1000n * sats - 999n;
+	const traded = gives - feeMsat;
+	if (traded <= 0n) return 0n;
+	// From ten times the fee on, the way back keeps the fee and no part.
+	return gives >= WAY_BACK_PART * feeMsat
+		? gives
+		: traded + (traded - 1n) / (WAY_BACK_PART - 1n);
+};
+/**
+ * The msat that a side holds at the least before a conversion to an asset at
+ * `feeratePerKw`, for it to give `sats` or to trade at all.
+ */
+export const conversionNeedsMsat = (
+	opener: boolean,
+	capacitySats: bigint,
+	facts: KeepFacts,
+	feeratePerKw: number,
+	sats = 0n
+): bigint => {
+	const fee = 1000n * conversionFeeSats(feeratePerKw);
+	return (
+		conversionKeepMsat(opener, capacitySats, facts, true) +
+		fee +
+		leftFor(sats, fee)
+	);
+};
+/**
+ * The most that a conversion to an asset at `feeratePerKw` takes of a balance,
+ * in sats, the fee included: up to one unit's worth more than its terms do.
+ */
+export const mostGiven = (
+	balanceMsat: bigint,
+	opener: boolean,
+	capacitySats: bigint,
+	facts: KeepFacts,
+	feeratePerKw: number
+): bigint => {
+	const fee = 1000n * conversionFeeSats(feeratePerKw);
+	const left =
+		balanceMsat -
+		conversionNeedsMsat(opener, capacitySats, facts, feeratePerKw);
+	return left > 0n ? (tradedOf(left, fee) + fee + 999n) / 1000n : 0n;
+};
+/** What terms to an asset take from their taker, the fee included, in sats: a part of one counts as a whole one. */
+export const takerGives = (
+	{ balanceMsat }: Pick<IAssetConversionParentFacts, 'balanceMsat'>,
+	{ giver, firstCommitment }: IAssetConversionTerms
+): bigint => {
+	const taker = other(giver);
+	const msat =
+		BigInt(balanceMsat[taker]) - BigInt(firstCommitment.balanceMsat[taker]);
+	return (msat + 999n) / 1000n;
+};
+
 /** What `units` whole units are worth at `rate`, in msat, as the protocol rounds. */
 export const unitsWorthMsat = (units: bigint, rate: rfq.FixedPoint): bigint =>
 	rfq.unitsToMilliSatoshi({ coefficient: units, scale: 0 }, rate);
@@ -406,9 +474,7 @@ export function conversionTermsOf(
 					1000n * carrierFloorSats(F);
 			return { units, after: then, short };
 		};
-		const back =
-			1000n * fee < left / WAY_BACK_PART ? 1000n * fee : left / WAY_BACK_PART;
-		let trade = buying(left - back);
+		let trade = buying(tradedOf(left, 1000n * fee));
 		if (trade.units < 1n || trade.short) trade = buying(left);
 		const { units } = trade;
 		if (units < 1n) refuse(x.nothing);

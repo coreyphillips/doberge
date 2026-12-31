@@ -1,6 +1,7 @@
 import { EAddressType } from 'beignet';
 import { expect } from 'chai';
 import { proof } from 'doberge';
+import { inFormat } from '../../../tests/unit/joint_format';
 import type {
 	AssetExtensionClose,
 	AssetExtensionCloseCheck,
@@ -216,6 +217,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 		confirmations: null,
 		needed: 7,
 		reason: null,
+		since: more.reason ? NOW : null,
 		at: NOW,
 		now: NOW,
 		...more
@@ -675,6 +677,27 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				booted.events.some(({ name }) => name === 'assets:state')
 			);
 		});
+
+		it("closes a channel whatever it holds, by mainnet's rules too, for a wallet and for its primary", () =>
+			inFormat('newer', async () => {
+				for (const options of [
+					{},
+					{
+						role: 'primary',
+						primaryPeer: undefined,
+						price: () => ({ unitsPerBitcoin: 100_000_000, time: NOW })
+					}
+				]) {
+					const booted = await up(options, { mainnetRules: true });
+					// Each side has more than all the wallets of a primary may.
+					const units: [bigint, bigint] = [3_000_000n, 3_000_000n];
+					const channelId = asset(booted, 2, { units });
+					expect(await check(booted, channelId)).to.include({ can: true });
+					expect(await start(booted, channelId)).to.deep.equal(
+						waiting(channelId, { units: '3000000' })
+					);
+				}
+			}));
 
 		it("goes by the engine's record, where its answer is lost", async () => {
 			const booted = await up();
@@ -1328,6 +1351,25 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			expect((await history(booted)).map(({ kind }) => kind)).to.deep.equal(
 				Array(6).fill('close')
 			);
+		});
+
+		it("waits for all that a claim at one satoshi for each vbyte is worth, by mainnet's rules", async () => {
+			const booted = await up({}, { mainnetRules: true });
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			const gone = { phase: 'done', sats: 0 };
+			const coming = (sats: number): object => ({ phase: 'forced', sats });
+			const theirs = { theirs: true } as const;
+			expect(await rest(booted, 2, 410, theirs)).to.deep.equal(gone);
+			expect(await rest(booted, 3, 411, theirs)).to.deep.equal(coming(411));
+			expect(await rest(booted, 4, 410 + 968 + 660)).to.deep.equal(gone);
+			expect(await rest(booted, 5, 411 + 968 + 660)).to.deep.equal(
+				coming(2_039)
+			);
+			// An engine that has them says so of a wallet without them, too.
+			const other = await up({}, { mainnetRules: false });
+			other.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			expect(await rest(other, 2, 1_463, theirs)).to.deep.equal(gone);
+			expect(await rest(other, 3, 1_464, theirs)).to.deep.equal(coming(1_464));
 		});
 
 		it('is over without it too where the engine does not list the feerate of the last commitment', async () => {

@@ -37,7 +37,7 @@ const replaced = async <M extends object, K extends keyof M, T>(
 		module[name] = was;
 	}
 };
-/** `run` with the switch as `enabled` says, whatever the suite runs on. */
+/** `run` with the gate as `enabled` says. */
 const switched = async <T>(
 	enabled: boolean,
 	run: () => T | Promise<T>
@@ -193,12 +193,13 @@ const asked = async (
 describe('the network of a jointly funded channel', function () {
 	this.timeout(60000);
 
-	it('is regtest, and mainnet only while the switch is on', async () => {
+	it('is regtest or mainnet, and mainnet only while its gate is open', async () => {
 		const names = Object.values(TapHrp);
 		const given = (): string[] =>
 			[...names, ...UNKNOWN].filter(
 				(hrp) => lightning.dualFundingNetwork(hrp!) !== undefined
 			) as string[];
+		assert.deepEqual(given(), ['tapbc', 'taprt']);
 		assert.deepEqual(await switched(false, given), ['taprt']);
 		assert.deepEqual(await switched(true, given), ['tapbc', 'taprt']);
 		assert.deepEqual(
@@ -288,7 +289,7 @@ describe('the network of a jointly funded channel', function () {
 							await prepare('tapbc');
 							assert.deepEqual(counted, ['tapbc']);
 						}
-						// Completed after the switch is off again, and as it began.
+						// Completed after the gate is shut, and as it began.
 						network.mainnetDualFunding.enabled = false;
 						counted.length = 0;
 						const consent = fx.consent(plan.layoutDigest);
@@ -312,7 +313,7 @@ describe('the network of a jointly funded channel', function () {
 		);
 	});
 
-	it('has a switch that nobody outside the package reaches', () => {
+	it('has a gate that nobody outside the package reaches', () => {
 		const load = createRequire(__filename);
 		for (const at of [
 			'doberge/dist/lightning/dual-funding-network.js',

@@ -22,6 +22,7 @@ export type {
 	AssetConversionPolicy,
 	DualFundingPolicy
 } from './lightning-dual-funding-data';
+export type { AssetConversionLimits } from './lightning-conversion-limits';
 export { createAssetLightningHost } from './lightning-host';
 export type {
 	AssetLightningHost,
@@ -70,6 +71,7 @@ export type {
 	AssetForwardingTerms,
 	PrimaryAssetPrice,
 	PrimaryPricePolicy,
+	PrimarySale,
 	UnmatchedOutcome
 } from './lightning-payments';
 export type {

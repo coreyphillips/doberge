@@ -23,6 +23,11 @@ import type { Trades } from './extension-trades';
 
 export interface ExtensionContext {
 	network: string;
+	/**
+	 * Whether the wallet runs by mainnet's rules: a final one on mainnet, or on
+	 * regtest with Beignet's test option. Absent before Beignet had them.
+	 */
+	mainnetRules?: boolean;
 	engineVersion: string;
 	wallet: Wallet;
 	storage: LightningStoreBackend;
@@ -108,6 +113,8 @@ export interface ExtensionCore {
 	primaryPeer(): Promise<string | undefined>;
 	/** Has the app connect a peer that something waits for. True while it is away and the app is asked. */
 	dial(peer: string): boolean;
+	/** Throws what is wrong with the chain server, where the wallet goes by more than its word. */
+	lookAtBlocks(again: () => boolean): Promise<void>;
 	/** The steps of the pass that failed and have not worked since. */
 	failing(): FailingStep[];
 	/** Asks for a pass: now, or once more after the one that runs. */

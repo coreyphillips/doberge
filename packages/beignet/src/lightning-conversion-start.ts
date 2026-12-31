@@ -4,6 +4,11 @@ import { carrierMsat } from './lightning-carrier';
 import { importedChannels } from './lightning-close-store';
 import { listedClosed } from './lightning-conversion-closed';
 import {
+	CONVERSION_LIMIT_TEXTS,
+	requireAmount,
+	type AssetConversionLimits
+} from './lightning-conversion-limits';
+import {
 	CONVERSION_FEERATE_MAX_PER_KW,
 	CONVERSION_FEERATE_MIN_PER_KW,
 	conversionMarkerOf
@@ -32,9 +37,11 @@ import {
 	CONVERSION_TERMS_TEXTS,
 	conversionFeeSats,
 	conversionKeepMsat,
+	conversionNeedsMsat,
 	conversionReserveMsat,
 	conversionTermsDigest,
 	conversionTermsOf,
+	mostGiven,
 	unitsWorthMsat,
 	type ConversionLedger
 } from './lightning-conversion-terms';
@@ -162,7 +169,7 @@ export type AssetConversionCheck =
 	| {
 			ok: false;
 			reason: AssetConversionReason;
-			/** With `below-reserve` and `fee-short`, and with `nothing` to an asset: the bitcoin that is missing. */
+			/** With `below-reserve`, `below-limit` and `fee-short`, and with `nothing` to an asset: the bitcoin that is missing. */
 			needs?: AssetConversionNeeds;
 	  };
 
@@ -511,8 +518,8 @@ const ownUnits = ({
  * rate. Both sides must be at their reserve, as both engines ask of a start.
  * To an asset this side must also hold more than its keep, its units' carrier
  * and the room for its asset payments included as the builder keeps them,
- * and the fee; to bitcoin the fee, where it holds no unit that could pay any
- * of it.
+ * and the fee, and enough above them to give the least that `limits` take; to
+ * bitcoin the fee, where it holds no unit that could pay any of it.
  *
  * The sentence is the one the step that would refuse next says: the engine's
  * at a start, whose reserve check goes first, and the builder's at a quote.
@@ -522,7 +529,8 @@ const tradeable = (
 	row: ConversionChannelInfo,
 	bitcoin: ReturnType<typeof preconditions>,
 	feeratePerKw: number,
-	step: 'quote' | 'start'
+	step: 'quote' | 'start',
+	limits?: AssetConversionLimits
 ): void => {
 	// Balances that do not add up are left to the builder, which refuses them
 	// first, and a channel that is over or not open yet to the engine.
@@ -536,14 +544,13 @@ const tradeable = (
 		? under
 			? -above.local
 			: 0n
-		: conversionKeepMsat(
+		: conversionNeedsMsat(
 				row.isOpener === true,
 				BigInt(row.fundingSatoshis),
 				listingFacts(row),
-				true
-			) +
-			1000n * conversionFeeSats(feeratePerKw) -
-			BigInt(row.localBalanceMsat);
+				feeratePerKw,
+				limits && BigInt(limits.leastSats)
+			) - BigInt(row.localBalanceMsat);
 	if (bitcoin && !under) {
 		const short = 1000n * conversionFeeSats(feeratePerKw) - spareMsat(row);
 		if (!ownUnits(bitcoin) && short > 0n)
@@ -554,12 +561,15 @@ const tradeable = (
 	}
 	if (!under && lacks <= 0n) return;
 	const nothing = !bitcoin && lacks > 0n && (step === 'quote' || !under);
-	const text = nothing ? X.nothing : E.reserve;
+	const [little, tooLittle] = limits?.leastSats
+		? (['below-limit', CONVERSION_LIMIT_TEXTS.below] as const)
+		: (['nothing', X.nothing] as const);
+	const text = nothing ? tooLittle : E.reserve;
 	// What one side lacks only the other can pay it: where that would put the
 	// other below its reserve, the channel is too small.
 	if (lacks > above.peer) refuseFor('unfit', code, text);
 	const msat = lacks > 0n ? lacks : -above.peer;
-	refuseFor(under ? 'below-reserve' : 'nothing', code, text, {
+	refuseFor(under ? 'below-reserve' : little, code, text, {
 		side: lacks > 0n ? 'local' : 'peer',
 		satoshis: (msat + 999n) / 1000n
 	});
@@ -579,7 +589,8 @@ const startChecks = async (
 ): Promise<ReturnType<typeof preconditions>> => {
 	const bitcoin = preconditions(c, row, toAsset, assetId);
 	if (bitcoin) await proofsFit(c, row);
-	tradeable(row, bitcoin, CONVERSION_FEERATE_MIN_PER_KW, 'start');
+	const { limits } = c.conversions.policy;
+	tradeable(row, bitcoin, CONVERSION_FEERATE_MIN_PER_KW, 'start', limits);
 	return bitcoin;
 };
 
@@ -702,6 +713,17 @@ const recordedTrade = (
 			);
 };
 
+/** What a refusal says, as `canConvert` answers it. Any other error is thrown again. */
+const refusedCheck = (error: unknown): AssetConversionCheck => {
+	if (!(error instanceof TapError)) throw error;
+	const needs = error.details?.needs as AssetConversionNeeds | undefined;
+	return {
+		ok: false,
+		reason: conversionReason(error),
+		...(needs && { needs })
+	};
+};
+
 /**
  * The facts an estimate takes from the listing row, by opening role, at
  * `feeratePerKw` where the row names no commitment feerate.
@@ -723,6 +745,33 @@ export const listingFacts = (
 				? { opener: local, acceptor: remote }
 				: { opener: remote, acceptor: local }
 	};
+};
+
+/**
+ * About what a conversion to an asset at `feeratePerKw` would take of this
+ * side now, in sats, the fee included: at most one unit's worth more than a
+ * quote says, which alone knows the price. With whether that is within
+ * `limits`.
+ */
+export const givesAbout = (
+	row: ConversionChannelInfo,
+	feeratePerKw: number,
+	limits?: AssetConversionLimits
+): { sats: bigint; check: AssetConversionCheck } => {
+	const sats = mostGiven(
+		BigInt(row.localBalanceMsat),
+		row.isOpener === true,
+		BigInt(row.fundingSatoshis),
+		listingFacts(row, feeratePerKw),
+		feeratePerKw
+	);
+	try {
+		tradeable(row, undefined, feeratePerKw, 'quote', limits);
+		requireAmount(limits, sats);
+		return { sats, check: { ok: true } };
+	} catch (error) {
+		return { sats, check: refusedCheck(error) };
+	}
 };
 
 /**
@@ -801,7 +850,8 @@ export async function quoteConversion(
 	if (!assetId) return refuse(Code.Invalid, T.asset);
 	// Both before the ask, which would spend a quote of the giver's day and
 	// hold the channel's one live quote.
-	tradeable(row, bitcoin, feeratePerKw, 'quote');
+	const { limits } = c.conversions.policy;
+	tradeable(row, bitcoin, feeratePerKw, 'quote', limits);
 	const stored = await c.payments
 		.askConversionQuote({
 			peer,
@@ -823,10 +873,13 @@ export async function quoteConversion(
 			throw error;
 		});
 	try {
-		return quoteView(
+		const view = quoteView(
 			{ channelId, row, peer, toAsset, assetId, bitcoin, feeratePerKw },
 			stored
 		);
+		if (toAsset)
+			requireAmount(limits, (view.estimate.bitcoinMsat + 999n) / 1000n);
+		return view;
 	} catch (error) {
 		// A quote refused after the ask is never given: it is over, and
 		// spent in this side's book, so no start takes it (#251). A fault
@@ -1026,13 +1079,7 @@ export async function canConvert(
 		const spare = (spareMsat(row) - last) / 1000n;
 		return { ok: true, spareSats: spare > 0n ? spare : 0n };
 	} catch (error) {
-		if (!(error instanceof TapError)) throw error;
-		const needs = error.details?.needs as AssetConversionNeeds | undefined;
-		return {
-			ok: false,
-			reason: conversionReason(error),
-			...(needs && { needs })
-		};
+		return refusedCheck(error);
 	}
 }
 

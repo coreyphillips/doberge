@@ -73,8 +73,8 @@ const ONE_COPY = {
 const BYTES_ONLY = ['@noble/hashes', '@noble/ciphers', 'bech32'];
 
 /**
- * The file with the switch of jointly funded channels on mainnet, which the
- * tests turn and nobody else can: no entry point leads to it.
+ * The file with the gate of jointly funded channels on mainnet. No entry point
+ * may lead to it, so that no app can shut it over channels that it holds.
  */
 const SWITCH = 'doberge/dist/lightning/dual-funding-network.js';
 

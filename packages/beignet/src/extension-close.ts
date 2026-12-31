@@ -14,6 +14,7 @@ import {
 import {
 	AssetRefusal,
 	closeCodeFor,
+	isOpenQuestion,
 	type AssetExtensionCode
 } from './extension-codes';
 import type { CloseAct } from './extension-history';
@@ -261,7 +262,7 @@ class Closes {
 		const begun = this.find(this.running(), id).close;
 		if (begun) return begun;
 		const code = closeCodeFor(refused);
-		if (code === 'WALLET_ERROR') core.fault(refused);
+		if (isOpenQuestion(code)) core.fault(refused);
 		throw new AssetRefusal(code, undefined, { started: false });
 	}
 
