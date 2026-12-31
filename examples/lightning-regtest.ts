@@ -183,6 +183,7 @@ interface EngineStorage {
 
 /** What a run with a peer that is not one of its own hosts changes of a host. */
 export interface HostExtras {
+	maxPaymentRetries?: number;
 	host?: Pick<
 		AssetLightningHostOptions,
 		| 'allowLegacyHtlcSignatures'
@@ -510,7 +511,10 @@ export const startHost = async (
 		sweepDestinationScript: destination,
 		forwardingFeeBaseMsat: 0,
 		forwardingFeePropMillionths: 0,
-		forwardingCltvDelta: 40
+		forwardingCltvDelta: 40,
+		...(extra.maxPaymentRetries === undefined
+			? {}
+			: { maxPaymentRetries: extra.maxPaymentRetries })
 	};
 	const node = native.node.LightningNode.fromMnemonic(
 		mnemonic,
@@ -1067,6 +1071,7 @@ const open = async (
 		assets?: lightning.AssetBalance[];
 		groupKey?: Buffer;
 		pendingChannelId?: Buffer;
+		confirmBoth?: boolean;
 	} = {}
 ): Promise<{
 	pendingChannelId: Buffer;
@@ -1093,6 +1098,12 @@ const open = async (
 	});
 	assert.equal(view(left, opened.channelId)?.signed, true);
 	await mine(6);
+	if (terms.confirmBoth)
+		await Promise.all(
+			[left, right].map((h) =>
+				h.service.confirmChannel(request.pendingChannelId)
+			)
+		);
 	// The service takes one look when asked and leaves no timer running: a
 	// host asks on each new block, which is what confirms the funding here.
 	await until(
@@ -4001,3 +4012,14 @@ if (require.main === module)
 		}
 		process.exitCode = 1;
 	});
+
+export {
+	nodeKey,
+	connect,
+	open,
+	openOrdinary,
+	carrierOf,
+	forwardsWithAssets,
+	recovered,
+	PRIMARY_MID
+};

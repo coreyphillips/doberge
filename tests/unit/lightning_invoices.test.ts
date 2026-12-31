@@ -988,3 +988,184 @@ describe('asset HTLC valuation guards', () => {
 		);
 	});
 });
+
+describe('exact single-part asset invoice codec and valuation', () => {
+	const exactRate = 956_387n;
+	const exactAmount = 100n;
+	const exactFace = rfq.unitsToMilliSatoshi(
+		{ coefficient: exactAmount, scale: 0 },
+		{ coefficient: exactRate, scale: 0 }
+	);
+	const setupExact = (): {
+		store: lightning.MemoryLightningStore;
+		quotes: lightning.QuoteBook;
+		invoices: lightning.AssetInvoiceBook;
+		context: lightning.IncomingAssetValue;
+	} => {
+		const store = new lightning.MemoryLightningStore();
+		const quotes = new lightning.QuoteBook(store, { now: (): bigint => 100n });
+		const invoices = new lightning.AssetInvoiceBook(store);
+		const quote = accepted(exactRate);
+		quotes.put(quote, 'peer');
+		invoices.put({
+			exactUnits: true,
+			paymentHash: hash,
+			asset: { assetId },
+			amount: exactAmount,
+			milliSatoshi: exactFace,
+			expiresAt: 200n,
+			quotes: [{ peer, id, rate: quote.assetRate }]
+		});
+		const context: lightning.IncomingAssetValue = {
+			peer,
+			paymentHash: hash,
+			circuit: 'channel:RECEIVED:0',
+			customRecords: lightning.htlcToCustomRecords({
+				balances: [{ assetId, amount: exactAmount }],
+				rfqId: id
+			}),
+			declaredMilliSatoshi: exactFace,
+			wireMilliSatoshi: 355_000n,
+			finalHop: true,
+			now: 100n,
+			group: () => undefined
+		};
+		return { store, quotes, invoices, context };
+	};
+
+	it('serializes exact invoices as version 2 and rejects malformed v1/v2 records and invalid combinations', () => {
+		const { store, invoices } = setupExact();
+		const key = 'lightning/invoice/' + hash.toString('hex');
+		const raw = store.transaction((tx) => tx.get(key))!;
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		expect(parsed.version).to.equal(2);
+		expect(parsed.exactUnits).to.equal(true);
+		expect(invoices.get(hash)?.exactUnits).to.equal(true);
+
+		// Malformed version/exactUnits combinations fail closed on read.
+		for (const bad of [
+			{ ...parsed, version: 1 },
+			{ ...parsed, exactUnits: false },
+			{ ...parsed, exactUnits: undefined }
+		]) {
+			const corrupted = new lightning.MemoryLightningStore();
+			corrupted.transaction((tx) => tx.put(key, JSON.stringify(bad)));
+			expect(() =>
+				new lightning.AssetInvoiceBook(corrupted).get(hash)
+			).to.throw('ERR_LIGHTNING_STORAGE');
+		}
+
+		// Grouped asset, multipart minimum, or multiple quotes are refused for exact invoices.
+		const book = new lightning.AssetInvoiceBook(
+			new lightning.MemoryLightningStore()
+		);
+		const validQuote = { peer, id, rate: { coefficient: exactRate, scale: 0 } };
+		for (const invalid of [
+			{
+				exactUnits: true as const,
+				paymentHash: hash,
+				asset: { groupKey: peer },
+				amount: exactAmount,
+				milliSatoshi: exactFace,
+				expiresAt: 200n,
+				quotes: [validQuote]
+			},
+			{
+				exactUnits: true as const,
+				paymentHash: hash,
+				asset: { assetId },
+				amount: exactAmount,
+				milliSatoshi: exactFace,
+				expiresAt: 200n,
+				minimumParts: 2,
+				quotes: [validQuote]
+			},
+			{
+				exactUnits: true as const,
+				paymentHash: hash,
+				asset: { assetId },
+				amount: exactAmount,
+				milliSatoshi: exactFace,
+				expiresAt: 200n,
+				quotes: [validQuote, { ...validQuote, id: Buffer.alloc(32, 9) }]
+			}
+		]) {
+			expect(() => book.put(invalid)).to.throw('ERR_LIGHTNING_INVALID_INVOICE');
+		}
+	});
+
+	it('enforces exact single-asset allocation, declared face, single circuit, and idempotent replay', () => {
+		const { quotes, invoices, context } = setupExact();
+		const otherAsset = Buffer.alloc(32, 7);
+		expect(
+			rfq.milliSatoshiToUnits(exactFace, { coefficient: exactRate, scale: 0 })
+				.coefficient
+		).to.equal(99n);
+
+		// Underfill, overfill, mixed asset IDs (even summing to 100), wrong face, valueAtDeclared, or second circuit all fail without reserving.
+		for (const rejected of [
+			{
+				...context,
+				customRecords: lightning.htlcToCustomRecords({
+					balances: [{ assetId, amount: 99n }],
+					rfqId: id
+				})
+			},
+			{
+				...context,
+				customRecords: lightning.htlcToCustomRecords({
+					balances: [{ assetId, amount: 101n }],
+					rfqId: id
+				})
+			},
+			{
+				...context,
+				customRecords: lightning.htlcToCustomRecords({
+					balances: [
+						{ assetId, amount: 99n },
+						{ assetId: otherAsset, amount: 1n }
+					],
+					rfqId: id
+				})
+			},
+			{
+				...context,
+				customRecords: lightning.htlcToCustomRecords({
+					balances: [
+						{ assetId, amount: 100n },
+						{ assetId: otherAsset, amount: 1n }
+					],
+					rfqId: id
+				})
+			},
+			{ ...context, declaredMilliSatoshi: exactFace - 1n },
+			{ ...context, declaredMilliSatoshi: exactFace + 1n },
+			{ ...context, valueAtDeclared: true as const },
+			{
+				...context,
+				acceptedHtlcs: [{ circuit: 'channel:RECEIVED:9', milliSatoshi: 1n }]
+			}
+		]) {
+			expect(() =>
+				lightning.valueIncomingAssetPayment(rejected, quotes, invoices)
+			).to.throw();
+			expect(quotes.get(peer, id)?.reservations).to.deep.equal([]);
+		}
+
+		// Exact 100 units settles at exactFace and same-circuit replay is idempotent.
+		expect(
+			lightning.valueIncomingAssetPayment(context, quotes, invoices)
+		).to.equal(exactFace);
+		expect(
+			lightning.valueIncomingAssetPayment(
+				{
+					...context,
+					acceptedHtlcs: [{ circuit: context.circuit, milliSatoshi: exactFace }]
+				},
+				quotes,
+				invoices
+			)
+		).to.equal(exactFace);
+		expect(quotes.get(peer, id)?.reservations).to.have.length(1);
+	});
+});

@@ -16,6 +16,7 @@ import {
 	tick,
 	withAssetEngine,
 	type FakeChannel,
+	type FakeIncoming,
 	type Started
 } from './lightning-fakes';
 
@@ -581,6 +582,225 @@ describe('an invoice of the Lightning entry, and what the wallet says was receiv
 			await made.service.resume();
 			expect(rows()).to.deep.equal([]);
 			expect(made.service.invoices()).to.deep.equal([]);
+		});
+	});
+
+	describe('an exact, single-part asset invoice', () => {
+		const rate = { coefficient: 956_387n, scale: 0 };
+		const face = 10_456_018n;
+		const ask = (made: Made): Promise<entry.AssetInvoiceQuoteView> =>
+			made.service.quoteInvoice({
+				peer: KEY,
+				asset: { assetId: FUNDED_ASSET },
+				amount: 100n
+			});
+		const issue = async (
+			made: Made
+		): Promise<{ paymentHash: Buffer; quoteId: Buffer }> => {
+			const { quoteId } = await ask(made);
+			const invoice = await made.service.createExactInvoice({ quoteId });
+			expect(invoice).to.include({
+				exactUnits: true,
+				inParts: false,
+				assetAmount: 100n,
+				milliSatoshi: face
+			});
+			return { paymentHash: invoice.paymentHash, quoteId };
+		};
+		const delivery = (
+			paymentHash: Buffer,
+			quoteId: Buffer,
+			units = 100n
+		): FakeIncoming => ({
+			paymentHash,
+			wireAmountMsat: 355_000n,
+			declaredMsat: face,
+			totalMsat: face,
+			customRecords: lightning.htlcToCustomRecords({
+				balances: [{ assetId: FUNDED_ASSET, amount: units }],
+				rfqId: quoteId
+			})
+		});
+		const unreserved = (made: Started, quoteId: Buffer): void => {
+			const book = new lightning.QuoteBook(made.store, {
+				now: (): bigint => made.clock.now
+			});
+			expect(book.get(KEY, quoteId)?.reservations).to.deep.equal([]);
+		};
+		const restart = async (made: Made): Promise<Started> => {
+			const again = startedService();
+			for (const [key, row] of made.backend.rows)
+				again.backend.rows.set(key, row);
+			for (const [key, kept] of made.node.invoices)
+				again.node.invoices.set(key, kept);
+			again.node.channels.push(made.channel);
+			await again.service.resume();
+			return again;
+		};
+
+		it('requires a priced quote before the engine creates an invoice', async () => {
+			const made = ready();
+			const { quoteId } = await ask(made);
+			expect(
+				await rejection(made.service.createExactInvoice({ quoteId }))
+			).to.equal('ERR_BEIGNET_LN_INVALID');
+			expect(made.node.invoiceCalls).to.have.length(0);
+		});
+
+		it('rejects 99 and 101 before reservation, then settles exactly 100 with single-part total_msat', async () => {
+			const made = ready(rate);
+			const { paymentHash, quoteId } = await issue(made);
+			expect(rfq.milliSatoshiToUnits(face, rate).coefficient).to.equal(99n);
+			for (const units of [99n, 101n]) {
+				expect(() =>
+					made.node.receiveHtlc(
+						made.channel,
+						delivery(paymentHash, quoteId, units)
+					)
+				).to.throw('exact asset invoice');
+				unreserved(made, quoteId);
+				expect(
+					made.node.invoices.get(paymentHash.toString('hex'))!.settledAt
+				).to.equal(undefined);
+				expect(made.service.invoice(paymentHash)).to.include({
+					status: 'open',
+					receivedAssetAmount: 0n
+				});
+			}
+			const { htlcId, value } = made.node.receiveHtlc(
+				made.channel,
+				delivery(paymentHash, quoteId)
+			);
+			expect(value).to.equal(face);
+			made.node.settleReceived(made.channel, htlcId);
+			await settle();
+			expect(made.service.invoice(paymentHash)).to.deep.equal({
+				paymentHash,
+				status: 'paid',
+				receivedAssetAmount: 100n
+			});
+			expect(invoiceEvents(made)).to.have.length(1);
+		});
+
+		it('rejects mismatched declared face, total, mixed asset IDs, or a second circuit', async () => {
+			const made = ready(rate);
+			const { paymentHash, quoteId } = await issue(made);
+			const htlc = delivery(paymentHash, quoteId);
+			for (const patch of [
+				{ totalMsat: face + 1n },
+				{ totalMsat: face - 1n },
+				{ declaredMsat: face + 1n, totalMsat: face + 1n },
+				{ declaredMsat: htlc.wireAmountMsat, totalMsat: htlc.wireAmountMsat },
+				{
+					customRecords: lightning.htlcToCustomRecords({
+						balances: [
+							{ assetId: FUNDED_ASSET, amount: 99n },
+							{ assetId: Buffer.alloc(32, 0xaa), amount: 1n }
+						],
+						rfqId: quoteId
+					})
+				}
+			]) {
+				expect(() =>
+					made.node.receiveHtlc(made.channel, { ...htlc, ...patch })
+				).to.throw();
+			}
+			const context = made.node.incomingContext(
+				made.channel,
+				{ ...htlc, htlcId: 9n },
+				[{ channel: made.channel, htlcId: 8n, value: 1n }]
+			);
+			expect(() =>
+				made.node.hooks!.valueIncomingHtlc!(context as never)
+			).to.throw('exact asset invoice');
+			unreserved(made, quoteId);
+		});
+
+		it('binds the full quote ID and the issuing peer even at the correct quantity', async () => {
+			const made = ready(rate);
+			const { paymentHash, quoteId } = await issue(made);
+			const other = fakeChannel(
+				2,
+				'03' + KEY.subarray(1).toString('hex'),
+				'NORMAL',
+				50n
+			);
+			made.node.channels.push(other);
+			expect(() =>
+				made.node.receiveHtlc(other, delivery(paymentHash, quoteId))
+			).to.throw('does not name this peer and quote');
+			const different = Buffer.from(quoteId);
+			different[0] ^= 1;
+			expect(aliasOf(different)).to.equal(aliasOf(quoteId));
+			expect(() =>
+				made.node.receiveHtlc(made.channel, delivery(paymentHash, different))
+			).to.throw('does not name this peer and quote');
+			unreserved(made, quoteId);
+		});
+
+		it('keeps the exact rule after a restart and allows a single HTLC without total_msat', async () => {
+			const made = ready(rate);
+			const { paymentHash, quoteId } = await issue(made);
+			const again = await restart(made);
+			expect(
+				new lightning.AssetInvoiceBook(again.store).get(paymentHash)?.exactUnits
+			).to.equal(true);
+			expect(() =>
+				again.node.receiveHtlc(
+					made.channel,
+					delivery(paymentHash, quoteId, 99n)
+				)
+			).to.throw('exact asset invoice');
+			unreserved(again, quoteId);
+			expect(
+				again.node.receiveHtlc(made.channel, {
+					...delivery(paymentHash, quoteId),
+					totalMsat: undefined
+				}).value
+			).to.equal(face);
+		});
+
+		it('adopts an exact invoice after an interrupted write and blocks legacy v1 downgrade readers', async () => {
+			const made = ready(rate);
+			const { quoteId } = await ask(made);
+			const create = made.node.createInvoice as (params: unknown) => unknown;
+			made.node.createInvoice = (params: unknown): unknown => {
+				const issued = create(params);
+				made.backend.broken = 'set';
+				return issued;
+			};
+			expect(
+				await rejection(made.service.createExactInvoice({ quoteId }))
+			).to.equal('ERR_LIGHTNING_STORAGE');
+			made.backend.broken = undefined;
+			const paymentHash = Buffer.from([...made.node.invoices.keys()][0], 'hex');
+			expect(made.service.invoices()).to.have.length(0);
+
+			// An older v1-only reader scanning tap/channel/v1/invoice-making/ hits the
+			// non-JSON guard and throws instead of silently adopting as a v1 invoice.
+			const v1Key = `${ROWS}invoice-making/${quoteId.toString('hex')}`;
+			const v2Key = `tap/ln/tap/channel/v2/invoice-making/${quoteId.toString('hex')}`;
+			expect(made.backend.rows.get(v1Key)).to.equal('exact-invoice-v2');
+			expect(() => JSON.parse(made.backend.rows.get(v1Key)!)).to.throw();
+			expect(JSON.parse(made.backend.rows.get(v2Key)!)).to.include({
+				version: 2,
+				exactUnits: true
+			});
+
+			// A current reader adopts the v2 row, cleans up both making keys, and keeps exactUnits.
+			const again = await restart(made);
+			expect(again.backend.rows.has(v1Key)).to.equal(false);
+			expect(again.backend.rows.has(v2Key)).to.equal(false);
+			expect(() =>
+				again.node.receiveHtlc(
+					made.channel,
+					delivery(paymentHash, quoteId, 99n)
+				)
+			).to.throw('exact asset invoice');
+			unreserved(again, quoteId);
+			expect(
+				new lightning.AssetInvoiceBook(again.store).get(paymentHash)?.exactUnits
+			).to.equal(true);
 		});
 	});
 

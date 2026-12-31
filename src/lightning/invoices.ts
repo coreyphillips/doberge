@@ -35,6 +35,7 @@ export interface AssetInvoiceQuote {
 	rate: FixedPoint;
 }
 export interface AssetInvoice {
+	exactUnits?: true;
 	paymentHash: Buffer;
 	asset: AssetSpecifier;
 	amount: bigint;
@@ -52,6 +53,18 @@ const key = (hash: Buffer): string => {
 };
 const serialize = (invoice: AssetInvoice): string => {
 	key(invoice.paymentHash);
+	if (
+		invoice.exactUnits !== undefined &&
+		(invoice.exactUnits !== true ||
+			!invoice.asset.assetId ||
+			invoice.asset.groupKey ||
+			invoice.minimumParts !== undefined ||
+			invoice.quotes.length !== 1)
+	)
+		throw new TapError(
+			E.InvalidInvoice,
+			'exact invoice requires one ungrouped asset ID, one quote and no multipart minimum'
+		);
 	checkAmount(invoice.amount);
 	checkAmount(invoice.milliSatoshi);
 	checkAmount(invoice.expiresAt);
@@ -84,7 +97,8 @@ const serialize = (invoice: AssetInvoice): string => {
 		unitsToMilliSatoshi({ coefficient: 1n, scale: 0 }, quote.rate);
 	}
 	return JSON.stringify({
-		version: 1,
+		version: invoice.exactUnits ? 2 : 1,
+		...(invoice.exactUnits ? { exactUnits: true } : {}),
 		paymentHash: invoice.paymentHash.toString('hex'),
 		asset: invoice.asset.assetId
 			? { assetId: invoice.asset.assetId.toString('hex') }
@@ -109,12 +123,14 @@ const parse = (raw: string): AssetInvoice => {
 	try {
 		const data = JSON.parse(raw);
 		if (
-			data.version !== 1 ||
+			((data.version !== 1 || data.exactUnits !== undefined) &&
+				!(data.version === 2 && data.exactUnits === true)) ||
 			!/^[0-9a-f]{64}$/.test(data.paymentHash) ||
 			!Array.isArray(data.quotes)
 		)
 			throw new TapError(E.Storage, 'asset invoice has an unknown schema');
 		const result: AssetInvoice = {
+			...(data.version === 2 ? { exactUnits: true as const } : {}),
 			paymentHash: Buffer.from(data.paymentHash, 'hex'),
 			asset: data.asset.assetId
 				? { assetId: Buffer.from(data.asset.assetId, 'hex') }
@@ -312,6 +328,18 @@ export const valueIncomingAssetPayment = (
 	const credit = unitsToMilliSatoshi({ coefficient: units, scale: 0 }, rate);
 	if (!units || !credit)
 		fail(E.InvalidAmount, 'asset payment has no creditable value');
+	if (
+		invoice?.exactUnits &&
+		(units !== invoice.amount ||
+			htlc.balances.length !== 1 ||
+			params.declaredMilliSatoshi !== invoice.milliSatoshi ||
+			params.valueAtDeclared ||
+			params.acceptedHtlcs?.some((part) => part.circuit !== params.circuit))
+	)
+		fail(
+			E.InvalidAmount,
+			'exact invoice requires its entire single-asset allocation on one circuit'
+		);
 	if (invoice && params.valueAtDeclared) {
 		const declared = params.declaredMilliSatoshi;
 		if (typeof declared !== 'bigint' || declared <= 0n)
