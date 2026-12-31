@@ -1560,7 +1560,9 @@ giver's inputs still there out of the balance, as spent outside the
 wallet; with an intact one it adds nothing; with an empty one it writes
 the outputs alone. It brings home nothing a backup of another seed names,
 and nothing whose candidate an input's other spender, buried, keeps from
-confirming, until a reorganisation removes that spender. The pass reads
+confirming, until a reorganisation removes that spender. Where the asset
+store holds outputs of such a candidate already, they leave the balance
+for as long. The pass reads
 the chain for every row not yet imported, and checks every imported or
 ended row at every block, for good. Export the host backup after each
 opening and after each conversion's release (status `released` or
@@ -1583,11 +1585,6 @@ remain:
   out of the balance if the candidate then never confirms after all, as on
   the original device
   ([#218](https://github.com/coreyphillips/doberge/issues/218)).
-- **Outputs after a deep reorganisation:** an asset wallet exported after
-  a conversion's confirm already holds that conversion's outputs. If a
-  reorganisation deeper than the conversion's lock depth then ends it,
-  those outputs stay in the balance
-  ([#232](https://github.com/coreyphillips/doberge/issues/232)).
 
 A backup carries no funding flows, so assets a funding had reserved come
 back reserved with nothing to settle them. Call

@@ -38,6 +38,10 @@ together under one version.
   and `start()` refuses one that lacks either (`ERR_BEIGNET_LN_UNSUPPORTED`).
 - `proof.verifyTxMerkleProof` takes no 64 bytes that read as a transaction for
   a pair of hashes.
+- A primary that was restored from a backup takes a conversion's outputs out of
+  its balance when a deep reorganisation has ended that conversion for good. It
+  kept them where its asset store had them from before the loss, and, with
+  blocks that its node proves, also where the restore had brought them in.
 - The extension can keep a primary's bitcoin in coins of the right size.
   `POST /primary/coins { keep: { wallets, sats } }` says for how many wallets,
   and the module splits the largest coin into those that their switches, their
