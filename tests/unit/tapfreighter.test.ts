@@ -7032,6 +7032,17 @@ describe('tapfreighter coin selection, consolidation and leases', function () {
 			await e.freighter.advance(named, SendState.WaitTxConf);
 		});
 
+		it('does not hold up one that was shown before and pays somebody else', async () => {
+			const { e } = await threeUtxos();
+			const net = network(e);
+			const first = await shown(e, await address(e, 250n));
+			await refusal(e.freighter.advance(first));
+			const other = await shown(e, await address(e, 250n));
+			await e.freighter.cancel(first);
+			net.tight = false;
+			await e.freighter.advance(other, SendState.WaitTxConf);
+		});
+
 		it('does not hold up a second try once its own units can be given to nobody', async () => {
 			const { e } = await threeUtxos();
 			const { id, to } = await refused(e);
