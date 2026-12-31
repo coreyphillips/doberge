@@ -473,7 +473,10 @@ const engineClose = async (
 						config: {
 							finalOpening: { storage: d.storage, root: d.root },
 							auxiliaryChannels: { dualFunding: d.hook }
-						}
+						},
+						// Since beignet#2471 the engine also notes here, for its own
+						// list of closes, that the host has the units.
+						finalCloses: { imported: (): void => undefined }
 					},
 					id,
 					at,
