@@ -158,9 +158,7 @@ const paymentsOf = (
 				: phase
 					? phase === 'paid'
 					: claimed(),
-			told: out
-				? phase === 'sending'
-				: phase === 'waiting' || phase === 'expired'
+			told: phase === (out ? 'sending' : 'waiting')
 		};
 	});
 };

@@ -281,6 +281,9 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			says(c, 'FORCE_CLOSED');
 			await at(c, 'closed', { arriving: 450, sending: 150 });
 			// Its time is up, and the first of its two transactions is deep enough.
+			// The engine says so before the row does.
+			c.ends[htlc.id] = 'timed-out';
+			await at(c, 'about to be given back', { arriving: 450, sending: 150 });
 			await fails(c, htlc);
 			await at(c, 'given back', { arriving: 600 });
 			const balance = await coinOf(1, 450n, 5_000n, c.tip);
@@ -348,7 +351,11 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 				expect(onChain.assets).to.have.length(1);
 				return onChain.assets![0];
 			};
-			expect(await row()).to.include({ units: '450', sats: 3_000 });
+			expect(await row()).to.include({
+				units: '450',
+				sendableUnits: '450',
+				sats: 3_000
+			});
 			moved(c, 1, coins[1]);
 			await at(c, 'one block replaced', { onChain: 450, sending: 150 });
 			expect(await row()).to.include({ units: '450', sats: 2_000 });
@@ -447,6 +454,16 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			await at(c, 'the balance of then', { arriving: 100, onChain: 500 });
 			await home(c, 1, await coinOf(2, 400n));
 			await at(c, 'and the penalty', { onChain: 900 });
+		});
+
+		it('where it does so with a payment under way, whose row stands for no more than came beyond the balance', async () => {
+			const c = await open();
+			round(c, 450n, await pays(c));
+			says(c, 'FORCE_CLOSED');
+			await home(c, 0, await coinOf(1, 500n, 1_000n, TIP));
+			await at(c, 'the balance of then', { onChain: 450, sending: 150 });
+			await home(c, 1, await coinOf(2, 400n, 1_000n, TIP));
+			await at(c, 'and the penalty', { onChain: 750, sending: 150 });
 		});
 
 		it('where both sides close, from the asking on until the host has taken them in', async () => {
@@ -742,6 +759,23 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 					}
 					calls.undo();
 				}
+			});
+
+			it('is not known where the payments of the channel do not read', async () => {
+				const booted = await up();
+				const channelId = cut(booted, 'to-asset');
+				saying({ traded: 'everything', ...host('taker') });
+				calls.put('profileChannel', () => ({ unreadable: true }));
+				expect((await state(booted)).arriving).to.deep.equal([
+					{
+						channelId,
+						assetId: HELD,
+						unit: UNIT,
+						units: null,
+						since: null,
+						reason: 'RECORDS_UNREADABLE'
+					}
+				]);
 			});
 
 			it('is nothing any more once the host says that all of it is back, and where nobody will ever say', async () => {

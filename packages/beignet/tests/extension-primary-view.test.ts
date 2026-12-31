@@ -1007,8 +1007,8 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 		});
 
 		it('are counted once where the last of them comes home, and the channel is over, while the answer is made', async () => {
-			const { prototype } = tapfreighter.Freighter;
-			const { listUtxos } = prototype;
+			const freighter = tapfreighter.Freighter.prototype;
+			const { listUtxos } = freighter;
 			for (const when of ['before', 'after'] as const) {
 				const p = await closed();
 				const paid = await coinOf(1, 600n);
@@ -1017,19 +1017,19 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 					Object.assign(p.node.channels[0].info, { closeRecovered: true });
 				};
 				let asked = 0;
-				prototype.listUtxos = async function () {
+				freighter.listUtxos = async function (): ReturnType<typeof listUtxos> {
 					if (asked++) return listUtxos.call(this);
 					if (when === 'before') await comes();
-					const coins = await listUtxos.call(this);
+					const listed = await listUtxos.call(this);
 					if (when === 'after') await comes();
-					return coins;
+					return listed;
 				};
 				try {
 					expect(await places(p), when).to.deep.equal(
 						when === 'before' ? ['0', '0', '600'] : ['0', '600', '0']
 					);
 				} finally {
-					prototype.listUtxos = listUtxos;
+					freighter.listUtxos = listUtxos;
 				}
 				expect(asked).to.be.above(0);
 				expect(await places(p)).to.deep.equal(['0', '0', '600']);
