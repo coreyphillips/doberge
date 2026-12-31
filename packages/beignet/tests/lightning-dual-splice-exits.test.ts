@@ -206,6 +206,7 @@ describe('splice commitment proof retention', function () {
 		'withdrawal with restored wallets',
 		'deposit, version 1 bundle',
 		'withdrawal, version 1 bundle',
+		'deposit whose coins another transaction has spent',
 		'deposit by updated wallets',
 		'withdrawal by updated wallets'
 	] as const)
@@ -219,6 +220,7 @@ describe('splice commitment proof retention', function () {
 				const mode =
 					scenario === 'deposit with restored wallets' ||
 					scenario === 'deposit, version 1 bundle' ||
+					scenario === 'deposit whose coins another transaction has spent' ||
 					scenario === 'deposit by updated wallets'
 						? 'deposit'
 						: scenario === 'interrupted reorg' ||
@@ -693,13 +695,88 @@ describe('splice commitment proof retention', function () {
 							);
 						}
 					assets.listAssets = list;
-					const fundingSigs = await wallet[i].signSpliceFunding(
-						ctx[i],
-						finalDigest,
-						candidate,
-						indices,
-						prevouts
-					);
+					// Both sides are bound by now: what Beignet names as spent
+					// elsewhere is signed for all the same, by either side.
+					const sign = (
+						spent?: readonly number[]
+					): ReturnType<DualFundingWallet['signSpliceFunding']> =>
+						wallet[i].signSpliceFunding(
+							ctx[i],
+							finalDigest,
+							candidate,
+							indices,
+							prevouts,
+							spent
+						);
+					let early: Buffer[][] | undefined;
+					if (
+						scenario === 'deposit whose coins another transaction has spent'
+					) {
+						const { chain } = devices[i].wallet,
+							ask = chain.isAnchorUnspent;
+						const shared = candidate.ins.findIndex((input) =>
+								input.hash.equals(old.getHash())
+							),
+							coins = [0, 1, 2].filter((n) => n !== shared);
+						assert.equal(candidate.ins.length, 3);
+						const spend = (gone: number[]): void => {
+							chain.isAnchorUnspent = async (at, to) =>
+								!gone.some(
+									(n) =>
+										candidate.ins[n].hash.equals(at.hash) &&
+										candidate.ins[n].index === at.index
+								) && ask(at, to);
+						};
+						for (const n of coins) {
+							spend([n]);
+							const other = coins.filter((k) => k !== n);
+							for (const named of [undefined, [], other, [shared, ...other]])
+								await assert.rejects(
+									sign(named),
+									/^Error: A splice Bitcoin input was spent$/
+								);
+						}
+						spend([shared]);
+						for (const named of [undefined, [shared], [0, 1, 2]])
+							await assert.rejects(
+								sign(named),
+								/^Error: The original funding is already spent$/
+							);
+						spend(coins);
+						// The wallet's own record of its units says the same by then.
+						const anchor = coins.find(
+							(n) => !candidate.ins[n].hash.equals(proof.txid(extra))
+						)!;
+						const [plain] = coins.filter((n) => n !== anchor);
+						const marked = (mark: object): void => {
+							assets.listAssets = async (filter): ReturnType<typeof list> =>
+								(await list(filter)).map((r) =>
+									r.reservedBy ? { ...r, ...mark } : r
+								);
+						};
+						for (const [mark, named] of [
+							[{ spentExternally: true }, [plain]],
+							[{ spentExternally: true, refused: 'old-format' }, coins],
+							[{ spentExternally: true, reservedBy: 'another' }, coins],
+							[{ spent: true }, coins]
+						] as const) {
+							if (i !== 0) break;
+							marked(mark);
+							await assert.rejects(
+								sign(named),
+								/^Error: Lost asset anchor reservation$/
+							);
+						}
+						marked({ spentExternally: true });
+						early = await sign(coins);
+						assert.deepEqual(await sign(coins), early);
+						await assert.rejects(sign());
+						// The other transaction is gone again, and the splice can confirm.
+						assets.listAssets = list;
+						chain.isAnchorUnspent = ask;
+					}
+					const fundingSigs = await sign();
+					if (early) assert.deepEqual(fundingSigs, early);
 					assert.deepEqual(
 						await wallet[i].signSpliceFunding(
 							ctx[i],

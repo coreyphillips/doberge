@@ -418,7 +418,8 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		finalDigest: Buffer,
 		tx: Transaction,
 		indices: readonly number[],
-		prevouts: SplicePrevouts
+		prevouts: SplicePrevouts,
+		spent?: readonly number[]
 	): Promise<Buffer[][]> {
 		return signWalletSpliceFunding(
 			this.wallet,
@@ -428,7 +429,8 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 			finalDigest,
 			tx,
 			indices,
-			prevouts
+			prevouts,
+			spent
 		);
 	}
 	private requireFundingLifecycle(channelId: string): void {

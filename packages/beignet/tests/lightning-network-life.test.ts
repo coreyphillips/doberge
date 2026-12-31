@@ -42,8 +42,9 @@ import {
  * agree on. Regtest's was made before the network came from a record, and
  * mainnet's life is held against it but for its bytes. What the hosts ask of
  * their chain is held too, against the requests of the code from before a
- * block was the engine's to prove. LIFE_FIXTURES=write makes the fixtures
- * anew, and LIFE_CLEAR names a folder for what the digests stand for.
+ * block was the engine's to prove: what is no longer asked is named in the
+ * test. LIFE_FIXTURES=write makes the fixtures anew, and LIFE_CLEAR names a
+ * folder for what the digests stand for.
  */
 const SURFACES = [
 	'dualFunding:v1',
@@ -100,13 +101,17 @@ describe('the whole life of jointly funded channels', function () {
 			expect(Object.keys(prefixes)).to.deep.equal([PREFIX[network]]);
 		});
 
-	it('asks the chain for the same as before, but for finished payouts at a height where they were looked at', async function () {
+	it('asks the chain for the same as before, but for finished payouts at a height where they were looked at, and for a coin of a splice whose units its side has signed', async function () {
 		const { asked } = await lifeOn('regtest', this);
 		const at = path.join(__dirname, 'fixtures/network-life-asked.json');
 		if (process.env.LIFE_FIXTURES === 'write')
 			writeFileSync(at, JSON.stringify(asked, null, '\t') + '\n');
 		const before = JSON.parse(readFileSync(at, 'utf8')) as typeof asked;
 		expect(before['look again']).to.have.length(2);
+		// Host 6 prepares the splice once more after it signed its units, and
+		// asks about the channel's own funding alone.
+		const [coin] = before['splice units out and in'].splice(56, 1);
+		expect(coin).to.match(/^host 6 isAnchorUnspent output \w+:1 /);
 		expect(asked).to.deep.equal({ ...before, 'look again': [] });
 		// On mainnet the same, of other transactions at other heights, but for
 		// the looks at blocks, which are proved there: a file's go together, and

@@ -139,6 +139,13 @@ describe('Beignet adapter with an actual Wallet', function () {
 		psbt.addOutput({ script: input.script, value: coin.value - 150 });
 		const signed = await anchor.signTransferInputs(psbt.toBase64(), [0]);
 		expect(signed.get(0)).have.length(2);
+		// Another transaction spends the coin, and the wallet lists it no more.
+		unwrap(await wallet.updateData({ utxos: [], balance: 0 }));
+		expect(wallet.listUtxos()).to.deep.equal([]);
+		anchor.checkReservedSpliceBitcoin(staged);
+		expect(await anchor.signTransferInputs(psbt.toBase64(), [0])).to.deep.equal(
+			signed
+		);
 		expect(wallet.listFrozenUtxos()[0].freezeTag).equal(
 			'ts-tap-fee:splice-test'
 		);

@@ -201,6 +201,14 @@ together under one version.
   that ended the primary's way in a channel that closed, and the bitcoin beside
   units leaves out a claim that is in no block
   ([what `/state` says](docs/beignet.md#the-extension-an-app-loads)).
+- A splice of a channel that holds units goes on where another transaction has
+  spent one of its coins, once both sides have signed the units. It stood still,
+  and the channel took no payment until somebody closed it by force. Now both
+  sides sign it to the end, also after a restart. It cannot confirm while that
+  transaction stands, and the channel pays and is paid with the funding that it
+  has. Both sides need this version
+  ([what such a channel still does](docs/lightning-limits.md#limits-still-open)).
+  The extension makes no splices, so nothing changes there.
 
 ## 0.1.0, 30 December 2026
 

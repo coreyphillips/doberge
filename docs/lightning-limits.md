@@ -698,6 +698,13 @@ For any wallet:
   close of its channel is 6 blocks deep, an opening's for good. Before
   0.47.10 they could not fund a channel again once this side was asked to
   sign ("Opening signer transcript changed").
+- **A splice whose coin another transaction has spent.** Once both sides have
+  signed the units of a splice, neither can give it up. If one of its coins is
+  spent elsewhere after that, both sign it to the end all the same. It cannot
+  confirm while the other transaction stands. The channel pays and is paid with
+  the funding that it has, but it takes no other splice, no conversion and no
+  cooperative close, and only a force close ends it. With a peer on an earlier
+  version of this library the channel takes no payment either.
 - **The listing after a force close.** After a force close of an asset
   channel of the private splice profile, a converted one among them, the
   channel lists `recovery: 'complete'` once

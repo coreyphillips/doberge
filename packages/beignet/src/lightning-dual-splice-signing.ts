@@ -87,6 +87,14 @@ export function verifyWitness(
 	}
 	throw Error('Wallet produced an invalid owned Bitcoin splice witness');
 }
+/**
+ * This side's witnesses for the wallet inputs of a splice. Both sides have
+ * signed the asset's part by now, so neither can go back to the channel as it
+ * was before. `spent` names the inputs that Beignet found spent by another
+ * transaction. They are signed for all the same: the splice cannot confirm while
+ * that transaction stands, and the channel goes on with the funding it has. If
+ * that transaction goes, the splice is the one that both sides agreed to.
+ */
 export async function signWalletSpliceFunding(
 	wallet: AssetLightningWallet,
 	store: lightning.LightningStore,
@@ -95,11 +103,19 @@ export async function signWalletSpliceFunding(
 	finalDigest: Buffer,
 	candidate: Transaction,
 	indices: readonly number[],
-	prevouts: SplicePrevouts
+	prevouts: SplicePrevouts,
+	spent: readonly number[] = []
 ): Promise<Buffer[][]> {
 	const ctx = spliceContext(source),
 		digest = hex(finalDigest),
 		tx = Transaction.fromBuffer(candidate.toBuffer());
+	// Never the channel's own funding.
+	const elsewhere = new Set(
+		tx.ins
+			.filter((_, n) => spent.includes(n))
+			.map((input) => point(input))
+			.filter((at) => at !== point(ctx.oldOutpoint))
+	);
 	const scripts = prevouts.scripts.map((s) => Buffer.from(s)),
 		values = [...prevouts.values],
 		wanted = [...indices];
@@ -227,14 +243,17 @@ export async function signWalletSpliceFunding(
 						l.scriptKey === r.scriptKey &&
 						l.reservedBy === prefix &&
 						!l.spent &&
-						!l.spentExternally &&
+						(!l.spentExternally || elsewhere.has(l.anchorOutPoint)) &&
 						!l.refused &&
 						!l.watchOnly
 				)
 			)
 				throw Error('Lost asset anchor reservation');
 		for (const [i, input] of tx.ins.entries())
-			if (!(await wallet.chain.isAnchorUnspent(input, scripts[i])))
+			if (
+				!elsewhere.has(point(input)) &&
+				!(await wallet.chain.isAnchorUnspent(input, scripts[i]))
+			)
 				throw Error('A splice Bitcoin input was spent');
 		checkCurrent(store, ctx);
 	};
