@@ -1,6 +1,7 @@
 import { Transaction } from 'bitcoinjs-lib';
 import {
 	asset,
+	encoding,
 	lightning,
 	proof,
 	tapchannel,
@@ -30,7 +31,7 @@ import {
 import { treeOfCommitment } from './lightning-dual-format';
 import { delayedAssetPayout } from './lightning-dual-revocation';
 import type { DualRecoveryLocator } from './lightning-dual-backup';
-import { recoverHtlcPayout } from './lightning-dual-htlc-payout';
+import { childPrefix, recoverHtlcPayout } from './lightning-dual-htlc-payout';
 import { copyUpdateData } from './lightning-dual-update';
 import type {
 	IAssetOpeningPayout,
@@ -75,20 +76,44 @@ const keyFor = (ctx: IAssetOpeningPayout): string =>
 const decode = (raw: string): PendingPayout => JSON.parse(raw) as PendingPayout;
 /**
  * The outputs that this wallet's claims of a closed channel pay, each with
- * the script key of its units: signed, and not said to be confirmed.
+ * the script key of its units, and whether the claim is in a block.
  */
 export const claimedOutputs = (
 	store: lightning.LightningStore,
 	channelId: string
-): Pick<tapgarden.OwnedAssetRecord, 'anchorOutPoint' | 'scriptKey'>[] =>
+): (Pick<tapgarden.OwnedAssetRecord, 'anchorOutPoint' | 'scriptKey'> & {
+	confirmed: boolean;
+})[] =>
 	store.transaction((tx) =>
 		tx.keys(prefix + channelId + '/').map((key) => {
-			const { transaction, script } = decode(tx.get(key)!);
+			const { transaction, script, confirmed } = decode(tx.get(key)!);
 			return {
 				anchorOutPoint: Transaction.fromHex(transaction).getId() + ':0',
-				scriptKey: hex(ownedScript(script))
+				scriptKey: hex(ownedScript(script)),
+				confirmed: confirmed !== undefined
 			};
 		})
+	);
+/**
+ * The hashes of the payments that this wallet's signed claims of a closed
+ * channel show the preimage of: the claim of the other side's commitment,
+ * and the first of the two transactions that take one from its own.
+ */
+export const takenPayments = (
+	store: lightning.LightningStore,
+	channelId: string
+): ReadonlySet<string> =>
+	new Set(
+		store.transaction((tx) =>
+			[prefix, childPrefix]
+				.flatMap((each) => tx.keys(each + channelId + '/'))
+				.flatMap(
+					(key) => Transaction.fromHex(decode(tx.get(key)!).transaction).ins
+				)
+				.flatMap(({ witness }) => witness)
+				.filter(({ length }) => length === 32)
+				.map((item) => hex(encoding.sha256(item)))
+		)
 	);
 const delayLimit = 65535;
 const settled = (): void => undefined;

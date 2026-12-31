@@ -1,4 +1,4 @@
-import { proof, tapgarden } from 'doberge';
+import { proof } from 'doberge';
 import {
 	AssetRefusal,
 	closeCodeFor,
@@ -20,15 +20,9 @@ import {
 	leastClaimed,
 	type CloseShare
 } from './lightning-close-layout';
-import {
-	closedOutputs,
-	importedChannels,
-	keptCloses
-} from './lightning-close-store';
-import { closedConversionOutputs } from './lightning-conversion-closed';
+import { importedChannels, keptCloses } from './lightning-close-store';
 import { openerCostSats } from './lightning-conversion-terms';
 import { unbytes } from './lightning-dual-funding-data';
-import { claimedOutputs } from './lightning-dual-payout';
 import type {
 	AssetOpenPair,
 	IAssetNode,
@@ -42,9 +36,9 @@ import type {
 import { lightningStore } from './lightning-store';
 
 /*
- * How a channel that holds an asset closes, and what of it has still to come
- * back. `/state`, the routes of a close and its row in the history read it
- * here, so they say the same.
+ * How a channel that holds an asset closes. `/state`, the routes of a close
+ * and its row in the history read it here, so they say the same. Where its
+ * units are meanwhile, `extension-units.ts` says.
  */
 
 export type ClosePhase =
@@ -486,55 +480,4 @@ export const closeOf = (
 		at: act?.row.at ?? null,
 		now: core.settings.now()
 	};
-};
-
-/**
- * The units of a closing channel that are on their way back: this side's,
- * less those that are home. What pays them is a claim, the close that both
- * sides signed, or the switch to bitcoin that the channel closed on, and the
- * wallet's own record of that output decides: home while it is among
- * `onChain`, and once the wallet has spent it since. The host marks the record
- * while its block is off the chain, which takes it out of `onChain`, and then
- * its units are on their way again.
- */
-export const comingOf = async (
-	{ adapter, storage }: ExtensionCore,
-	service: AssetLightningService,
-	{ row, view }: Channel,
-	onChain: readonly tapgarden.UtxoView[]
-): Promise<bigint> => {
-	const [{ assetId, local = 0n }] = view!.assets;
-	const store = lightningStore(storage, ROWS.lightning);
-	const { attempt, direction } = row.conversion ?? {};
-	const paid = [
-		...claimedOutputs(store, hex(row.channelId)),
-		...closedOutputs(store, hex(row.channelId)),
-		...(attempt && direction === 'to-plain'
-			? closedConversionOutputs(store, attempt.toLowerCase())
-			: [])
-	];
-	// `local` is without the units that payments carried, and each of those
-	// has a claim of its own.
-	const carried = (service.profileChannel(row.channelId)?.fundings ?? [])
-		.flatMap(({ htlcs }) => htlcs)
-		.flatMap(({ allocations }) => allocations)
-		.map(({ units }) => units);
-	let coming = local;
-	for (const { anchorOutPoint, scriptKey } of paid) {
-		const record = await tapgarden.findAsset(
-			adapter.stores.assets,
-			hex(assetId),
-			scriptKey,
-			anchorOutPoint
-		);
-		const listed = onChain.some(
-			({ outPoint, assets }) =>
-				outPoint === anchorOutPoint &&
-				assets.some((each) => each.scriptKey === scriptKey)
-		);
-		if (!record || !(listed || record.spent)) continue;
-		const units = BigInt(record.amount);
-		if (units === local || !carried.includes(units)) coming -= units;
-	}
-	return coming > 0n ? coming : 0n;
 };

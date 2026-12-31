@@ -33,6 +33,8 @@ import { type PendingPayout } from './lightning-dual-payout';
 import type { JointNetwork } from './network';
 
 type Context = IAssetOpeningHtlcPayout;
+/** Of the first of the two transactions that take a payment from this side's own commitment. */
+export const childPrefix = 'dual-opening/htlc-child/';
 const coreTx = (tx: Transaction): proof.MsgTx => proof.decodeTx(tx.toBuffer());
 const outpointMatches = (
 	input: Transaction['ins'][number] | undefined,
@@ -522,8 +524,7 @@ export async function recoverHtlcPayout(
 		}
 		if (c.child) {
 			if (!active()) throw Error('HTLC recovery wallet stopped');
-			const key =
-				'dual-opening/htlc-child/' + owner.channelId + '/' + c.second.getId();
+			const key = childPrefix + owner.channelId + '/' + c.second.getId();
 			store.transaction((tx) =>
 				tx.put(
 					key,

@@ -16,6 +16,12 @@ import {
 	type AssetExtensionSwitch
 } from './extension-standing';
 import type { ExtensionCore, ExtensionPart } from './extension-types';
+import {
+	owedOf,
+	unitsOf,
+	type AssetExtensionArriving,
+	type AssetExtensionOnChain
+} from './extension-units';
 import { connection, states } from './extension-wait';
 import { carrierMsat } from './lightning-carrier';
 import { paymentsLeft } from './lightning-conversion-terms';
@@ -116,12 +122,19 @@ export interface AssetExtensionState {
 		sendablePayments: number | null;
 		/** The wallet's units of this asset on chain, which are not in the channel. */
 		onChainUnits: string | null;
+		/**
+		 * The channel closes: `totalUnits` still says what it had, and each of
+		 * these units is in `arriving` or `onChain`. Else they are in the
+		 * channel, and in neither of the two.
+		 */
+		countedElsewhere: boolean;
 		reason: Reason;
 	} | null;
+	/** A row for each channel that closes and of which units have still to come back, or may have. */
+	arriving: AssetExtensionArriving[];
 	/** Every asset the wallet has units of on chain. */
 	onChain: {
-		assets:
-			{ assetId: string; unit: AssetExtensionUnit; units: string }[] | null;
+		assets: AssetExtensionOnChain[] | null;
 		reason: Reason;
 	};
 	send: AssetExtensionLimit;
@@ -132,6 +145,8 @@ export interface AssetExtensionState {
 	conversion: AssetExtensionSwitch | null;
 	/** How the channel closes. Null for one that is open, that never held an asset, or that closed during its switch. */
 	close: AssetExtensionClose | null;
+	/** The wallet's own time when it answered: the clock of an app may be off. */
+	now: number;
 }
 
 type ChannelWord = 'opening' | 'open' | 'waiting' | 'closing' | 'failed';
@@ -346,25 +361,6 @@ export const stoppedBy = (
 	return word === 'open' ? null : 'CHANNEL_SETTLING';
 };
 
-const onChainOf = async (
-	core: ExtensionCore
-): Promise<AssetExtensionState['onChain']> => {
-	try {
-		const balances = await core.adapter.freighter.listBalances();
-		return {
-			assets: balances.map(({ assetId, balance }) => ({
-				assetId,
-				unit: core.names.of(assetId),
-				units: String(balance)
-			})),
-			reason: null
-		};
-	} catch (error) {
-		core.fault(error);
-		return { assets: null, reason: 'RECORDS_UNREADABLE' };
-	}
-};
-
 const none = (reason: Reason): AssetExtensionLimit => ({
 	maxUnits: '0',
 	reason
@@ -416,7 +412,6 @@ export const carriedBy = (
 const assetSideOf = (
 	core: ExtensionCore,
 	channel: Channel,
-	onChain: AssetExtensionState['onChain'],
 	service: AssetLightningService,
 	node: IAssetNode,
 	connected: boolean
@@ -425,6 +420,7 @@ const assetSideOf = (
 	const [units, ...more] = view?.assets ?? [];
 	const { local, remote } = units ?? {};
 	const stopped = stoppedBy(channel, connected);
+	const countedElsewhere = channel.word === 'closing';
 	// The host gives no units of a ledger it cannot read, and this module
 	// makes no channel that holds units of several issuances.
 	if (!view || more.length || local === undefined || remote === undefined) {
@@ -442,6 +438,7 @@ const assetSideOf = (
 				receivableUnits: null,
 				sendablePayments: null,
 				onChainUnits: null,
+				countedElsewhere,
 				reason
 			},
 			send: unknown(reason),
@@ -451,7 +448,6 @@ const assetSideOf = (
 	const unit = core.names.of(hex(units.assetId));
 	const usable = !stopped || PASSING.includes(stopped);
 	const available = local > view.reserved ? local - view.reserved : 0n;
-	const home = onChain.assets?.find(({ assetId }) => assetId === unit.assetId);
 	// Of a channel that has failed, the engine may list no bitcoin at all.
 	const carried = usable
 		? carriedBy(core, row, view, node)
@@ -461,8 +457,9 @@ const assetSideOf = (
 		availableUnits: usable ? String(available) : '0',
 		receivableUnits: usable ? String(remote) : '0',
 		sendablePayments: carried.here,
-		onChainUnits: onChain.assets ? (home?.units ?? '0') : null,
-		reason: onChain.reason
+		onChainUnits: null,
+		countedElsewhere,
+		reason: null
 	};
 	// The host counts no channel a payment cannot take now.
 	const limit = stopped
@@ -501,16 +498,14 @@ const assetSideOf = (
 	};
 };
 
-export const stateOf = async (
-	core: ExtensionCore
-): Promise<AssetExtensionState> => {
-	const primary = await core.primaryPeer();
-	const onChain = await onChainOf(core);
-	const service = core.service();
-	const node = core.node();
-	if (!service || !node) throw new AssetRefusal('ASSETS_STARTING');
-	// Nothing waits from here on: all of it is of one moment.
-	const channels = channelsOf(core, node, service);
+/** What the wallet's channel holds, and what it can do now. */
+const channelSideOf = (
+	core: ExtensionCore,
+	channels: readonly Channel[],
+	service: AssetLightningService,
+	node: IAssetNode,
+	primary: string | undefined
+): Omit<AssetExtensionState, 'arriving' | 'onChain' | 'now'> => {
 	const [channel, ...more] = candidates(channels, primary);
 	const shown = more.length ? undefined : channel;
 	const othersClosing = channels.filter(
@@ -540,7 +535,6 @@ export const stateOf = async (
 			unit: channel && !units ? 'bitcoin' : null,
 			channel: null,
 			assetBalance: null,
-			onChain,
 			send: limit,
 			receive: limit,
 			othersClosing,
@@ -564,7 +558,6 @@ export const stateOf = async (
 				? assetSideOf(
 						core,
 						channel,
-						onChain,
 						service,
 						node,
 						!!connection(core, row.peerPubkey)
@@ -581,11 +574,42 @@ export const stateOf = async (
 			held,
 			closing: word === 'closing'
 		},
-		onChain,
 		othersClosing,
 		conversion,
 		close: closeOf(core, node, service, channel)
 	};
+};
+
+export const stateOf = async (
+	core: ExtensionCore
+): Promise<AssetExtensionState> => {
+	const primary = await core.primaryPeer();
+	const service = core.service();
+	const node = core.node();
+	if (!service || !node) throw new AssetRefusal('ASSETS_STARTING');
+	// The channels are of one moment, and the wallet's outputs are read after
+	// them: units that come home in between are then found there.
+	const channels = everyChannel(core, node, service);
+	const owed = owedOf(core, node, service, channels);
+	const side = channelSideOf(
+		core,
+		channels.filter(({ over }) => !over),
+		service,
+		node,
+		primary
+	);
+	const { arriving, onChain } = await unitsOf(
+		core,
+		owed,
+		node.getCurrentBlockHeight()
+	);
+	const { unit, assetBalance } = side;
+	if (assetBalance && unit && unit !== 'bitcoin') {
+		const home = onChain.assets?.find((row) => row.assetId === unit.assetId);
+		assetBalance.onChainUnits = onChain.assets && (home?.units ?? '0');
+		assetBalance.reason = onChain.reason;
+	}
+	return { ...side, arriving, onChain, now: core.settings.now() };
 };
 
 /** The two reads, and the cue that `/state` answers something else now. */

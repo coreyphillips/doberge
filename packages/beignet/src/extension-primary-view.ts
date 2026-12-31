@@ -1,5 +1,4 @@
 import { address, tapfreighter, type rfq, type tapgarden } from 'doberge';
-import { comingOf } from './extension-closing';
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import {
 	isQuoting,
@@ -12,10 +11,11 @@ import { BESIDE_FEE } from './extension-coins-table';
 import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionOffer } from './extension-primary';
 import type { Prices } from './extension-price';
-import { channelsOf, type Channel } from './extension-reads';
+import { everyChannel, type Channel } from './extension-reads';
 import { walletsMsat } from './extension-sold';
 import type { Direction, Trades } from './extension-trades';
 import type { ExtensionCore } from './extension-types';
+import { arrivingOf, owedOf } from './extension-units';
 import { takesAsset } from './lightning-conversion-limits';
 import {
 	CONVERSION_HISTORY_CUT,
@@ -296,8 +296,6 @@ const readOnChain = async (
 interface Channels {
 	/** The most sats in a channel that can switch to an asset. */
 	widest: bigint;
-	/** Those that hold an asset and close, also where no units of it are this side's. */
-	closing: Channel[];
 	/** Whether a channel holds units that do not read. */
 	unreadable: boolean;
 	/** Whether a channel is being switched. */
@@ -305,7 +303,7 @@ interface Channels {
 }
 /** Fills in the units in the channels, and what is under way in them. */
 const readChannels = (
-	core: ExtensionCore,
+	channels: readonly Channel[],
 	node: IAssetNode,
 	service: AssetLightningService,
 	trades: Trades,
@@ -313,12 +311,12 @@ const readChannels = (
 ): Channels => {
 	const found: Channels = {
 		widest: 0n,
-		closing: [],
 		unreadable: false,
 		switching: false
 	};
-	for (const channel of channelsOf(core, node, service)) {
-		const { view, word, conversion } = channel;
+	for (const channel of channels) {
+		const { view, word, conversion, over } = channel;
+		if (over) continue;
 		found.switching ||= isSwitching(channel);
 		const row = channel.row as unknown as ConversionChannelInfo;
 		const { host } =
@@ -346,11 +344,8 @@ const readChannels = (
 			found.unreadable = true;
 			continue;
 		}
-		if (word === 'closing') {
-			found.closing.push(channel);
-			continue;
-		}
 		const here = held(units.assetId.toString('hex'));
+		if (word === 'closing') continue;
 		here.live = true;
 		here.inChannels += local;
 		here.channels.push({
@@ -449,10 +444,12 @@ export const primaryView = async (
 		node &&
 		service &&
 		(await read(async () => {
-			const found = readChannels(core, node, service, trades, held);
-			for (const channel of found.closing)
-				held(channel.view!.assets[0].assetId.toString('hex')).coming +=
-					await comingOf(core, service, channel, anchors ?? []);
+			const all = everyChannel(core, node, service);
+			const found = readChannels(all, node, service, trades, held);
+			const owed = owedOf(core, node, service, all);
+			const { arriving } = await arrivingOf(core, owed, anchors ?? []);
+			for (const { assetId, units } of arriving)
+				if (assetId !== null) held(assetId).coming += units;
 			return found;
 		}));
 	const { limits } = core.network;
