@@ -101,10 +101,21 @@ describe('the reads of @doberge/beignet/extension', function () {
 		receivableUnits: total === null ? null : '400',
 		sendablePayments: null,
 		onChainUnits: total === null ? null : '0',
+		countedElsewhere: false,
 		reason: null,
 		...more
 	});
-	/** Units of an asset in the wallet's records on chain. */
+	/** What `/state` says of units on chain that the wallet has no proof of. */
+	const unproved = (units: string): object => ({
+		assetId: ASSET,
+		unit: UNIT,
+		units,
+		sendableUnits: null,
+		sats: null,
+		confirmations: null,
+		reason: 'RECORDS_UNREADABLE'
+	});
+	/** Units of an asset in the wallet's records on chain, without their proof. */
 	const onChain = async (
 		booted: Booted,
 		assetId: string,
@@ -129,15 +140,17 @@ describe('the reads of @doberge/beignet/extension', function () {
 				unit: null,
 				channel: null,
 				assetBalance: null,
+				arriving: [],
 				onChain: { assets: [], reason: null },
 				...both(NOTHING),
 				othersClosing: 0,
 				conversion: null,
-				close: null
+				close: null,
+				now: NOW
 			});
 			await onChain(booted, ASSET, 70n);
 			expect((await state(booted)).onChain).to.deep.equal({
-				assets: [{ assetId: ASSET, unit: UNIT, units: '70' }],
+				assets: [unproved('70')],
 				reason: null
 			});
 		});
@@ -155,11 +168,13 @@ describe('the reads of @doberge/beignet/extension', function () {
 				unit: 'bitcoin',
 				channel: { channelId, state: 'open', held: false, closing: false },
 				assetBalance: null,
+				arriving: [],
 				onChain: { assets: [], reason: null },
 				...both(NOTHING),
 				othersClosing: 0,
 				conversion: null,
-				close: null
+				close: null,
+				now: NOW
 			};
 			expect(await state(booted)).to.deep.equal(single);
 			// One of two is not picked by a guess, unless the other closes.
@@ -184,15 +199,14 @@ describe('the reads of @doberge/beignet/extension', function () {
 				channel: { channelId, state: 'open', held: false, closing: false },
 				// How many payments its bitcoin carries, the engine does not say.
 				assetBalance: balance('600', { onChainUnits: '70' }),
-				onChain: {
-					assets: [{ assetId: ASSET, unit: UNIT, units: '70' }],
-					reason: null
-				},
+				arriving: [],
+				onChain: { assets: [unproved('70')], reason: null },
 				send: { maxUnits: '600', reason: null },
 				receive: { maxUnits: '400', reason: null },
 				othersClosing: 0,
 				conversion: null,
-				close: null
+				close: null,
+				now: NOW
 			});
 		});
 
@@ -514,12 +528,14 @@ describe('the reads of @doberge/beignet/extension', function () {
 						availableUnits: '0',
 						receivableUnits: '0'
 					}),
+					arriving: [],
 					onChain: { assets: [], reason: null },
 					...both(none('CHANNEL_HELD')),
 					othersClosing: 0,
 					// Its block has left the chain. The hold stays, also when it is back.
 					conversion: known({ phase: 'uncertain', held: true }),
-					close: null
+					close: null,
+					now: NOW
 				});
 			}
 			// A bitcoin channel can be held as well: its row alone says so.
@@ -562,7 +578,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 					channel: { channelId, state: 'closing', held: false, closing: true },
 					assetBalance: balance('600', {
 						availableUnits: '0',
-						receivableUnits: '0'
+						receivableUnits: '0',
+						countedElsewhere: true
 					}),
 					...both(none('CHANNEL_CLOSING')),
 					othersClosing: 0
@@ -579,10 +596,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 				unit: null,
 				channel: null,
 				assetBalance: null,
-				onChain: {
-					assets: [{ assetId: ASSET, unit: UNIT, units: '600' }],
-					reason: null
-				},
+				arriving: [],
+				onChain: { assets: [unproved('600')], reason: null },
 				...both(NOTHING)
 			});
 		});
@@ -608,7 +623,11 @@ describe('the reads of @doberge/beignet/extension', function () {
 							held: false,
 							closing: true
 						},
-						assetBalance: balance('0', { receivableUnits: '0' }),
+						assetBalance: balance('0', {
+							receivableUnits: '0',
+							countedElsewhere: true
+						}),
+						arriving: [],
 						...both(none('CHANNEL_CLOSING')),
 						othersClosing: 0
 					}
@@ -677,11 +696,13 @@ describe('the reads of @doberge/beignet/extension', function () {
 				unit: null,
 				channel: null,
 				assetBalance: null,
+				arriving: [],
 				onChain: { assets: [], reason: null },
 				...both({ maxUnits: null, reason: 'SEVERAL_CHANNELS' }),
 				othersClosing: 0,
 				conversion: null,
-				close: null
+				close: null,
+				now: NOW
 			});
 			for (const { info } of booted.node.channels)
 				Object.assign(info, { state: 'FORCE_CLOSED' });
@@ -708,11 +729,13 @@ describe('the reads of @doberge/beignet/extension', function () {
 					unit: null,
 					channel: { channelId, state: 'open', held: false, closing: false },
 					assetBalance: balance(null, { reason: 'RECORDS_UNREADABLE' }),
+					arriving: [],
 					onChain: { assets: [], reason: null },
 					...both({ maxUnits: null, reason: 'RECORDS_UNREADABLE' }),
 					othersClosing: 0,
 					conversion: null,
-					close: null
+					close: null,
+					now: NOW
 				});
 			}
 		});
@@ -883,6 +906,17 @@ describe('the reads of @doberge/beignet/extension', function () {
 									closing: true
 								},
 								assetBalance: null,
+								arriving: [
+									{
+										channelId,
+										...(direction === 'to-asset'
+											? { assetId: null, unit: null }
+											: { assetId: ASSET, unit: UNIT }),
+										units: null,
+										since: null,
+										reason: 'CHANNEL_CLOSING'
+									}
+								],
 								onChain: { assets: [], reason: null },
 								...both({ maxUnits: null, reason: 'CHANNEL_CLOSING' }),
 								othersClosing: 0,
@@ -891,7 +925,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 									to: direction === 'to-asset' ? null : 'bitcoin',
 									txid: TXID
 								}),
-								close: null
+								close: null,
+								now: NOW
 							});
 							// Until the host says which side of the switch came back.
 							for (const close of ['asset', 'bitcoin'])

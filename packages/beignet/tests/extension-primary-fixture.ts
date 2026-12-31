@@ -18,6 +18,7 @@ import type {
 } from '../src/lightning-engine';
 import {
 	boot,
+	hostStore,
 	PRIMARY,
 	viewOf,
 	type Booted,
@@ -68,13 +69,16 @@ export interface Coin {
 export const coinOf = async (
 	n: number,
 	units: bigint,
-	sats = 1_000n
+	sats = 1_000n,
+	/** Of its block. */
+	height?: number
 ): Promise<Coin> => {
 	const { file, record } = await mintedCoin();
 	const last = proof.fileLastProof(proof.decodeFile(file));
 	const [{ pkScript }] = last.anchorTx.txOut;
 	const moved: proof.Proof = {
 		...last,
+		...(height === undefined ? {} : { blockHeight: height }),
 		anchorTx: {
 			...last.anchorTx,
 			txOut: [{ value: sats, pkScript }],
@@ -107,6 +111,28 @@ export const put = async (
 	await proofs.putProofFile(assetId, scriptKey, coin.file, anchorOutPoint);
 	return coin;
 };
+/** The row of a claim of a closed channel, as the host signs it, and with the block it is in once there is one. */
+export const claim = (
+	{ rows }: Pick<Primary, 'rows'>,
+	channelId: string,
+	index: number,
+	{ transaction, record }: Pick<Coin, 'transaction' | 'record'>,
+	height?: number
+): void =>
+	hostStore(rows).transaction((tx) =>
+		tx.put(
+			`dual-opening/payout/${channelId}/${'cc'.repeat(32)}/${index}`,
+			JSON.stringify({
+				transaction,
+				files: [],
+				script: record.scriptKeyDescriptor,
+				anchor: record.anchorKeyDescriptor,
+				...(height === undefined
+					? {}
+					: { confirmed: { height, header: '00'.repeat(80) } })
+			})
+		)
+	);
 export interface Listed {
 	tx_hash: string;
 	tx_pos: number;

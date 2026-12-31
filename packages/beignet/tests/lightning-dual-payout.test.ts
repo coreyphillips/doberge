@@ -374,7 +374,8 @@ describe('recovering the agreed issuance from commitment zero', () => {
 			assert.deepEqual(outputs, [
 				{
 					anchorOutPoint: sweep.getId() + ':0',
-					scriptKey: suffix.asset.scriptKey.toString('hex')
+					scriptKey: suffix.asset.scriptKey.toString('hex'),
+					confirmed: true
 				}
 			]);
 			assert.deepEqual(claimedOutputs(store, '2e'.repeat(32)), []);
@@ -409,6 +410,8 @@ describe('recovering the agreed issuance from commitment zero', () => {
 			while (!(await orphan()) && Date.now() < limit)
 				await new Promise((r) => setTimeout(r, 25));
 			assert(await orphan());
+			// Which a spend by another copy of the wallet does not say.
+			assert.equal(claimedOutputs(store, id)[0].confirmed, false);
 			state = 'confirmed';
 			await env.wallet.broadcast(coreSweep);
 			const renewed = Date.now() + 6500;

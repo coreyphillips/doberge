@@ -1,4 +1,4 @@
-import { networks, payments } from 'bitcoinjs-lib';
+import { crypto, networks, payments, Transaction } from 'bitcoinjs-lib';
 import { expect } from 'chai';
 import { address, proof, type courier, tapfreighter, TapError } from 'doberge';
 import { unwrap } from '../src';
@@ -27,6 +27,7 @@ import { issued } from './extension-payments-fixture';
 import {
 	ASSET,
 	catchLooks,
+	claim,
 	coinOf,
 	coins,
 	DAY,
@@ -65,24 +66,6 @@ const TERMS: AssetForwardingTerms = {
 	cltvExpiryDelta: 40
 };
 
-/** The row of a claim of a closed channel, signed and maybe not confirmed. */
-const claim = (
-	{ rows }: Pick<Primary, 'rows'>,
-	channelId: string,
-	index: number,
-	{ transaction, record }: Coin
-): void =>
-	hostStore(rows).transaction((tx) =>
-		tx.put(
-			`dual-opening/payout/${channelId}/${'cc'.repeat(32)}/${index}`,
-			JSON.stringify({
-				transaction,
-				files: [],
-				script: record.scriptKeyDescriptor,
-				anchor: record.anchorKeyDescriptor
-			})
-		)
-	);
 /** The same coin after so many transfers that its history takes `percent` of what a switch can carry. */
 const aged = (coin: Coin, percent: number): Coin => {
 	const last = proof.fileLastProof(proof.decodeFile(coin.file));
@@ -1003,6 +986,54 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 			claim(p, p.channelId, 0, balance);
 			await put(p, balance);
 			expect(await places(p)).to.deep.equal(['0', '0', '630']);
+		});
+
+		it('have those of a payment that went out from its end on, and of one that came in once a signed claim shows its preimage', async () => {
+			const shown = Buffer.alloc(32, 0x5a);
+			const received = await coinOf(2, 7n);
+			const taking = Transaction.fromHex(received.transaction);
+			taking.setWitness(0, [
+				Buffer.alloc(64, 1),
+				shown,
+				Buffer.alloc(80, 2),
+				Buffer.alloc(65, 3)
+			]);
+			const into: StoredHtlc = {
+				...htlc('0', '7'),
+				paymentHash: crypto.sha256(shown).toString('hex')
+			};
+			const p = await closed({
+				htlcs: [{ ...htlc('0', '30'), offeredBy: 'local' }, into]
+			});
+			let end = '';
+			Object.assign(p.node, {
+				getChannelManager: () => ({
+					assetPaymentsOfferedEnd: () => ({ end })
+				})
+			});
+			for (end of ['offered', 'fulfil-undelivered', 'fulfilled', 'none'])
+				expect(await places(p), end).to.deep.equal(['0', '600', '0']);
+			for (end of ['failed', 'closed', 'timed-out'])
+				expect(await places(p), end).to.deep.equal(['0', '630', '0']);
+			const payment = await coinOf(1, 30n);
+			claim(p, p.channelId, 1, payment);
+			await put(p, payment);
+			expect(await places(p)).to.deep.equal(['0', '600', '30']);
+			// Of the other side's commitment the claim itself shows it.
+			claim(p, p.channelId, 2, { ...received, transaction: taking.toHex() });
+			expect(await places(p)).to.deep.equal(['0', '607', '30']);
+			await put(p, received);
+			expect(await places(p)).to.deep.equal(['0', '600', '37']);
+			// Of this side's own the first of two transactions does.
+			const q = await closed({ htlcs: [into] });
+			expect(await places(q)).to.deep.equal(['0', '600', '0']);
+			hostStore(q.rows).transaction((tx) =>
+				tx.put(
+					`dual-opening/htlc-child/${q.channelId}/${taking.getId()}`,
+					JSON.stringify({ transaction: taking.toHex(), files: [] })
+				)
+			);
+			expect(await places(q)).to.deep.equal(['0', '607', '0']);
 		});
 
 		it('are of that channel alone', async () => {

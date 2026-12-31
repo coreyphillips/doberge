@@ -1478,12 +1478,24 @@ describe('the switch of @doberge/beignet/extension', function () {
 						receive: unknown,
 						conversion: row
 					});
+					const { arriving, channel } = await state(wallet);
+					expect(arriving).to.deep.equal([
+						{
+							channelId: channel!.channelId,
+							assetId: ASSET,
+							unit: unnamed(ASSET),
+							units: null,
+							since: wallet.clock.ms,
+							reason: 'CHANNEL_CLOSING'
+						}
+					]);
 					wallet.standIn.moves({ close: back }, false);
 					expect(await status(wallet, given)).to.include({ phase: 'closed' });
 					// Bitcoin can still be locked then, as after any other close.
 					expect(await wallet.get('/state')).to.deep.include({
 						unit: null,
 						channel: null,
+						arriving: [],
 						conversion: null,
 						othersClosing: 0,
 						send: { maxUnits: '0', reason: 'NO_CHANNEL' }

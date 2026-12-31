@@ -44,7 +44,11 @@ import {
 	unpack,
 	type DualFundingPolicy
 } from '../src/lightning-dual-funding-data';
-import { PayoutWallet, type PendingPayout } from '../src/lightning-dual-payout';
+import {
+	PayoutWallet,
+	takenPayments,
+	type PendingPayout
+} from '../src/lightning-dual-payout';
 import {
 	payoutReceiptBytes,
 	readPayoutReceipt,
@@ -3668,6 +3672,10 @@ describe('payments over a converted channel (#2151 T5b3)', function () {
 				service.close();
 			}
 			expect(claims).to.equal(2);
+			// Only the claim of the payment that came in shows which one it is.
+			expect([...takenPayments(s.store, s.channelId)]).to.deep.equal([
+				hex(encoding.sha256(w.run.C.preimage))
+			]);
 		});
 	});
 
