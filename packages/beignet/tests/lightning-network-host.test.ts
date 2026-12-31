@@ -9,8 +9,9 @@ import * as entry from '../src/lightning';
 import * as network from '../src/network';
 import {
 	closePolicy,
-	statesApi,
-	statesClose
+	MAINNET_SURFACES,
+	statesClose,
+	statesMainnet
 } from './lightning-close-service-fixture';
 import {
 	fakeBackend,
@@ -33,6 +34,7 @@ type MadeHost = ReturnType<typeof entry.createAssetLightningHost>;
 
 const JOINT = `${E.Unsupported}: Dual funding requires the dualFunding:v1 engine surface, and a network on which such channels run`;
 const PROOF = `${E.Unsupported}: Dual funding on this network requires the proveBlocks:v1 engine surface, and a chain that takes its answers`;
+const GATE = `${E.Unsupported}: Dual funding on this network requires an engine whose own gate for it is open, which it says by the mainnetFinalWallets:v1 surface`;
 /** Every opt-in of jointly funded channels. */
 const dualFunding = closePolicy({
 	assetSplicePayments: true,
@@ -86,6 +88,15 @@ describe('the network of an asset Lightning host', () => {
 	});
 	afterEach(() => undo());
 
+	/** Runs `run` over an engine that names, of what mainnet needs beside the rest, `named` alone. */
+	const naming = <T>(named: readonly string[], run: () => T): T => {
+		const back = statesMainnet(named);
+		try {
+			return run();
+		} finally {
+			back();
+		}
+	};
 	/** A store, and what a host did with it. */
 	const watchedStore = (): {
 		store: Options['store'];
@@ -141,6 +152,9 @@ describe('the network of an asset Lightning host', () => {
 			expect(n.hrp).to.equal(address.TapHrp[n.name]);
 			expect(n.heights).to.deep.equal(proof.networkActivationHeights(n.name));
 			expect(Object.isFrozen(n) && Object.isFrozen(n.heights)).to.equal(true);
+			expect(network.surfacesOn(n)).to.deep.equal(
+				n.name === 'mainnet' ? MAINNET_SURFACES : []
+			);
 		}
 		await inSetting({ network: 'mainnet' }, async () => {
 			const joint = PREFIXES.map((hrp) => network.jointNetwork(hrp));
@@ -152,27 +166,45 @@ describe('the network of an asset Lightning host', () => {
 		});
 	});
 
-	it('refuses jointly funded channels where it is made, on every network but regtest, before it touches its store', async () => {
-		for (const [name, taken] of [
-			['regtest', ['taprt']],
-			// Its setting is the only one that turns the switch.
-			['mainnet', ['tapbc', 'taprt']]
+	it('refuses jointly funded channels where it is made, before it touches its store: on mainnet over any engine that does not name both of its surfaces, and on every network but these two', async () => {
+		const [PROVES, OPEN] = MAINNET_SURFACES;
+		for (const [named, onMainnet, onRegtest, byItsRules] of [
+			[[], PROOF, undefined, PROOF],
+			[[OPEN], PROOF, undefined, PROOF],
+			// An engine whose own gate is shut.
+			[[PROVES], GATE, undefined, undefined],
+			[[PROVES, OPEN], undefined, undefined, undefined]
 		] as const)
-			await inSetting({ network: name }, async () => {
-				for (const hrp of PREFIXES) {
+			for (const hrp of PREFIXES)
+				for (const requireProvenBlocks of [undefined, true]) {
 					const { store, rows, used } = watchedStore();
-					const made = refusal(() =>
-						entry.createAssetLightningHost({ store: store!, hrp, dualFunding })
-					);
-					const runs = (taken as readonly string[]).includes(hrp);
-					expect(made, `${name}: ${hrp}`).to.equal(runs ? undefined : JOINT);
-					if (!runs) expect(used()).to.equal(0);
+					const made = (more: Options): string | undefined =>
+						naming(named, () =>
+							refusal(() =>
+								entry.createAssetLightningHost({ store: store!, hrp, ...more })
+							)
+						);
+					const wanted =
+						hrp === 'tapbc'
+							? onMainnet
+							: hrp !== 'taprt'
+								? JOINT
+								: requireProvenBlocks
+									? byItsRules
+									: onRegtest;
+					expect(
+						made({ dualFunding, requireProvenBlocks }),
+						`${named.join()}: ${hrp}`
+					).to.equal(wanted);
+					if (wanted) expect(used()).to.equal(0);
 					expect(rows.size).to.equal(0);
+					// A host without the option runs no such channel.
+					if (Object.keys(OF).includes(hrp))
+						expect(made({ requireProvenBlocks }), hrp).to.equal(undefined);
 				}
-			});
 	});
 
-	it('needs an engine, a node and a chain that prove blocks on mainnet alone, and has its node tell its chain what is real at every start', async () => {
+	it('needs a node and a chain that prove blocks on mainnet alone, and has its node tell its chain what is real at every start', async () => {
 		for (const [name, needed] of [
 			['mainnet', PROOF],
 			['regtest', undefined]
@@ -185,23 +217,6 @@ describe('the network of an asset Lightning host', () => {
 						...askedHeight(),
 						...more
 					});
-				const without = statesApi(({ surfaces, ...said }) => ({
-					...said,
-					surfaces: surfaces.filter((s) => s !== 'proveBlocks:v1')
-				}));
-				try {
-					expect(
-						refusal(() => host()),
-						name
-					).to.equal(needed);
-					// A host without the option runs no such channel.
-					expect(
-						refusal(() => host({})),
-						name
-					).to.equal(undefined);
-				} finally {
-					without();
-				}
 				const wallet = fakeWallet();
 				for (const canProveBlocks of [undefined, (): boolean => false]) {
 					const made = host();

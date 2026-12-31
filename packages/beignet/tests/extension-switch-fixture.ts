@@ -76,6 +76,14 @@ interface Trades {
 	exact: Trade;
 	receiveUnits: bigint;
 }
+/** The channel of each wallet here, as the engine lists it: 600,000 sats of the wallet's. */
+export const LISTED = {
+	isOpener: true,
+	fundingSatoshis: 1_000_000n,
+	localBalanceMsat: 600_000_000n,
+	remoteBalanceMsat: 400_000_000n,
+	feeratePerKw: 253
+};
 /** The flat fee at six sats a vbyte, one and a half times the fast estimate here. */
 export const FEE_SATS = 4_500;
 
@@ -609,10 +617,9 @@ export const openWallet = async (
 		}
 	);
 	if (!after) {
-		const row = { localBalanceMsat: 600_000_000n };
 		if (given.holds === 'asset')
-			asset(booted, 2, { units: [5_000_000n, 1_000_000n], row });
-		else plain(booted, 2, row);
+			asset(booted, 2, { units: [5_000_000n, 1_000_000n], row: LISTED });
+		else plain(booted, 2, LISTED);
 	}
 	const channel = booted.channels[0];
 	const standIn = after?.standIn ?? new StandIn(life, clock, channel);

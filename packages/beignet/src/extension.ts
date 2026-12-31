@@ -19,6 +19,7 @@ import { ActHistory } from './extension-history';
 import { AssetNames, names } from './extension-names';
 import {
 	networkOf,
+	requireWallet,
 	type AssetExtensionRole,
 	type AssetNetwork
 } from './extension-networks';
@@ -55,6 +56,7 @@ import { createAssetLightningHost } from './lightning-host';
 import type { PrimaryPricePolicy } from './lightning-payments';
 import type { AssetLightningStartOptions } from './lightning-service';
 import { lightningStore } from './lightning-store';
+import { networkNamed, surfacesOn } from './network';
 
 export type { AssetExtensionCloseCheck } from './extension-close';
 export type { AssetExtensionClose } from './extension-closing';
@@ -123,8 +125,6 @@ const SURFACES = [
 	'assetConversion:v1'
 ];
 const PRIMARY_SURFACE = 'prepareForward';
-/** What a wallet that goes by proved blocks alone needs. */
-const PROOF_SURFACE = 'proveBlocks:v1';
 /** With an engine that has not even declared it, a channel closes by force alone. */
 const CLOSE_SURFACE = 'assetClose:v1';
 
@@ -135,7 +135,7 @@ const CLOSE_SURFACE = 'assetClose:v1';
  */
 const requireEngine = (
 	role: string,
-	{ provesBlocks }: Pick<AssetNetwork, 'provesBlocks'>,
+	{ tap, provesBlocks }: Pick<AssetNetwork, 'tap' | 'provesBlocks'>,
 	version: string
 ): void => {
 	const { engineVersion } = assetLightningSupport();
@@ -148,7 +148,7 @@ const requireEngine = (
 	const needed = [
 		...SURFACES,
 		...(role === 'primary' ? [PRIMARY_SURFACE] : []),
-		...(provesBlocks ? [PROOF_SURFACE] : [])
+		...surfacesOn({ ...networkNamed(tap), provenBlocks: provesBlocks })
 	];
 	const missing = [
 		...assetLightningSupport().missing,
@@ -205,7 +205,7 @@ const createHost = (
 			dualFunding: {
 				assetSpliceRecovery: true,
 				assetSplicePayments: true,
-				assetConversion: {},
+				assetConversion: { limits: network.limits },
 				assetClose: declares(CLOSE_SURFACE),
 				contribution: () => undefined,
 				selectContribution: declined,
@@ -351,15 +351,18 @@ const attach = (
 		const network = networkOf(context);
 		refuseOlderRows(storage);
 		requireEngine(settings.role, network, context.engineVersion);
+		requireWallet(network, context);
 		const trades =
 			settings.role === 'primary'
-				? new Trades(storage, settings.now, QUOTE_SECONDS)
+				? new Trades(storage, settings.now, QUOTE_SECONDS, !!network.limits)
 				: undefined;
+		// The host first: where it may not run, no key is made for it.
+		const host = createHost(context, network, settings, trades, reported);
 		return {
 			network,
 			adapter: createAdapter(context, network, settings),
 			trades,
-			host: createHost(context, network, settings, trades, reported)
+			host
 		};
 	};
 	/** What the engine or a route's caller reads of an error: a code and its sentence. */

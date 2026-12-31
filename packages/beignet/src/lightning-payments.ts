@@ -64,6 +64,11 @@ import {
 	conversionHistoryFits
 } from './lightning-conversion-propose';
 import {
+	amountRefused,
+	amountText,
+	CONVERSION_LIMIT_TEXTS
+} from './lightning-conversion-limits';
+import {
 	CODE_OF_PAY_WORD,
 	CODE_OF_RECEIVE_WORD,
 	CONVERSION_REJECT_WORDS,
@@ -76,11 +81,13 @@ import {
 import {
 	belowReserve,
 	CONVERSION_ENGINE_TEXTS,
+	listingFacts,
 	listingTerms
 } from './lightning-conversion-start';
 import {
 	CONVERSION_TERMS_TEXTS,
 	mostUnitsWithin,
+	takerGives,
 	unitsWorthMsat,
 	type ConversionLedger
 } from './lightning-conversion-terms';
@@ -6197,10 +6204,36 @@ export interface AssetForwardingTerms {
 	cltvExpiryDelta: number;
 }
 
+/** The units that a wallet's conversion to an asset would take. */
+export interface PrimarySale {
+	/** The channel's ID, hex. */
+	channelId: string;
+	/** Of the asset, hex. */
+	assetId: string;
+	units: bigint;
+}
+
 /** How a primary prices: the assets it converts, each with its own terms. */
 export interface PrimaryPricePolicy {
 	assets: readonly PrimaryAssetPrice[];
 	now?: () => bigint;
+	/**
+	 * Whether a wallet, by its node ID, is one that this node sells units to.
+	 * Asked for each quote of a conversion to an asset. Left out, all are.
+	 */
+	sellsTo?: (peer: Buffer) => boolean;
+	/**
+	 * Whether this node makes one more sale by a conversion, asked before it is
+	 * quoted: as long as the quote `quoteId` lives, a start may take the units.
+	 * `beside` are the sales that are being quoted at this moment, which
+	 * `service.quotes()` does not have yet. A throw refuses it for the want of
+	 * a price. Left out, it makes every one that the bounds of its asset leave
+	 * room for.
+	 */
+	sells?: (
+		sale: PrimarySale & { quoteId: string },
+		beside: readonly PrimarySale[]
+	) => boolean;
 	/**
 	 * The node's default forwarding terms, its `forwarding` config, at
 	 * which every channel of the private splice profile forwards. Stated to
@@ -6374,6 +6407,8 @@ export const livePrimaryPolicy = (
 	const terms = configured.forwardingTerms;
 	return {
 		now: configured.now ?? now,
+		sellsTo: (peer) => configured.sellsTo?.(peer) ?? true,
+		sells: (...sale) => configured.sells?.(...sale) ?? true,
 		...(terms === undefined
 			? {}
 			: {
@@ -6411,6 +6446,8 @@ interface PricedQuote {
 	expiry: bigint;
 	/** A conversion quote's channel: no payment of its peer counts it. */
 	conversion?: string;
+	/** A conversion quote's to an asset: what the start would sell by it now. */
+	sale?: PrimarySale;
 	/** A conversion quote's to an asset: the coins of units it counts on. */
 	coins?: readonly string[];
 }
@@ -6710,7 +6747,9 @@ export const primaryNodePrice = (
 	 * `conversions`: refused before any await for what the request and the
 	 * channel's row show, then priced by the policy's entry for the asset ID
 	 * or its group, with the book, the priced map and the clock read afresh
-	 * after the wallet's records. To an asset at the bid, to bitcoin at the
+	 * after the wallet's records. To an asset only to the wallets that the
+	 * policy sells to, within the host's limits, and as far as the policy
+	 * makes one more sale. To an asset at the bid, to bitcoin at the
 	 * ask, without the payments' carrier adjustment, since no HTLC carries a
 	 * conversion; its fill the cap no payment of the channel passes. One
 	 * live, unused conversion quote per channel, and
@@ -6764,6 +6803,12 @@ export const primaryNodePrice = (
 				'the conversion quote names no open channel with the peer'
 			);
 		host.requireConvertible(row.channelId);
+		if (toAsset && policy.sellsTo?.(peer) === false)
+			told(
+				'not-named',
+				refused,
+				'this node sells no units to a wallet that its operator has not named'
+			);
 		// Before anything is promised: neither side could take the other's half.
 		const format = host.peerFormat(peerHex);
 		if (format)
@@ -6819,10 +6864,13 @@ export const primaryNodePrice = (
 		// Neither engine starts it: refused before a quota slot is spent.
 		if (belowReserve(row))
 			told('below-reserve', refused, CONVERSION_ENGINE_TEXTS.reserve);
-		// The one await before the quote is counted: the giver's records give
-		// the asset's group. To an asset it gives units it holds; to bitcoin
-		// the units may be the wallet's own, so the channel's group stands in.
+		// The awaits before the quote is counted: the giver's records give the
+		// asset's group, and their proofs its issuance. To an asset it gives
+		// units it holds; to bitcoin the units may be the wallet's own, so the
+		// channel's group stands in, and any issuance goes back.
 		const records = await host.listAssets();
+		if (toAsset && !(await host.takes(records, assetId)))
+			told('asset-not-taken', refused, CONVERSION_LIMIT_TEXTS.asset);
 		const group =
 			records.find((record) => record.assetId === assetId.toString('hex'))
 				?.groupKey ?? (toAsset ? undefined : viewGroup);
@@ -6841,7 +6889,7 @@ export const primaryNodePrice = (
 				BeignetLightningErrorCode.NoQuote,
 				'this node gives no price for that asset'
 			);
-		// From here no await until the quote is counted: what the await may
+		// From here no await until the quote is counted: what an await may
 		// have changed is read now.
 		const now = clock();
 		const book = current(now);
@@ -6927,10 +6975,44 @@ export const primaryNodePrice = (
 		});
 		const termsWith = (room?: bigint): IAssetConversionTerms | undefined =>
 			quotedTerms(row, peerHex, request, price(room), ledger);
-		const soldWith = (room?: bigint): bigint =>
-			BigInt(termsWith(room)?.units.issuances[0].amount ?? 0n);
+		const soldBy = (terms: IAssetConversionTerms | undefined): bigint =>
+			BigInt(terms?.units.issuances[0].amount ?? 0n);
+		const soldWith = (room?: bigint): bigint => soldBy(termsWith(room));
+		/** To an asset, what a start would agree to now. */
+		const agreed = toAsset ? termsWith() : undefined;
+		const { limits } = host.policy;
+		const outside =
+			limits &&
+			agreed &&
+			amountRefused(limits, takerGives(listingFacts(row), agreed));
+		if (outside) told(outside, refused, amountText(outside));
 		/** To an asset, what the start sells now. None where its terms do not build. */
-		const sale = toAsset ? soldWith() : 0n;
+		const sale = soldBy(agreed);
+		const sold: PrimarySale | undefined = sale
+			? {
+					channelId: marker.channelId,
+					assetId: assetId.toString('hex'),
+					units: sale
+				}
+			: undefined;
+		if (sold) {
+			const beside = [...priced.values()].flatMap((quote) => quote.sale ?? []);
+			let sells: boolean | undefined;
+			try {
+				sells = policy.sells?.(
+					{ ...sold, quoteId: request.id.toString('hex') },
+					beside
+				);
+			} catch (error) {
+				throw rejecting('no-price', error);
+			}
+			if (sells === false)
+				told(
+					'primary-full',
+					BeignetLightningErrorCode.PriceBound,
+					'the wallets of this node hold as many units together as it sells them'
+				);
+		}
 		const setting = entry.conversionRoom;
 		/** The most the channel may hold with units of the node's own, however many the start sells. */
 		const channelMost = smaller(
@@ -6984,7 +7066,8 @@ export const primaryNodePrice = (
 			buy: toAsset,
 			units,
 			expiry,
-			conversion: marker.channelId
+			conversion: marker.channelId,
+			sale: sold
 		};
 		const slot = `${peerHex}:${request.id.toString('hex')}`;
 		priced.set(slot, quoted);

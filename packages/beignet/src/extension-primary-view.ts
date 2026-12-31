@@ -1,6 +1,6 @@
 import { address, tapfreighter, type rfq, type tapgarden } from 'doberge';
 import { comingOf } from './extension-closing';
-import type { AssetExtensionCode } from './extension-codes';
+import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import {
 	isQuoting,
 	isSwitching,
@@ -13,8 +13,10 @@ import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionOffer } from './extension-primary';
 import type { Prices } from './extension-price';
 import { channelsOf, type Channel } from './extension-reads';
+import { walletsMsat } from './extension-sold';
 import type { Direction, Trades } from './extension-trades';
 import type { ExtensionCore } from './extension-types';
+import { takesAsset } from './lightning-conversion-limits';
 import {
 	CONVERSION_HISTORY_CUT,
 	conversionHistoryPercent,
@@ -77,6 +79,17 @@ export interface AssetExtensionPrimary {
 	stopped: number | null;
 	/** The UTC day that `today` counts. */
 	day: string;
+	/**
+	 * What all the wallets hold of the assets together, in sats at the last
+	 * prices: their units in the channels, and what the quotes and switches that
+	 * are out may still sell them. A channel that closes counts until this side
+	 * has back what is its own there.
+	 */
+	walletsSats: number | null;
+	/** The most that this may be on this network: a switch to the asset that would pass it is refused. Null where nothing limits it. */
+	mostWalletsSats: number | null;
+	/** The node IDs of the wallets that units are sold to. Null without a list: then to every wallet, or to none on a network with limits. */
+	named: string[] | null;
 	/** Each asset that is offered or held, or was traded today. */
 	assets: {
 		assetId: string;
@@ -177,6 +190,9 @@ const COINS_AT_ONCE = 8;
 const SIDES = ['out', 'in'] as const;
 const NOTHING: Both<bigint> = { out: 0n, in: 0n };
 
+/** Whether a warning says that an asset has no price that counts. */
+const isGap = (code: AssetExtensionCode): boolean =>
+	code === 'PRICE_MISSING' || code === 'PRICE_STALE';
 const larger = (a: bigint, b: bigint): bigint => (a > b ? a : b);
 const smaller = (a: bigint, b: bigint): bigint => (a < b ? a : b);
 const total = (all: readonly bigint[]): bigint =>
@@ -202,6 +218,21 @@ export const limitsOf = (
 	);
 	return { cap, most: smaller(limit, cap), left: larger(cap - used, 0n) };
 };
+
+/** Whether an offer sells units at all. */
+export const sells = (offer: AssetExtensionOffer): boolean =>
+	limitsOf(offer, 'out').most > 0n;
+/** Whether offers sell more assets than this network lets a primary sell. */
+export const sellsSeveral = (
+	{ network: { limits } }: ExtensionCore,
+	offers: readonly AssetExtensionOffer[]
+): boolean => !!limits && offers.filter(sells).length > 1;
+/** Whether this network takes the asset of an offer, as far as the units tell that this wallet has of it. */
+export const isTaken = async (
+	{ network: { limits }, adapter: { stores } }: ExtensionCore,
+	{ assetId }: AssetExtensionOffer
+): Promise<boolean> =>
+	takesAsset(limits, stores.proofs, await stores.assets.listAssets(), assetId);
 
 /** What there is of one asset. */
 class Held {
@@ -424,6 +455,19 @@ export const primaryView = async (
 					await comingOf(core, service, channel, anchors ?? []);
 			return found;
 		}));
+	const { limits } = core.network;
+	const named = await read(() => trades.named());
+	/** A price that is missing for it is told once all the others were looked at. */
+	let unpriced: AssetRefusal | undefined;
+	let walletsSats: number | undefined;
+	if (channels)
+		try {
+			walletsSats = Number((walletsMsat(core, trades, prices) + 999n) / 1000n);
+		} catch (error) {
+			if (!(error instanceof AssetRefusal)) core.fault(error);
+			if (error instanceof AssetRefusal && error.details) unpriced = error;
+			else unreadable ||= !!limits;
+		}
 	const today = await read(() => trades.today());
 	for (const assetId of today?.keys() ?? []) held(assetId);
 	const quoted = await read(() => trades.quoted());
@@ -469,14 +513,19 @@ export const primaryView = async (
 				rate: () => point,
 				spreadPpm: offer.spreadPpm
 			} as PrimaryAssetPrice);
-		/** What the largest channel buys: a quote counts all of its capacity. */
-		const bought =
+		const buys = (sats: bigint): bigint =>
 			channels && rates?.bid.coefficient && limitsOf(offer, 'out').most
-				? mostUnitsWithin(1000n * channels.widest, rates.bid)
+				? mostUnitsWithin(1000n * sats, rates.bid)
 				: 0n;
+		/** What the largest channel buys: a quote counts all of its capacity. */
+		const bought = buys(channels?.widest ?? 0n);
+		/** What of that one switch can take. */
+		const taken = limits
+			? smaller(bought, buys(BigInt(limits.mostSats)))
+			: bought;
 		/** With the units of its own that it brings beside them. */
 		const filled =
-			bought +
+			taken +
 			smaller(
 				(bought * BigInt(offer.room.sharePpm)) / 1_000_000n,
 				BigInt(offer.room.maxUnits)
@@ -489,7 +538,7 @@ export const primaryView = async (
 				needs: String(filled)
 			});
 		// What the largest channel buys comes from a coin that holds it, else from several.
-		const large = here.pieces.filter(({ units }) => units >= bought);
+		const large = here.pieces.filter(({ units }) => units >= taken);
 		const [youngest] = (large.length ? large : here.pieces)
 			.map(({ history }) => conversionHistoryPercent(history))
 			.sort((a, b) => a - b);
@@ -512,12 +561,39 @@ export const primaryView = async (
 			else if (today && (left < need || left * 5n <= cap))
 				warn('CAP_NEAR', { ...about, has: String(left) });
 		}
+		if (
+			limits &&
+			sells(offer) &&
+			(await read(() => isTaken(core, offer))) === false
+		)
+			warn('ASSET_NOT_TAKEN', { assetId, direction: 'out' });
 		if (rates && limitsOf(offer, 'in').most)
 			wayBack.push(
 				...((await read(() => wayBackSats(here, rates.ask, feeratePerKw))) ??
 					[])
 			);
 	}
+	if (sellsSeveral(core, offers)) warn('ONE_ASSET_ONLY', { direction: 'out' });
+	if (limits && named === null && offers.some(sells))
+		warn('WALLET_NOT_NAMED', { direction: 'out' });
+	const { assetId: missing } = unpriced?.details ?? {};
+	if (
+		limits &&
+		missing !== undefined &&
+		!warnings.some(({ code, assetId }) => isGap(code) && assetId === missing)
+	)
+		warn('PRICE_MISSING', { assetId: missing as string });
+	const mostWalletsSats = limits?.walletsSats ?? null;
+	if (
+		mostWalletsSats !== null &&
+		walletsSats !== undefined &&
+		walletsSats * 5 >= mostWalletsSats * 4
+	)
+		warn('PRIMARY_FULL', {
+			direction: 'out',
+			has: walletsSats,
+			needs: mostWalletsSats
+		});
 	const offerOf = (assetId: string): AssetExtensionOffer | null =>
 		offers.find((offer) => offer.assetId === assetId) ?? null;
 	for (const [assetId, { live }] of assets) {
@@ -567,6 +643,9 @@ export const primaryView = async (
 		now: core.settings.now(),
 		stopped: trades.stoppedAt(),
 		day: trades.date(),
+		walletsSats: walletsSats ?? null,
+		mostWalletsSats,
+		named: named ?? null,
 		assets: [...assets].map(([assetId, here]) => {
 			const offer = offerOf(assetId);
 			const gap = offer && prices.gap(assetId);

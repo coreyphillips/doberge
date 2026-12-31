@@ -45,6 +45,8 @@ export const PROFILE_SURFACES = [
 	'assetSplicePayments:v1'
 ];
 export const CLOSE = 'assetClose:v1';
+/** What a host on mainnet needs of its engine beside the rest. No engine that is released names the second yet. */
+export const MAINNET_SURFACES = ['proveBlocks:v1', 'mainnetFinalWallets:v1'];
 const { nativeAssetFeatures } = lightning;
 
 /**
@@ -90,11 +92,16 @@ export const statesApi = (
 		held.AUXILIARY_CHANNELS_API = own;
 	};
 };
-/** The engine's own statement, and that it proves blocks. */
-export const statesProofs = (): (() => void) =>
+/** The engine's own statement, with those of `MAINNET_SURFACES` that are given and no other. */
+export const statesMainnet = (
+	names: readonly string[] = MAINNET_SURFACES
+): (() => void) =>
 	statesApi((own) => ({
 		...own,
-		surfaces: [...new Set([...own.surfaces, 'proveBlocks:v1'])]
+		surfaces: [
+			...own.surfaces.filter((name) => !MAINNET_SURFACES.includes(name)),
+			...names
+		]
 	}));
 /** The engine's own statement with the profile's surfaces, and the close where `at` puts it. */
 export const statesClose = (

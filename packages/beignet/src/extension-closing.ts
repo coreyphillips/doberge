@@ -326,6 +326,26 @@ const waitsFor = (
 	);
 };
 
+/** The engine's words for what the transaction of a close by one side alone waits for beside its block. */
+const EXITS = new Map<string | undefined, AssetExtensionCode>([
+	['coin', 'EXIT_COIN_SHORT'],
+	['fee', 'EXIT_FEES_HIGH'],
+	// The server does not take it with the coin that pays more for it.
+	['package', 'EXIT_FEES_HIGH'],
+	['server', 'CHAIN_NO_ANSWER']
+]);
+/** What such a close waits for. Null while only its blocks are missing. */
+const exitWaitsFor = (
+	core: ExtensionCore,
+	{ channelId, exit }: ChannelRow
+): AssetExtensionCode | null => {
+	const blind = payoutBlindBy(core, hex(channelId));
+	// Nobody can say how a close stands by an old block.
+	return blind === 'CHAIN_SILENT'
+		? blind
+		: (EXITS.get(exit?.waitsFor) ?? blind);
+};
+
 /** The transactions that both sides may have signed to close a channel, and the values of their outputs. */
 export const signedCloses = (
 	{ storage }: ExtensionCore,
@@ -421,7 +441,7 @@ export const closeNow = (
 				left || kept?.sats === 0
 					? 0
 					: Number(held.info.localBalanceMsat / 1000n),
-			reason: over ? null : payoutBlindBy(core, hex(held.info.channelId))
+			reason: over ? null : exitWaitsFor(core, channel.row)
 		};
 	return { ...standing, reason: waitsFor(core, node, service, channel) };
 };

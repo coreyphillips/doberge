@@ -65,6 +65,7 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			feeFromBalanceSats: 0,
 			keepsSats: 18_998,
 			receiveUnits: '300000',
+			limits: null,
 			expiresAt: (Math.floor(clock.ms / 1000) + 120) * 1000,
 			now: clock.ms,
 			warnings: []

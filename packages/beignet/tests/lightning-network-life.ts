@@ -23,6 +23,7 @@ import {
 } from '../src/keys';
 import {
 	createAssetLightningHost,
+	type AssetConversionLimits,
 	type AssetLightningHost,
 	type AssetLightningStartOptions,
 	type AssetLightningWallet
@@ -33,6 +34,7 @@ import {
 } from '../src/lightning-backup';
 import type { DualCloseHost } from '../src/lightning-dual-close';
 import type { DualConversionHost } from '../src/lightning-dual-conversion';
+import { conversionAttemptKey } from '../src/lightning-dual-conversion-store';
 import type { DualFundingWallet } from '../src/lightning-dual-funding';
 import {
 	hex,
@@ -96,6 +98,7 @@ import {
 } from './lightning-conversion-staging';
 import {
 	adoptedSplice,
+	mintedCoin,
 	openChannel,
 	type World
 } from './lightning-conversion-world';
@@ -353,7 +356,10 @@ class WholeHost {
 				selectSplice: (...args) => this.policy.selectSplice!(...args),
 				assetSpliceRecovery: true,
 				assetSplicePayments: true,
-				assetConversion: { feerateMarginPerKw: 250 },
+				assetConversion: {
+					feerateMarginPerKw: 250,
+					limits: this.life.limits?.(this.name)
+				},
 				assetClose: true
 			}
 		});
@@ -462,6 +468,10 @@ const [EXACT, REST] = [
 ];
 
 class Life {
+	/** `limits` are those of each host by its name. Left out, no host has any. */
+	constructor(
+		readonly limits?: (host: string) => AssetConversionLimits | undefined
+	) {}
 	readonly told: Told = {
 		acts: {},
 		tags: {},
@@ -1063,30 +1073,104 @@ const opened = async (life: Life): Promise<void> => {
 };
 
 /**
- * The life on `network`, from its beginning to its end. `test` is the test
- * it runs in.
+ * Limits with what a life does at their edges: the least and the most that a
+ * wallet gives for units in it, and the block in which its asset was issued.
+ */
+const lifeLimits = async (): Promise<AssetConversionLimits> => {
+	const history = proof.decodeFile((await mintedCoin()).file);
+	const { blockHeight, blockHeader } = proof.fileProofAt(history, 0);
+	return {
+		leastSats: 383_000,
+		mostSats: 582_000,
+		issuedFrom: { height: blockHeight, time: blockHeader.timestamp }
+	};
+};
+const ownKeys = { keys: (seed?: Buffer<ArrayBuffer>) => new WalletKeys(seed) };
+
+/** What came of a switch to the asset that one side's host refuses. */
+export interface Refused {
+	/** Why, by that host. */
+	text: string;
+	/** How far the switch is on record there. */
+	state?: string;
+}
+/**
+ * A switch of 582,000 sats to the asset on mainnet, between two whole hosts
+ * with the limits of its life, but for what `change` makes of one side's.
+ */
+export const limitedSwitch = async (
+	side: 'taker' | 'giver',
+	change: (limits: AssetConversionLimits) => Partial<AssetConversionLimits>,
+	attempt: number
+): Promise<Refused | undefined> =>
+	inSetting({ network: 'mainnet', ...ownKeys }, async () => {
+		const limits = await lifeLimits();
+		// A world makes its taker first.
+		const at = side === 'taker' ? 'host 1' : 'host 2';
+		const life = new Life((host) => ({
+			...limits,
+			...(host === at && change(limits))
+		}));
+		return madeBy(life.makers, () =>
+			holdingIntervals(life.intervals, async () => {
+				let world: World | undefined;
+				try {
+					await life.act('a switch', () =>
+						staged({
+							toAsset: true,
+							change: true,
+							attempt,
+							signs: true,
+							at: (step, w) => {
+								world = w;
+								ownCoins.at(step, w);
+							}
+						})
+					);
+					return undefined;
+				} catch (error) {
+					const said = life.told.said.find((line) => line.startsWith(at));
+					const text = (said ?? spoken(error)).replace(/^.*ERR_\w+ /, '');
+					const row = world?.[side].store.transaction((tx) =>
+						tx.get(conversionAttemptKey(hex(world!.attempt)))
+					);
+					return {
+						text,
+						...(row && {
+							state: (JSON.parse(row) as { state: string }).state
+						})
+					};
+				}
+			})
+		);
+	});
+
+/**
+ * The life on `network`, from its beginning to its end: on mainnet with limits
+ * at the edges of it. `test` is the test it runs in.
  */
 export const networkLife = async (
 	network: JointNetworkName,
 	test: Mocha.Context
-): Promise<NetworkLife> => {
-	const life = new Life();
-	const prefixes: NetworkLife['prefixes'] = {};
-	const whole = async (): Promise<void> => {
-		await opened(life);
-		await life.act('splice an opened channel', async () => {
-			await adoptedSplice(await openChannel());
-		});
-		await switched(life);
-		await unlocked(life);
-		await life.act('claim a payment under way', () =>
-			exerciseUpdate.call(test, false, 0)
-		);
-	};
-	await inSetting({ network, keys: (seed) => new WalletKeys(seed) }, () =>
-		madeBy(life.makers, () =>
+): Promise<NetworkLife> =>
+	inSetting({ network, ...ownKeys }, async () => {
+		let limits: AssetConversionLimits | undefined;
+		const life = new Life(() => limits);
+		const prefixes: NetworkLife['prefixes'] = {};
+		const whole = async (): Promise<void> => {
+			if (network === 'mainnet') limits = await lifeLimits();
+			await opened(life);
+			await life.act('splice an opened channel', async () => {
+				await adoptedSplice(await openChannel());
+			});
+			await switched(life);
+			await unlocked(life);
+			await life.act('claim a payment under way', () =>
+				exerciseUpdate.call(test, false, 0)
+			);
+		};
+		await madeBy(life.makers, () =>
 			countingPrefixes(prefixes, () => holdingIntervals(life.intervals, whole))
-		)
-	);
-	return { told: life.told, clear: life.clear, asked: life.asked, prefixes };
-};
+		);
+		return { told: life.told, clear: life.clear, asked: life.asked, prefixes };
+	});

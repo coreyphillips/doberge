@@ -1,8 +1,19 @@
-import { tapgarden, type address } from 'doberge';
+import { proof, tapgarden, type address } from 'doberge';
 import { AssetRefusal } from './extension-codes';
 import type { ExtensionContext, ExtensionFeePolicy } from './extension-types';
+import type { AssetConversionLimits } from './lightning-conversion-limits';
 
 export type AssetExtensionRole = 'wallet' | 'primary';
+
+/**
+ * How much may be at stake on a network. A wallet and its primary each hold to
+ * it by themselves, since the other one may be of an older version. A primary
+ * sells one asset there, and only to the wallets that its operator has named.
+ */
+export interface AssetLimits extends AssetConversionLimits {
+	/** What all the wallets of one primary may hold of its asset together, in sats. */
+	walletsSats: number;
+}
 
 export interface AssetNetwork {
 	/** Its Taproot Assets network, which gives the address prefix and the proof rules. */
@@ -13,6 +24,8 @@ export interface AssetNetwork {
 	splitTreeActivationHeight?: number;
 	/** How deep a transaction of units on chain has to be, where that is not the network's own number. */
 	minConfirmations?: number;
+	/** Whether only a wallet that runs by mainnet's rules can hold an asset there. */
+	needsRules?: true;
 	/** Whether the engine has to prove the blocks that a proof names. */
 	provesBlocks: boolean;
 	/** Below this feerate the engine claims nothing of a closed channel, in sat/vB. */
@@ -23,6 +36,8 @@ export interface AssetNetwork {
 	 * test makes them.
 	 */
 	silentMs?: number;
+	/** Left out where a switch may be of any amount and any asset. */
+	limits?: AssetLimits;
 	/**
 	 * The engine's pool of fee coins, which a primary's host has to have. It
 	 * pays the claims of overlay channels alone, and this module makes none.
@@ -38,9 +53,22 @@ export interface AssetNetwork {
 const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 	mainnet: {
 		tap: 'mainnet',
+		needsRules: true,
 		provesBlocks: true,
 		leastClaimRate: 1,
 		silentMs: 86_400_000,
+		// To end all new switches to an asset, make both of the first two 0. The
+		// network stays open for the units that are in channels.
+		limits: {
+			leastSats: 100_000,
+			mostSats: 200_000,
+			walletsSats: 1_000_000,
+			// The first block under the proof rules that hold now.
+			issuedFrom: {
+				height: proof.networkSplitTreeActivationHeight('mainnet')!,
+				time: proof.networkSplitTreeActivationTime('mainnet')!
+			}
+		},
 		feeCoins: {
 			maxFeeSatoshis: 25_000n,
 			maxTotalFeeSatoshis: 250_000n,
@@ -63,7 +91,7 @@ const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 		}
 	}
 };
-const { provesBlocks, leastClaimRate, silentMs } = NETWORKS.mainnet;
+const { provesBlocks, leastClaimRate, silentMs, limits } = NETWORKS.mainnet;
 /**
  * What is another number on a network of tests whose wallet runs by mainnet's
  * rules. Its proof rules begin with its first block.
@@ -75,9 +103,19 @@ const WITH_RULES: Readonly<Record<string, Partial<AssetNetwork> | undefined>> =
 			minConfirmations: tapgarden.defaultMinConfirmations('mainnet'),
 			provesBlocks,
 			leastClaimRate,
-			silentMs
+			silentMs,
+			limits: { ...limits!, issuedFrom: { height: 1, time: 0 } }
 		}
 	};
+
+/** Refuses a wallet that was made without the rules it would need, as an ordinary one on mainnet was. */
+export const requireWallet = (
+	{ needsRules }: Pick<AssetNetwork, 'needsRules'>,
+	{ mainnetRules }: Pick<ExtensionContext, 'mainnetRules'>
+): void => {
+	if (needsRules && mainnetRules !== true)
+		throw new AssetRefusal('WALLET_UNSUPPORTED');
+};
 
 /** The numbers of a wallet's network, with the daemon's name of it. */
 export const networkOf = ({

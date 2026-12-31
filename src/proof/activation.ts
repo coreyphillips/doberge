@@ -60,6 +60,17 @@ export const networkSplitTreeActivationHeight = (
 	network: string
 ): number | undefined => heightOf(SPLIT_TREE_ACTIVATION_HEIGHTS, network);
 
+/**
+ * The time in the header of the first block at a network's split tree
+ * activation height, in seconds, or undefined for a network without one here.
+ */
+export const networkSplitTreeActivationTime = (
+	network: string
+): number | undefined => {
+	const height = networkSplitTreeActivationHeight(network);
+	return height === undefined ? undefined : ACTIVATION_TIMES.get(height);
+};
+
 /** The heights from which a chain's proof rules apply. */
 export interface ActivationHeights {
 	/**

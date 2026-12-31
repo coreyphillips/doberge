@@ -9,6 +9,7 @@ import {
 	tapgarden,
 	type tappsbt
 } from 'doberge';
+import type { AssetConversionLimits } from './lightning-conversion-limits';
 import { treeOfVersion, type FormatVersion } from './lightning-dual-format';
 import type { AssetOpenPair, IAssetOpenContext } from './lightning-engine';
 import type { JointNetwork } from './network';
@@ -66,6 +67,11 @@ export interface AssetConversionPolicy {
 	 * out. Read once, when the host is made.
 	 */
 	feerateMarginPerKw?: number;
+	/**
+	 * Which conversions to an asset this host takes part in, on either side.
+	 * Read once too. All of them when left out.
+	 */
+	limits?: AssetConversionLimits;
 }
 export interface DualFundingPolicy {
 	assetSpliceRecovery?: boolean;

@@ -48,6 +48,14 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  *   was restored from a backup converts none.
  * - `proofs-too-big`: the proof files of the units pass the size limit.
  *
+ * Pay some in or out first, or choose another asset (the host's or its peer's
+ * `limits`, which no conversion back to bitcoin has):
+ * - `below-limit`: this side would give less than the least amount for units.
+ *   `details.needs` says how much is missing, where this side finds it before
+ *   it asks.
+ * - `above-limit`: it would give more than the most.
+ * - `asset-not-taken`: the asset has a group, or was issued too early.
+ *
  * Update first:
  * - `peer-outdated`: the other side does not make transition proofs in the
  *   format that this wallet makes. It has to be updated.
@@ -57,6 +65,9 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  * Ask the primary's operator:
  * - `primary-short`: it holds too few units or too little bitcoin, or never
  *   trades so many units at once.
+ * - `primary-full`: its wallets hold as many units together as it sells them.
+ * - `not-named`: it sells units to the wallets that its operator has named, and
+ *   this one is not among them.
  *
  * Close the channel:
  * - `held`: the node holds the channel (`hold` says why).
@@ -81,9 +92,14 @@ export const ASSET_CONVERSION_REASONS = Object.freeze([
 	'unfit',
 	'not-offered',
 	'proofs-too-big',
+	'below-limit',
+	'above-limit',
+	'asset-not-taken',
 	'peer-outdated',
 	'outdated',
 	'primary-short',
+	'primary-full',
+	'not-named',
 	'held',
 	'records'
 ] as const);
@@ -113,6 +129,11 @@ export const CONVERSION_REJECT_WORDS = Object.freeze({
 	'live-quote': 'busy',
 	'daily-limit': 'busy',
 	'below-reserve': 'below-reserve',
+	'below-limit': 'below-limit',
+	'above-limit': 'above-limit',
+	'asset-not-taken': 'asset-not-taken',
+	'primary-full': 'primary-full',
+	'not-named': 'not-named',
 	// Said of the wallet that asks, and of the primary itself.
 	outdated: 'outdated',
 	'peer-outdated': 'peer-outdated'
@@ -257,6 +278,13 @@ const REASON_OF_TEXT: ReadonlyMap<string, AssetConversionReason> = new Map(
 		'Asset conversion requires the newer transition proof format, which the peer makes and this wallet was not made to (splitTreeActivationHeight)':
 			'outdated',
 		'Asset conversion requires a final channel, not an ordinary one': 'unfit',
+		// The limits of a host.
+		'Asset conversion to an asset gives less than the least that this host takes part in':
+			'below-limit',
+		'Asset conversion to an asset gives more than the most that this host takes part in':
+			'above-limit',
+		'Asset conversion is to an asset that this host does not take: one with a group, or one that was issued before those it takes':
+			'asset-not-taken',
 		// The proposal: the primary's units, coins and fee.
 		'Asset conversion giver holds too few units to sell': 'primary-short',
 		'Asset conversion giver units were reserved elsewhere': 'primary-short',

@@ -26,6 +26,11 @@ export const ASSET_EXTENSION_CODES = {
 		status: 503,
 		message: 'The assets do not run on this network.'
 	},
+	WALLET_UNSUPPORTED: {
+		status: 503,
+		message:
+			'This wallet was not made for assets, and only a new one can hold them.'
+	},
 	OLDER_RECORDS: {
 		status: 503,
 		message:
@@ -76,7 +81,7 @@ export const ASSET_EXTENSION_CODES = {
 	CHAIN_NO_ANSWER: {
 		status: 502,
 		message:
-			'The chain server does not give what it takes to check a block: if this stays, name another server.'
+			'The chain server does not do what the wallet needs of it: if this stays, name another server.'
 	},
 	CHAIN_SILENT: {
 		status: 502,
@@ -199,6 +204,24 @@ export const ASSET_EXTENSION_CODES = {
 		status: 409,
 		message: 'A side of the channel is below its reserve, so it cannot switch.'
 	},
+	SWITCH_BELOW_LIMIT: {
+		status: 409,
+		message: 'That is less than one switch to an asset takes on this network.'
+	},
+	SWITCH_ABOVE_LIMIT: {
+		status: 409,
+		message: 'That is more than one switch to an asset takes on this network.'
+	},
+	SWITCH_FEE_HIGH: {
+		status: 409,
+		message:
+			'The fee is more than a tenth of the amount, so its rate has to be named.'
+	},
+	ASSET_NOT_TAKEN: {
+		status: 409,
+		message:
+			'This network takes no asset that has a group, or that was issued before those it takes.'
+	},
 	SWITCH_BUSY: {
 		status: 409,
 		message: 'The channel is busy with something else: try again soon.'
@@ -241,6 +264,16 @@ export const ASSET_EXTENSION_CODES = {
 		status: 409,
 		message: 'The primary has too little to make this switch.'
 	},
+	PRIMARY_FULL: {
+		status: 409,
+		message:
+			'The wallets of the primary hold about as much together as they may for now.'
+	},
+	WALLET_NOT_NAMED: {
+		status: 409,
+		message:
+			'The primary sells the asset only to the wallets that its operator has named.'
+	},
 	PRIMARY_DAILY_LIMIT: {
 		status: 409,
 		message:
@@ -276,6 +309,16 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'The units of the channel would lie on chain, where they cannot be sent yet.'
 	},
+	// What the close of one side alone waits for.
+	EXIT_COIN_SHORT: {
+		status: 409,
+		message:
+			'The close needs a confirmed coin that pays more for it: send some bitcoin to this wallet.'
+	},
+	EXIT_FEES_HIGH: {
+		status: 409,
+		message: 'Fees are high now, so the close goes on once they fall.'
+	},
 	// What a primary offers, and what its operator has to look after.
 	PRICE_MISSING: {
 		status: 409,
@@ -288,6 +331,10 @@ export const ASSET_EXTENSION_CODES = {
 	CAP_MISSING: {
 		status: 409,
 		message: 'The asset has no daily limit, so it is not offered.'
+	},
+	ONE_ASSET_ONLY: {
+		status: 409,
+		message: 'A primary can sell only one asset on this network.'
 	},
 	CAP_NEAR: {
 		status: 409,
@@ -485,9 +532,14 @@ export const SWITCH_CODES: Readonly<
 	unfit: 'SWITCH_UNFIT',
 	'not-offered': 'SWITCH_NOT_OFFERED',
 	'proofs-too-big': 'SWITCH_PROOFS_TOO_BIG',
+	'below-limit': 'SWITCH_BELOW_LIMIT',
+	'above-limit': 'SWITCH_ABOVE_LIMIT',
+	'asset-not-taken': 'ASSET_NOT_TAKEN',
 	'peer-outdated': 'PRIMARY_OUTDATED',
 	outdated: 'WALLET_OUTDATED',
 	'primary-short': 'PRIMARY_SHORT',
+	'primary-full': 'PRIMARY_FULL',
+	'not-named': 'WALLET_NOT_NAMED',
 	held: 'CHANNEL_HELD',
 	records: 'SWITCH_RECORDS'
 };

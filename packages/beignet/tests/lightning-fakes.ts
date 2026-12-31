@@ -1890,12 +1890,15 @@ export const fakeNode = (
 	return node;
 };
 /** The same on the network that the engine calls `name`. */
-export const nodeOn = (name: string, peers?: FakePeer[]): FakeNode => {
+export const nodeOn = (
+	name: string,
+	...given: Parameters<typeof fakeNode>
+): FakeNode => {
 	const [, prefix = name] =
 		Object.entries(native.invoice.Network).find(
 			([key]) => key === name.toUpperCase()
 		) ?? [];
-	return Object.assign(fakeNode(peers), {
+	return Object.assign(fakeNode(...given), {
 		getNodeInfo: (): { network: string } => ({ network: prefix })
 	});
 };

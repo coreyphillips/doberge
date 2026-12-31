@@ -74,7 +74,7 @@ describe("a regtest wallet with mainnet's rules, by @doberge/beignet/extension",
 			const rows = newRows();
 			const booted = await boot(
 				{ role: 'wallet', primaryPeer: () => PRIMARY },
-				{ rows, mainnetRules, noProofs: true }
+				{ rows, mainnetRules, names: [] }
 			);
 			running.push(booted);
 			const [{ state, error }] = booted.host.describe();
@@ -103,7 +103,11 @@ describe("a regtest wallet with mainnet's rules, by @doberge/beignet/extension",
 					can: false,
 					reason: 'WALLET_OUTDATED'
 				});
-				const wallet = await up(holds, { given: { mainnetRules: true } });
+				// As much of the wallet's as the limits let it switch to an asset.
+				const wallet = await up(holds, {
+					msat: [170_000_000n, 830_000_000n],
+					given: { mainnetRules: true }
+				});
 				const { booted } = wallet;
 				const { quoteId } = await wallet.quote(to);
 				expect(await wallet.start(quoteId)).to.include({ phase: 'agreeing' });
@@ -115,7 +119,7 @@ describe("a regtest wallet with mainnet's rules, by @doberge/beignet/extension",
 					const [{ conversion }] = booted.channels.splice(0);
 					asset(booted, 2, {
 						assetId: ASSET,
-						units: [576_502n, 300_000n],
+						units: [146_502n, 300_000n],
 						row: { ...LISTED, conversion } as Partial<ChannelRow>
 					});
 				});

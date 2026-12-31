@@ -28,6 +28,7 @@ import {
 	again,
 	ASSET,
 	DAY,
+	holdsNow,
 	openWallet,
 	quote,
 	standInHosts,
@@ -382,6 +383,8 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 			] as const) {
 				const opened = await openWallet({ on });
 				running.push(opened);
+				// No more than mainnet's rules let it switch.
+				holdsNow(opened, 170_000_000n);
 				await settle();
 				expect(await check(opened, ASSET)).to.deep.include({
 					can: false,
@@ -533,6 +536,51 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 			failed = [];
 			await block(booted);
 			expect(await failing(booted)).to.deep.equal([]);
+		});
+
+		it("by one side alone says what the engine's own transaction waits for beside its blocks, and since when", async () => {
+			const chain = server({ proves: true });
+			const booted = await up({ chain, mainnetRules: true });
+			const channelId = asset(booted, 2);
+			const waits = (waitsFor?: string): void =>
+				void Object.assign(booted.channels[0], {
+					exit: waitsFor && { waitsFor, since: START - 1 }
+				});
+			says(booted, channelId, 'FORCE_CLOSED');
+			let last: Pick<AssetExtensionClose, 'reason' | 'since'> | undefined;
+			for (const [waitsFor, reason] of [
+				['coin', 'EXIT_COIN_SHORT'],
+				['fee', 'EXIT_FEES_HIGH'],
+				// To a person the same, and so it has gone on since then.
+				['package', 'EXIT_FEES_HIGH'],
+				['server', 'CHAIN_NO_ANSWER'],
+				// Its blocks alone, a word that this version does not know, and an
+				// engine that says none.
+				['block', null],
+				['another', null],
+				[undefined, null]
+			] as const) {
+				clock.ms += 1_000;
+				if (last?.reason !== reason)
+					last = { reason, since: reason && clock.ms };
+				waits(waitsFor);
+				await block(booted);
+				clock.ms += 1_000;
+				await block(booted);
+				await both(booted, { phase: 'forced', ...last });
+			}
+			// Nobody can say how a close stands by a block of the day before.
+			waits('coin');
+			chain.mined = clock.ms - DAY - 1;
+			await block(booted);
+			await both(booted, { phase: 'forced', reason: 'CHAIN_SILENT' });
+			chain.mined = clock.ms;
+			await block(booted);
+			await both(booted, { phase: 'forced', reason: 'EXIT_COIN_SHORT' });
+			// Of a channel that is open the engine says no such thing.
+			says(booted, channelId, 'NORMAL');
+			await block(booted);
+			expect(await state(booted)).to.include({ close: null });
 		});
 	});
 });

@@ -90,11 +90,14 @@ export const world = async (
 			...(holds === 'bitcoin' && { odd: [roomRecord(300_000n)] })
 		}),
 		msat,
+		units = [500_000n, 100_000n],
 		given
 	}: {
 		peer?: Parameters<typeof quotingPeer>[3];
 		/** The bitcoin of each side. */
 		msat?: [bigint, bigint];
+		/** The units of each side, where the channel holds the asset. */
+		units?: [bigint, bigint];
 		/** What the wallet's daemon is. */
 		given?: Parameters<typeof boot>[1];
 	} = {}
@@ -118,7 +121,7 @@ export const world = async (
 	else
 		asset(booted, 2, {
 			assetId: ASSET,
-			units: [500_000n, 100_000n],
+			units,
 			msat,
 			row: listed
 		});
@@ -149,7 +152,13 @@ export const world = async (
 					type: holds === 'bitcoin' ? 'plain' : 'asset',
 					channelType: '00'
 				},
-				facts: facts(engine.reads)
+				facts: facts({
+					balanceMsat: {
+						opener: String(listed.localBalanceMsat),
+						acceptor: String(listed.remoteBalanceMsat)
+					},
+					...engine.reads
+				})
 			});
 			const { attempt, ...start } = context;
 			const host = booted.supply()!.auxiliaryChannels

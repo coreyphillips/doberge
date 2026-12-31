@@ -61,7 +61,7 @@ const ASKED: Record<string, string[]> = {
 	],
 	networksOf: ['packages/beignet/src/index.ts', 'packages/beignet/src/keys.ts']
 };
-/** The switch of jointly funded channels on mainnet: declared, off, and read once. */
+/** The gate of jointly funded channels on mainnet: declared, open, and read once. */
 const SWITCH = 'mainnetDualFunding';
 /** What a network is told by, and may not be asked for in place. */
 const TOLD_BY = /(^|\W)(network|hrp|chainParamsHrp|coinType)$/i;
@@ -190,7 +190,7 @@ describe('where the code knows a network', () => {
 		expect(words).to.deep.equal(WORDS);
 		expect(asked).to.deep.equal(ASKED);
 		expect(switched).to.deep.equal([
-			'src/lightning/dual-funding-network.ts: mainnetDualFunding = { enabled: false }',
+			'src/lightning/dual-funding-network.ts: mainnetDualFunding = { enabled: true }',
 			'src/lightning/dual-funding-network.ts'
 		]);
 		expect(

@@ -8,7 +8,7 @@ import {
 } from './extension-closing';
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import type { AssetExtensionUnit } from './extension-names';
-import type { AssetExtensionRole } from './extension-networks';
+import type { AssetExtensionRole, AssetNetwork } from './extension-networks';
 import type { FailingStep } from './extension-pass';
 import {
 	OVER,
@@ -47,6 +47,21 @@ export interface AssetExtensionInfo {
 	provesBlocks: boolean | null;
 	/** Whether this node can switch a channel between bitcoin and an asset. */
 	converts: boolean | null;
+	/** How much may be at stake on this network, in sats. Null where nothing limits it. */
+	limits: {
+		/** What one switch to an asset takes, the fee included. No limit is on the way back. */
+		leastSats: number;
+		mostSats: number;
+		/** What all the wallets of one primary may hold of its asset together. */
+		walletsSats: number;
+		/** How many assets a primary sells. */
+		assets: 1;
+		/**
+		 * The first block in which an asset may have been issued: its height, and
+		 * the time in its header, in milliseconds. One with a group is not taken.
+		 */
+		mintedSince: { height: number; time: number };
+	} | null;
 	/** Null for a primary, which has none. */
 	primary: {
 		peer: string | null;
@@ -163,6 +178,19 @@ const primaryOf = async (
 	};
 };
 
+const limitsOf = ({ limits }: AssetNetwork): AssetExtensionInfo['limits'] => {
+	if (!limits) return null;
+	const { leastSats, mostSats, walletsSats, issuedFrom } = limits;
+	const { height, time } = issuedFrom;
+	return {
+		leastSats,
+		mostSats,
+		walletsSats,
+		assets: 1,
+		mintedSince: { height, time: 1000 * time }
+	};
+};
+
 const infoOf = async (core: ExtensionCore): Promise<AssetExtensionInfo> => {
 	const { role, backup } = core.settings;
 	const primary = role === 'wallet' ? await primaryOf(core) : null;
@@ -177,6 +205,7 @@ const infoOf = async (core: ExtensionCore): Promise<AssetExtensionInfo> => {
 		// The host asks its node at its start.
 		provesBlocks: ready ? !!core.adapter.chain.provenBlocks : null,
 		converts: converts(node?.getLocalFeatures?.()),
+		limits: limitsOf(core.network),
 		primary,
 		backup: { state: backup === undefined ? 'missing' : 'unknown' },
 		failing: core.failing(),
@@ -194,6 +223,11 @@ export interface ChannelRow {
 	conversion?: IConversionStatus;
 	/** Of its commitments. Absent before Beignet 0.47.12, and where the engine lost the last state. */
 	feeratePerKw?: number;
+	/**
+	 * What the transaction that closes it for this side alone waits for, until a
+	 * block has it. An engine that does not say so has none.
+	 */
+	exit?: { waitsFor: string };
 }
 export interface Channel {
 	row: ChannelRow;

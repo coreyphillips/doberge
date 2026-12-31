@@ -1097,6 +1097,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 				reason: null,
 				network: 'regtest',
 				open: true,
+				limits: null,
 				provesBlocks: false,
 				converts: null,
 				primary: {

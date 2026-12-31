@@ -1,4 +1,3 @@
-import { mainnetDualFunding } from '../../src/lightning/dual-funding-network';
 import {
 	networkActivationHeights,
 	type ActivationHeights
@@ -53,19 +52,15 @@ if (!Object.prototype.hasOwnProperty.call(NETWORKS, named))
 	throw Error(`JOINT_NETWORK ${named} is not known`);
 let current: Setting = { network: NETWORKS[named as JointNetworkName] };
 
-/**
- * The switch of these channels on mainnet, in each copy of the library that
- * a test runs: it is on while the tests are there, and off again after.
- */
+/** What a test needs to be on mainnet, such as an engine that says it runs there: it is on while the tests are, and off again after. */
 const switches: { enabled: boolean }[] = [];
 const turn = (): void => {
 	for (const s of switches) s.enabled = current.network.name === 'mainnet';
 };
-export const switchAlso = (copy: { enabled: boolean }): void => {
-	switches.push(copy);
+export const switchAlso = (one: { enabled: boolean }): void => {
+	switches.push(one);
 	turn();
 };
-switchAlso(mainnetDualFunding);
 
 export const jointNetwork = (): JointNetwork => current.network;
 /** The address prefix of the network. */

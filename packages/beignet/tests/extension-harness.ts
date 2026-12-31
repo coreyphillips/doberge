@@ -30,14 +30,17 @@ import type { StoredHtlc } from '../src/lightning-dual-update-state';
 import { AssetRecoveryService } from '../src/lightning-recovery-service';
 import { AssetLightningService } from '../src/lightning-service';
 import {
-	fakeNode,
 	fakeProfileChannel,
 	FUNDED,
 	FUNDED_ASSET,
 	KEY,
+	nodeOn,
 	type FakeNode
 } from './lightning-fakes';
-import { statesProofs } from './lightning-close-service-fixture';
+import {
+	MAINNET_SURFACES,
+	statesMainnet
+} from './lightning-close-service-fixture';
 import { profileStore, type ProfileUnits } from './lightning-profile-fixture';
 
 /** The engine's own loader and host of extensions, by file: no entry of Beignet exports the host. */
@@ -346,8 +349,8 @@ export const boot = async (
 		network?: string;
 		/** What an engine that has them says of mainnet's rules: the one under test may not know the word. */
 		mainnetRules?: boolean;
-		/** With them, whether the engine is one that does not prove blocks. */
-		noProofs?: boolean;
+		/** What it names of `MAINNET_SURFACES`. Left out, with those rules what the network needs, and else its own. */
+		names?: readonly string[];
 		/** The Beignet the daemon says it runs. Left out, the one beside the module. */
 		engineVersion?: string;
 		online?: boolean;
@@ -378,7 +381,8 @@ export const boot = async (
 	given.wallet?.(wallet);
 	const node =
 		given.node ??
-		fakeNode(
+		nodeOn(
+			network,
 			given.online === false ? [] : [{ pubkey: PRIMARY, remoteInit: {} }],
 			(): bigint => BigInt(Math.floor((options.now ?? Date.now)() / 1000))
 		);
@@ -414,9 +418,14 @@ export const boot = async (
 	};
 	let supply: ReturnType<EngineHost['auxiliarySupply']>;
 	const start = async (): Promise<void> => {
-		// An engine that knows those rules proves blocks, and names it.
-		const undo =
-			mainnetRules && !given.noProofs ? statesProofs() : (): void => undefined;
+		// An engine that knows those rules proves blocks, and names it. That its
+		// own gate is open matters on mainnet alone.
+		const names =
+			given.names ??
+			(mainnetRules
+				? MAINNET_SURFACES.slice(0, network === 'mainnet' ? 2 : 1)
+				: undefined);
+		const undo = names ? statesMainnet(names) : (): void => undefined;
 		await host.attach(build);
 		undo();
 		supply = host.auxiliarySupply();

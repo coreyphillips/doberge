@@ -4,6 +4,7 @@ import {
 	isConversionRequest,
 	NO_CONVERSION_QUOTE
 } from './lightning-conversion-quote';
+import { areLimits } from './lightning-conversion-limits';
 import { rejecting } from './lightning-conversion-reasons';
 import {
 	DEFAULT_CONVERSION_MARGIN_PER_KW,
@@ -49,6 +50,7 @@ import {
 	type AssetLightningWallet
 } from './lightning-service';
 import {
+	GATE_REFUSAL,
 	JOINT_REFUSAL,
 	jointNetwork,
 	networkNamed,
@@ -283,6 +285,8 @@ export const createAssetLightningHost = <F = unknown>(
 		!engineApi()?.surfaces.includes('proveBlocks:v1')
 	)
 		refuse(BeignetLightningErrorCode.Unsupported, PROOF_REFUSAL);
+	if (network?.gate && !engineApi()?.surfaces.includes(network.gate))
+		refuse(BeignetLightningErrorCode.Unsupported, GATE_REFUSAL);
 	if (
 		dualPolicy?.selectSplice &&
 		!engineApi()?.surfaces.includes('assetSplice:v1')
@@ -354,8 +358,17 @@ export const createAssetLightningHost = <F = unknown>(
 			BeignetLightningErrorCode.Unsupported,
 			'Asset conversion requires assetSpliceRecovery and the assetConversion:v1 engine surface'
 		);
+	const limits = conversionPolicy?.limits;
+	if (limits !== undefined && !areLimits(limits))
+		refuse(
+			BeignetLightningErrorCode.Invalid,
+			'dualFunding.assetConversion.limits must give leastSats and mostSats, and issuedFrom with a height and a time in seconds, each as a whole number'
+		);
 	const conversion = conversionPolicy && {
-		feerateMarginPerKw: margin ?? DEFAULT_CONVERSION_MARGIN_PER_KW
+		feerateMarginPerKw: margin ?? DEFAULT_CONVERSION_MARGIN_PER_KW,
+		...(limits && {
+			limits: { ...limits, issuedFrom: { ...limits.issuedFrom } }
+		})
 	};
 	const conversions =
 		network &&
