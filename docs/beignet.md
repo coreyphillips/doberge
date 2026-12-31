@@ -3948,10 +3948,11 @@ day ago.
   named below, or `bitcoin`. It is null without a channel, and also where it
   cannot be told: `send.maxUnits` is then null too, and the wallet may well
   hold an asset. `channel.state` is `opening`, `open`, `waiting`, `closing`
-  or `failed`. `assetBalance` has the units in the channel, `arriving` those
-  on their way back from one that closes, `onChain` those on chain, `send` and
-  `receive` what one payment can carry now, `conversion` the switch while one is
-  under way, and `close` how the channel closes. `now` is the wallet's own time.
+  or `failed`. `assetBalance` has the units in the channel, `sending` those in
+  payments out, `arriving` those on their way back from a channel that closes,
+  `onChain` those on chain, `send` and `receive` what one payment can carry now,
+  `conversion` the switch while one is under way, and `close` how the channel
+  closes. `now` is the wallet's own time.
 - `GET /assets`: the assets the primary offers, at most 100, each with its
   name and its price. `bid` is what the primary gives for one bitcoin and
   `ask` what it takes for one, in base units, as exact decimal numbers, and
@@ -3970,11 +3971,18 @@ shown in base units. What was learned is kept, also while the primary is away
 and once it no longer offers the asset. Anyone can use the name of another, so
 show the `shortId` beside it: the first and the last six characters of the ID.
 
-**Each unit of the wallet is in one place**, so these can be added up:
+**Each unit of the wallet is in one place**, so what the wallet has is the sum
+of these, of one answer:
 
 - `assetBalance.totalUnits`, unless `countedElsewhere` says that the channel
   closes. It then still says what the channel had, and those units are counted
-  in the next two.
+  in the next three.
+- `sending`: a row for each asset, as `{ assetId, unit, units }`, of the units in
+  payments out, their fees with them, that are neither decided nor back. Where
+  the channel closes under a payment, the chain decides it, which takes 6 blocks
+  from its claim on. A claim that brings its units home before that has them in
+  `onChain` from its first confirmation, and no longer here. A payment that is
+  `uncertain` in the history is here for as long as its channel has it.
 - `arriving`: a row for each channel that closes and of which units have still
   to come, as `{ channelId, assetId, unit, units, since, reason }`. `since` is
   when this wallet first saw the close. A close that both sides signed gives
@@ -3988,11 +3996,10 @@ show the `shortId` beside it: the first and the last six characters of the ID.
   1 on a regtest without mainnet's rules. `confirmations` is that of the
   youngest output that is not final, and null once all are. `sats` is the
   bitcoin on these outputs, which is not in the wallet's bitcoin balance.
-- The payments out that the history lists as `sending`, `units` and `feeUnits`.
-  Where the channel closes under one, that row stands for its units until the
-  chain has decided the payment, which takes 6 blocks from its claim on. Then
-  they are in `arriving` or `onChain`, or the payment is `paid`. Meanwhile the
-  claim's `sats` can be in `onChain` already.
+
+`GET /history` is a list to read, and no figure to add to these: its rows are
+written at moments of their own, so one can say `sending` for a while when the
+units of its payment are back already.
 
 What is not known is null, never 0, and `reason` says why: `RECORDS_UNREADABLE`,
 `CHAIN_NO_ANSWER` where the node knows no block yet, and `CHANNEL_CLOSING` in
