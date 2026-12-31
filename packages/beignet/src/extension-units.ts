@@ -97,9 +97,7 @@ const paymentsOf = (
 	node: IAssetNode,
 	service: AssetLightningService,
 	{ row: { channelId }, word }: Channel,
-	assetId: string,
-	/** When this wallet saw the close. */
-	closedAt = Number.MAX_VALUE
+	assetId: string
 ): { out: Payment[]; came: bigint } | undefined => {
 	const ledger = service.profileChannel(channelId);
 	if (!ledger) return { out: [], came: 0n };
@@ -158,15 +156,16 @@ const paymentsOf = (
 	const out: Payment[] = [];
 	let came = 0n;
 	for (const { id, isOut, hash, units } of payments) {
-		// The same invoice can be paid again once a payment of it has failed.
-		const phase = (isOut ? sends : receives).find(
-			({ row }) => row.paymentHash === hex(hash) && row.at <= closedAt
-		)?.row.phase;
+		const has = (phase: string): boolean =>
+			(isOut ? sends : receives).some(
+				({ row }) => row.paymentHash === hex(hash) && row.phase === phase
+			);
 		if (isOut) {
+			// Of one that the other side took on the chain only the row says it.
 			const end = manager?.assetPaymentsOfferedEnd?.(channelId, id, hash)?.end;
-			const isBack = phase === 'failed' || BACK.includes(end ?? '');
-			if (isBack || phase !== 'paid') out.push({ units, isBack });
-		} else if (phase === 'paid' || (phase !== 'lost' && taken.has(hex(hash))))
+			const isBack = BACK.includes(end ?? '');
+			if (isBack || !has('paid')) out.push({ units, isBack });
+		} else if (has('paid') || (!has('lost') && taken.has(hex(hash))))
 			came += units;
 	}
 	return { out, came };
@@ -267,7 +266,7 @@ export const owedOf = (
 		const payments =
 			assetId === null
 				? { out: [], came: 0n }
-				: paymentsOf(core, node, service, channel, assetId, closedAt);
+				: paymentsOf(core, node, service, channel, assetId);
 		return [
 			{
 				channel,

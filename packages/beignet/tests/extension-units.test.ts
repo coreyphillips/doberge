@@ -30,6 +30,7 @@ import {
 	offerUnits,
 	settle,
 	standIns,
+	takeBack,
 	START,
 	WAITS
 } from './extension-payments-fixture';
@@ -113,6 +114,7 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 		htlc: StoredHtlc;
 		preimage: Buffer;
 		arrive(): Promise<void>;
+		lose(): Promise<void>;
 	}> => {
 		const { preimage, ...asked } = await asks(c, units);
 		const [id] = offerUnits(c.wallet, asked, [units]);
@@ -122,6 +124,10 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			async arrive(): Promise<void> {
 				settle(c.wallet, asked, id, units);
 				await phase(c, asked.paymentHash, 'paid');
+			},
+			async lose(): Promise<void> {
+				takeBack(c.wallet, asked, id, units);
+				await phase(c, asked.paymentHash, 'lost');
 			}
 		};
 	};
@@ -203,6 +209,20 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			await at(c, 'the balance home', { arriving: 40, onChain: 600 });
 			await home(c, 1, await coinOf(2, 40n), parent);
 			await at(c, 'both home', { onChain: 640 });
+		});
+
+		it('where the payer takes a payment back that this wallet has shown the preimage of', async () => {
+			const c = await open();
+			const { htlc, preimage, lose } = await paidIn(c);
+			round(c, 600n, htlc);
+			says(c, 'FORCE_CLOSED');
+			const late = showing(await coinOf(1, 40n), preimage);
+			claim(c.wallet, c.channelId, 1, late);
+			await at(c, 'claimed', { arriving: 640 });
+			await lose();
+			await at(c, 'taken back', { arriving: 600 });
+			await home(c, 0, await coinOf(2, 600n));
+			await at(c, 'the balance home', { onChain: 600 });
 		});
 
 		it('where the other side closes alone, which pays every claim at once, long before the engine has a payment as ended', async () => {
@@ -396,6 +416,34 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			await home(d, 0, await coinOf(2, 450n));
 			over(d);
 			await at(d, 'over', { onChain: 600 });
+
+			// The other side takes one on the chain, and only a row would say it.
+			const e = await open();
+			round(e, 450n, stored('local', 0, hash, 150n));
+			says(e, 'FORCE_CLOSED');
+			const balance = await coinOf(1, 450n);
+			await home(e, 0, balance);
+			await at(e, 'taken', { sending: 150, onChain: 450 });
+			over(e);
+			await at(e, 'taken, and over', { onChain: 450 });
+			await gone(e, 0, balance);
+			await at(e, 'the block of the balance gone', { arriving: 450 });
+		});
+
+		it('where a payment that was taken comes back all the same, since nobody claimed it on chain in time', async () => {
+			const c = await open();
+			const htlc = await pays(c);
+			round(c, 450n, htlc);
+			says(c, 'FORCE_CLOSED');
+			end(c.wallet, preimageOf(0), [0n]);
+			await phase(c, htlc.paymentHash, 'paid');
+			await at(c, 'paid', { arriving: 450 });
+			c.ends['0'] = 'timed-out';
+			await at(c, 'back', { arriving: 600 });
+			await home(c, 1, await coinOf(1, 150n, 355n, TIP, EXPIRY));
+			await at(c, 'its claim home', { arriving: 450, onChain: 150 });
+			await home(c, 0, await coinOf(2, 450n));
+			await at(c, 'all of it', { onChain: 600 });
 		});
 
 		it('where a payment that failed is made again elsewhere', async () => {
@@ -537,13 +585,18 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 
 		it('where another copy of the wallet spends them: until the engine calls the close recovered it looks like a block that is gone', async () => {
 			const c = await open();
+			round(c, 450n, await pays(c));
 			says(c, 'FORCE_CLOSED');
-			const coin = await coinOf(1, 600n);
-			await home(c, 0, coin);
-			await put(c.wallet, coin, { spentExternally: true });
-			await at(c, 'spent elsewhere', { arriving: 600 });
+			const balance = await coinOf(1, 450n);
+			const payment = await coinOf(2, 150n, 355n, TIP, EXPIRY);
+			await home(c, 0, balance);
+			await home(c, 1, payment);
+			await put(c.wallet, balance, { spentExternally: true });
+			await at(c, 'one spent elsewhere', { arriving: 450, onChain: 150 });
 			over(c);
-			await at(c, 'over', {});
+			await at(c, 'over', { onChain: 150 });
+			await gone(c, 1, payment);
+			await at(c, 'the block of the other gone', { arriving: 150 });
 		});
 	});
 
@@ -681,16 +734,24 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 							}),
 					...FORCED
 				});
-				expect((await state(booted)).arriving).to.deep.equal([
-					{
-						channelId,
-						assetId: null,
-						unit: null,
-						units: null,
-						since: START,
-						reason: 'RECORDS_UNREADABLE'
-					}
-				]);
+				const row = {
+					channelId,
+					assetId: null,
+					unit: null,
+					units: null,
+					since: START,
+					reason: 'RECORDS_UNREADABLE'
+				};
+				expect((await state(booted)).arriving).to.deep.equal([row]);
+				// Once it is over only a claim can come that has lost its block.
+				const coin = await put(booted, await coinOf(1, 600n));
+				claim(booted, channelId, 0, coin, 1);
+				Object.assign(booted.node.channels[0].info, { closeRecovered: true });
+				expect((await state(booted)).arriving).to.deep.equal([]);
+				claim(booted, channelId, 0, coin);
+				const { arriving, onChain } = await state(booted);
+				expect(arriving).to.deep.equal([row]);
+				expect(onChain.assets).to.deep.equal([]);
 			}
 			// Nobody can say what is home either.
 			const booted = await up();
