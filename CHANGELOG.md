@@ -20,15 +20,21 @@ together under one version.
   channel choose as before.
 - A transfer that the network refuses for its fee is no longer stuck. `send`,
   `burn` and `consolidate` take it back and throw the new code
-  `ERR_WALLET_FEE_TOO_LOW`, and it can be made again at a higher rate.
-  `cancel(id)` takes one that was queued. Should the refused one come out after
-  all, it is finished like any other, and only one of the two can confirm
+  `ERR_WALLET_FEE_TOO_LOW` with its ID in `details.id`, and it can be made again
+  at a higher rate. `cancel(id)` takes one that was queued. Should the refused
+  one come out after all, it is finished like any other. The same payment, made
+  again to the same address before that, cannot confirm beside it. Nothing keeps
+  back one that is made after that, so **look at the state of the first before
+  you pay again**
   ([when the network refuses the fee](docs/beignet.md#when-the-network-refuses-the-fee)).
   A `TransferWallet` of your own throws that code from `broadcast`. A mint that
   is refused throws it too, and before both threw `ERR_BEIGNET_WALLET`.
+- A transfer whose coin is spent elsewhere, or on no chain any more, can be
+  cancelled. It held its units for good. Each try to send it now fails with the
+  new code `ERR_WALLET_INPUT_GONE`, where it had `ERR_BEIGNET_WALLET`.
 - `reconcile()` gives back what a cancelled transfer still holds where the app
-  stopped inside the cancel. Its units were left reserved until `cancel(id)` was
-  called again.
+  stopped inside the cancel, its coin too. Both were left reserved until
+  `cancel(id)` was called again.
 - **A chain server that does not answer takes no units out of the balance any
   more.** A block header that could not be read counted as a block that was
   replaced. So the payouts of a closed channel, the units that a recovery had

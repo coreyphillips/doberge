@@ -222,6 +222,24 @@ const paysAlready = (by: string): TapError =>
 		`the cancelled transfer ${by} is out after all, and this one could pay a second time`,
 		{ details: { by } }
 	);
+/** Why `id` can never confirm. */
+const overtaken = (id: string, by: string): TapError =>
+	new TapError(
+		E.ParcelOvertaken,
+		`transfer ${by} spent the same units or fee coin and is confirmed, so ${id} never can: cancel it`,
+		{ details: { by } }
+	);
+/** The code with which the network refused a transaction, if `error` says so. */
+const refusalOf = (
+	error: unknown
+): NonNullable<SendParcel['refusedWith']> | undefined =>
+	([WalletErrorCode.FeeTooLow, WalletErrorCode.InputGone] as const).find(
+		(code) => isTapError(error, code)
+	);
+/** Whether `p` pays an address that `x` pays, or burns the asset that `x` burns. */
+const paysAgain = (p: SendParcel, x: SendParcel): boolean =>
+	p.addresses.some((a) => x.addresses.includes(a)) ||
+	(!!p.burn && p.burn.assetId === x.burn?.assetId);
 const recordKey = (
 	a: Pick<OwnedAssetRecord, 'assetId' | 'scriptKey' | 'anchorOutPoint'>
 ): string => `${a.assetId}:${a.scriptKey}:${a.anchorOutPoint}`;
@@ -646,6 +664,15 @@ export class Freighter {
 	 */
 	private enqueue(p: SendParcel): Promise<SendParcel> {
 		return this.locked(async () => {
+			const needs = this.needs(p);
+			const cancelled = (
+				await this.parcelsWhere({ mayBeOutOnly: true })
+			).filter(({ inputs }) =>
+				inputs?.some(
+					(a) => needs.has(a.assetId) || needs.has(`group:${a.groupKey}`)
+				)
+			);
+			if (cancelled.length) p.madeAfter = cancelled.map(({ id }) => id);
 			try {
 				await this.save(p);
 			} catch (error) {
@@ -785,15 +812,17 @@ export class Freighter {
 	 * and its assets and fee inputs are released for other sends. Cancelling
 	 * a cancelled parcel repeats only the idempotent releases.
 	 *
-	 * A parcel past that is taken only if advancing it fails with one of three
+	 * A parcel past that is taken only if advancing it fails with one of four
 	 * codes. ERR_VM_SPLIT_TREE_V1_REQUIRED: an earlier version made it, its
 	 * transaction is not out, and it is not sent any more.
 	 * ERR_TAPFREIGHTER_PARCEL_OVERTAKEN: another transfer of this wallet
 	 * spent the same units and is confirmed. ERR_WALLET_FEE_TOO_LOW: the
-	 * network refused it for its fee, and the chain does not show it. Such a
-	 * cancel is not the end of it: a chain server that has just started, or is
-	 * a block behind, does not show a transaction that is out, and one that
-	 * refused it can still hand it on. reconcile() looks for it.
+	 * network refused it for its fee. ERR_WALLET_INPUT_GONE: the coin that
+	 * pays for it is gone. The last two only while the chain shows its units
+	 * as unspent. Such a cancel is not the end of it: a chain server that has
+	 * just started, or is a block behind, does not show a transaction that is
+	 * out, and one that refused it can still hand it on. reconcile() looks for
+	 * it.
 	 */
 	cancel(id: string): Promise<SendParcel> {
 		return this.locked(() => this.abandon(id, true), `send:${id}`);
@@ -864,7 +893,17 @@ export class Freighter {
 		id: string,
 		target: SendState = SendState.Complete
 	): Promise<SendParcel> {
-		return this.locked(() => this.step(id, target), `send:${id}`);
+		return this.locked(async () => {
+			try {
+				return await this.step(id, target);
+			} catch (error) {
+				// The caller is told that another pays already. In the queue this
+				// one could still go out later, once that one has ended.
+				if (isTapError(error, E.ReservationConflict) && error.details?.by)
+					await this.abandon(id, false, error);
+				throw error;
+			}
+		}, `send:${id}`);
 	}
 	/** Runs under the parcel's send lock. */
 	private async step(id: string, target: SendState): Promise<SendParcel> {
@@ -923,6 +962,7 @@ export class Freighter {
 					if (!p.signedTx) fail(E.InvalidState);
 					// Another version of this wallet may have verified it.
 					this.checkSplitTrees(this.packets(p));
+					await this.checkMadeAfter(p);
 					p.state = SendState.Broadcast;
 					await this.save(p);
 					break;
@@ -1157,15 +1197,14 @@ export class Freighter {
 	 * mark goes when its proof verifies. Anchors held by a parcel short of
 	 * Complete are left alone, and so are anchors with a reserved record:
 	 * whoever reserved it, a parcel or a channel funding, is spending that
-	 * anchor and will record it. Units that a cancelled parcel still holds,
-	 * after a stop inside cancel(), are given back. Hosts can run this at
-	 * startup and on each new block. Returns the records it changed.
+	 * anchor and will record it. What a cancelled parcel still holds, after a
+	 * stop inside cancel(), is given back. Hosts can run this at startup and on
+	 * each new block. Returns the records it changed.
 	 *
 	 * Before that it looks for the transaction of every parcel cancelled at or
-	 * past Broadcast. One that is out after all goes back to WaitTxConf,
-	 * whoever holds its units now, and resume() follows it to its end. One
-	 * that the network refused for its fee is looked for until another
-	 * transfer over its units is minConfirmations deep.
+	 * past Broadcast, until another transfer over its units is reorgSafeDepth
+	 * deep. One that is out after all goes back to WaitTxConf, whoever holds
+	 * its units now, and resume() follows it to its end.
 	 */
 	async reconcile(): Promise<OwnedAssetRecord[]> {
 		const changed = new Map<string, OwnedAssetRecord>();
@@ -1232,7 +1271,7 @@ export class Freighter {
 		for (const [index, { pkScript }] of tx.txOut.entries())
 			out ||= await this.cfg.chain.isAnchorUnspent({ hash, index }, pkScript);
 		if (!out) {
-			if (p.feeRefused && (await this.overtakenBy(p))) {
+			if (await this.overtakenBy(p, this.safeDepth)) {
 				delete p.mayBeOut;
 				await this.save(p);
 			}
@@ -1240,7 +1279,7 @@ export class Freighter {
 		}
 		p.state = SendState.WaitTxConf;
 		delete p.mayBeOut;
-		delete p.feeRefused;
+		delete p.refusedWith;
 		delete p.error;
 		await this.save(p);
 		const inputs = reservable(p);
@@ -1328,10 +1367,10 @@ export class Freighter {
 		}
 	}
 	/**
-	 * Looks once more for every cancelled transfer over units that this parcel
-	 * could take. One that is out after all is followed to its end, and this
-	 * one is refused instead of paying a second time. Runs under this parcel's
-	 * lock.
+	 * Looks once more for every cancelled transfer that this parcel pays again
+	 * or whose units it could take. One that is out after all is followed to
+	 * its end, and this one is refused instead of paying a second time. Runs
+	 * under this parcel's lock.
 	 */
 	private async lookForCancelled(p: SendParcel): Promise<void> {
 		const cancelled = await this.parcelsWhere({ mayBeOutOnly: true });
@@ -1339,10 +1378,32 @@ export class Freighter {
 		const wanted = new Set(
 			(await this.candidates(this.needs(p))).map((a) => a.anchorOutPoint)
 		);
-		for (const { id, inputs } of cancelled) {
-			if (!inputs?.some((a) => wanted.has(a.anchorOutPoint))) continue;
+		for (const x of cancelled) {
+			const { id, inputs } = x;
+			if (
+				!paysAgain(p, x) &&
+				!inputs?.some((a) => wanted.has(a.anchorOutPoint))
+			)
+				continue;
 			await this.locked(() => this.putBack(id), `send:${id}`);
 			if ((await this.getParcel(id)).state !== SendState.Cancelled)
+				throw paysAlready(id);
+		}
+	}
+	/**
+	 * Refuses `p` if a cancelled transfer that it was made after has been taken
+	 * up again, by whichever look: both could pay the same. Two that spend the
+	 * same unit cannot.
+	 */
+	private async checkMadeAfter(p: SendParcel): Promise<void> {
+		const own = new Set(p.inputs?.map((a) => a.anchorOutPoint));
+		for (const id of p.madeAfter ?? []) {
+			const x = await this.stores.parcels.getParcel(id);
+			if (
+				x &&
+				x.state !== SendState.Cancelled &&
+				!x.inputs?.some((a) => own.has(a.anchorOutPoint))
+			)
 				throw paysAlready(id);
 		}
 	}
@@ -1385,6 +1446,9 @@ export class Freighter {
 		};
 		const addrs = p.addresses.map((a) => decodeAddress(a));
 		const needs = this.needs(p);
+		// In this order: one that is put back in between is missed by neither.
+		const cancelled = await this.parcelsWhere({ mayBeOutOnly: true });
+		await this.checkMadeAfter(p);
 		const candidates = await this.candidates(needs);
 		const reserved = await this.heldAnchors(p.id);
 		const excluded = new Set(p.selection?.excludeScriptKeyTypes ?? []);
@@ -1518,7 +1582,8 @@ export class Freighter {
 							})
 						).length - 1
 					);
-			const cancelled = await this.parcelsWhere({ mayBeOutOnly: true });
+			const spends = (x: SendParcel, a: OwnedAssetRecord): boolean =>
+				!!x.inputs?.some((i) => i.anchorOutPoint === a.anchorOutPoint);
 			for (const [id, need] of needs) {
 				let total = 0n;
 				const ordered = (
@@ -1535,21 +1600,17 @@ export class Freighter {
 					total += BigInt(a.amount);
 				};
 				// A cancelled transfer that may be out is kept from being paid
-				// beside this one: one of its units goes into this, unless another
-				// that goes on spends one.
-				for (const { id: by, inputs } of cancelled) {
-					const its = (a: OwnedAssetRecord): boolean =>
-						!!inputs?.some((i) => i.anchorOutPoint === a.anchorOutPoint);
-					if (selected.some(its) || candidates.some((a) => its(a) && heldBy(a)))
-						continue;
-					for (const a of ordered(its)) {
+				// beside this one: one of its units goes into this.
+				for (const x of cancelled) {
+					if (selected.some((a) => spends(x, a))) continue;
+					for (const a of ordered((r) => spends(x, r))) {
 						if (await usable(a)) {
 							take(a);
 							break;
 						}
 						// Spent since the last look, so perhaps by that transfer.
 						if (!a.spentExternally && !mixed.has(a.anchorOutPoint))
-							throw paysAlready(by);
+							throw paysAlready(x.id);
 					}
 				}
 				for (const a of ordered(() => true)) {
@@ -1578,6 +1639,15 @@ export class Freighter {
 						id
 					);
 				}
+			}
+			for (const x of cancelled) {
+				if (selected.some((a) => spends(x, a))) continue;
+				const held = candidates.some((a) => spends(x, a) && heldBy(a));
+				if (await this.couldBeBeside(p, selected, x, held))
+					fail(
+						E.ReservationConflict,
+						`others have the units of the cancelled transfer ${x.id}, which may still come out`
+					);
 			}
 		}
 		const chosen = selected.map((a) => ({
@@ -1748,12 +1818,15 @@ export class Freighter {
 	 * at or past Broadcast. After a reorganisation it may be `p` that is on
 	 * the chain, so the block is looked at again.
 	 */
-	private async overtakenBy(p: SendParcel): Promise<string | undefined> {
+	private async overtakenBy(
+		p: SendParcel,
+		depth = this.depth
+	): Promise<string | undefined> {
 		const spent = new Set<string>();
 		for (const a of p.inputs ?? [])
 			if (!a.spent && (await this.asset(a))?.spent) spent.add(a.anchorOutPoint);
 		for (const x of await this.parcelsOver(spent))
-			if (x.block && (await this.buried(x.block))) return x.id;
+			if (x.block && (await this.buried(x.block, depth))) return x.id;
 		return undefined;
 	}
 	/**
@@ -1778,13 +1851,44 @@ export class Freighter {
 				return x.id;
 		return undefined;
 	}
+	/**
+	 * Whether `p` could be paid beside the cancelled `x`, though none of its
+	 * `units` is one of `x`. Not where another transfer that is out, and can no
+	 * longer be let go of, spends one: then `x` can only confirm in the place
+	 * of that. It still can, so a second payment of the same has to wait until
+	 * nobody looks for `x` any more, unless it spends what that other one left
+	 * and so cannot confirm without it. `held` says that others hold units of
+	 * `x`.
+	 */
+	private async couldBeBeside(
+		p: SendParcel,
+		units: OwnedAssetRecord[],
+		x: SendParcel,
+		held: boolean
+	): Promise<boolean> {
+		const again = paysAgain(p, x);
+		if (!held && !again) return false;
+		const anchors = new Set(x.inputs?.map((a) => a.anchorOutPoint));
+		const out = (await this.parcelsOver(anchors)).filter(
+			({ state }) =>
+				state >= SendState.Broadcast && state !== SendState.Cancelled
+		);
+		const own = new Set(units.map((a) => a.anchorOutPoint));
+		for (const { proofs } of out)
+			if (proofs?.some((f) => own.has(f.locator.anchorOutPoint))) return false;
+		if (again) return held || out.length > 0;
+		for (const y of out)
+			if (y.state > SendState.WaitTxConf || !(await this.cancellable(y)))
+				return false;
+		return true;
+	}
 	/** Whether cancel() takes a parcel at or past Broadcast. */
 	private async cancellable(p: SendParcel): Promise<boolean> {
 		if (p.state > SendState.WaitTxConf) return false;
 		return (
 			(await this.excludedBy(p)) !== undefined ||
 			(await this.outdated(p)) === 'unsent' ||
-			(!!p.feeRefused && !(await this.spentAnchor(this.packets(p))))
+			(!!p.refusedWith && !(await this.spentAnchor(this.packets(p))))
 		);
 	}
 	/** The first anchor that `packets` spend and the chain lists as spent. */
@@ -1806,6 +1910,8 @@ export class Freighter {
 		return undefined;
 	}
 	private async reserve(p: SendParcel): Promise<void> {
+		const by = await this.overtakenBy(p);
+		if (by) throw overtaken(p.id, by);
 		const spent = await this.spentAnchor(this.packets(p));
 		if (spent) fail(E.AnchorSpent, spent);
 		const inputs = reservable(p);
@@ -2003,14 +2109,8 @@ export class Freighter {
 	 */
 	private async broadcast(p: SendParcel): Promise<void> {
 		const tx = decodeTx(unhex(p.signedTx ?? fail(E.InvalidState)));
-		const overtaken = (by: string): TapError =>
-			new TapError(
-				E.ParcelOvertaken,
-				`transfer ${by} spent the same units or fee coin and is confirmed, so ${p.id} never can: cancel it`,
-				{ details: { by } }
-			);
 		const by = await this.overtakenBy(p);
-		if (by) throw overtaken(by);
+		if (by) throw overtaken(p.id, by);
 		const outdated = await this.outdated(p);
 		if (outdated === 'unsent')
 			throw new TapError(
@@ -2023,18 +2123,29 @@ export class Freighter {
 			} catch (err) {
 				await this.protect(p, tx).catch(() => undefined);
 				const other = await this.excludedBy(p).catch(() => undefined);
-				if (other) throw overtaken(other);
-				await this.markFee(p, isTapError(err, WalletErrorCode.FeeTooLow));
-				throw err;
+				if (other) throw overtaken(p.id, other);
+				const code = refusalOf(err);
+				await this.noteRefusal(p, code);
+				if (!code) throw err;
+				throw new TapError(
+					code,
+					code === WalletErrorCode.FeeTooLow
+						? `the network does not take transfer ${p.id} at its fee now`
+						: `an input of transfer ${p.id} is spent or on no chain`,
+					{ cause: err, details: { ...(err as TapError).details, id: p.id } }
+				);
 			}
-		await this.markFee(p, false);
+		await this.noteRefusal(p, undefined);
 		await this.protect(p, tx);
 	}
-	/** Stores whether the last attempt to broadcast a transfer was refused for its fee. */
-	private async markFee(p: SendParcel, refused: boolean): Promise<void> {
-		if (refused === !!p.feeRefused) return;
-		if (refused) p.feeRefused = true;
-		else delete p.feeRefused;
+	/** Stores how the last attempt to broadcast a transfer was refused, if it was. */
+	private async noteRefusal(
+		p: SendParcel,
+		code: SendParcel['refusedWith']
+	): Promise<void> {
+		if (p.refusedWith === code) return;
+		if (code) p.refusedWith = code;
+		else delete p.refusedWith;
 		await this.save(p);
 	}
 	private async protect(p: SendParcel, tx: MsgTx): Promise<void> {
@@ -2163,18 +2274,21 @@ export class Freighter {
 		return out;
 	}
 	/**
-	 * Whether `b` is on the best chain and minConfirmations deep now. A
-	 * resumed parcel may have confirmed under a smaller depth, or the chain
-	 * may have changed since.
+	 * Whether `b` is on the best chain and `depth` deep now, minConfirmations
+	 * unless said. A resumed parcel may have confirmed under a smaller depth,
+	 * or the chain may have changed since.
 	 */
-	private async buried(b: NonNullable<SendParcel['block']>): Promise<boolean> {
+	private async buried(
+		b: NonNullable<SendParcel['block']>,
+		depth = this.depth
+	): Promise<boolean> {
 		const { chain } = this.cfg;
 		const header = decodeBlockHeader(unhex(b.header));
 		if ((await blockStanding(chain, header, b.height)) !== 'there')
 			return false;
 		return (
-			(await chain.currentHeight()) - b.height + 1 >= this.depth &&
-			(await provenDepth(chain, header, b.height, this.depth))
+			(await chain.currentHeight()) - b.height + 1 >= depth &&
+			(await provenDepth(chain, header, b.height, depth))
 		);
 	}
 	/**
@@ -2294,6 +2408,12 @@ export class Freighter {
 		for (const x of await this.parcelsOver(before))
 			for (const f of x.proofs ?? [])
 				await this.markSpentExternally(f.locator.anchorOutPoint, true);
+		// Another that has reserved them can never confirm. Its coin goes back
+		// before they do: by its units reconcile() finds what a stop inside
+		// cancel() left.
+		for (const { reservedBy } of inputs)
+			if (reservedBy && reservedBy !== p.id)
+				await this.cfg.wallet.releaseFunding?.(`send:${reservedBy}`);
 		for (const a of inputs)
 			await this.stores.assets.putAsset({
 				...a,

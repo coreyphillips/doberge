@@ -402,7 +402,7 @@ up.
 
 A server whose mempool is full takes nothing below a minimum of its own, which
 can lie a little above an estimate. The adapter throws `ERR_WALLET_FEE_TOO_LOW`
-then.
+then, and `details.id` is the ID of the transfer.
 
 - `send`, `burn` and `consolidate` cancel the transfer before they throw. Its
   units and its coin are free, and it can be made again at a higher rate.
@@ -411,16 +411,44 @@ then.
   well, but cannot be cancelled once it is signed.
 - A server that refused a transaction can still hand it on later. The wallet
   keeps a cancelled transfer whole, with its proofs, and `reconcile()` looks
-  for it until another transfer of its units is `minConfirmations` deep. If it
+  for it until another transfer of its units is `reorgSafeDepth` deep. If it
   comes out, [it is finished like any other](#units-in-the-older-proof-format),
   and the other one can be cancelled.
-- The next transfer of the asset spends units of the cancelled one, so that
-  only one of the two can confirm. Where the cancelled one is out by then, the
-  next is refused with `ERR_TAPFREIGHTER_RESERVATION_CONFLICT` and the id of the
-  cancelled one in `details.by`: that one pays already.
+
+So a payment that was refused can still go through. An app that makes it a
+second time takes care not to pay twice:
+
+- **Look at the first one before that:** `getParcel(id)`, with the ID from
+  `details.id`. Once `reconcile()` has found it, it is no longer `Cancelled`. It
+  is a transfer like any other then, and one that is made after that goes out
+  beside it.
+- A transfer that is made while the first is `Cancelled` spends one of its
+  units, so that only one of the two can confirm. If the first is out by the
+  time the second chooses its units, the second is cancelled and fails with
+  `ERR_TAPFREIGHTER_RESERVATION_CONFLICT`. `details.by` is the ID of the first:
+  that one pays already.
+- Where other transfers have all the units of the first, the second fails with
+  the same code, but without `details.by`. `send` takes it back then, and one in
+  the queue stays there. A transfer that you show to your user before it is sent
+  has units too, so cancel it before you make another.
+- Once one of those others is out, a payment to anybody else goes through with
+  other units. One to the same address goes through only with units that came
+  back from that one. With others it fails, and so does another burn of the
+  asset, until that one is `reorgSafeDepth` deep, about an hour on mainnet:
+  until then the first could take its place. Tell your user that the first try
+  may still go through, and to try again later.
+- The wallet knows a second payment only by its address. A new address for the
+  same payment counts as a payment to somebody else and does not wait, so wait
+  yourself before you pay to one.
 - A host that names the inputs of a transfer (`selection.inputs`) names one of
-  the cancelled one's among them. Until such a transfer has confirmed, the
-  cancelled one is no proof that nothing was paid.
+  the first one's among them. The wallet does not add one.
+
+A transfer can also lose the coin that pays for it. It was out and left the
+mempool, and another transaction has spent the coin since, or the coin came from
+one that is gone itself. Each try to send it then fails with
+`ERR_WALLET_INPUT_GONE`, again with `details.id`. Nothing cancels it by itself.
+`cancel(id)` takes it as long as the chain shows its units as unspent, and
+`reconcile()` looks for it as above.
 
 ### A ceiling for one transaction
 

@@ -1196,11 +1196,22 @@ export class BeignetWallet implements AnchorWallet {
 					.txid(proof.decodeTx(Buffer.from(known.value.hex, 'hex')))
 					.equals(proof.txid(tx))
 			) {
-				if (/(min relay|mempool min) fee not met/i.test(result.error.message))
+				const { error } = result;
+				if (
+					/(min relay|mempool min) fee not met|mempool full/i.test(
+						error.message
+					)
+				)
 					throw new TapError(
 						WalletErrorCode.FeeTooLow,
 						'the network takes no transaction with such a low fee now',
-						{ cause: result.error }
+						{ cause: error }
+					);
+				if (/bad-txns-inputs-missingorspent/i.test(error.message))
+					throw new TapError(
+						WalletErrorCode.InputGone,
+						'an input of the transaction is spent or on no chain',
+						{ cause: error }
 					);
 				unwrap(result);
 			}
