@@ -5,6 +5,41 @@ together under one version.
 
 ## Unreleased
 
+- **The bitcoin that lies on units pays for sending them.** A send, a burn or a
+  consolidation takes a coin of the wallet only for what the spent outputs do
+  not cover. Units that came back from a channel can be sent from a wallet that
+  has no coin, and what is left over comes back as an ordinary one. Before, each
+  transfer needed a free coin of more than 2,000 times the fee rate, whatever
+  lay on the units. Where bitcoin is short, `missingSatoshis` in the `details`
+  of `ERR_BEIGNET_FUNDING` says how much
+  ([what pays for a transfer](docs/beignet.md#what-pays-for-a-transfer)).
+- **A transfer of units no longer spends every free coin of the wallet.** It
+  followed the wallet's coin preference, which joins all of them unless the app
+  chose another, and paid for each. Now it takes the smallest coin that is
+  enough, and the preference has no part in it. A mint and the funding of a
+  channel choose as before.
+- A transfer that the network refuses for its fee is no longer stuck. `send`,
+  `burn` and `consolidate` take it back and throw the new code
+  `ERR_WALLET_FEE_TOO_LOW` with its ID in `details.id`, and it can be made again
+  at a higher rate. `cancel(id)` takes one that was queued: cancel it before you
+  send the next. Should the refused one come out after all, it is finished like
+  any other. The same payment, made again to the same address before that, cannot
+  confirm beside it. If you made it before the cancel, to show it to your user,
+  it can fail with `details.cancelled`, and has to be made once more. Nothing
+  keeps back one that is made after the first came out, so **look at the state of
+  the first before you pay again**
+  ([when the network refuses the fee](docs/beignet.md#when-the-network-refuses-the-fee)).
+  A `TransferWallet` of your own throws that code from `broadcast`. A mint that
+  is refused throws it too, and before both threw `ERR_BEIGNET_WALLET`.
+- A transfer whose coin is spent elsewhere, or on no chain any more, can be
+  cancelled. It held its units for good. Each try to send it now fails with the
+  new code `ERR_WALLET_INPUT_GONE`, where it had `ERR_BEIGNET_WALLET`.
+- `reconcile()` gives back what a cancelled transfer still holds where the app
+  stopped inside the cancel, its coin too. Both were left reserved until
+  `cancel(id)` was called again.
+- Where a reorganisation puts one transfer in the place of another, what later
+  ones had made of the lost one's units is out of the balance too. It stayed in,
+  and `reconcile()` and each send failed because of it.
 - **A chain server that does not answer takes no units out of the balance any
   more.** A block header that could not be read counted as a block that was
   replaced. So the payouts of a closed channel, the units that a recovery had

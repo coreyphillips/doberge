@@ -62,5 +62,19 @@ export const WalletErrorCode = {
 	 * fee inputs are released, and the batch or parcel stays where it was
 	 * until it is cancelled.
 	 */
-	FeeAboveLimit: 'ERR_WALLET_FEE_ABOVE_LIMIT'
+	FeeAboveLimit: 'ERR_WALLET_FEE_ABOVE_LIMIT',
+	/**
+	 * Thrown by broadcast when the network relays nothing at such a low fee
+	 * now. send(), burn() and consolidate() take the transfer back, and it can
+	 * be made again at a higher rate. One that was queued stays, to be sent
+	 * again or cancelled. For a transfer the flow adds its ID as `details.id`.
+	 */
+	FeeTooLow: 'ERR_WALLET_FEE_TOO_LOW',
+	/**
+	 * Thrown by broadcast when an input of the transaction is spent or on no
+	 * chain. If the units of a transfer are unspent then, its coin is gone, and
+	 * cancel() takes it. It also takes one whose units came from a transfer that
+	 * another has overtaken. The flow adds its ID as `details.id`.
+	 */
+	InputGone: 'ERR_WALLET_INPUT_GONE'
 } as const;

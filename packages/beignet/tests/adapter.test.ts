@@ -1174,22 +1174,22 @@ describe('Beignet adapter with an actual Wallet', function () {
 				).to.deep.equal([...made.ids].sort());
 			});
 
-			it("keeps the wallet's preference for a transfer that is no channel's funding", async () => {
+			it("takes one coin where one pays for a transfer that is no channel's funding, whatever the wallet prefers", async () => {
 				const made = await withCoins([
 					[40_000, 1],
 					[30_000, 1]
 				]);
-				// The default consolidate takes both, though each pays alone.
-				const all = await anchor.fundTransfer(made.tpl, 2, 'ordinary');
-				expect(coinsOf(all.psbt, made)).to.deep.equal([...made.ids].sort());
-				// Under small, the smaller one, where large would take the other:
-				// a retry from the two coins it reserved, as before.
-				wallet.updateCoinSelectPreference(ECoinSelectPreference.small);
-				const retried = await anchor.fundTransfer(made.tpl, 2, 'ordinary');
-				expect(coinsOf(retried.psbt, made)).to.deep.equal([made.ids[1]]);
-				await anchor.releaseFunding('ordinary');
-				const one = await anchor.fundTransfer(made.tpl, 2, 'ordinary-small');
-				expect(coinsOf(one.psbt, made)).to.deep.equal([made.ids[1]]);
+				for (const preference of [
+					wallet.coinSelectPreference,
+					ECoinSelectPreference.large
+				]) {
+					wallet.updateCoinSelectPreference(preference);
+					const one = await anchor.fundTransfer(made.tpl, 2, 'ordinary');
+					expect(coinsOf(one.psbt, made)).to.deep.equal([made.ids[1]]);
+					// So does a retry, at a higher rate too.
+					const retried = await anchor.fundTransfer(made.tpl, 5, 'ordinary');
+					expect(coinsOf(retried.psbt, made)).to.deep.equal([made.ids[1]]);
+				}
 			});
 
 			it('funds from the one coin that pays, where its change would be 294 to 329 sat: the fee takes the change', async () => {
@@ -1343,44 +1343,29 @@ describe('Beignet adapter with an actual Wallet', function () {
 				expect(Psbt.fromBase64(funded.psbt).txOutputs).to.have.length(1);
 			});
 
-			it("pads no transfer that is no channel's funding by the anchors' extra fee: under large it takes the one coin and is refused, as before", async () => {
+			it("pays the fee of a transfer that is no channel's funding from a further coin where one is a sat short, and gives it what would be dust", async () => {
 				const made = await foreignAnchor();
 				made.tpl.tx.txOut[0].value = 100_000n;
-				// The wallet that pays the extra fee from a further coin, above.
-				const a = 100_000 + oneCoinFee(made) + 50;
-				await holding(made, [
-					[a, 1],
-					[50_000, 1]
-				]);
-				wallet.updateCoinSelectPreference(ECoinSelectPreference.large);
-				const refusal = await refusalOf(() =>
-					anchor.fundTransfer(made.tpl, 10, 'extra-fee-ordinary')
-				);
-				expect(refusal.code).to.equal('ERR_BEIGNET_FUNDING');
-				expect(refusal.message).to.include(
-					'insufficient funds for additional anchor fees'
-				);
-			});
-
-			it("leaves an ordinary transfer's small change as it was: under large, a change of 294 to 329 sat after the anchors' fee is still refused", async () => {
-				const made = await foreignAnchor();
-				made.tpl.tx.txOut[0].value = 100_000n;
-				// The wallet whose channel funding gives its 300 sat change to
-				// the fee, above. An ordinary transfer pads by nothing, so the
-				// anchors' extra fee comes out of the change, as before.
-				const a = 100_000 + 270 + oneCoinFee(made) + 300;
-				await holding(made, [
-					[a, 1],
-					[50_000, 1]
-				]);
-				wallet.updateCoinSelectPreference(ECoinSelectPreference.large);
-				const refusal = await refusalOf(() =>
-					anchor.fundTransfer(made.tpl, 10, 'small-change-ordinary')
-				);
-				expect(refusal.code).to.equal('ERR_BEIGNET_FUNDING');
-				expect(refusal.message).to.include(
-					'insufficient wallet change for the anchor fee'
-				);
+				// 180 vB with one coin, 211 with a change output of 294 sats at least.
+				for (const [value, coins, outputs] of [
+					[101_469, 2, 2],
+					[101_470, 1, 1],
+					[102_073, 1, 1],
+					[102_074, 1, 2]
+				]) {
+					const ids = await holding(made, [
+						[value, 1],
+						[50_000, 1]
+					]);
+					const name = `ordinary-${value}`;
+					const funded = await anchor.fundTransfer(made.tpl, 10, name);
+					expect(coinsOf(funded.psbt, made)).to.deep.equal(
+						ids.slice(0, coins).sort()
+					);
+					const { txOutputs } = Psbt.fromBase64(funded.psbt);
+					expect(txOutputs).to.have.length(outputs);
+					await anchor.releaseFunding(name);
+				}
 			});
 
 			it("never drops a template's own output below 330 sat from a channel funding: one of 300 sat to a P2WPKH script is refused, as before", async () => {

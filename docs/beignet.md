@@ -106,15 +106,16 @@ The examples in [`run.ts`](../examples/run.ts) assert:
    completing both from its SQLite stores reopened in the main process.
 
 [`interop.cjs`](../examples/interop.cjs) checks interoperability with the
-stack's tapd: each side verifies mints and ownership proofs of the other, and
-V1, V2 and grouped sends go both ways. It is the last part of
+stack's tapd: each side verifies mints and ownership proofs of the other, V1, V2
+and grouped sends go both ways, and so do units that [pay for their own
+send](#what-pays-for-a-transfer). It is the last part of
 `npm run regtest`. All examples import the public packages and are
 independent of the unit-test fixtures. A failed assertion produces a nonzero
 exit code.
 The seven scenarios use a P2PKH wallet and a wrapped SegWit wallet, so signed
 fee inputs also exercise changes to the transaction ID. The interoperability
-wallet uses native SegWit. Adapter tests additionally cover P2TR fee inputs
-and change.
+wallet uses native SegWit, and the one whose units pay for themselves P2TR.
+Adapter tests additionally cover P2TR fee inputs and change.
 
 `npm run regtest:stop` stops only this Compose project and preserves its
 volumes. A later run reuses the chain. Use fresh temporary seeds for examples;
@@ -343,10 +344,10 @@ rate taken from tapd code by 250. `finalize` throws
 zero, and leaves the batch pending. `send` and `burn` throw
 `ERR_TAPFREIGHTER_INVALID_REQUEST` for the same rates.
 
-The adapter funds a padded temporary output and returns the excess to change
-before signing. That skips Beignet's own check that a fee is at most half
-the amount sent, so the adapter applies two limits of its own. Set them in
-the `createBeignetAdapter` options or the `BeignetWallet` constructor.
+Beignet holds the fee of an ordinary send to half the amount sent. A mint or a
+transfer moves few sats, so that is not asked of it, and the adapter applies
+two limits of its own. Set them in the `createBeignetAdapter` options or the
+`BeignetWallet` constructor.
 
 | Option       | Default     | Refuses                                     |
 | ------------ | ----------- | ------------------------------------------- |
@@ -362,6 +363,102 @@ so before signing, and a refused attempt holds no fee inputs.
 A send the adapter refuses is cancelled, as any send that fails before
 broadcast is. A refused mint stays frozen with the rate it was given. Cancel
 it and queue its seedlings again, or raise the limit and call `resume`.
+
+### What pays for a transfer
+
+The bitcoin that lies on units pays for sending them. A minted output holds
+1,000 sats by default, and the sweep of a channel that was closed by force holds
+all that was the wallet's there. What the spent outputs hold beyond the 1,000
+sats of each new one pays the fee of a send, a burn or a consolidation:
+
+- Where that is enough, the transaction spends nothing else. A wallet without a
+  coin can send.
+- Where it is not, a coin of the wallet pays what is missing: the smallest one
+  that is enough, or the largest first where none is. Unconfirmed coins are
+  taken only where the confirmed ones do not do. The wallet's coin preference
+  has no part in it.
+- A frozen coin is never taken, whoever froze it.
+- What is left over comes back as an ordinary coin, in the last output. Where it
+  would be dust (less than 294 sats on a native SegWit address), the fee takes
+  it, and `fee` says so.
+- Beignet's own list of transactions knows nothing of the units' outputs. It
+  shows a transfer that took no coin as bitcoin received, or not at all where
+  nothing is left over.
+
+Below 2 sat/vB Beignet prices a transaction as one of 256 vbytes at least. So
+does the adapter, as far as what is left over goes, but it takes no coin for it.
+
+A transfer that is short of bitcoin fails with `ERR_BEIGNET_FUNDING`. In its
+`details`, `missingSatoshis` is what one more coin, on an address of the wallet's
+own type, has to hold for the same transfer to go through, and `keptSatoshis` is
+what lies on frozen coins.
+
+A transaction that is out cannot be replaced
+([#48](https://github.com/coreyphillips/doberge/issues/48)), and one without
+change has no output of the wallet's that a second one could spend to speed it
+up.
+
+### When the network refuses the fee
+
+A server whose mempool is full takes nothing below a minimum of its own, which
+can lie a little above an estimate. The adapter throws `ERR_WALLET_FEE_TOO_LOW`
+then, and `details.id` is the ID of the transfer.
+
+- `send`, `burn` and `consolidate` cancel the transfer before they throw. Its
+  units and its coin are free, and it can be made again at a higher rate.
+- One that was queued, or that `resume()` carries on, stays where it is. The
+  next call sends it again, and `cancel(id)` takes it. A mint is sent again as
+  well, but cannot be cancelled once it is signed.
+- A server that refused a transaction can still hand it on later. The wallet
+  keeps a cancelled transfer whole, with its proofs, and `reconcile()` looks
+  for it until another transfer of its units is `reorgSafeDepth` deep. If it
+  comes out, [it is finished like any other](#units-in-the-older-proof-format),
+  and the other one can be cancelled.
+
+So a payment that was refused can still go through. An app that makes it a
+second time takes care not to pay twice:
+
+- **Look at the first one before that:** `getParcel(id)`, with the ID from
+  `details.id`. Once `reconcile()` has found it, it is no longer `Cancelled`. It
+  is a transfer like any other then, and one that is made after that goes out
+  beside it.
+- **Cancel the first one before you send the second,** if it was queued. An app
+  that sends the second while the first still stands has asked for two payments.
+- A transfer that is made while the first is `Cancelled` spends one of its
+  units, so that only one of the two can confirm. If the first is out by the
+  time the second chooses its units, the second is cancelled and fails with
+  `ERR_TAPFREIGHTER_RESERVATION_CONFLICT`. `details.by` is the ID of the first:
+  that one pays already.
+- A second one that you made before you cancelled the first, and that has other
+  units, is cancelled when it should go out. It fails with the same code, and
+  with the ID of the first in `details.by` if that one is out by then. Otherwise
+  the ID is in `details.cancelled`: make the second again. An app that cancels
+  the first before it makes the second is spared this. One that leaves out the
+  kind of the first one's units (`selection.excludeScriptKeyTypes`) fails so
+  too, until it takes that kind.
+- Where other transfers have all the units of the first, the second fails with
+  the same code, but without `details.by`. `send` takes it back then, and one in
+  the queue stays there. A transfer that you show to your user before it is sent
+  has units too, so cancel it before you make another.
+- Once one of those others is out, a payment to anybody else goes through with
+  other units. One to the same address goes through only with units that came
+  back from that one. With others it fails, and so does another burn of the
+  asset, until that one is `reorgSafeDepth` deep, about an hour on mainnet:
+  until then the first could take its place. Tell your user that the first try
+  may still go through, and to try again later.
+- The wallet knows a second payment only by its address. A new address for the
+  same payment counts as a payment to somebody else and does not wait, so wait
+  yourself before you pay to one.
+- A host that names the inputs of a transfer (`selection.inputs`) names one of
+  the first one's among them. The wallet does not add one.
+
+A transfer can also lose the coin that pays for it. It was out and left the
+mempool, and another transaction has spent the coin since, or the coin came from
+one that is gone itself. Each try to send it then fails with
+`ERR_WALLET_INPUT_GONE`, again with `details.id`. Nothing cancels it by itself.
+`cancel(id)` takes it as long as the chain shows its units as unspent, or once
+another transfer has overtaken the one that its units came from, and
+`reconcile()` looks for it as above.
 
 ### A ceiling for one transaction
 
@@ -402,7 +499,9 @@ await tap.freighter.advance(id, tapfreighter.SendState.WaitTxConf);
 await tap.freighter.cancel(id); // releases the assets and the fee inputs
 ```
 
-`fee` is exact: what the inputs hold beyond the outputs. `vsize` is exact
+`fee` is exact: what the inputs hold beyond the outputs. For a send or a burn
+that is not what the wallet's own coins lose, since [the bitcoin on the units
+pays first](#what-pays-for-a-transfer). `vsize` is exact
 once `signed` is true, which a send prepared this way is. A mint is signed
 and broadcast in one stage, so its `vsize` at Committed is the adapter's
 estimate, which counts each ECDSA signature at its longest and is at most a
@@ -421,7 +520,7 @@ rate until it is frozen.
 | ------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `KeyRing`, `AssetSigner`       | BIP32 derivation and Schnorr signing through `BeignetKeys`                                           |
 | `WalletAnchor`                 | Coin selection and `createUnsignedPsbt` from explicit data, anchor-script replacement, signing       |
-| `TransferWallet`               | Preserve asset inputs and outputs, add Beignet fee inputs/change, sign the committed Taproot root    |
+| `TransferWallet`               | Preserve asset inputs and outputs, pay from the anchors and then from coins, sign the Taproot root   |
 | `ChainBridge`, `TransferChain` | Electrum transaction history, unspent anchors, block headers, merkle proofs and confirmation polling |
 | Anchor protection              | Anchors are outside Beignet's address scan; a tagged freeze covers one it does list; see below       |
 | Mailbox signer and ECDH        | Host key lookup, raw challenge signatures and ECDH within the adapter                                |
@@ -442,7 +541,8 @@ scan does not cover that path, so the wallet does not list anchors as UTXOs.
 That is what keeps ordinary Beignet sends from spending them; the freeze
 only applies to an anchor that does appear in the wallet's UTXO list. The
 same gap means the bitcoin held in anchors, 1,000 sats per mint output by
-default, is missing from the wallet's BTC balance. `tap.tapLockedSats()`
+default, is missing from the wallet's BTC balance, until a transfer of the
+units pays its fee with it and gives the rest back. `tap.tapLockedSats()`
 returns that total, read from the stored proofs, so a wallet can show it
 beside the BTC balance. It counts only anchors holding a live asset. An
 anchor left holding just a tombstone or a burn after a full send or burn
@@ -525,6 +625,8 @@ every proof of a file, however deep. `freighter.repairProof(locator)` and
 `minter.repairBatch(id)` check one file or batch at any depth, for a host
 that was offline during a reorg. A transaction that does not confirm again
 is not handled, unless another send of the same units confirms in its place.
+If the first one had spent other units as well, those stay marked as spent,
+though they are not ([#218](https://github.com/coreyphillips/doberge/issues/218)).
 
 An asset channel's funding keeps copies of its inputs' proofs with its
 flow, on both sides, where the repair does not look. When the funding
@@ -580,9 +682,10 @@ may clear the reservation of an unspent record.
 
 Index what the filters of `listAssets`, `listParcels` and `listReceives`
 match on, and implement `getAsset`: a send then reads only the records of the
-assets it moves and the parcels still in flight. A store that ignores a
-filter stays correct, because callers filter again, but every send then reads
-every record. `getAsset` is optional until the next breaking release.
+assets it moves, the parcels still in flight and those whose block is not
+buried yet. A store that ignores a filter stays correct, because callers
+filter again, but every send then reads every record. `getAsset` is optional
+until the next breaking release.
 
 A send drops its packets, funding and input copies when it completes, and
 its proof files once its block is buried (the proof store keeps them).
@@ -626,8 +729,9 @@ A `send` or `burn` that fails before broadcast is cancelled before the error
 reaches the caller. Its asset reservation and fee inputs are released, and
 `resume` never sends it, so sending again cannot pay twice. A failure at or
 after broadcast keeps the parcel, because its transaction may already be on
-the network. Call `resume` or `waitForConfirmation` for it once its
-dependencies are back.
+the network, unless [the network refuses its
+fee](#when-the-network-refuses-the-fee). Call `resume` or
+`waitForConfirmation` for it once its dependencies are back.
 
 A parcel driven with `queueSend` and `advance`, or one interrupted by a
 process exit, stays queued whatever stage it stopped at. `resume` finishes
@@ -636,10 +740,11 @@ it, and `cancel(id)` abandons it instead, as long as it has not reached the
 state, and `advance` on it throws `ERR_TAPFREIGHTER_PARCEL_CANCELLED`. Cancelling
 at or after `Broadcast` throws `ERR_TAPFREIGHTER_NOT_CANCELLABLE`, except for
 [a send of an earlier version that is not
-out](#units-in-the-older-proof-format), and for the one of two sends of the
-same units or fee coin that such a cancel leaves without a chance to confirm.
-Cancelling twice is harmless, and repeats the releases if a crash interrupted
-the first call.
+out](#units-in-the-older-proof-format), for one that [the network refuses for
+its fee](#when-the-network-refuses-the-fee), and for the one of two sends of
+the same units or fee coin that such a cancel leaves without a chance to
+confirm. Cancelling twice is harmless, and repeats the releases if a crash
+interrupted the first call. So does `reconcile()`.
 
 `freighter.resume()` and `minter.resume()` advance every unfinished parcel or
 batch at the same time, so one confirmation wait does not hold up another.
@@ -1045,8 +1150,9 @@ every coin only when the confirmed ones do not pay it within its fee limit.
 So an open spends few coins and leaves the wallet's small coins where they
 are while a larger confirmed coin pays. A change below 330 sats that those
 coins would leave goes to the fee. A retry of the funding, or its
-reclaim (below), spends every coin it reserved. Ordinary sends and mints
-keep the wallet's preference. When the native witness coins do not hold
+reclaim (below), spends every coin it reserved. A mint keeps the wallet's
+preference, and a transfer of units [takes a coin only where it is
+short](#what-pays-for-a-transfer). When the native witness coins do not hold
 what the funding needs, the open is refused with
 `ERR_BEIGNET_LN_FUNDING_INPUTS` and the error's `details` say it in
 numbers, each a bigint of sats:

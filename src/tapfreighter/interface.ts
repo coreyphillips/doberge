@@ -1,6 +1,7 @@
 import type { TapAddress, NewAddressParams, TapNetwork } from '../address';
 import type { Genesis, OutPoint } from '../asset/types';
 import type { IssuanceRef } from '../courier/interface';
+import type { WalletErrorCode } from '../errors';
 import type { MetaReveal } from '../proof/meta';
 import type { KeyDescriptor, KeyRing, AssetSigner } from '../keychain';
 import type { AnchorBlock } from '../proof/create';
@@ -88,7 +89,11 @@ export interface TransferWallet {
 	 * send funds again.
 	 */
 	signTransfer(psbt: string): Promise<MsgTx>;
-	/** Rebroadcasting an identical transaction must succeed. */
+	/**
+	 * Rebroadcasting an identical transaction must succeed. Throw
+	 * WalletErrorCode.FeeTooLow when the network refuses it for its fee, and
+	 * WalletErrorCode.InputGone when one of its inputs is spent or on no chain.
+	 */
 	broadcast(tx: MsgTx): Promise<void>;
 	/** Idempotently release fee inputs owned by this flow, without releasing asset anchors. */
 	releaseFunding?(reservationId: string): Promise<void>;
@@ -163,6 +168,19 @@ export interface SendParcel {
 	burn?: { assetId: string; amount: string };
 	/** Set for a consolidation: a self-send merging UTXOs of one asset. */
 	consolidate?: { assetId: string; maxInputs?: number };
+	/**
+	 * The cancelled transfers of the same units that could still come out when
+	 * this one was made. Once one of them is taken up again, this one is
+	 * refused instead of paying a second time.
+	 */
+	madeAfter?: string[];
+	/**
+	 * The transfers that stood when reconcile() or a send took this one up
+	 * again after a cancel, and that pay the same. Each is refused instead of
+	 * paying a second time, unless it has a unit of this one. This one is not
+	 * `buried` before that.
+	 */
+	foundAfter?: string[];
 	/** How the send chooses its inputs, as requested. */
 	selection?: CoinSelection;
 	/** Serialized packets retain input proofs and public key derivations. */
@@ -197,6 +215,13 @@ export interface SendParcel {
 	}[];
 	/** Why send() or burn() failed and cancelled the parcel. */
 	error?: string;
+	/**
+	 * The code with which the network refused the last attempt to broadcast
+	 * it. cancel() takes such a parcel while the chain shows its units as
+	 * unspent, or once another has overtaken the parcel that they came from.
+	 */
+	refusedWith?:
+		typeof WalletErrorCode.FeeTooLow | typeof WalletErrorCode.InputGone;
 	/**
 	 * Set on a parcel cancelled at or past Broadcast. Its transaction may come
 	 * out all the same, and reconcile() takes the parcel up again then.

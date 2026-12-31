@@ -116,10 +116,13 @@ sat/kw, and 1 sat/vB is 250 sat/kw, so divide a rate taken from tapd by 250.
 `finalize`, `send` and `burn` refuse a rate that is not finite and above
 zero. Each also takes `maxFee`, the most sats that one transaction may pay,
 and throws `ERR_WALLET_FEE_ABOVE_LIMIT` before signing when funding would
-cost more. The Beignet adapter also refuses rates and fees above its limits;
-see [fees](docs/beignet.md#fees), which also shows how to stop a mint or send
-after funding to [show its fee](docs/beignet.md#showing-the-fee-before-paying-it)
-before anything is broadcast.
+cost more. A transfer pays its fee from the bitcoin that lies on its units,
+and [takes a coin of the wallet](docs/beignet.md#what-pays-for-a-transfer)
+only for what is missing. The Beignet adapter also refuses rates and fees
+above its limits; see [fees](docs/beignet.md#fees), which also shows how to
+stop a mint or send after funding to
+[show its fee](docs/beignet.md#showing-the-fee-before-paying-it) before
+anything is broadcast.
 
 Pass the same `stores` and `keyIndexes` every time the adapter is rebuilt.
 Parcel and batch ids are derived keys, so the adapter throws if `stores` is
@@ -195,8 +198,9 @@ titles; `examples/run.ts` and `examples/interop.cjs` run under
   `tests/unit/tapfreighter.test.ts`, "stops after write" and "rebroadcasts a
   batch that left the mempool" in `tests/unit/tapgarden_mint.test.ts`, and
   example 7.
-- A `send` or `burn` that fails before broadcast is cancelled, so `resume`
-  cannot pay it a second time. A parcel can be cancelled until it reaches
+- A `send` or `burn` that fails before broadcast, or that the network refuses
+  for its fee, is cancelled, so `resume` cannot pay it a second time and it can
+  be sent at a higher rate. A parcel can be cancelled until it reaches
   the `Broadcast` stage, and a mint batch until its genesis transaction is
   signed. Shown by the "tapfreighter
   cancellation" and "tapgarden batch cancellation" suites.
