@@ -3730,7 +3730,9 @@ time beside it, as `now`, for an app whose clock is another. An answer that the
 daemon repeats for an idempotency key has the `now` of the first one, up to a
 day ago.
 
-- `GET /info`: `role`, `ready`, `network`, whether this node and its
+- `GET /info`: `role`, `ready`, `network` with `open` (assets run on it: on
+  any other no route answers), `provesBlocks` (the node proves the blocks that
+  a proof names, see [chain trust](#chain-trust)), whether this node and its
   `primary` can convert a channel (`converts`), whether the primary is
   connected, `backup`, and `failing`: each step that does not work now, with
   a code and since when.
@@ -3796,11 +3798,32 @@ text of a peer's is in an answer. Events tell an app to read a route again,
 and carry no amounts: `assets:status`, `assets:state` and `assets:error`; of a
 wallet `assets:receive` and `assets:payment`, with the `paymentHash` and the
 new `phase`, and `assets:switch`, with the `id`, `phase`, `confirmations` and
-`held` of a switch, once at each change of one; and of a primary
+`held` of a switch, once at each change of one or of its `reason`; and of a
+primary
 `assets:primary`. An event reaches only who
 listens at that moment, and what changed while the daemon was off is told as
 it starts. So after connecting read `/state`, and how a payment or a switch
 stands that was under way.
+
+### When the chain server does not answer
+
+A wallet goes by the chain server for new blocks and, where its node proves
+them, for the headers by which it does. The step `blocks` of `failing` says
+when a server does not give these, from the daemon's first start on, so an app
+can say it before anybody opens a channel over such a server.
+
+|Code|What it says|
+|---|---|
+|`CHAIN_NO_ANSWER`|the server does not answer, or gives too little to check a block. Some servers do not give the lists of headers that this takes|
+|`CHAIN_SILENT`|the newest block that the wallet knows is more than a day old: the server stands still, or gives no new blocks. Not on regtest, where nobody mines by the clock|
+
+Nothing is lost by either, and nothing is decided without the answer. The wallet
+asks again at each block and once a minute. Meanwhile no switch to an asset
+begins. A switch or a close that is under way waits, with the code as its
+`reason` and since when, and so does what a channel closed by force pays out,
+which the step `payouts` names as well. An app that sees the same code for an
+hour offers to name another server. Any other step that needed an answer of the
+server and got none has `CHAIN_NO_ANSWER` too.
 
 ### Switching the channel
 
@@ -3839,15 +3862,17 @@ used that bitcoin or the fee has risen, it cannot: `SWITCH_FEE_SHORT` says so.
   `id` is the `quoteId`.
 
 A switch is `{ id, phase, to, gives, gets, receiveUnits, feeSats,
-feeFromBalanceSats, txid, confirmations, needed, held, reason, at, now }`, the
-same in both answers and in the `conversion` of `/state`. `gives` and `gets`
-are exact, and null until both sides have agreed.
+feeFromBalanceSats, satPerVbyte, txid, confirmations, needed, held, reason,
+since, at, now }`, the same in both answers and in the `conversion` of
+`/state`. `gives` and `gets` are exact, and null until both sides have agreed.
+`satPerVbyte` is the rate of its transaction, which nobody can raise any more.
+`since` says from when on `reason` is what it is.
 
 |`phase`|What it says|
 |---|---|
 |`starting`|the primary was asked, and nothing is agreed yet|
 |`agreeing`|both sides sign|
-|`confirming`|the transaction is out, with `confirmations` of the `needed` blocks. Null: not read yet. It can have them all for a moment, until the wallet has taken over what came in|
+|`confirming`|the transaction is out, with `confirmations` of the `needed` blocks. Null: not read yet. It can have them all for a moment, until the wallet has taken over what came in. `reason` names [what the chain server does not give](#when-the-chain-server-does-not-answer), and is null while it does|
 |`done`|the channel holds what it was switched to|
 |`returned`|nothing was traded, and the channel is as it was. `reason` says why|
 |`cancelling`|it is being taken back on chain. It ends as `returned`, or as `done` if the switch confirms first|
@@ -3888,7 +3913,9 @@ is not `held` any more, and the switch is `closed`.
   after the switch. `SWITCH_FEE_SHORT` comes from `GET /switch?to=bitcoin`
   alone: with no units left, the wallet's bitcoin in the channel would not pay
   the fee of the switch back by today's estimate, and `needs` says what it
-  lacks. Show it before a person spends the last units.
+  lacks. Show it before a person spends the last units. `CHAIN_NO_ANSWER` and
+  `CHAIN_SILENT` come on the way back too: the switch can begin, and does not
+  end before the chain server answers again.
 
 ### What a switch is refused with
 
@@ -3907,6 +3934,7 @@ them.
 |`QUOTE_EXPIRED`|ask for a new quote|
 |`PEER_GAVE_NO_PRICE`, `PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
 |`SWITCH_FEERATE`|name a higher `satPerVbyte`, or try later|
+|`CHAIN_NO_ANSWER`, `CHAIN_SILENT`|name another chain server when it stays. A switch to an asset begins only while blocks come and can be checked, since it could not end otherwise. The way back is not refused for it|
 |`SWITCH_CHANGED`|ask for a new quote at `retryAt`, and show the person its amount: the switch would give another one than the last quote said|
 |`SWITCH_NOT_OFFERED`|use another primary: one whose node makes no switches says so only at the start. A wallet restored from a backup with an asset channel in it makes none with anybody, and only a new wallet helps|
 |`SWITCH_UNFIT`|from one asset to another, switch to bitcoin first. Otherwise use another channel: one that was opened before Beignet 0.47.9 can say so only at the start|
@@ -3956,14 +3984,15 @@ the close waits for. `CLOSE_FEE_SHORT`: the side that opened the channel cannot
 pay today's fee. The close can then wait until fees are lower.
 
 A close is `{ channelId, phase, assetId, units, sats, feeSats, txid,
-confirmations, needed, reason, at, now }`, the same in both answers, in the
-`close` of `/state` and in the history.
+confirmations, needed, reason, since, at, now }`, the same in both answers, in
+the `close` of `/state` and in the history. `since` says from when on `reason`
+is what it is.
 
 |`phase`|What it says|
 |---|---|
 |`waiting`|asked for, and not signed by both sides. `reason` says what for: `PEER_UNREACHABLE`, `PAYMENTS_UNDER_WAY`, `CLOSE_FEE_SHORT` or `CLOSE_NOT_OFFERED`, or `RECORDS_UNREADABLE` where a record of the channel does not read. Null while the two agree on it|
-|`confirming`|both have signed. `sats` and `feeSats` are exact from here on, `txid` is the transaction, and it has `confirmations` of the `needed` 7 blocks, its own and six above. Null: not read yet. The other side is not needed any more|
-|`forced`|one side closed the channel alone. What the wallet had there is on its way back. `sats` is all its bitcoin in the channel, before the fees of the closing transaction and of the claim|
+|`confirming`|both have signed. `sats` and `feeSats` are exact from here on, `txid` is the transaction, and it has `confirmations` of the `needed` 7 blocks, its own and six above. Null: not read yet. The other side is not needed any more. `reason` names [what the chain server does not give](#when-the-chain-server-does-not-answer), and is null while it does|
+|`forced`|one side closed the channel alone. What the wallet had there is on its way back. `sats` is all its bitcoin in the channel, before the fees of the closing transaction and of the claim. `reason` is as for `confirming`|
 |`done`|all that comes back is the wallet's. A close that both signed is done with its 7th block, also for a side without units. After a force close, units have to be 6 blocks deep and bitcoin in a block. Final|
 
 The bitcoin of a `confirming` close is in the wallet's own balance from the

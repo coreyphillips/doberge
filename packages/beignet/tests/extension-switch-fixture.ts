@@ -577,6 +577,11 @@ export const openWallet = async (
 		after?: Wallet;
 		/** False for one whose host does not start. */
 		ready?: boolean;
+		/** The chain server, and whether mainnet's rules hold. */
+		on?: Pick<
+			NonNullable<Parameters<typeof boot>[1]>,
+			'chain' | 'mainnetRules'
+		>;
 	} = {}
 ): Promise<Wallet> => {
 	const { after, ready = true } = given;
@@ -597,6 +602,7 @@ export const openWallet = async (
 		{
 			rows: life.rows,
 			closed: () => life.over,
+			...given.on,
 			...(after
 				? { node: after.node, channels: after.channels, chain: after.chain }
 				: {})

@@ -41,6 +41,10 @@ export interface AssetExtensionInfo {
 	reason: Reason;
 	/** As the daemon names it. */
 	network: string;
+	/** Whether assets run on it. Always so where there is an answer: a network that is not open has none. */
+	open: true;
+	/** Whether this node proves the blocks that a proof names, and takes no server's word for them. */
+	provesBlocks: boolean | null;
 	/** Whether this node can switch a channel between bitcoin and an asset. */
 	converts: boolean | null;
 	/** Null for a primary, which has none. */
@@ -169,6 +173,9 @@ const infoOf = async (core: ExtensionCore): Promise<AssetExtensionInfo> => {
 		ready,
 		reason: ready ? null : 'ASSETS_STARTING',
 		network: core.network.name,
+		open: true,
+		// The host asks its node at its start.
+		provesBlocks: ready ? !!core.adapter.chain.provenBlocks : null,
 		converts: converts(node?.getLocalFeatures?.()),
 		primary,
 		backup: { state: backup === undefined ? 'missing' : 'unknown' },

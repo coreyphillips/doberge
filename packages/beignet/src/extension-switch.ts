@@ -1,11 +1,13 @@
 import {
 	AssetRefusal,
 	dayEnds,
+	isOpenQuestion,
 	SWITCH_CODES,
 	switchCodeFor,
 	type AssetExtensionCode
 } from './extension-codes';
 import type { SwitchAct } from './extension-history';
+import { blindBy } from './extension-blocks';
 import { feeRateOf, idOf, targetOf } from './extension-params';
 import { within } from './extension-pass';
 import { stateOf } from './extension-reads';
@@ -103,6 +105,8 @@ const CHECK_MS = 3_000;
 const START_MS = 6_000;
 /** How long a quote is waited for, and the asks before it. */
 const ASK_MS = 20_000;
+/** How long the chain server may take to have a block proved. */
+const CHAIN_MS = 8_000;
 /** How long the wallet's fee estimates may take to be read again. */
 const ESTIMATE_MS = 5_000;
 /** How old an estimate may be. */
@@ -178,6 +182,11 @@ class Switches {
 			if (!refusal && quote && !this.fits(quote, to))
 				refusal = this.after(quote);
 		}
+		const blind = blindBy(this.core);
+		const back = to === 'bitcoin';
+		// Such a switch could not end, and would keep the bitcoin from being used.
+		// Units come home by the way back, and they wait with it or without it.
+		if (!refusal && blind && !back) refusal = new AssetRefusal(blind);
 		const { needs = null, retryAt = null } = (refusal?.details ??
 			{}) as Partial<AssetExtensionSwitchCheck>;
 		return {
@@ -186,7 +195,13 @@ class Switches {
 			needs,
 			retryAt,
 			now: retryAt && this.core.settings.now(),
-			warnings: refusal ? [] : [...this.unpaid(to), ...this.feeShort(spare)]
+			warnings: refusal
+				? []
+				: [
+						...this.unpaid(to),
+						...this.feeShort(spare),
+						...(blind ? [{ code: blind }] : [])
+					]
 		};
 	}
 
@@ -298,8 +313,8 @@ class Switches {
 	/** Writes down what changed, and tells the app when it is something it shows. */
 	private tell(act: Switch, change: SwitchChange): void {
 		const shown = (): string => {
-			const { id, phase, confirmations, held } = act.row;
-			return JSON.stringify({ id, phase, confirmations, held });
+			const { id, phase, confirmations, held, reason } = act.row;
+			return JSON.stringify({ id, phase, confirmations, held, reason });
 		};
 		const before = shown();
 		this.core.history.change(act, change);
@@ -418,7 +433,7 @@ class Switches {
 			});
 		const code = switchCodeFor(error);
 		// Only the log can say which step of the host's it was.
-		if (code === 'SWITCH_FAILED' || code === 'WALLET_ERROR')
+		if (code === 'SWITCH_FAILED' || isOpenQuestion(code))
 			this.core.fault(error);
 		return new AssetRefusal(code, undefined, missing(details?.needs));
 	}
@@ -433,8 +448,9 @@ class Switches {
 		const refusal = refusedBy(await this.asked(id, to));
 		if (refusal) throw refusal;
 		if (given) throw this.after(given);
-		const satPerVbyte = await this.feeRate(named);
 		const back = to === 'bitcoin';
+		if (!back) await this.seesBlocks();
+		const satPerVbyte = await this.feeRate(named);
 		const channelId = bytes(id);
 		// The host refuses a channel that is gone by now, and estimates by what is
 		// there at the call.
@@ -478,6 +494,23 @@ class Switches {
 		};
 		core.storage.set(QUOTE, JSON.stringify(quote));
 		return quote;
+	}
+
+	/** Refuses where no block can be proved now: a switch to an asset could not end. */
+	private async seesBlocks(): Promise<void> {
+		const { core } = this;
+		try {
+			const late = await within(
+				core.lookAtBlocks(() => true),
+				CHAIN_MS,
+				'late'
+			);
+			if (late) throw new AssetRefusal('CHAIN_NO_ANSWER');
+		} catch (error) {
+			// What was found stands in `failing` from the next pass on.
+			core.ask();
+			throw error;
+		}
 	}
 
 	/** In sat/vB. The host refuses the start of one below the wallet's estimate for six blocks. */
@@ -538,11 +571,12 @@ class Switches {
 		to,
 		assetId,
 		feeSats,
+		satPerVbyte,
 		channelId,
 		peer
 	}: Quote): Switch {
 		const act = this.core.history.add<SwitchAct, SwitchOwn>(
-			{ ...NEW_SWITCH, id, to, assetId, feeSats },
+			{ ...NEW_SWITCH, id, to, assetId, feeSats, satPerVbyte },
 			{ channelId, peer },
 			true
 		);

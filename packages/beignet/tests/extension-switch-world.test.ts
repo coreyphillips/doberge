@@ -303,11 +303,13 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			receiveUnits: '300000',
 			feeSats: FEE,
 			feeFromBalanceSats: 0,
+			satPerVbyte: 6,
 			txid: null,
 			confirmations: null,
 			needed: 3,
 			held: false,
 			reason: null,
+			since: null,
 			at: clock.ms,
 			now: clock.ms
 		});

@@ -180,6 +180,8 @@ export class PayoutWallet {
 	/** The height of the chain and the block at the last answered look at each finished payout. */
 	private readonly looked = new Map<string, string>();
 	private readonly signing = new Map<string, Promise<Transaction | null>>();
+	/** What the last look at each payout failed with. */
+	private readonly failures = new Map<string, unknown>();
 	constructor(
 		private readonly wallet: AssetLightningWallet,
 		private readonly store: lightning.LightningStore,
@@ -197,6 +199,13 @@ export class PayoutWallet {
 	close(): void {
 		this.closed = true;
 		clearInterval(this.timer);
+	}
+	/** The payouts whose last look failed, by their channel, with what it failed with. */
+	failed(): { channelId: string; error: unknown }[] {
+		return [...this.failures].map(([key, error]) => ({
+			channelId: key.slice(prefix.length).split('/')[0],
+			error
+		}));
 	}
 
 	/**
@@ -453,6 +462,9 @@ export class PayoutWallet {
 		this.running = true;
 		try {
 			const keys = this.store.transaction((tx) => tx.keys(prefix));
+			// One that retired has moved.
+			for (const key of this.failures.keys())
+				if (!keys.includes(key)) this.failures.delete(key);
 			for (const key of keys) {
 				if (this.closed) return;
 				try {
@@ -460,12 +472,14 @@ export class PayoutWallet {
 					// chain: one answered look at each height is enough.
 					const height = this.height?.();
 					const block = this.finishedIn(key);
-					if (block && this.looked.get(key) === `${height}/${block}`) continue;
-					await this.confirm(key);
+					if (!block || this.looked.get(key) !== `${height}/${block}`)
+						await this.confirm(key);
+					this.failures.delete(key);
 					const now = this.finishedIn(key);
 					if (now && height !== undefined)
 						this.looked.set(key, `${height}/${now}`);
 				} catch (error) {
+					this.failures.set(key, error);
 					if (!this.closed) this.options.onError?.(error);
 				}
 			}

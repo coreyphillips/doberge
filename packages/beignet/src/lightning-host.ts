@@ -196,6 +196,11 @@ export interface AssetLightningHost<F = unknown> {
 	sponsorStatus(): SponsorStatus | undefined;
 	/** The running service, if one is. */
 	service(): AssetLightningService | undefined;
+	/**
+	 * The payouts of closed channels whose last look at the chain failed: the
+	 * channel of each, and what it failed with. The host looks again by itself.
+	 */
+	failedPayouts(): readonly { channelId: string; error: unknown }[];
 	/** Closes the service and the quote transport. For when the node stops. */
 	close(): void;
 }
@@ -909,6 +914,7 @@ export const createAssetLightningHost = <F = unknown>(
 			return started;
 		},
 		service: () => service,
+		failedPayouts: () => dual?.failedPayouts() ?? [],
 		close(): void {
 			service?.close();
 			payments.close();

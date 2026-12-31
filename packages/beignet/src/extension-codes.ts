@@ -72,6 +72,17 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'At this price that amount cannot be named exactly, or is too small.'
 	},
+	// The chain server.
+	CHAIN_NO_ANSWER: {
+		status: 502,
+		message:
+			'The chain server does not give what it takes to check a block: if this stays, name another server.'
+	},
+	CHAIN_SILENT: {
+		status: 502,
+		message:
+			'The newest block that the wallet knows is more than a day old: if this stays, name another server.'
+	},
 	// The wallet's channel.
 	NO_CHANNEL: { status: 409, message: 'This wallet has no asset channel.' },
 	SEVERAL_CHANNELS: {
@@ -438,7 +449,10 @@ const detailed = (error: unknown): AssetExtensionCode | undefined => {
 		: undefined;
 };
 
-/** The code for an error. One with no place in the list is WALLET_ERROR. */
+/**
+ * The code for an error. One with no place in the list is WALLET_ERROR, unless
+ * all that went wrong is that the chain server gave no answer.
+ */
 export const codeFor = (error: unknown): AssetExtensionCode =>
 	error instanceof AssetRefusal
 		? error.extensionCode
@@ -447,7 +461,10 @@ export const codeFor = (error: unknown): AssetExtensionCode =>
 			? 'ASSETS_STARTING'
 			: (detailed(error) ??
 				CODES.get(String(read(error).code)) ??
-				'WALLET_ERROR');
+				(tapgarden.isNoAnswer(error) ? 'CHAIN_NO_ANSWER' : 'WALLET_ERROR'));
+/** Whether a code leaves open what went wrong, so that only the log can say it. */
+export const isOpenQuestion = (code: AssetExtensionCode): boolean =>
+	code === 'WALLET_ERROR' || code === 'CHAIN_NO_ANSWER';
 
 /** The code for each reason the host names for a switch that it refused, or that ended. */
 export const SWITCH_CODES: Readonly<

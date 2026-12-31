@@ -1666,6 +1666,9 @@ export class DualFundingWallet implements IAuxiliaryDualFunding {
 		);
 		return this.payouts.recover(ctx, payoutOwner(id));
 	}
+	failedPayouts(): ReturnType<PayoutWallet['failed']> {
+		return this.payouts.failed();
+	}
 	close(): void {
 		this.payouts.close();
 	}

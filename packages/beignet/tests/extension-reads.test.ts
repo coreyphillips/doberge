@@ -84,11 +84,13 @@ describe('the reads of @doberge/beignet/extension', function () {
 		receiveUnits: null,
 		feeSats: null,
 		feeFromBalanceSats: null,
+		satPerVbyte: null,
 		txid: null,
 		confirmations: null,
 		needed: 3,
 		held: false,
 		reason: null,
+		since: null,
 		at: null,
 		now: NOW,
 		...more
@@ -1094,6 +1096,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 				ready: true,
 				reason: null,
 				network: 'regtest',
+				open: true,
+				provesBlocks: false,
 				converts: null,
 				primary: {
 					peer: PRIMARY,

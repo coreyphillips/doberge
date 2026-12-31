@@ -479,8 +479,18 @@ describe('recovering the agreed issuance from commitment zero', () => {
 			assert.deepEqual([await look(), await look()], [1, 1]);
 			assert.deepEqual(said, [refuses, refuses]);
 			assert.deepEqual(await held(), before);
+			// Which channel's payout it is, and why, until a look has its answer.
+			assert.deepEqual(service.failed(), [{ channelId: id, error: refuses }]);
+			height--;
+			assert.equal(await look(), 0);
+			assert.deepEqual(service.failed(), []);
+			height++;
+			assert.equal(await look(), 1);
+			assert.equal(service.failed().length, 1);
+			said.length = 2;
 			refuses = undefined;
 			assert.deepEqual([await look(), await look()], [1, 0]);
+			assert.deepEqual(service.failed(), []);
 
 			// Where only another block is at its height it looks for the one it is
 			// in now, and its units do not leave the balance for that.

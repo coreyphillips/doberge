@@ -61,6 +61,18 @@ together under one version.
   network of its wallet has nothing to change. Any other gives the prefix of
   its wallet's network; its open channels stay as they are, since the prefix is
   in nothing that is signed or sent ([networks](docs/beignet.md#networks)).
+- The extension says what a switch or a close waits for when it is the chain
+  server. `CHAIN_NO_ANSWER` stands where a block could not be checked, and
+  `CHAIN_SILENT` where the newest block that the wallet knows is more than a day
+  old: as the `reason` of a switch and of a close, with the new field `since`,
+  and in `failing` of `GET /info`, where the new step `blocks` has it from the
+  first start on. No switch to an asset begins meanwhile. An app that knew
+  `WALLET_ERROR` alone for a server that is down gets the new code in its place
+  ([the chain server](docs/beignet.md#when-the-chain-server-does-not-answer)).
+- `GET /info` of the extension also says `open` and `provesBlocks`, and a switch
+  its `satPerVbyte`.
+- The step `payouts` of `failing` names what a closed channel pays out and could
+  not be looked at. Until now the host kept that to itself.
 - An asset Lightning host compares the network of its engine's node with the one
   that it was made for (`ERR_BEIGNET_LN_INVALID`), and `assetLightningBackup`
   writes the network into a backup, where it is not regtest.

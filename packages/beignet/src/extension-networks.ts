@@ -12,6 +12,12 @@ export interface AssetNetwork {
 	/** Below this feerate the engine claims nothing of a closed channel, in sat/vB. */
 	leastClaimRate: number;
 	/**
+	 * How old the newest block that the wallet knows may be, in milliseconds,
+	 * before its chain server counts as silent. Left out where blocks come as a
+	 * test makes them.
+	 */
+	silentMs?: number;
+	/**
 	 * The engine's pool of fee coins, which a primary's host has to have. It
 	 * pays the claims of overlay channels alone, and this module makes none.
 	 */
@@ -27,6 +33,7 @@ const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 	mainnet: {
 		tap: 'mainnet',
 		leastClaimRate: 1,
+		silentMs: 86_400_000,
 		feeCoins: {
 			maxFeeSatoshis: 25_000n,
 			maxTotalFeeSatoshis: 250_000n,
@@ -48,11 +55,10 @@ const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 		}
 	}
 };
+const { leastClaimRate, silentMs } = NETWORKS.mainnet;
 /** What is another number on a network of tests whose wallet runs by mainnet's rules. */
 const WITH_RULES: Readonly<Record<string, Partial<AssetNetwork> | undefined>> =
-	{
-		regtest: { leastClaimRate: NETWORKS.mainnet.leastClaimRate }
-	};
+	{ regtest: { leastClaimRate, silentMs } };
 
 /** The numbers of a wallet's network, with the daemon's name of it. */
 export const networkOf = ({

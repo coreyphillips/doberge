@@ -216,6 +216,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 		confirmations: null,
 		needed: 7,
 		reason: null,
+		since: more.reason ? NOW : null,
 		at: NOW,
 		now: NOW,
 		...more

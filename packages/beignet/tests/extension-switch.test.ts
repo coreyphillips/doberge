@@ -739,11 +739,13 @@ describe('the switch of @doberge/beignet/extension', function () {
 					...trade,
 					feeSats: FEE_SATS,
 					feeFromBalanceSats: 0,
+					satPerVbyte: 6,
 					txid: null,
 					confirmations: null,
 					needed: 3,
 					held: false,
 					reason: null,
+					since: null,
 					at: START + 1_000,
 					now: START + 1_000
 				});
@@ -2016,6 +2018,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 				gets: { assetId: ASSET, units: '5889992' },
 				feeSats: FEE_SATS,
 				feeFromBalanceSats: 0,
+				satPerVbyte: 6,
 				txid: TXID,
 				at: START + 1_000,
 				updatedAt: START + 1_000 + DAY,
@@ -2025,7 +2028,8 @@ describe('the switch of @doberge/beignet/extension', function () {
 				confirmations: 3,
 				needed: 3,
 				held: false,
-				reason: null
+				reason: null,
+				since: null
 			});
 		});
 

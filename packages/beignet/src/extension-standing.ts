@@ -4,6 +4,7 @@ import {
 	SWITCH_CODES,
 	type AssetExtensionCode
 } from './extension-codes';
+import { blindBy } from './extension-blocks';
 import type { KeptAct, SwitchAct } from './extension-history';
 import { ROWS } from './extension-rows';
 import type { ExtensionCore } from './extension-types';
@@ -61,6 +62,8 @@ export interface AssetExtensionSwitch {
 	feeSats: number | null;
 	/** What of the fee the units did not cover, on the way back to bitcoin: the wallet's bitcoin in the channel paid it. */
 	feeFromBalanceSats: number | null;
+	/** The feerate of its transaction, in sat/vB. Nobody can raise it any more. */
+	satPerVbyte: number | null;
 	/** The transaction that makes the switch, once there is one. */
 	txid: string | null;
 	/** The blocks it has, up to `needed`. */
@@ -68,8 +71,10 @@ export interface AssetExtensionSwitch {
 	needed: number;
 	/** The channel carries no payment because of a switch. Most such holds last until it is closed by force. */
 	held: boolean;
-	/** Why nothing was traded, of one that was returned. */
+	/** Why nothing was traded, of one that was returned, or what one under way waits for beside its blocks. */
 	reason: AssetExtensionCode | null;
+	/** When that began to be the reason, in milliseconds. */
+	since: number | null;
 	/** When it began, in milliseconds. */
 	at: number | null;
 	/** The wallet's own time when it answered: the clock of an app may be off. */
@@ -102,6 +107,7 @@ export const NEW_SWITCH = {
 	gets: null,
 	receiveUnits: null,
 	feeFromBalanceSats: null,
+	satPerVbyte: null,
 	txid: null,
 	confirmations: null,
 	needed: CONVERSION_LOCK_DEPTH,
@@ -150,6 +156,13 @@ const isOpen = (
 		: phase === 'closed'
 			? !close || close === 'open'
 			: phase !== 'returned';
+
+/** What a switch waits for beside its blocks, in the phases that only a block ends. */
+const waitsFor = (
+	core: ExtensionCore,
+	phase: SwitchPhase
+): AssetExtensionCode | null =>
+	phase === 'confirming' || phase === 'cancelling' ? blindBy(core) : null;
 
 /** What a trade is to the wallet. What leaves is rounded up to a sat, what comes in down. */
 export const sidesOf = (
@@ -291,11 +304,11 @@ export const changeOf = (
 				reason:
 					phase === 'returned'
 						? (refused ??
-							row.reason ??
+							(row.phase === phase ? row.reason : null) ??
 							(status.reasonCode
 								? SWITCH_CODES[status.reasonCode]
 								: 'SWITCH_FAILED'))
-						: null
+						: waitsFor(core, phase)
 			},
 			own: { attempt: newest },
 			open: isOpen(phase, status)
@@ -341,11 +354,13 @@ export const answerOf = (
 		receiveUnits,
 		feeSats,
 		feeFromBalanceSats,
+		satPerVbyte,
 		txid,
 		confirmations,
 		needed,
 		held,
 		reason,
+		since,
 		at
 	}: Omit<AssetExtensionSwitch, 'now'>
 ): AssetExtensionSwitch => ({
@@ -357,11 +372,13 @@ export const answerOf = (
 	receiveUnits,
 	feeSats,
 	feeFromBalanceSats,
+	satPerVbyte,
 	txid,
 	confirmations,
 	needed,
 	held,
 	reason,
+	since,
 	at,
 	now: settings.now()
 });
@@ -429,6 +446,8 @@ export const switchOf = (
 				: {}),
 			txid: status.candidateTxid ?? null,
 			held: status.held === true,
+			reason: waitsFor(core, phase),
+			since: null,
 			at: null
 		})
 	};

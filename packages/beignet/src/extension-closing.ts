@@ -3,8 +3,10 @@ import {
 	AssetRefusal,
 	closeCodeFor,
 	isFenced,
+	isOpenQuestion,
 	type AssetExtensionCode
 } from './extension-codes';
+import { blindBy, payoutBlindBy } from './extension-blocks';
 import type { CloseAct, KeptAct } from './extension-history';
 import type { Channel, ChannelRow } from './extension-reads';
 import { ROWS } from './extension-rows';
@@ -78,8 +80,10 @@ export interface AssetExtensionClose {
 	/** The blocks it has, up to `needed`. */
 	confirmations: number | null;
 	needed: number;
-	/** What a `waiting` one waits for. Null while the two nodes agree on it. */
+	/** What it waits for: of a `waiting` one, null while the two nodes agree on it, and later while blocks come as they should. */
 	reason: AssetExtensionCode | null;
+	/** When that began to be the reason, in milliseconds. */
+	since: number | null;
 	/** When this wallet first saw it, in milliseconds. */
 	at: number | null;
 	/** The wallet's own time when it answered: the clock of an app may be off. */
@@ -91,7 +95,7 @@ export interface CloseOwn {
 	peer: string;
 }
 export type Close = KeptAct<CloseAct, CloseOwn>;
-type Standing = Omit<CloseAct, 'kind' | 'id' | 'at' | 'updatedAt'>;
+type Standing = Omit<CloseAct, 'kind' | 'id' | 'at' | 'updatedAt' | 'since'>;
 
 const hex = (bytes: Buffer): string => bytes.toString('hex');
 
@@ -300,7 +304,7 @@ export const hinderedBy = (
 		if (isFenced(error)) throw error;
 		const code = closeCodeFor(error);
 		// Only the log can say which record it was.
-		if (code === 'RECORDS_UNREADABLE' || code === 'WALLET_ERROR')
+		if (code === 'RECORDS_UNREADABLE' || isOpenQuestion(code))
 			core.fault(error);
 		return code;
 	}
@@ -404,7 +408,8 @@ export const closeNow = (
 			txid,
 			sats,
 			feeSats,
-			confirmations: over ? CLOSE_BLOCKS : blocks
+			confirmations: over ? CLOSE_BLOCKS : blocks,
+			reason: over ? null : blindBy(core)
 		};
 	}
 	if (state === 'FORCE_CLOSED')
@@ -415,7 +420,8 @@ export const closeNow = (
 			sats:
 				left || kept?.sats === 0
 					? 0
-					: Number(held.info.localBalanceMsat / 1000n)
+					: Number(held.info.localBalanceMsat / 1000n),
+			reason: over ? null : payoutBlindBy(core, hex(held.info.channelId))
 		};
 	return { ...standing, reason: waitsFor(core, node, service, channel) };
 };
@@ -436,6 +442,7 @@ export const closeOf = (
 	if (!now) return null;
 	const { phase, assetId, units, sats, feeSats } = now;
 	const { txid, confirmations, needed, reason } = now;
+	const written = reason !== null && act?.row.reason === reason;
 	return {
 		channelId,
 		phase,
@@ -447,6 +454,7 @@ export const closeOf = (
 		confirmations,
 		needed,
 		reason,
+		since: written ? act.row.since : null,
 		at: act?.row.at ?? null,
 		now: core.settings.now()
 	};

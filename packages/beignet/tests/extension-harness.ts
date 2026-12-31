@@ -146,7 +146,42 @@ export interface FakeChain {
 	down: boolean;
 	/** The block of each transaction it has, by its ID as it is shown: 0 for one without. */
 	blocks?: Record<string, number>;
+	/** When its blocks were mined, in milliseconds. Left out, it has no header to give. */
+	mined?: number;
+	/** The node proves blocks by lists of headers: whether the server gives them. Left out, it proves none. */
+	proves?: boolean;
+	/** The heights that the node was asked about. */
+	asked?: number[];
 }
+/** A header of such a server, as Electrum gives it. */
+const headerOf = ({ mined }: FakeChain, height: number): string =>
+	proof
+		.encodeBlockHeader({
+			version: 1,
+			prevBlock: Buffer.alloc(32),
+			merkleRoot: Buffer.alloc(32),
+			timestamp: Math.floor(mined! / 1000),
+			bits: 0x207fffff,
+			nonce: height
+		})
+		.toString('hex');
+/** What an engine that proves blocks answers over such a server. */
+const proverOf = (chain: FakeChain): object => ({
+	canProveBlocks: (): boolean => true,
+	getCurrentBlockHeight: (): number => chain.height,
+	proveBlocks: async (blocks: { height: number }[]): Promise<object[]> => {
+		(chain.asked ??= []).push(...blocks.map(({ height }) => height));
+		return blocks.map(({ height }) =>
+			chain.proves && !chain.down
+				? {
+						status: 'proved',
+						confirmations: chain.height - height + 1,
+						reachesTip: true
+					}
+				: { status: 'unavailable', reason: 'the server gave no headers' }
+		);
+	}
+});
 
 const MNEMONIC =
 	'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -184,6 +219,17 @@ const offlineWallet = async (
 		subscribeToHeader: answers(() =>
 			ok({ height: chain.height, hash: '', hex: '' })
 		),
+		...(chain.mined !== undefined && {
+			// What the wallet knew last, whether the server answers or not.
+			getBlockHeader: () => ({
+				height: chain.height,
+				hash: '',
+				hex: headerOf(chain, chain.height)
+			}),
+			getBlockHex: answers(({ height }: { height: number }) =>
+				ok(headerOf(chain, height))
+			)
+		}),
 		// With a note, as the wallet has it, of the script that was answered for.
 		getAddressHistory: answers(
 			(asked: {
@@ -327,6 +373,7 @@ export const boot = async (
 			given.online === false ? [] : [{ pubkey: PRIMARY, remoteInit: {} }],
 			(): bigint => BigInt(Math.floor((options.now ?? Date.now)() / 1000))
 		);
+	if (chain.proves !== undefined) Object.assign(node, proverOf(chain));
 	(node as unknown as { listChannels: unknown }).listChannels =
 		(): ChannelRow[] => channels;
 	const log: LogLine[] = [];

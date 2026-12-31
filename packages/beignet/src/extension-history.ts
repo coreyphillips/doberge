@@ -58,12 +58,16 @@ export interface SwitchAct extends Act {
 	to: string;
 	/** What the wallet can be paid right after a switch to an asset. */
 	receiveUnits: string | null;
+	/** The feerate of its transaction, in sat/vB, as the wallet chose it at the quote. */
+	satPerVbyte: number | null;
 	/** The blocks its transaction has, up to `needed`. */
 	confirmations: number | null;
 	needed: number;
 	held: boolean;
-	/** Why nothing was traded, of one that was returned. */
+	/** Why nothing was traded, of one that was returned, or what one under way waits for beside its blocks. */
 	reason: AssetExtensionCode | null;
+	/** When that began to be the reason. */
+	since: number | null;
 }
 /** The close of a channel that held an asset. What is not known is null. */
 export interface CloseAct extends Act {
@@ -85,6 +89,8 @@ export interface CloseAct extends Act {
 	needed: number;
 	/** What it waits for. */
 	reason: AssetExtensionCode | null;
+	/** When that began to be the reason. */
+	since: number | null;
 }
 export type AssetAct = SendAct | ReceiveAct | SwitchAct | CloseAct;
 
@@ -123,8 +129,12 @@ const read = ({ key, value }: { key: string; value: string }): KeptAct => {
 	const number = Number(key.slice(PREFIX.length));
 	try {
 		const { row, own, open } = JSON.parse(value) as KeptAct;
-		// A switch that an earlier version kept has no word on it.
-		if (row.kind === 'switch') row.feeFromBalanceSats ??= null;
+		// What an earlier version kept has no word on it.
+		if (row.kind === 'switch') {
+			row.feeFromBalanceSats ??= null;
+			row.satPerVbyte ??= null;
+		}
+		if (row.kind === 'switch' || row.kind === 'close') row.since ??= null;
 		if (number > 0 && typeof row.id === 'string' && row.kind && row.phase)
 			return { number, row, own, open };
 	} catch {
@@ -159,7 +169,7 @@ export class ActHistory {
 
 	/** Writes down an act that begins, and drops what is too old. */
 	add<Row extends AssetAct, Own>(
-		given: Omit<Row, 'at' | 'updatedAt'>,
+		given: Omit<Row, 'at' | 'updatedAt' | 'since'>,
 		own: Own,
 		open: boolean
 	): KeptAct<Row, Own> {
@@ -167,7 +177,12 @@ export class ActHistory {
 		const at = this.now();
 		const act: KeptAct<Row, Own> = {
 			number: (acts[0]?.number ?? 0) + 1,
-			row: { ...given, at, updatedAt: at } as unknown as Row,
+			row: {
+				...given,
+				...('reason' in given && { since: given.reason ? at : null }),
+				at,
+				updatedAt: at
+			} as unknown as Row,
 			own,
 			open
 		};
@@ -201,6 +216,11 @@ export class ActHistory {
 	): boolean {
 		const next = { ...act, open, own: { ...act.own, ...own } };
 		next.row = { ...act.row, ...row };
+		if ('reason' in next.row && 'reason' in act.row) {
+			const { reason } = next.row;
+			if (reason !== act.row.reason)
+				next.row.since = reason === null ? null : this.now();
+		}
 		if (JSON.stringify(next) === JSON.stringify(act)) return false;
 		if (JSON.stringify(next.row) !== JSON.stringify(act.row))
 			next.row.updatedAt = this.now();
