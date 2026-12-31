@@ -50,6 +50,15 @@ import { profileStore } from './lightning-profile-fixture';
  * wallet that runs by mainnet's rules. A wallet and a primary each hold to
  * them alone: the other side knows none in any test here.
  */
+const MAINNET = {
+	leastSats: 100_000,
+	mostSats: 1_000_000,
+	walletsSats: 5_000_000
+};
+/*
+ * Most tests have smaller ones of their own (`smaller`), for the channels of
+ * 1,000,000 sats that they are in.
+ */
 const LEAST = 100_000;
 const MOST = 200_000;
 const ALL = 1_000_000;
@@ -58,19 +67,32 @@ const RULES = { mainnetRules: true };
 const HOUR = 3_600_000;
 /** Without mainnet's rules a wallet makes the older format. */
 const older = <T>(run: () => Promise<T>): Promise<T> => inFormat('older', run);
+/** Sets other numbers for a regtest wallet with those rules, and gives back what puts the former ones there. */
+const setLimits = (other: Partial<typeof MAINNET>): (() => void) => {
+	const { limits } = networkOf({ network: 'regtest', ...RULES });
+	const { ...former } = limits!;
+	Object.assign(limits!, other);
+	return (): void => void Object.assign(limits!, former);
+};
 /** As a later version of this module would have the two numbers of one switch. */
 const withBounds = async (
 	bounds: typeof BOUNDS,
 	run: () => Promise<void>
 ): Promise<void> => {
-	const { limits } = networkOf({ network: 'regtest', ...RULES });
-	const { ...before } = limits!;
-	Object.assign(limits!, bounds);
+	const undo = setLimits(bounds);
 	try {
 		await run();
 	} finally {
-		Object.assign(limits!, before);
+		undo();
 	}
+};
+/** A suite with the smaller numbers. */
+const smaller = (): void => {
+	let undo: () => void;
+	before(() => {
+		undo = setLimits({ ...BOUNDS, walletsSats: ALL });
+	});
+	after(() => undo());
 };
 const NO_SWITCH = { leastSats: 0, mostSats: 0 };
 
@@ -111,7 +133,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 				{ role: 'wallet', primaryPeer: (): string => PRIMARY },
 				{ role: 'primary', price: (): null => null }
 			] as const) {
-				const all = { ...BOUNDS, walletsSats: ALL, assets: 1 };
+				const all = { ...MAINNET, assets: 1 };
 				expect(await limitsOf(options, RULES)).to.deep.equal({
 					...all,
 					mintedSince: { height: 1, time: 0 }
@@ -128,7 +150,33 @@ describe('the limits of @doberge/beignet/extension', function () {
 		});
 	});
 
+	it('let mainnet switch 1,000,000 sats at once, in a channel that holds more', async () => {
+		// Of 2,000,000 sats it keeps 24,498 and the 4,500 of a way back.
+		for (const [gives, reason] of [
+			[MAINNET.mostSats, null],
+			[MAINNET.mostSats + 1, 'SWITCH_ABOVE_LIMIT']
+		] as const) {
+			const msat = 1000n * BigInt(gives + 28_998);
+			const { booted, quote } = await world('bitcoin', {
+				msat: [msat, 2_000_000_000n - msat],
+				size: 2_000_000n,
+				given: RULES
+			});
+			running.push(booted);
+			expect(
+				await booted.get<AssetExtensionSwitchCheck>(`/switch?to=${ASSET_HEX}`)
+			).to.deep.include({
+				reason,
+				limits: { leastSats: LEAST, mostSats: MAINNET.mostSats },
+				givesAbout: { sats: gives }
+			});
+			if (!reason)
+				expect((await quote(ASSET_HEX)).gives).to.deep.equal({ sats: gives });
+		}
+	});
+
 	describe('of a wallet', () => {
+		smaller();
 		const up = async (...given: Parameters<typeof world>): Promise<World> => {
 			const made = await world(...given);
 			running.push(made.booted);
@@ -347,6 +395,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 	});
 
 	describe('of a primary', () => {
+		smaller();
 		/** What switches take of the primary's: units, a coin for each quote, and one that pays for it. */
 		let stock: Coin[];
 		before(async () => {
@@ -442,7 +491,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 		): AssetExtensionWarning | undefined =>
 			warnings.find((each) => each.code === code);
 
-		it('are a switch of 100,000 to 200,000 sats, the fee in it, whatever the wallet knows of them', async () => {
+		it('are the least and the most of a switch, the fee in it, whatever the wallet knows of them', async () => {
 			const p = await up();
 			for (const [gives, said] of [
 				[LEAST - 1, 'below-limit'],
@@ -487,7 +536,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 		});
 
 		describe('all the wallets together', () => {
-			it('have 1,000,000 sats at the most, to the one: what they hold, and what a switch would add', async () => {
+			it('have the most to the sat: what they hold, and what a switch would add', async () => {
 				const p = await up();
 				units(p, 803_000 - 63, {
 					// In a payment the units are still the wallets'.
