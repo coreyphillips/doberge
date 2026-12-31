@@ -574,33 +574,37 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 
 	describe('what arrives', () => {
 		it('has a row for each channel of which something is to come, since when, and by which clock', async () => {
-			const booted = await up();
+			let now = START;
+			const booted = await up({}, { now: () => now });
+			// The pass of its start is over, and nothing tells the module of a close.
+			await new Promise((resolve) => setTimeout(resolve, 60));
 			const one = asset(booted, 1, { units: [600n, 400n], ...FORCED });
 			// Nothing in it is this side's, and its bitcoin is still to come.
 			asset(booted, 2, { units: [0n, 400n], ...FORCED });
 			const two = asset(booted, 3, { units: [7n, 0n], ...FORCED });
 			asset(booted, 4, { units: [10n, 20n] });
-			const row = { assetId: HELD, unit: UNIT, reason: null };
-			const { arriving, now, assetBalance } = await state(booted);
-			expect(now).to.equal(START);
-			expect(arriving).to.deep.equal([
-				{ channelId: one, ...row, units: '600', since: null },
-				{ channelId: two, ...row, units: '7', since: null }
-			]);
-			// The channel that is shown is the open one.
-			expect(assetBalance).to.include({
-				totalUnits: '10',
-				countedElsewhere: false
-			});
-			await booted.rebuild();
-			await booted.until(
-				async () => (await state(booted)).arriving[1]?.since === START,
-				'the rows of the closes'
-			);
-			expect((await state(booted)).arriving).to.deep.equal([
-				{ channelId: one, ...row, units: '600', since: START },
-				{ channelId: two, ...row, units: '7', since: START }
-			]);
+			const row = {
+				assetId: HELD,
+				unit: UNIT,
+				since: START,
+				reason: null
+			};
+			for (const restarted of [false, true]) {
+				const { arriving, now: told, assetBalance } = await state(booted);
+				expect(told).to.equal(now);
+				expect(arriving).to.deep.equal([
+					{ channelId: one, ...row, units: '600' },
+					{ channelId: two, ...row, units: '7' }
+				]);
+				// The channel that is shown is the open one.
+				expect(assetBalance).to.include({
+					totalUnits: '10',
+					countedElsewhere: false
+				});
+				if (restarted) break;
+				now += 60_000;
+				await booted.rebuild();
+			}
 		});
 
 		it('is empty without a close, and leaves the row of the channel as it was', async () => {
@@ -633,7 +637,7 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 						assetId: null,
 						unit: null,
 						units: null,
-						since: null,
+						since: START,
 						reason: 'RECORDS_UNREADABLE'
 					}
 				]);

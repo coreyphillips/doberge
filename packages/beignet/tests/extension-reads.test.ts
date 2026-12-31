@@ -882,7 +882,6 @@ describe('the reads of @doberge/beignet/extension', function () {
 				for (const direction of ['to-asset', 'to-plain'] as const)
 					for (const word of ['released', 'funded'] as const)
 						for (const closed of ['FORCE_CLOSED', 'CLOSED'] as const) {
-							const booted = await up();
 							const row: Partial<ChannelRow> = {
 								state: closed,
 								conversion: {
@@ -892,11 +891,26 @@ describe('the reads of @doberge/beignet/extension', function () {
 									candidateTxid: TXID
 								}
 							};
-							const closes = (seed: number): string =>
+							const closes = (wallet: Booted, seed: number): string =>
 								direction === 'to-asset'
-									? plain(booted, seed, row)
-									: asset(booted, seed, { info: { state: closed }, row });
-							const channelId = closes(1);
+									? plain(wallet, seed, row)
+									: asset(wallet, seed, { info: { state: closed }, row });
+							// Until the host says which side of the switch came back. It does so for good.
+							for (const close of ['asset', 'bitcoin']) {
+								const told = await up();
+								closes(told, 1);
+								await saying({ close }, async () => {
+									expect(await state(told)).to.deep.include({
+										unit: null,
+										channel: null,
+										...both(NOTHING),
+										othersClosing: 0,
+										conversion: null
+									});
+								});
+							}
+							const booted = await up();
+							const channelId = closes(booted, 1);
 							expect(await state(booted)).to.deep.equal({
 								unit: null,
 								channel: {
@@ -928,19 +942,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 								close: null,
 								now: NOW
 							});
-							// Until the host says which side of the switch came back.
-							for (const close of ['asset', 'bitcoin'])
-								await saying({ close }, async () => {
-									expect(await state(booted)).to.deep.include({
-										unit: null,
-										channel: null,
-										...both(NOTHING),
-										othersClosing: 0,
-										conversion: null
-									});
-								});
 							// There can be two until the host says what came back.
-							closes(2);
+							closes(booted, 2);
 							expect(await state(booted)).to.deep.include({
 								unit: null,
 								channel: null,
