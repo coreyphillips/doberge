@@ -21,7 +21,8 @@ import {
 	owedOf,
 	unitsOf,
 	type AssetExtensionArriving,
-	type AssetExtensionOnChain
+	type AssetExtensionOnChain,
+	type AssetExtensionSending
 } from './extension-units';
 import { connection, states } from './extension-wait';
 import { carrierMsat } from './lightning-carrier';
@@ -126,11 +127,14 @@ export interface AssetExtensionState {
 		/**
 		 * The channel closes: `totalUnits` still says what it had, and each of
 		 * these units is in `arriving` or `onChain`. Else they are in the
-		 * channel, and in neither of the two.
+		 * channel, and in neither of the two. What payments out carry is in
+		 * `sending` either way.
 		 */
 		countedElsewhere: boolean;
 		reason: Reason;
 	} | null;
+	/** What payments out carry that nobody has decided, also once their channel closes, until the wallet has it on chain. */
+	sending: AssetExtensionSending[];
 	/** A row for each channel that closes and of which units have still to come back, or may have. */
 	arriving: AssetExtensionArriving[];
 	/** Every asset the wallet has units of on chain. */
@@ -506,7 +510,7 @@ const channelSideOf = (
 	service: AssetLightningService,
 	node: IAssetNode,
 	primary: string | undefined
-): Omit<AssetExtensionState, 'arriving' | 'onChain' | 'now'> => {
+): Omit<AssetExtensionState, 'sending' | 'arriving' | 'onChain' | 'now'> => {
 	const [channel, ...more] = candidates(channels, primary);
 	const shown = more.length ? undefined : channel;
 	const othersClosing = channels.filter(
@@ -608,7 +612,7 @@ export const stateOf = async (
 		node,
 		primary
 	);
-	const { arriving, onChain } = await unitsOf(
+	const { sending, arriving, onChain } = await unitsOf(
 		core,
 		owed,
 		node.getCurrentBlockHeight()
@@ -619,7 +623,7 @@ export const stateOf = async (
 		assetBalance.onChainUnits = onChain.assets && (home?.units ?? '0');
 		assetBalance.reason = onChain.reason;
 	}
-	return { ...side, arriving, onChain, now: core.settings.now() };
+	return { ...side, sending, arriving, onChain, now: core.settings.now() };
 };
 
 /** The two reads, and the cue that `/state` answers something else now. */

@@ -9,18 +9,29 @@ import { switchesOf } from './extension-standing';
 import type { ExtensionCore } from './extension-types';
 import { closedOutputs } from './lightning-close-store';
 import { closedConversionOutputs } from './lightning-conversion-closed';
-import { claimedOutputs, takenPayments } from './lightning-dual-payout';
+import {
+	claimedOutputs,
+	claimsWait,
+	takenPayments
+} from './lightning-dual-payout';
 import type { IAssetNode } from './lightning-engine';
 import type { AssetLightningService } from './lightning-service';
 import { lightningStore } from './lightning-store';
 
 /*
- * Where the units of a channel are once it closes: on their way back, on
- * chain, or in a payment that its row in the history still stands for. Each
- * unit is in one of them, and the records that say which are written by
- * others for their own ends, so a restart changes no answer. `/state` and
- * `GET /primary` both read it here.
+ * Where the units of a channel are that are not in its balance: in a payment
+ * out, on their way back once it closes, or on chain. Each unit is in one
+ * place, and the records that say which are written by others for their own
+ * ends, so a restart changes no answer. `/state` and `GET /primary` both read
+ * it here.
  */
+
+/** The wallet's units of one asset in payments out that are neither decided nor home. */
+export interface AssetExtensionSending {
+	assetId: string;
+	unit: AssetExtensionUnit;
+	units: string;
+}
 
 /** Units of a channel that closes, until the wallet has them on chain. */
 export interface AssetExtensionArriving {
@@ -39,7 +50,6 @@ export interface AssetExtensionArriving {
 export interface AssetExtensionOnChain {
 	assetId: string;
 	unit: AssetExtensionUnit;
-	/** Without those of a payment that was under way when its channel closed, until the payment is decided. */
 	units: string;
 	/** Of them, those that can be sent: in a final block, and in no send, switch or claim. */
 	sendableUnits: string | null;
@@ -51,15 +61,12 @@ export interface AssetExtensionOnChain {
 	reason: AssetExtensionCode | null;
 }
 
-/**
- * Past so many confirmations nothing of an output is looked at again: the
- * engine has said how a payment ended, and the library has the last proof.
- */
+/** Past so many confirmations the library has the last proof of an output. */
 const DEEP = 6;
 
 const hex = (bytes: Buffer): string => bytes.toString('hex');
-const sum = (units: readonly bigint[]): bigint =>
-	units.reduce((all, each) => all + each, 0n);
+const sum = (all: readonly { units: bigint }[]): bigint =>
+	all.reduce((total, { units }) => total + units, 0n);
 /** The acts of a history that does not read are none. The steps of the module say that it does not. */
 const kept = <Act>(read: () => Act[]): Act[] => {
 	try {
@@ -70,29 +77,32 @@ const kept = <Act>(read: () => Act[]): Act[] => {
 	}
 };
 
-/** A payment that was in a channel when it closed. */
+/** A payment out that the other side does not have for good. */
 interface Payment {
 	units: bigint;
-	/** It is decided, and the units are this side's. */
-	ours: boolean;
-	/** Its row in the history stands for the units still. */
-	told: boolean;
+	/** It is decided, and the units are this side's again. */
+	isBack: boolean;
 }
 /** The engine's words for a payment out whose units stay with this side. */
 const BACK = ['timed-out', 'failed', 'closed'];
 
-/** Undefined where the host's ledger does not read. */
+/**
+ * The payments out of a channel, and the units of those in that are this
+ * side's. While it is open, its last round alone says so: a payment that it
+ * took out is in the balance again, and ends only once the other side has
+ * revoked the round before. Undefined where the host's ledger does not read.
+ */
 const paymentsOf = (
 	core: ExtensionCore,
 	node: IAssetNode,
 	service: AssetLightningService,
-	channelId: Buffer,
+	{ row: { channelId }, word }: Channel,
 	assetId: string,
 	/** When this wallet saw the close. */
 	closedAt = Number.MAX_VALUE
-): Payment[] | undefined => {
+): { out: Payment[]; came: bigint } | undefined => {
 	const ledger = service.profileChannel(channelId);
-	if (!ledger) return [];
+	if (!ledger) return { out: [], came: 0n };
 	if (ledger.unreadable) return undefined;
 	const { history, storage } = core;
 	const info = node.getAuxiliaryChannelInfo(channelId);
@@ -100,11 +110,9 @@ const paymentsOf = (
 	const listed = ledger.fundings.flatMap(({ htlcs }) =>
 		htlcs.map(({ id, offeredBy, paymentHash, allocations }) => ({
 			id,
-			out: offeredBy === 'local',
-			hash: hex(paymentHash),
-			units: allocations
-				.filter((each) => hex(each.assetId) === assetId)
-				.map(({ units }) => units)
+			isOut: offeredBy === 'local',
+			hash: paymentHash,
+			units: sum(allocations.filter((each) => hex(each.assetId) === assetId))
 		}))
 	);
 	// Those that never got into a round. The host takes them off the balance too.
@@ -112,14 +120,32 @@ const paymentsOf = (
 		if (htlc.direction === 'offered' && htlc.htlcId >= next)
 			listed.push({
 				id: htlc.htlcId,
-				out: true,
-				hash: hex(htlc.paymentHash),
-				units: (htlc.allocations ?? [])
-					.filter((each) => each.assetId.toLowerCase() === assetId)
-					.map(({ units }) => units)
+				isOut: true,
+				hash: htlc.paymentHash,
+				units: sum(
+					(htlc.allocations ?? []).filter(
+						(each) => each.assetId.toLowerCase() === assetId
+					)
+				)
 			});
+	const payments = [
+		...new Map(
+			listed.map((each) => [`${each.isOut}/${each.id}`, each])
+		).values()
+	];
+	if (word !== 'closing')
+		return {
+			out: payments.flatMap(({ isOut, units }) =>
+				isOut ? [{ units, isBack: false }] : []
+			),
+			came: 0n
+		};
 	const sends = kept(() => history.of('send'));
 	const receives = kept(() => history.of('receive'));
+	const taken = takenPayments(
+		lightningStore(storage, ROWS.lightning),
+		hex(channelId)
+	);
 	const manager = node.getChannelManager?.() as
 		| {
 				assetPaymentsOfferedEnd?(
@@ -129,38 +155,21 @@ const paymentsOf = (
 				): { end: string } | undefined;
 		  }
 		| undefined;
-	let taken: ReadonlySet<string> | undefined;
-	return [
-		...new Map(listed.map((each) => [`${each.out}/${each.id}`, each])).values()
-	].map(({ id, out, hash, units }): Payment => {
+	const out: Payment[] = [];
+	let came = 0n;
+	for (const { id, isOut, hash, units } of payments) {
 		// The same invoice can be paid again once a payment of it has failed.
-		const act = (out ? sends : receives).find(
-			({ row }) => row.paymentHash === hash && row.at <= closedAt
-		);
-		const phase = act?.row.phase;
-		const back = (): boolean =>
-			BACK.includes(
-				manager?.assetPaymentsOfferedEnd?.(
-					channelId,
-					id,
-					Buffer.from(hash, 'hex')
-				)?.end ?? ''
-			);
-		const claimed = (): boolean =>
-			(taken ??= takenPayments(
-				lightningStore(storage, ROWS.lightning),
-				hex(channelId)
-			)).has(hash);
-		return {
-			units: sum(units),
-			ours: out
-				? phase === 'failed' || (phase !== 'sending' && back())
-				: phase
-					? phase === 'paid'
-					: claimed(),
-			told: phase === (out ? 'sending' : 'waiting')
-		};
-	});
+		const phase = (isOut ? sends : receives).find(
+			({ row }) => row.paymentHash === hex(hash) && row.at <= closedAt
+		)?.row.phase;
+		if (isOut) {
+			const end = manager?.assetPaymentsOfferedEnd?.(channelId, id, hash)?.end;
+			const isBack = phase === 'failed' || BACK.includes(end ?? '');
+			if (isBack || phase !== 'paid') out.push({ units, isBack });
+		} else if (phase === 'paid' || (phase !== 'lost' && taken.has(hex(hash))))
+			came += units;
+	}
+	return { out, came };
 };
 
 /** What comes back of a channel, by what this wallet signed last. */
@@ -171,10 +180,11 @@ interface Balance {
 	/** Why nobody can say more. */
 	reason: AssetExtensionCode | null;
 }
-/** What this side had in a channel that closes, its payments apart. Undefined where no units come back. */
+const NOTHING: Balance = { assetId: null, had: 0n, reason: null };
+/** What a channel has to bring back, its payments apart: nothing while it is open. Undefined where it brings no units. */
 const balanceOf = (
 	service: AssetLightningService,
-	{ row, view, conversion }: Channel
+	{ row, view, word, conversion, over }: Channel
 ): Balance | undefined => {
 	const [held, ...more] = view?.assets ?? [];
 	const own =
@@ -185,13 +195,18 @@ const balanceOf = (
 		balance
 			? { ...balance, reason: null }
 			: { assetId: null, had: 0n, reason: 'RECORDS_UNREADABLE' };
-	if (!conversion) return row.auxiliary ? known(own) : undefined;
+	if (word !== 'closing') return own && { ...NOTHING, assetId: own.assetId };
+	// The switch that one closed on is not shown any more once it is over.
+	if (!conversion && !(over && row.conversion))
+		return row.auxiliary ? known(own) : undefined;
 	// It closed during its switch: the chain takes one side of it, whole.
 	const status = service.conversionStatus(row.channelId);
 	const { role, trade } = status?.host ?? {};
 	const taker = role === 'taker';
 	const traded = trade && { assetId: hex(trade.assetId), had: trade.units };
-	const back = conversion.to === 'bitcoin';
+	const back = conversion
+		? conversion.to === 'bitcoin'
+		: row.conversion?.direction === 'to-plain';
 	switch (status?.traded) {
 		case 'nothing':
 			return back ? known(own ?? (taker ? traded : undefined)) : undefined;
@@ -211,7 +226,9 @@ const balanceOf = (
 			// ever says it.
 			return row.auxiliary || status?.close === 'open'
 				? {
-						assetId: (own ?? traded)?.assetId ?? (back ? null : conversion.to),
+						assetId:
+							(own ?? traded)?.assetId ??
+							(back || !conversion ? null : conversion.to),
 						had: back && !taker && own ? own.had : 0n,
 						reason: 'CHANNEL_CLOSING'
 					}
@@ -219,13 +236,13 @@ const balanceOf = (
 	}
 };
 
-/** What the chain owes this side of a channel, all of it as of one moment. */
+/** What of a channel's units is not in its balance, all of it as of one moment. */
 export interface Owed extends Balance {
 	channel: Channel;
-	payments: Payment[];
+	out: Payment[];
 	since: number | null;
 }
-/** One for each channel that closes and brings units back, or has done. */
+/** One for each open channel with units, and for each that closes and brings units back, or has done. */
 export const owedOf = (
 	core: ExtensionCore,
 	node: IAssetNode,
@@ -234,172 +251,142 @@ export const owedOf = (
 ): Owed[] => {
 	const closes = closesByChannel(core);
 	const switches = kept(() => switchesOf(core));
+	const store = lightningStore(core.storage, ROWS.lightning);
 	return channels.flatMap((channel): Owed[] => {
 		const { row, word, over } = channel;
 		const id = hex(row.channelId);
+		// Of one that is over only a claim can come that has lost its block.
+		if (over && !claimsWait(store, id)) return [];
 		const closedAt = closes.get(id)?.row.at;
 		const cut = switches.find(({ own }) => own.channelId === id)?.row;
 		const since = closedAt ?? (cut?.phase === 'closed' ? cut.updatedAt : null);
-		const none = { channel, payments: [], since };
-		if (over) return [{ ...none, assetId: null, had: 0n, reason: null }];
-		const balance =
-			word === 'closing' ? balanceOf(service, channel) : undefined;
-		if (!balance) return [];
-		const { assetId } = balance;
+		const balance = balanceOf(service, channel);
+		// Of one that closes the claims are looked at even where nothing is owed.
+		if (!balance && word !== 'closing') return [];
+		const { assetId, had, reason } = balance ?? NOTHING;
 		const payments =
 			assetId === null
-				? []
-				: paymentsOf(core, node, service, row.channelId, assetId, closedAt);
+				? { out: [], came: 0n }
+				: paymentsOf(core, node, service, channel, assetId, closedAt);
 		return [
-			payments
-				? { ...none, ...balance, payments }
-				: { ...none, ...balance, reason: 'RECORDS_UNREADABLE' }
+			{
+				channel,
+				since,
+				assetId,
+				had: had + (payments?.came ?? 0n),
+				out: payments?.out ?? [],
+				reason: payments ? reason : 'RECORDS_UNREADABLE'
+			}
 		];
 	});
 };
 
-type Output = Pick<tapgarden.OwnedAssetRecord, 'anchorOutPoint' | 'scriptKey'>;
+/** What pays the units of a close, and of a claim what its row says of it. */
+type Paying = Pick<tapgarden.OwnedAssetRecord, 'anchorOutPoint' | 'scriptKey'> &
+	Partial<ReturnType<typeof claimedOutputs>[number]>;
 /** An output that brought units home. */
 interface Home {
-	outPoint: string;
 	units: bigint;
+	/** Its claim is of a payment out that ran out. */
+	ranOut: boolean;
 }
 
 /**
- * What is still to come, and what of the units that are home belongs to a
- * payment that its row still stands for. The amounts alone tell a claim of
- * the balance from one of a payment: two of one size are worth the same,
- * whichever of them it is. What fits none is home in another shape: a payment
- * that was on no commitment comes with the balance, and what the other side
- * closed on an old state for comes as a penalty.
+ * What is still missing of what a channel has to bring, and what nobody has
+ * decided of the payments that are not home. The first is right whatever a
+ * claim is of: a payment that was on no commitment comes home with the
+ * balance, and what the other side closed on an old state for comes as a
+ * penalty. The second goes by the claims, and of two payments of one size the
+ * one that is decided came first.
  */
 const settle = (
-	{ had, payments }: Pick<Owed, 'had' | 'payments'>,
+	{ had, out }: Pick<Owed, 'had' | 'out'>,
 	home: readonly Home[]
-): { coming: bigint; held: Home[] } => {
-	const ours = [had];
-	const open: Payment[] = [];
-	for (const each of payments)
-		if (each.ours) ours.push(each.units);
-		else open.push(each);
-	let coming = sum(ours);
-	const held: Home[] = [];
-	const others: Home[] = [];
-	for (const each of home) {
-		const own = ours.indexOf(each.units);
-		const payment =
-			own < 0 ? open.findIndex((p) => p.units === each.units) : -1;
-		if (payment >= 0) {
-			if (open.splice(payment, 1)[0].told) held.push(each);
-			continue;
-		}
-		if (own >= 0) ours.splice(own, 1);
-		else others.push(each);
-		coming -= each.units;
+): { missing: bigint; undecided: bigint } => {
+	const left = [...out].sort((a, b) => Number(b.isBack) - Number(a.isBack));
+	for (const { units, ranOut } of home) {
+		const own = left.findIndex((each) => ranOut && each.units === units);
+		if (own >= 0) left.splice(own, 1);
 	}
-	// More than was this side's: as far as rows still say so, it is of a payment.
-	let more = sum(open.filter(({ told }) => told).map(({ units }) => units));
-	if (more > -coming) more = -coming;
-	for (const { outPoint, units } of others) {
-		if (more <= 0n) break;
-		held.push({ outPoint, units: units < more ? units : more });
-		more -= units;
-	}
-	return { coming: coming > 0n ? coming : 0n, held };
+	const missing = had + sum(out) - sum(home);
+	return {
+		missing: missing > 0n ? missing : 0n,
+		undecided: sum(left.filter(({ isBack }) => !isBack))
+	};
 };
 
-/** What is on its way back of a channel. `units` is what is sure where a `reason` says why no more is known. */
+/** What is under way of a channel. */
 export interface Arriving extends Pick<Owed, 'assetId' | 'since' | 'reason'> {
 	channelId: string;
+	/** On their way back: what is sure of it, where a `reason` says why no more is known. */
 	units: bigint;
+	/** In payments out that are neither decided nor home. */
+	sending: bigint;
 }
 /**
  * What of the units that are owed is still to come, once the wallet's own
- * `coins` are known. What pays them is a claim, the close that both sides
+ * outputs are known. What pays them is a claim, the close that both sides
  * signed, or the switch to bitcoin that the channel closed on, and the
- * wallet's record of that output decides: home while it is among the coins,
- * and once the wallet has spent it since. The block of a claim can go. The
- * host then takes it off the claim's row and marks the record, but where only
- * another block is at that height, and nobody can tell more, it leaves the
- * record: so the row counts too. Of a channel that was over the mark alone
- * does. `coins`: those that are home. `held`: by outpoint, the units of them
- * that the row of a payment stands for.
+ * wallet's record of that output decides: home while it is listed, and once
+ * the wallet has spent it since. The block of a claim can go. The host then
+ * takes it off the claim's row and marks the record, but where only another
+ * block is at that height, and nobody can tell more, it leaves the record: so
+ * the row counts too. Another transaction can close the channel then, and the
+ * claims of the first are in no block for good. `coins`: the outputs that are
+ * home.
  */
 export const arrivingOf = async (
 	{ adapter, storage }: ExtensionCore,
 	owed: readonly Owed[],
-	coins: readonly tapgarden.UtxoView[]
-): Promise<{
-	arriving: Arriving[];
-	coins: tapgarden.UtxoView[];
-	held: ReadonlyMap<string, bigint>;
-}> => {
+	listed: readonly tapgarden.UtxoView[]
+): Promise<{ arriving: Arriving[]; coins: tapgarden.UtxoView[] }> => {
 	const { assets } = adapter.stores;
 	const store = lightningStore(storage, ROWS.lightning);
-	const byOutPoint = new Map(coins.map((coin) => [coin.outPoint, coin]));
-	const isListed = ({ anchorOutPoint, scriptKey }: Output): boolean =>
-		!!byOutPoint
-			.get(anchorOutPoint)
-			?.assets.some((each) => each.scriptKey === scriptKey);
-	const gone = owed.some(({ channel }) => channel.over)
-		? (await assets.listAssets({ unspentOnly: true })).filter(
-				(record) => record.spentExternally && !isListed(record)
-			)
-		: [];
+	const byOutPoint = new Map(listed.map((coin) => [coin.outPoint, coin]));
 	const arriving: Arriving[] = [];
 	const away = new Set<string>();
-	const held = new Map<string, bigint>();
-	for (const { channel, since, reason, ...balance } of owed) {
+	for (const { channel, had, out, assetId, since, reason } of owed) {
 		const { row, over } = channel;
 		const channelId = hex(row.channelId);
-		let { assetId } = balance;
-		let units = 0n;
-		if (over) {
-			// Another copy of the wallet that spent it leaves its claim in a block.
-			const claims = gone.length ? claimedOutputs(store, channelId) : [];
-			for (const { anchorOutPoint, scriptKey, confirmed } of claims) {
-				const record = gone.find(
-					(each) =>
-						each.anchorOutPoint === anchorOutPoint &&
-						each.scriptKey === scriptKey
-				);
-				if (confirmed || !record) continue;
-				({ assetId } = record);
-				units += BigInt(record.amount);
+		const { attempt, direction } = row.conversion ?? {};
+		const paying: Paying[] = [
+			...claimedOutputs(store, channelId),
+			...closedOutputs(store, channelId),
+			...(attempt && direction === 'to-plain'
+				? closedConversionOutputs(store, attempt.toLowerCase())
+				: [])
+		];
+		const home: Home[] = [];
+		/** What the claims pay that are in no block. */
+		let waits = 0n;
+		for (const { confirmed = true, ranOut = false, ...output } of paying) {
+			const { anchorOutPoint: outPoint, scriptKey } = output;
+			const held = byOutPoint
+				.get(outPoint)
+				?.assets.find((each) => each.scriptKey === scriptKey);
+			const record =
+				held || assetId === null
+					? undefined
+					: await tapgarden.findAsset(assets, assetId, scriptKey, outPoint);
+			const units = held?.amount ?? BigInt(record?.amount ?? 0);
+			if ((held && confirmed) || record?.spent) {
+				home.push({ units, ranOut });
+				continue;
 			}
-		} else if (assetId !== null) {
-			const { attempt, direction } = row.conversion ?? {};
-			const paid: (Output & { confirmed?: boolean })[] = [
-				...claimedOutputs(store, channelId),
-				...closedOutputs(store, channelId),
-				...(attempt && direction === 'to-plain'
-					? closedConversionOutputs(store, attempt.toLowerCase())
-					: [])
-			];
-			const home: Home[] = [];
-			for (const { confirmed = true, ...output } of paid) {
-				const { anchorOutPoint: outPoint, scriptKey } = output;
-				const record = await tapgarden.findAsset(
-					assets,
-					assetId,
-					scriptKey,
-					outPoint
-				);
-				if (record?.spent || (record && confirmed && isListed(output)))
-					home.push({ outPoint, units: BigInt(record.amount) });
-				else away.add(outPoint);
-			}
-			const settled = settle(balance, home);
-			units = settled.coming;
-			for (const each of settled.held) held.set(each.outPoint, each.units);
+			away.add(outPoint);
+			if (!confirmed) waits += units;
 		}
-		if (units || reason)
-			arriving.push({ channelId, assetId, units, since, reason });
+		const { missing, undecided } = settle({ had, out }, home);
+		const sending = over ? 0n : undecided < missing ? undecided : missing;
+		let units = missing - sending;
+		// Nothing of one that is over can come but what has lost its block.
+		if (over && (reason || waits < units)) units = waits;
+		if (units || sending || (reason && !over))
+			arriving.push({ channelId, assetId, units, sending, since, reason });
 	}
 	return {
 		arriving,
-		coins: coins.filter(({ outPoint }) => !away.has(outPoint)),
-		held
+		coins: listed.filter(({ outPoint }) => !away.has(outPoint))
 	};
 };
 
@@ -413,8 +400,6 @@ export interface OnChainOutput {
 	confirmations: number | null;
 	/** Null where no proof of it reads. */
 	sats: bigint | null;
-	/** Of its units, those that the row of a payment stands for still. */
-	told: bigint;
 	isFinal: boolean;
 	/** All of it can be sent: a send moves whatever lies on an output. */
 	isSendable: boolean;
@@ -423,7 +408,6 @@ export interface OnChainOutput {
 export const outputsOf = async (
 	core: ExtensionCore,
 	coins: readonly tapgarden.UtxoView[],
-	held: ReadonlyMap<string, bigint>,
 	tip: number
 ): Promise<OnChainOutput[]> => {
 	const { network } = core;
@@ -447,20 +431,16 @@ export const outputsOf = async (
 		// The node can be behind the block that this wallet has a proof of.
 		const confirmations =
 			anchor?.height && tip ? Math.max(tip - anchor.height + 1, 1) : null;
-		const isDeep = confirmations !== null && confirmations > DEEP;
-		if (anchor && isDeep) known.set(outPoint, anchor);
-		const told = isDeep ? 0n : (held.get(outPoint) ?? 0n);
+		if (anchor && confirmations !== null && confirmations > DEEP)
+			known.set(outPoint, anchor);
 		const isFinal = confirmations !== null && confirmations >= final;
 		outputs.push({
 			coin,
 			confirmations,
 			sats: anchor?.height ? anchor.sats : null,
-			told,
 			isFinal,
 			isSendable:
-				isFinal &&
-				!told &&
-				assets.every((each) => !each.refused && !each.reservedBy)
+				isFinal && assets.every((each) => !each.refused && !each.reservedBy)
 		});
 	}
 	return outputs;
@@ -484,7 +464,7 @@ const onChainRows = (
 		}
 	>();
 	for (const output of outputs) {
-		const { coin, confirmations, sats, told, isFinal, isSendable } = output;
+		const { coin, confirmations, sats, isFinal, isSendable } = output;
 		const counted = coin.assets.filter(({ refused }) => !refused);
 		for (const [n, { assetId, amount }] of counted.entries()) {
 			const row = rows.get(assetId) ?? {
@@ -495,7 +475,7 @@ const onChainRows = (
 				unread: false
 			};
 			rows.set(assetId, row);
-			row.units += n ? amount : amount - told;
+			row.units += amount;
 			if (isSendable) row.sendable += amount;
 			if (!n) row.sats += sats ?? 0n;
 			if (confirmations !== null && !isFinal)
@@ -516,61 +496,62 @@ const onChainRows = (
 	);
 };
 
-/** Where the units are that are in no channel any more, as `/state` says it. */
+/** Where the units are that are in the balance of no channel, as `/state` says it. */
 export const unitsOf = async (
 	core: ExtensionCore,
 	owed: readonly Owed[],
 	tip: number
 ): Promise<{
+	sending: AssetExtensionSending[];
 	arriving: AssetExtensionArriving[];
 	onChain: {
 		assets: AssetExtensionOnChain[] | null;
 		reason: AssetExtensionCode | null;
 	};
 }> => {
-	const rowOf = ({
-		channelId,
-		assetId,
-		units,
-		since,
-		reason
-	}: Arriving): AssetExtensionArriving => ({
-		channelId,
-		assetId,
-		unit: assetId === null ? null : core.names.of(assetId),
-		units: reason ? null : String(units),
-		since,
-		reason
-	});
+	const all: Arriving[] = [];
+	let assets: AssetExtensionOnChain[] | null = null;
 	try {
-		const { arriving, coins, held } = await arrivingOf(
-			core,
-			owed,
-			await core.adapter.freighter.listUtxos()
-		);
-		const outputs = await outputsOf(core, coins, held, tip);
-		const assets = onChainRows(core, outputs, tip);
-		return { arriving: arriving.map(rowOf), onChain: { assets, reason: null } };
+		const listed = await core.adapter.freighter.listUtxos();
+		const { arriving, coins } = await arrivingOf(core, owed, listed);
+		assets = onChainRows(core, await outputsOf(core, coins, tip), tip);
+		all.push(...arriving);
 	} catch (error) {
 		core.fault(error);
-		const reason = 'RECORDS_UNREADABLE';
-		return {
-			// What is home of them nobody can say either.
-			arriving: owed
-				.filter(
-					({ channel, had, payments, reason: unknown }) =>
-						!channel.over && (had || payments.length || unknown)
-				)
-				.map(({ channel, assetId, since }) =>
-					rowOf({
-						channelId: hex(channel.row.channelId),
-						assetId,
-						units: 0n,
-						since,
-						reason
-					})
-				),
-			onChain: { assets: null, reason }
-		};
+		// Nor can anybody say what is home then of a channel that closes.
+		for (const { channel, assetId, had, out, since, reason } of owed) {
+			const isOpen = channel.word !== 'closing';
+			if (!channel.over && (had || out.length || reason))
+				all.push({
+					channelId: hex(channel.row.channelId),
+					assetId,
+					units: 0n,
+					sending: isOpen ? sum(out) : 0n,
+					since,
+					reason: isOpen ? null : 'RECORDS_UNREADABLE'
+				});
+		}
 	}
+	const sending = new Map<string, bigint>();
+	for (const { assetId, sending: units } of all)
+		if (assetId !== null && units)
+			sending.set(assetId, (sending.get(assetId) ?? 0n) + units);
+	return {
+		sending: [...sending].map(([assetId, units]) => ({
+			assetId,
+			unit: core.names.of(assetId),
+			units: String(units)
+		})),
+		arriving: all
+			.filter(({ units, reason }) => units || reason)
+			.map(({ channelId, assetId, units, since, reason }) => ({
+				channelId,
+				assetId,
+				unit: assetId === null ? null : core.names.of(assetId),
+				units: reason ? null : String(units),
+				since,
+				reason
+			})),
+		onChain: { assets, reason: assets ? null : 'RECORDS_UNREADABLE' }
+	};
 };

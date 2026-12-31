@@ -74,26 +74,54 @@ const keyFor = (ctx: IAssetOpeningPayout): string =>
 	ctx.parent.getId() +
 	(ctx.walletGeneration === 5 ? '/' + ctx.outputIndex : '');
 const decode = (raw: string): PendingPayout => JSON.parse(raw) as PendingPayout;
+/** Whether a claim of a closed channel is in no block, one that another took the place of too. */
+export const claimsWait = (
+	store: lightning.LightningStore,
+	channelId: string
+): boolean =>
+	store.transaction((tx) =>
+		tx
+			.keys(prefix + channelId + '/')
+			.some((key) => decode(tx.get(key)!).confirmed === undefined)
+	);
+/** What an input of a claim shows that can be the preimage of a payment. */
+const preimagesOf = (claim: Transaction): Buffer[] =>
+	claim.ins
+		.flatMap(({ witness }) => witness)
+		.filter(({ length }) => length === 32);
 /**
  * The outputs that this wallet's claims of a closed channel pay, each with
- * the script key of its units, and whether the claim is in a block.
+ * the script key of its units, whether the claim is in a block, and whether
+ * it is of a payment out that ran out. Its script demands the expiry as the
+ * lock time. An engine can give another claim one too, which then shows a
+ * preimage. Of the two transactions that take a payment from this side's own
+ * commitment the first tells it.
  */
 export const claimedOutputs = (
 	store: lightning.LightningStore,
 	channelId: string
 ): (Pick<tapgarden.OwnedAssetRecord, 'anchorOutPoint' | 'scriptKey'> & {
 	confirmed: boolean;
+	ranOut: boolean;
 })[] =>
-	store.transaction((tx) =>
-		tx.keys(prefix + channelId + '/').map((key) => {
+	store.transaction((tx) => {
+		const own = prefix + channelId + '/';
+		return tx.keys(own).map((key) => {
 			const { transaction, script, confirmed } = decode(tx.get(key)!);
+			const payout = Transaction.fromHex(transaction);
+			const [parent] = key.slice(own.length).split('/');
+			const first = tx.get(childPrefix + channelId + '/' + parent);
+			const claim = first
+				? Transaction.fromHex(decode(first).transaction)
+				: payout;
 			return {
-				anchorOutPoint: Transaction.fromHex(transaction).getId() + ':0',
+				anchorOutPoint: payout.getId() + ':0',
 				scriptKey: hex(ownedScript(script)),
-				confirmed: confirmed !== undefined
+				confirmed: confirmed !== undefined,
+				ranOut: claim.locktime !== 0 && !preimagesOf(claim).length
 			};
-		})
-	);
+		});
+	});
 /**
  * The hashes of the payments that this wallet's signed claims of a closed
  * channel show the preimage of: the claim of the other side's commitment,
@@ -107,11 +135,9 @@ export const takenPayments = (
 		store.transaction((tx) =>
 			[prefix, childPrefix]
 				.flatMap((each) => tx.keys(each + channelId + '/'))
-				.flatMap(
-					(key) => Transaction.fromHex(decode(tx.get(key)!).transaction).ins
+				.flatMap((key) =>
+					preimagesOf(Transaction.fromHex(decode(tx.get(key)!).transaction))
 				)
-				.flatMap(({ witness }) => witness)
-				.filter(({ length }) => length === 32)
 				.map((item) => hex(encoding.sha256(item)))
 		)
 	);

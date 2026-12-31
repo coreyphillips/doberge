@@ -1,4 +1,4 @@
-import { address, tapfreighter, type rfq, type tapgarden } from 'doberge';
+import { address, tapfreighter, type rfq } from 'doberge';
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import {
 	isQuoting,
@@ -263,7 +263,7 @@ const readOnChain = async (
 	core: ExtensionCore,
 	owed: readonly Owed[],
 	held: HeldOf
-): Promise<tapgarden.UtxoView[]> => {
+): Promise<{ outPoint: string; isHome: boolean }[]> => {
 	const { freighter, stores } = core.adapter;
 	// Read before the coins: what comes in between is then found among them.
 	const receives = await freighter.listReceives();
@@ -296,7 +296,10 @@ const readOnChain = async (
 		const { assetId, amount } = address.decodeAddress(paid);
 		held(assetId.toString('hex')).coming += amount;
 	}
-	return listed;
+	return listed.map(({ outPoint }) => ({
+		outPoint,
+		isHome: outPoints.has(outPoint)
+	}));
 };
 
 interface Channels {
@@ -449,13 +452,21 @@ export const primaryView = async (
 			const all = everyChannel(core, node, service);
 			return {
 				...readChannels(all, node, service, trades, held),
-				owed: owedOf(core, node, service, all)
+				owed: owedOf(
+					core,
+					node,
+					service,
+					all.filter(({ word }) => word === 'closing')
+				)
 			};
 		}));
 	const anchors = await read(() =>
 		readOnChain(core, channels?.owed ?? [], held)
 	);
 	const locked = await read(() => core.adapter.tapAnchorValues());
+	// The bitcoin of a claim that is in no block comes back with its units.
+	for (const { outPoint, isHome } of anchors ?? [])
+		if (!isHome) locked?.delete(outPoint);
 	const coins = await read(() =>
 		readCoins(core, new Set(anchors?.map(({ outPoint }) => outPoint)))
 	);

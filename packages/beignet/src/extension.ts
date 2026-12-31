@@ -97,7 +97,8 @@ export type {
 export type { AssetExtensionSwitch } from './extension-standing';
 export type {
 	AssetExtensionArriving,
-	AssetExtensionOnChain
+	AssetExtensionOnChain,
+	AssetExtensionSending
 } from './extension-units';
 export type {
 	AssetExtensionSwitchCheck,
