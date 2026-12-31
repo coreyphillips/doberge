@@ -657,7 +657,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 
 			it('are not told between a switch and its units on record, and nobody gets more in that time', async () => {
 				// The engine has the units first, and then asks the host to take them over.
-				for (const state of ['CHANNEL_READY', 'FORCE_CLOSED']) {
+				for (const state of ['CHANNEL_READY', 'FORCE_CLOSED'] as const) {
 					const { p, assetId, channelId, stands } = await signed();
 					const channel = fakeProfileChannel(1, WALLET);
 					Object.assign(channel.info, {
@@ -744,7 +744,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 					step: (
 						state: string,
 						phase: string | undefined,
-						more?: Partial<ChannelRow>
+						more?: object
 					) => Promise<void>;
 					/** All of it is home with the next block. */
 					over: () => Promise<void>;
