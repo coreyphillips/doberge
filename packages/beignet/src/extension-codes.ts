@@ -307,7 +307,7 @@ export const ASSET_EXTENSION_CODES = {
 	UNITS_ON_CHAIN: {
 		status: 409,
 		message:
-			'The units of the channel would lie on chain, where they cannot be sent yet.'
+			'The units of the channel would lie on chain, where they can only be sent to an address.'
 	},
 	// What the close of one side alone waits for.
 	EXIT_COIN_SHORT: {
@@ -422,6 +422,72 @@ export const ASSET_EXTENSION_CODES = {
 	COURIER_UNREACHABLE: {
 		status: 502,
 		message: 'The proof courier gave no usable answer: try again soon.'
+	},
+	// Units on chain that are sent to an address.
+	BAD_ADDRESS: {
+		status: 400,
+		message: 'That is not an address for units that this wallet can read.'
+	},
+	ADDRESS_NETWORK: {
+		status: 400,
+		message: 'That address is for another network.'
+	},
+	ADDRESS_UNSUPPORTED: {
+		status: 409,
+		message:
+			'This wallet cannot send to that kind of address: ask for one of version 1 with an exact amount.'
+	},
+	ADDRESS_ASSET: {
+		status: 409,
+		message:
+			'That address asks for an asset of which this wallet has no units on chain.'
+	},
+	COURIER_UNKNOWN: {
+		status: 409,
+		message:
+			'The address names a proof server that this app does not know, so nothing was sent.'
+	},
+	ONCHAIN_UNITS_SHORT: {
+		status: 409,
+		message: 'The wallet cannot send that many units from the chain now.'
+	},
+	ALREADY_SENT: {
+		status: 409,
+		message:
+			'This wallet has paid that address, or is paying it now: to pay again, ask for a new address.'
+	},
+	SEND_BUSY: {
+		status: 409,
+		message:
+			'Another send has no confirmations yet, and the next one waits for it.'
+	},
+	SEND_FEERATE: {
+		status: 409,
+		message: 'There is no usable fee rate for the send.'
+	},
+	SEND_FEE_LOW: {
+		status: 409,
+		message:
+			'The network does not take the send at its fee now: send it again to the same address at a higher rate.'
+	},
+	SEND_INPUT_GONE: {
+		status: 409,
+		message:
+			'A coin that pays for the send is gone: send it again to the same address.'
+	},
+	SEND_STOPPED: {
+		status: 409,
+		message: 'The wallet stopped before the send went out, so nothing left it.'
+	},
+	SEND_UNKNOWN: {
+		status: 409,
+		message:
+			'The units of the send were spent by a transaction that this copy of the wallet does not know.'
+	},
+	PROOF_MISSING: {
+		status: 409,
+		message:
+			'The wallet has no proof of the send: it is made once the send has its confirmations.'
 	}
 } satisfies Record<string, { status: number; message: string }>;
 

@@ -1,4 +1,4 @@
-import type { ISendTransaction, Wallet } from 'beignet';
+import type { ISendTransaction, IUtxo, Wallet } from 'beignet';
 import {
 	EAddressType,
 	EBoostType,
@@ -537,7 +537,7 @@ export class BeignetWallet implements AnchorWallet {
 	/**
 	 * The wallet's part of a transfer whose fee comes from the sats that its
 	 * asset anchors hold beyond its outputs, and from coins only where those
-	 * are short: confirmed ones, and any only where the confirmed do not do.
+	 * are short.
 	 */
 	private async fundFromAnchors(
 		outputs: proof.TxOut[],
@@ -550,73 +550,25 @@ export class BeignetWallet implements AnchorWallet {
 		// A second attempt chooses anew.
 		if (reservationId !== undefined) await this.releaseFunding(reservationId);
 		return this.wallet.withSendLock(async () => {
-			for (const { pkScript, value } of outputs)
-				if (
-					sat(value) <
-					getDustThreshold(address.fromOutputScript(pkScript, this.network))
-				)
-					throw new TapError(
-						BeignetErrorCode.Funding,
-						`an output of ${value} sats is dust`
-					);
-			const change = unwrap(await this.wallet.getChangeAddress());
-			const transfer = {
-				over:
-					anchorSats.reduce((sum, value) => sum + sat(value), 0) -
-					outputs.reduce((sum, { value }) => sum + sat(value), 0),
-				anchors: anchorSats.map(() => tapsend.DUMMY_SCRIPT),
-				outputs: outputs.map(({ pkScript }) => pkScript),
-				change: address.toOutputScript(change.address, this.network),
-				dust: getDustThreshold(change.address),
-				feeRate
-			};
-			const frozen = this.wallet.listFrozenUtxos();
-			const coins = this.wallet.listUtxos().map((utxo) => ({
-				utxo,
-				value: utxo.value,
-				script: address.toOutputScript(utxo.address, this.network),
-				tags: frozen
-					.filter((f) => f.tx_hash === utxo.tx_hash && f.tx_pos === utxo.tx_pos)
-					.map((f) => f.freezeTag)
-			}));
-			const free = coins.filter(({ tags }) => !tags.length);
-			const ways = [free.filter(({ utxo }) => utxo.height > 0), free].map(
-				(from) => payTransfer(transfer, from)
+			const { to, coins, change, fee } = await this.payFromAnchors(
+				outputs,
+				anchorSats,
+				feeRate,
+				maxFee
 			);
-			const way =
-				ways.find((w) => w && !this.feeRefusal(w.fee, maxFee)) ?? ways[1];
-			if (!way) {
-				const missing = missingFor(transfer, free);
-				const kept = coins
-					.filter(({ tags }) => tags.some((tag) => tag !== TAG))
-					.reduce((sum, { value }) => sum + value, 0);
-				throw new TapError(
-					BeignetErrorCode.Funding,
-					`the fee of this transfer needs one more coin of ${missing} sats` +
-						(kept ? `, and ${kept} sats are on coins that are frozen` : ''),
-					{
-						details: {
-							missingSatoshis: BigInt(missing),
-							keptSatoshis: BigInt(kept)
-						}
-					}
-				);
-			}
-			const refusal = this.feeRefusal(way.fee, maxFee);
-			if (refusal) throw refusal;
 			const psbt = new Psbt({ network: this.network });
-			if (way.coins.length) {
+			if (coins.length) {
 				// Beignet describes the inputs, here for an output that is not used.
-				const value = way.coins.reduce((sum, coin) => sum + coin.value, -1);
+				const value = coins.reduce((sum, coin) => sum + coin.value, -1);
 				const described = unwrap(
 					await this.wallet.transaction.createUnsignedPsbt({
 						transactionData: {
 							...STAGED_SEND_DEFAULTS,
 							tags: [],
-							inputs: way.coins.map(({ utxo }) => utxo),
-							outputs: [{ address: change.address, value, index: 0 }],
+							inputs: coins.map(({ utxo }) => utxo),
+							outputs: [{ address: to.address, value, index: 0 }],
 							fee: 1,
-							changeAddress: change.address
+							changeAddress: to.address
 						},
 						shuffleOutputs: false
 					})
@@ -627,11 +579,87 @@ export class BeignetWallet implements AnchorWallet {
 			}
 			for (const { pkScript, value } of outputs)
 				psbt.addOutput({ script: pkScript, value: sat(value) });
-			if (way.change) await this.addChange(psbt, change, way.change);
+			if (change) await this.addChange(psbt, to, change);
 			if (reservationId !== undefined)
 				await this.reserveFunding(psbt, reservationId);
-			return { psbt, fee: way.fee };
+			return { psbt, fee };
 		});
+	}
+	/**
+	 * What a transfer takes beside its asset anchors: confirmed coins, and any
+	 * only where the confirmed do not do. Those that `without` has reserved are
+	 * free for it, and no others that are frozen. Runs under the send lock.
+	 */
+	private async payFromAnchors(
+		outputs: proof.TxOut[],
+		anchorSats: readonly bigint[],
+		feeRate: number,
+		maxFee: bigint | undefined,
+		without?: string
+	): Promise<{
+		/** Where the change goes, 0 where there is none. */
+		to: { address: string; path: string };
+		change: number;
+		coins: { utxo: IUtxo; value: number }[];
+		fee: number;
+	}> {
+		for (const { pkScript, value } of outputs)
+			if (
+				sat(value) <
+				getDustThreshold(address.fromOutputScript(pkScript, this.network))
+			)
+				throw new TapError(
+					BeignetErrorCode.Funding,
+					`an output of ${value} sats is dust`
+				);
+		const to = unwrap(await this.wallet.getChangeAddress());
+		const transfer = {
+			over:
+				anchorSats.reduce((sum, value) => sum + sat(value), 0) -
+				outputs.reduce((sum, { value }) => sum + sat(value), 0),
+			anchors: anchorSats.map(() => tapsend.DUMMY_SCRIPT),
+			outputs: outputs.map(({ pkScript }) => pkScript),
+			change: address.toOutputScript(to.address, this.network),
+			dust: getDustThreshold(to.address),
+			feeRate
+		};
+		const own = without === undefined ? undefined : fundingTag(without);
+		const frozen = this.wallet.listFrozenUtxos();
+		const coins = this.wallet.listUtxos().map((utxo) => ({
+			utxo,
+			value: utxo.value,
+			script: address.toOutputScript(utxo.address, this.network),
+			tags: frozen
+				.filter((f) => f.tx_hash === utxo.tx_hash && f.tx_pos === utxo.tx_pos)
+				.map((f) => f.freezeTag)
+				.filter((tag) => own === undefined || tag !== own)
+		}));
+		const free = coins.filter(({ tags }) => !tags.length);
+		const ways = [free.filter(({ utxo }) => utxo.height > 0), free].map(
+			(from) => payTransfer(transfer, from)
+		);
+		const way =
+			ways.find((w) => w && !this.feeRefusal(w.fee, maxFee)) ?? ways[1];
+		if (!way) {
+			const missing = missingFor(transfer, free);
+			const kept = coins
+				.filter(({ tags }) => tags.some((tag) => tag !== TAG))
+				.reduce((sum, { value }) => sum + value, 0);
+			throw new TapError(
+				BeignetErrorCode.Funding,
+				`the fee of this transfer needs one more coin of ${missing} sats` +
+					(kept ? `, and ${kept} sats are on coins that are frozen` : ''),
+				{
+					details: {
+						missingSatoshis: BigInt(missing),
+						keptSatoshis: BigInt(kept)
+					}
+				}
+			);
+		}
+		const refusal = this.feeRefusal(way.fee, maxFee);
+		if (refusal) throw refusal;
+		return { to, ...way };
 	}
 	/** Adds an output to one of the wallet's own addresses, with its internal key where it is a taproot one. */
 	private async addChange(
@@ -886,6 +914,40 @@ export class BeignetWallet implements AnchorWallet {
 				script: witnessUtxo?.script ?? Buffer.alloc(0),
 				value: BigInt(spentValue(psbt, i)),
 				...(tapInternalKey && { internalKey: tapInternalKey })
+			};
+		});
+	}
+	/**
+	 * What `fundTransfer` would make of a transfer now: its fee, what the
+	 * wallet's coins bring to it, and what comes back as change. It is the
+	 * same choice with the same refusals, and nothing is frozen, so a transfer
+	 * later can still be refused. Of the outputs only the kind of script
+	 * counts, so one that pays units can be asked for with any taproot script.
+	 * `without` names the reservation of a transfer whose place this one
+	 * takes: its coins are free for it.
+	 */
+	async previewTransfer(
+		outputs: proof.TxOut[],
+		anchorSats: readonly bigint[],
+		feeRate: number,
+		{
+			maxFee,
+			without
+		}: Pick<tapfreighter.FundingLimits, 'maxFee'> & { without?: string } = {}
+	): Promise<{ fee: bigint; coins: bigint; change: bigint }> {
+		this.checkFeeRate(feeRate);
+		return this.wallet.withSendLock(async () => {
+			const { fee, coins, change } = await this.payFromAnchors(
+				outputs,
+				anchorSats,
+				feeRate,
+				maxFee,
+				without
+			);
+			return {
+				fee: BigInt(fee),
+				coins: BigInt(coins.reduce((sum, { value }) => sum + value, 0)),
+				change: BigInt(change)
 			};
 		});
 	}

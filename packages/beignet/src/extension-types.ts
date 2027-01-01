@@ -11,6 +11,7 @@ import type { LightningStoreBackend } from './lightning-store';
 import type { ActHistory } from './extension-history';
 import type { AssetNames } from './extension-names';
 import type { AssetExtensionRole, AssetNetwork } from './extension-networks';
+import type { OnChainSends } from './extension-onchain';
 import type { ExtensionSettings } from './extension-options';
 import type { FailingStep, PassStep } from './extension-pass';
 import type { Trades } from './extension-trades';
@@ -96,6 +97,8 @@ export interface ExtensionCore {
 	history: ActHistory;
 	/** The switches that begin, by their quote's ID: the host may have none of them yet. */
 	starting: Set<string>;
+	/** Units on their way from the chain to an address. */
+	sends: OnChainSends;
 	/** Of a primary: the host reads `assets` again at every quote. */
 	policy?: PrimaryPricePolicy;
 	/** Of a primary: what the host's store counts. */

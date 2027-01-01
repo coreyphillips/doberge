@@ -1,4 +1,9 @@
-import { codeFor, isFenced, type AssetExtensionCode } from './extension-codes';
+import {
+	codeFor,
+	isFenced,
+	isNotYet,
+	type AssetExtensionCode
+} from './extension-codes';
 
 /** How long a pass is waited for when the daemon stops. The engine waits 5 seconds. */
 const STOP_MS = 4_000;
@@ -32,6 +37,16 @@ export interface PassStep {
 	/** Answers true while something is still open, such as a wait for a confirmation. */
 	run(): unknown;
 }
+
+/** Whether what a flow looked after is still open. The first real fault among it is thrown. */
+export const waits = (results: readonly { error?: unknown }[]): boolean => {
+	const errors = results
+		.map(({ error }) => error)
+		.filter((error) => error !== undefined);
+	const fault = errors.find((error) => !isNotYet(error));
+	if (fault !== undefined) throw fault;
+	return errors.length > 0;
+};
 
 /** A step that failed and has not worked since. */
 export interface FailingStep {

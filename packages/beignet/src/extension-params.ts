@@ -28,13 +28,25 @@ export const targetOf = (name: string, value: unknown): string =>
 export const feeRateOf = (
 	name: string,
 	value: unknown,
-	most: number
+	most: number,
+	least = 0
 ): number | undefined =>
 	value === undefined
 		? undefined
-		: typeof value === 'number' && value > 0 && value <= most
+		: typeof value === 'number' && value > 0 && value >= least && value <= most
 			? value
-			: wrong(name, `a number above 0, and ${most} at most`);
+			: wrong(
+					name,
+					least
+						? `a number from ${least} to ${most}`
+						: `a number above 0, and ${most} at most`
+				);
+
+/** A whole number of sats above 0. */
+export const satsOf = (name: string, value: unknown): number =>
+	Number.isSafeInteger(value) && (value as number) > 0
+		? (value as number)
+		: wrong(name, 'a whole number of sats above 0');
 
 const UNITS = /^[1-9][0-9]{0,19}$/;
 const MOST_UNITS = 2n ** 64n - 1n;

@@ -1,4 +1,4 @@
-import { courier, type tapgarden } from 'doberge';
+import { courier, encoding, type tapgarden } from 'doberge';
 import type { AssetExtensionRole } from './extension-networks';
 import { within } from './extension-pass';
 import type { AssetPriceSource } from './extension-price';
@@ -18,7 +18,15 @@ interface SharedOptions {
 	 * to or from an address; channels need none.
 	 */
 	courier?: { address: string; endpoint: string };
-	/** Reaches the courier, for an app that goes through a proxy. The global `fetch` when left out. */
+	/**
+	 * More proof couriers that the app knows, each like `courier`. Units go
+	 * only to an address that names one of them all, told by host and port.
+	 */
+	couriers?: readonly { address: string; endpoint: string }[];
+	/**
+	 * Reaches the couriers, for an app that goes through a proxy. It must
+	 * follow no redirect. The global `fetch` when left out.
+	 */
 	fetch?: courier.CourierFetch;
 	/**
 	 * `'app'` when the app copies the wallet's database. Left out, `/info`
@@ -63,13 +71,25 @@ export interface AssetPrimaryOptions extends SharedOptions {
 
 export type AssetExtensionOptions = AssetWalletOptions | AssetPrimaryOptions;
 
+/** A proof courier that the app knows. */
+export interface KnownCourier {
+	/** Its host and port, as the app names them. */
+	host: string;
+	endpoint: string;
+}
+
 /** The options once checked, with what was left out filled in where one value fits all. */
 export interface ExtensionSettings {
 	role: AssetExtensionRole;
 	now: () => number;
 	lock?: tapgarden.FlowLock;
-	/** Refuses every courier but the app's own. */
-	courier?: (address: string) => courier.UniverseRpcCourier;
+	/** Those that the app knows, by host and port in small letters. */
+	couriers: ReadonlyMap<string, KnownCourier>;
+	/** Refuses every courier but those. What it asks goes by way of `through`. */
+	courier?: (
+		address: string,
+		through?: (ask: courier.CourierFetch) => courier.CourierFetch
+	) => courier.UniverseRpcCourier;
 	/** The app's own courier, as the wallet's addresses name it. */
 	courierAddress?: string;
 	backup: 'app' | undefined;
@@ -85,6 +105,7 @@ const OPTIONS = new Map<string, AssetExtensionRole | 'both'>([
 	['now', 'both'],
 	['lock', 'both'],
 	['courier', 'both'],
+	['couriers', 'both'],
 	['fetch', 'both'],
 	['backup', 'both'],
 	['primaryPeer', 'wallet'],
@@ -141,15 +162,22 @@ const checkedTerms = (value: unknown): AssetForwardingTerms => {
 
 /** How long a courier may take to answer. Whatever a pass asks it for holds up the rest of the pass. */
 const COURIER_MS = 30_000;
+/** A longer proof has more time: the signs of it that a slow line carries in a millisecond. */
+const SIGNS_PER_MS = 5;
+/** Asks the one that was named and nobody else, and waits no longer than that may take. */
 const bounded =
 	(ask: courier.CourierFetch): courier.CourierFetch =>
 	async (url, init): Promise<courier.FetchResponse> => {
+		const limit = COURIER_MS + (init.body?.length ?? 0) / SIGNS_PER_MS;
 		const inTime = async <T>(work: Promise<T>): Promise<T> => {
-			const answer = await within(work, COURIER_MS, undefined);
+			const answer = await within(work, limit, undefined);
 			if (answer === undefined) throw new Error('The courier does not answer');
 			return answer;
 		};
-		const response = await inTime(ask(url, init));
+		const response = await inTime(ask(url, { ...init, redirect: 'error' }));
+		// An app's own fetch may have followed one all the same.
+		if ((response as { redirected?: unknown }).redirected)
+			throw new Error('The courier sends the wallet to another address');
 		return {
 			ok: response.ok,
 			status: response.status,
@@ -158,33 +186,61 @@ const bounded =
 	};
 
 const checkedCourier = (
+	name: string,
 	value: unknown,
-	fetcher: courier.CourierFetch | undefined
-): ExtensionSettings['courier'] => {
-	if (value === undefined) return undefined;
-	const given = record('courier', value);
-	only('courier', given, { address: '', endpoint: '' });
+	ask: courier.CourierFetch
+): KnownCourier => {
+	const given = record(name, value);
+	only(name, given, { address: '', endpoint: '' });
 	const { address, endpoint } = given;
 	if (typeof address !== 'string' || typeof endpoint !== 'string')
 		return fail(
-			'courier must name its address and the endpoint of its REST interface'
+			`${name} must name its address and the endpoint of its REST interface`
 		);
-	const build = (asked: string): courier.UniverseRpcCourier =>
-		new courier.UniverseRpcCourier(asked, {
-			fetch: bounded(
-				fetcher ??
-					((url, init): Promise<courier.FetchResponse> => fetch(url, init))
-			),
-			resolveEndpoint: (uri) => (uri === address ? endpoint : undefined),
-			// A pass asks again later: it does not wait on the courier.
-			retry: { attempts: 1 }
-		});
 	try {
-		build(address);
+		const { http } = new courier.UniverseRpcCourier(address, {
+			fetch: ask,
+			endpoint
+		});
+		const { host } = encoding.parseRequestUri(address)!;
+		return { host, endpoint: http.endpoint };
 	} catch (error) {
-		fail(`courier does not read: ${(error as Error).message}`);
+		return fail(`${name} does not read: ${(error as Error).message}`);
 	}
-	return build;
+};
+
+const checkedCouriers = (
+	{ courier: own, couriers: others = [] }: Partial<SharedOptions>,
+	fetcher: courier.CourierFetch | undefined
+): Pick<ExtensionSettings, 'courier' | 'couriers'> => {
+	if (!Array.isArray(others)) return fail('couriers must be a list');
+	const ask = bounded(
+		fetcher ?? ((url, init): Promise<courier.FetchResponse> => fetch(url, init))
+	);
+	const couriers = new Map<string, KnownCourier>();
+	for (const [name, value] of [
+		...(own === undefined ? [] : [['courier', own] as const]),
+		...others.map((each, n) => [`couriers[${n}]`, each] as const)
+	]) {
+		const given = checkedCourier(name, value, ask);
+		const host = given.host.toLowerCase();
+		const known = couriers.get(host);
+		if (known && known.endpoint !== given.endpoint)
+			fail(`${name} names ${host}, which has another endpoint already`);
+		if (!known) couriers.set(host, given);
+	}
+	if (!couriers.size) return { couriers };
+	return {
+		couriers,
+		courier: (address, through = (asks): courier.CourierFetch => asks) =>
+			new courier.UniverseRpcCourier(address, {
+				fetch: through(ask),
+				resolveEndpoint: (_, host) =>
+					couriers.get(host.toLowerCase())?.endpoint,
+				// A pass asks again later: it does not wait on the courier.
+				retry: { attempts: 1 }
+			})
+	};
 };
 
 /** The options as the module uses them. A mistake throws a text that names the option. */
@@ -216,7 +272,7 @@ export const checkOptions = (given: unknown): ExtensionSettings => {
 		role,
 		now,
 		lock: callable('lock', options.lock),
-		courier: checkedCourier(options.courier, callable('fetch', options.fetch)),
+		...checkedCouriers(options, callable('fetch', options.fetch)),
 		courierAddress: options.courier?.address,
 		backup,
 		primaryPeer: callable('primaryPeer', options.primaryPeer),

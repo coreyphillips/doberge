@@ -30,7 +30,7 @@ import type {
 	ExtensionPart,
 	ExtensionRequest
 } from './extension-types';
-import { Again, blocksOf } from './extension-wait';
+import { Again, blocksOf, hasFees } from './extension-wait';
 import { CONVERSION_FEERATE_MIN_PER_KW } from './lightning-conversion-quote';
 import type { AssetConversionNeeds } from './lightning-conversion-reasons';
 import {
@@ -128,8 +128,6 @@ const ASK_MS = 20_000;
 const CHAIN_MS = 8_000;
 /** How long the wallet's fee estimates may take to be read again. */
 const ESTIMATE_MS = 5_000;
-/** How old an estimate may be. */
-const ESTIMATE_AGE_MS = 1_800_000;
 /** How much above the fast estimate a switch pays: nobody can raise its fee once it is agreed. */
 const FAST = 1.5;
 /** On a network with limits, a fee of more than this part of the amount needs a word of the person's. */
@@ -594,14 +592,9 @@ class Switches {
 		await within(wallet.updateFeeEstimates(), ESTIMATE_MS, undefined).catch(
 			fault
 		);
-		const { fast, normal, timestamp } = wallet.feeEstimates;
+		const { fast, normal } = wallet.feeEstimates;
 		const rate = named ?? fast * FAST;
-		// By the clock the wallet notes them with.
-		if (
-			Date.now() - timestamp <= ESTIMATE_AGE_MS &&
-			rate >= normal &&
-			rate <= DEFAULT_MAX_FEE_RATE
-		)
+		if (hasFees(this.core) && rate >= normal && rate <= DEFAULT_MAX_FEE_RATE)
 			return rate;
 		throw new AssetRefusal('SWITCH_FEERATE');
 	}
@@ -723,11 +716,10 @@ class Switches {
 
 	/** The fee rate of a quote that names none, in sat/kw, by the estimate at hand. The lowest there is where that is old. */
 	private feeratePerKw(): number {
-		const { fast, timestamp } = this.core.wallet.feeEstimates;
-		const known = Date.now() - timestamp <= ESTIMATE_AGE_MS;
+		const { fast } = this.core.wallet.feeEstimates;
 		return Math.max(
 			CONVERSION_FEERATE_MIN_PER_KW,
-			known ? Math.ceil(250 * fast * FAST) : 0
+			hasFees(this.core) ? Math.ceil(250 * fast * FAST) : 0
 		);
 	}
 

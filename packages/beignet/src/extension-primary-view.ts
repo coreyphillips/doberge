@@ -258,25 +258,43 @@ class Held {
 }
 type HeldOf = (assetId: string) => Held;
 
+/** An output that carries units. */
+interface Anchor {
+	outPoint: string;
+	/** Its bitcoin is the primary's now. */
+	isHome: boolean;
+	/** What is on it, where no record of the wallet's says so yet. */
+	sats?: bigint;
+}
 /** Fills in the units on chain, and those that come from channels that close. Answers the coins that carry units. */
 const readOnChain = async (
 	core: ExtensionCore,
 	owed: readonly Owed[],
 	held: HeldOf
-): Promise<{ outPoint: string; isHome: boolean }[]> => {
+): Promise<Anchor[]> => {
 	const { freighter, stores } = core.adapter;
-	// Read before the coins: what comes in between is then found among them.
+	// Read before the coins: what comes in between is then found among them,
+	// and what a send changes in between is counted as it was.
 	const receives = await freighter.listReceives();
+	const moving = await core.sends.moving();
 	const listed = await freighter.listUtxos();
 	const { arriving, coins } = await arrivingOf(core, owed, listed);
 	for (const { assetId, units } of arriving)
 		if (assetId !== null) held(assetId).coming += units;
-	for (const { assets } of coins)
+	const left = coins.map((coin) => moving.left(coin));
+	for (const assets of [...left, ...moving.made.map(({ coin }) => coin.assets)])
 		for (const each of assets)
 			if (!each.refused) held(each.assetId).onChain += each.amount;
-	const outPoints = new Set(coins.map(({ outPoint }) => outPoint));
+	const outPoints = new Set(
+		coins
+			.map(({ outPoint }) => outPoint)
+			.filter((outPoint) => !moving.isSpent(outPoint))
+	);
 	const records = await stores.assets.listAssets({ unspentOnly: true });
-	const home = records.filter((each) => outPoints.has(each.anchorOutPoint));
+	const home = records.filter(
+		({ anchorOutPoint }) =>
+			outPoints.has(anchorOutPoint) && moving.isFree(anchorOutPoint)
+	);
 	for (const assetId of new Set(records.map((record) => record.assetId))) {
 		const here = held(assetId);
 		const history = await historyLengths(stores.proofs, records, [assetId]);
@@ -296,10 +314,17 @@ const readOnChain = async (
 		const { assetId, amount } = address.decodeAddress(paid);
 		held(assetId.toString('hex')).coming += amount;
 	}
-	return listed.map(({ outPoint }) => ({
-		outPoint,
-		isHome: outPoints.has(outPoint)
-	}));
+	return [
+		...listed.map(({ outPoint }) => ({
+			outPoint,
+			isHome: outPoints.has(outPoint)
+		})),
+		...moving.made.map(({ coin: { outPoint }, sats }) => ({
+			outPoint,
+			isHome: true,
+			sats: sats ?? undefined
+		}))
+	];
 };
 
 interface Channels {
@@ -464,9 +489,11 @@ export const primaryView = async (
 		readOnChain(core, channels?.owed ?? [], held)
 	);
 	const locked = await read(() => core.adapter.tapAnchorValues());
-	// The bitcoin of a claim that is in no block comes back with its units.
-	for (const { outPoint, isHome } of anchors ?? [])
+	// The bitcoin of a claim that is in no block comes back with its units, and
+	// that of an output which a send has spent lies elsewhere by now.
+	for (const { outPoint, isHome, sats } of anchors ?? [])
 		if (!isHome) locked?.delete(outPoint);
+		else if (sats !== undefined) locked?.set(outPoint, sats);
 	const coins = await read(() =>
 		readCoins(core, new Set(anchors?.map(({ outPoint }) => outPoint)))
 	);

@@ -34,6 +34,12 @@ export const states = (features: unknown, feature: number): boolean | null => {
 		: null;
 };
 
+/** How old an estimate of the network's fees may be. */
+const ESTIMATE_AGE_MS = 1_800_000;
+/** Whether the wallet's estimates can be gone by, by the clock that it notes them with. */
+export const hasFees = ({ wallet }: Pick<ExtensionCore, 'wallet'>): boolean =>
+	Date.now() - wallet.feeEstimates.timestamp <= ESTIMATE_AGE_MS;
+
 /** The blocks a transaction has, `needed` at most, and 0 where it is in none. `known`: it was in one before. */
 export const blocksOf = async (
 	{ adapter: { chain } }: ExtensionCore,
