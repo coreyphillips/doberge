@@ -5045,6 +5045,32 @@ export class AssetLightningService {
 	}
 
 	/**
+	 * Makes a single-part invoice for one priced, ungrouped asset ID that
+	 * settles only when one HTLC delivers the exact requested units and
+	 * matching declared face.
+	 */
+	async createExactInvoice(params: {
+		quoteId: Buffer;
+		description?: string;
+		expirySeconds?: number;
+	}): Promise<AssetInvoiceView & { exactUnits: true }> {
+		const invoice = await this.createInvoice({
+			...params,
+			inParts: false,
+			exactUnits: true
+		});
+		if (
+			invoice.inParts ||
+			this.payments.invoices.get(invoice.paymentHash)?.exactUnits !== true
+		)
+			return fail(
+				'engine did not issue an exact invoice',
+				BeignetLightningErrorCode.Invalid
+			);
+		return { ...invoice, exactUnits: true };
+	}
+
+	/**
 	 * Makes the invoice a quote of `quoteInvoice` was given for. It lives
 	 * `expirySeconds`, or as long as the quote does when that is shorter. A
 	 * quote makes one invoice.
@@ -5057,6 +5083,7 @@ export class AssetLightningService {
 	 * says what the invoice offers.
 	 */
 	async createInvoice(params: {
+		exactUnits?: true;
 		quoteId: Buffer;
 		description?: string;
 		expirySeconds?: number;
@@ -5082,6 +5109,9 @@ export class AssetLightningService {
 				BeignetLightningErrorCode.PeerOffline
 			);
 		const invoice = await this.payments.createInvoice({
+			...(params.exactUnits === undefined
+				? {}
+				: { exactUnits: params.exactUnits }),
 			peer: unhex(row.peer),
 			asset: specifierOf(row.asset),
 			amount: BigInt(row.amount),

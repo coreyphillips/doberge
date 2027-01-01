@@ -400,6 +400,7 @@ export interface AssetPaymentsOptions {
 }
 
 export interface AssetReceiveOptions {
+	exactUnits?: true;
 	peer: Buffer;
 	asset: rfq.AssetSpecifier;
 	amount: bigint;
@@ -981,7 +982,17 @@ interface GoneRow {
  * answer gives the payment hash the record is kept under.
  */
 const MAKING_PREFIX = 'tap/channel/v1/invoice-making/';
+/**
+ * Exact invoices persist their pending creation row under a v2 prefix and
+ * place a non-JSON guard under `MAKING_PREFIX` in the same transaction so an
+ * older reader fails closed on startup or HTLC arrival instead of adopting an
+ * exact invoice as an ordinary rounding-tolerant one.
+ */
+const MAKING_EXACT_PREFIX = 'tap/channel/v2/invoice-making/';
+const EXACT_MAKING_GUARD = 'exact-invoice-v2';
 interface MakingRow {
+	version?: 2;
+	exactUnits?: true;
 	peer: string;
 	quoteId: string;
 	scid: string;
@@ -1673,9 +1684,38 @@ export class AssetPayments {
 	}
 
 	private makings(): MakingRow[] {
-		return this.options.store.transaction((tx) =>
-			tx.keys(MAKING_PREFIX).map((key) => JSON.parse(tx.get(key)!) as MakingRow)
-		);
+		return this.options.store.transaction((tx) => {
+			const rows: MakingRow[] = [];
+			for (const key of tx.keys(MAKING_PREFIX)) {
+				const raw = tx.get(key)!;
+				if (raw === EXACT_MAKING_GUARD) continue;
+				const parsed = JSON.parse(raw) as MakingRow;
+				if (parsed.exactUnits !== undefined || parsed.version !== undefined)
+					throw new TapError(
+						lightning.LightningErrorCode.Storage,
+						'unexpected exact-invoice marker in v1 invoice-making row'
+					);
+				rows.push(parsed);
+			}
+			for (const key of tx.keys(MAKING_EXACT_PREFIX)) {
+				const parsed = JSON.parse(tx.get(key)!) as MakingRow;
+				if (parsed.version !== 2 || parsed.exactUnits !== true)
+					throw new TapError(
+						lightning.LightningErrorCode.Storage,
+						'invalid v2 exact invoice-making row'
+					);
+				rows.push(parsed);
+			}
+			return rows;
+		});
+	}
+
+	private clearMaking(
+		tx: lightning.LightningStoreTransaction,
+		quoteId: string
+	): void {
+		tx.remove(MAKING_PREFIX + quoteId);
+		tx.remove(MAKING_EXACT_PREFIX + quoteId);
 	}
 
 	/** Whether `bolt11` is the invoice `row` was written for: it names the quote's own hint. */
@@ -1694,6 +1734,7 @@ export class AssetPayments {
 	/** Writes the record a making row stands for, under the hash the engine gave. */
 	private keep(row: MakingRow, paymentHash: Buffer): lightning.AssetInvoice {
 		const invoice: lightning.AssetInvoice = {
+			...(row.exactUnits === true ? { exactUnits: true as const } : {}),
 			paymentHash: Buffer.from(paymentHash),
 			asset:
 				'assetId' in row.asset
@@ -1714,9 +1755,7 @@ export class AssetPayments {
 			]
 		};
 		this.invoices.put(invoice);
-		this.options.store.transaction((tx) =>
-			tx.remove(MAKING_PREFIX + row.quoteId)
-		);
+		this.options.store.transaction((tx) => this.clearMaking(tx, row.quoteId));
 		return invoice;
 	}
 
@@ -1964,6 +2003,27 @@ export class AssetPayments {
 					BeignetLightningErrorCode.Payment,
 					'the invoice does not name this peer and quote'
 				);
+			let exactDeclared: bigint | undefined;
+			if (invoice.exactUnits) {
+				const { amountToForwardMsat, totalMsat } = context.hopPayload;
+				if (
+					offeredParts(context) ||
+					typeof amountToForwardMsat !== 'bigint' ||
+					amountToForwardMsat !== invoice.milliSatoshi ||
+					(totalMsat !== undefined && totalMsat !== amountToForwardMsat) ||
+					units !== invoice.amount ||
+					context.acceptedHtlcs.some(
+						(part) =>
+							!part.channelId.equals(context.channelId) ||
+							part.htlcId !== context.htlcId
+					)
+				)
+					return refuse(
+						BeignetLightningErrorCode.Payment,
+						'exact asset invoice requires the full units and declared face in one part'
+					);
+				exactDeclared = amountToForwardMsat;
+			}
 			if (offeredParts(context)) {
 				declaredMsat = context.hopPayload.amountToForwardMsat;
 				if (typeof declaredMsat !== 'bigint' || declaredMsat <= 0n)
@@ -1971,7 +2031,7 @@ export class AssetPayments {
 						BeignetLightningErrorCode.Payment,
 						'the HTLC declares no amount: an HTLC that pays an invoice that offered parts is worth what it declares'
 					);
-			} else {
+			} else if (!invoice.exactUnits) {
 				// The invoiced amount, less the one unit a payer loses where
 				// the way through millisatoshis rounds it down, and never less:
 				// the face in millisatoshis says nothing about how few units
@@ -1983,6 +2043,26 @@ export class AssetPayments {
 						'the HTLC carries less of the asset than the invoice asks for'
 					);
 			}
+			if (exactDeclared !== undefined)
+				return lightning.valueIncomingAssetPayment(
+					{
+						peer: peerKey(context.peerPubkey),
+						paymentHash: context.paymentHash,
+						circuit: circuit(context.channelId, RECEIVED, context.htlcId),
+						customRecords,
+						wireMilliSatoshi: context.wireAmountMsat,
+						declaredMilliSatoshi: exactDeclared,
+						finalHop: context.isFinalHop,
+						now: this.now(),
+						group,
+						acceptedHtlcs: context.acceptedHtlcs.map((shard) => ({
+							circuit: circuit(shard.channelId, RECEIVED, shard.htlcId),
+							milliSatoshi: shard.amountMsat
+						}))
+					},
+					this.quotes,
+					this.invoices
+				);
 		}
 		return lightning.valueIncomingAssetPayment(
 			{
@@ -3294,7 +3374,7 @@ export class AssetPayments {
 			if (made) this.keep(row, Buffer.from(made.paymentHash, 'hex'));
 			else
 				this.options.store.transaction((tx) =>
-					tx.remove(MAKING_PREFIX + row.quoteId)
+					this.clearMaking(tx, row.quoteId)
 				);
 		}
 	}
@@ -4238,6 +4318,18 @@ export class AssetPayments {
 			quote = this.receiveQuoteOf(params.peer, stored, params.amount);
 			requireFineRate(params.amount, quote.rate);
 		} else quote = await this.quoteInvoice(params);
+		if (
+			params.exactUnits !== undefined &&
+			(params.exactUnits !== true ||
+				params.inParts !== false ||
+				!params.asset.assetId ||
+				params.asset.groupKey ||
+				!quote.priced)
+		)
+			return refuse(
+				BeignetLightningErrorCode.Invalid,
+				'exact invoice requires a priced single-ID, single-part quote'
+			);
 		const page = await this.pageTerms(params);
 		const expiry = Math.min(lifetime, Number(quote.expiresAt - this.now()));
 		if (!quote.milliSatoshi || expiry < 1)
@@ -4252,6 +4344,9 @@ export class AssetPayments {
 		// record, and Bitcoin never settles it. The engine gives the hash, so
 		// the record itself cannot be first.
 		const row: MakingRow = {
+			...(params.exactUnits
+				? { version: 2 as const, exactUnits: true as const }
+				: {}),
 			peer: params.peer.toString('hex'),
 			quoteId: quote.quoteId.toString('hex'),
 			scid: scid.toString('hex'),
@@ -4266,9 +4361,14 @@ export class AssetPayments {
 				scale: quote.rate.scale
 			}
 		};
-		this.options.store.transaction((tx) =>
-			tx.put(MAKING_PREFIX + row.quoteId, JSON.stringify(row))
-		);
+		this.options.store.transaction((tx) => {
+			if (row.exactUnits) {
+				tx.put(MAKING_EXACT_PREFIX + row.quoteId, JSON.stringify(row));
+				tx.put(MAKING_PREFIX + row.quoteId, EXACT_MAKING_GUARD);
+			} else {
+				tx.put(MAKING_PREFIX + row.quoteId, JSON.stringify(row));
+			}
+		});
 		this.making.add(row.quoteId);
 		try {
 			return this.finishInvoice(node, params, quote, row, scid, expiry, page);
