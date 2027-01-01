@@ -1761,22 +1761,21 @@ only**: no such channel had run there by 30 December 2026. It takes three things
 
 **The limits.** The wallet and its primary each check the amount and the asset of
 a switch by themselves, so where one of them is of an older version, the stricter
-side decides. The fee is the wallet's to check, and the rest the primary's.
+side decides. The rest is the primary's to check.
 
 | What is limited | How much | The code |
 | --- | --- | --- |
-| one switch to an asset | 100,000 to 1,000,000 sats, its fee included | `SWITCH_BELOW_LIMIT`, `SWITCH_ABOVE_LIMIT` |
-| what all the wallets of one primary hold of its asset together, with what the switches and quotes that are under way would add | 5,000,000 sats' worth | `PRIMARY_FULL` |
-| how many assets one primary sells | one | `ONE_ASSET_ONLY` |
+| one switch to an asset | 1,000,000 sats at the most, its fee included | `SWITCH_ABOVE_LIMIT` |
+| what the wallets hold in all asset channels of one primary together, of all its assets, with what the switches and quotes that are under way would add | 5,000,000 sats' worth | `PRIMARY_FULL` |
 | which asset it can be | one without a group that was issued since 2 December 2026: its block has the height 978,493 or more, and a time from 1,796,229,686 on | `ASSET_NOT_TAKEN` |
 | which wallets can switch to it | those that the operator of the primary has named | `WALLET_NOT_NAMED` |
-| the fee of a switch, either way | above a tenth of the amount only at a rate that was named | `SWITCH_FEE_HIGH` |
 
-The first five are about switches to an asset alone. A switch back to bitcoin, a
-payment either way and the close of a channel are never refused for them,
-however much a wallet has. Only a primary that has changed its asset does not
-pay in the former one any more. `GET /info` names the numbers in `limits`, also
-before the wallet has a channel. A switch trades all that the wallet has in the
+They are about switches to an asset alone. A switch back to bitcoin, a payment
+either way and the close of a channel are never refused for them, however much a
+wallet has. No least amount is set: a switch to an asset takes what the channel
+itself needs, and `SWITCH_BELOW_LIMIT` says what is missing of that. `GET /info`
+names the numbers in `limits`, also before the wallet has a channel. A switch
+trades all that the wallet has in the
 channel but for what [it must keep](#switching-the-channel), so say the most
 before anybody pays a larger sum in: with more in the channel a person has to pay
 some out before it can switch.
@@ -1808,8 +1807,8 @@ Without the option none of this holds on regtest.
   module, and nobody watches its channel meanwhile. So no later release of your
   app can leave the module out, or go back to a version that refuses mainnet. To
   end new switches to an asset, the primary names no wallet
-  (`POST /primary/wallets` with an empty list), or a release sets both numbers of
-  one switch to 0. Both leave the way back, payments and closing as they are.
+  (`POST /primary/wallets` with an empty list), or a release sets the most of one
+  switch to 0. Both leave the way back, payments and closing as they are.
 - **An update goes in this order:** Beignet first, this module after it. The
   other way round a wallet without units only has its assets refused until
   Beignet is there too, and one with units does not start until then.
@@ -3870,10 +3869,13 @@ On regtest the module runs with any other wallet too, and `/info` says
 `converts: false`. On mainnet it does not, and `GET /extensions` says
 `WALLET_UNSUPPORTED`: the wallet stays the bitcoin wallet that it is.
 
-A wallet holds its units in one channel with its primary, the node that
-converts for it. A channel gets units by a switch alone: an asset opening or
-an asset splice that a peer asks for is refused. How such a channel ends is
-under "Closing the channel" below. This is the smallest loader of a wallet:
+A wallet can hold any number of assets, each in a channel of its own with its
+primary, the node that converts for it, and its bitcoin in an ordinary channel
+beside them. A channel gets units by a switch alone: an asset opening or
+an asset splice that a peer asks for is refused. An ordinary channel can never
+switch, and the module has nothing to do with it: no answer shows it. How a
+channel with an asset ends is under "Closing the channel" below. This is the
+smallest loader of a wallet:
 
 ```js
 const { createAssetExtension } = require('@doberge/beignet/extension');
@@ -3918,7 +3920,7 @@ looks after any channel of the wallet until the cause is put right.
 |Option|Role|When left out|
 |---|---|---|
 |`role`|both|the daemon does not start|
-|`primaryPeer()`|wallet|`/assets` refuses with `NO_PRIMARY`, and `/state` cannot say which bitcoin channel it is about: `unit` is null, with the same reason. A channel that holds an asset runs all the same|
+|`primaryPeer()`|wallet|`/assets` refuses with `NO_PRIMARY`, and `/state` names it in `offers.reason`: it has no asset to choose then, and no bitcoin channel. A channel that holds an asset runs all the same|
 |`reconnect(peer)`|wallet|the daemon has to dial its peers by itself, since the connection to the primary ends at each switch. `beignet` and `BeignetNode` do, unless `autoReconnect` is off. An app that connects its node itself, as on a phone, gives it: it is asked while a switch needs the primary, for ten minutes after, and while a close waits for it|
 |`price(assetId)`|primary|no asset has a price, so nothing is quoted (see "What a primary trades" below)|
 |`forwardingTerms`|primary|1,000 msat, 1 millionth and 40 blocks, the engine's defaults. A daemon with other routing options has to give them here too: wallets name these terms in their invoices. While they are known to be below what the daemon charges, nothing is quoted|
@@ -3954,28 +3956,22 @@ day ago.
   node and its `primary` can convert a channel (`converts`), whether the primary
   is connected, `backup`, and `failing`: each step that does not work now, with
   a code and since when. `limits` is null where nothing is limited. Else it has
-  `leastSats` and `mostSats` of one switch to an asset, `walletsSats` for all the
-  wallets of one primary, `assets`, how many a primary sells, and `mintedSince`,
+  `switchSats`, the most of one switch to an asset, `heldSats` for all the asset
+  channels of one primary together, and `mintedSince`,
   the first block of an asset that is taken, as `{ height, time }`. They are
   there before the wallet has a channel, so an app can say the most before
   anybody pays more in.
-- `GET /state`: the wallet's one channel. `unit` is the asset it holds, as
-  named below, or `bitcoin`. It is null without a channel, and also where it
-  cannot be told: `send.maxUnits` is then null too, and the wallet may well
-  hold an asset. `channel.state` is `opening`, `open`, `waiting`, `closing`
-  or `failed`. `assetBalance` has the units in the channel, `sending` those in
-  payments out and on their way from the chain to an address, `arriving` those on
-  their way back from a channel that closes, `onChain` those on chain, `send` and
-  `receive` what one payment can carry now,
-  `conversion` the switch while one is under way, and `close` how the channel
-  closes. `now` is the wallet's own time.
+- `GET /state`: a row for each asset, and the channels beside them ([below](#what-the-wallet-holds)).
 - `GET /assets`: the assets the primary offers, at most 100, each with its
-  name and its price. `bid` is what the primary gives for one bitcoin and
+  name and its price. It asks the primary now, so an app calls it as it opens its
+  list: the rows of `/state` can be two minutes behind. `bid` is what the primary gives for one bitcoin and
   `ask` what it takes for one, in base units, as exact decimal numbers, and
   `priceAt` is when they came. A price is dropped after two minutes, and the
   asset stays. A primary that does not answer within four seconds gives way
-  to the list it gave last since the daemon started. Of a primary itself the
-  list has no prices: `GET /primary` has the app's own.
+  to the list it gave last since the daemon started. One that has no assets at
+  all is refused with `PRIMARY_UNSUPPORTED`: it runs an older version, or has them
+  switched off. Of a primary itself the list has no prices: `GET /primary` has the
+  app's own.
 - `GET /primary` and six `POST` routes under it are a primary's alone (see
   "What a primary trades" below).
 
@@ -3987,73 +3983,10 @@ shown in base units. What was learned is kept, also while the primary is away
 and once it no longer offers the asset. Anyone can use the name of another, so
 show the `shortId` beside it: the first and the last six characters of the ID.
 
-**Each unit of the wallet is in one place**, so what the wallet has is the sum
-of these, of one answer:
-
-- `assetBalance.totalUnits`, unless `countedElsewhere` says that the channel
-  closes. It then still says what the channel had, and those units are counted
-  in the next three.
-- `sending`: a row for each asset, as `{ assetId, unit, units }`, of the units in
-  payments out, their fees with them, that are neither decided nor back. Where
-  the channel closes under a payment, the chain decides it, which takes 6 blocks
-  from its claim on. A claim that brings its units home before that has them in
-  `onChain` from its first confirmation, and no longer here. A payment that is
-  `uncertain` in the history is here for as long as its channel has it. The
-  units that [a send from the chain](#sending-units-on-chain) takes to an address
-  are here as well, from its start until it has its confirmations. Then they are
-  the receiver's. If it fails they are in `onChain` again.
-- `arriving`: a row for each channel that closes and of which units have still
-  to come, as `{ channelId, assetId, unit, units, since, reason }`. `since` is
-  when this wallet first saw the close. A close that both sides signed gives
-  them back with its 7th block. After a force close they are back with the first
-  confirmation of the claim that pays them: about a block later where the other
-  side closed, and after the channel's delay where this side did. If that block
-  leaves the chain they are where they were before it, until the next one has
-  them.
-- `onChain.assets`: a row for each asset, as `{ assetId, unit, units,
-  sendableUnits, sats, confirmations, reason }`. `sendableUnits` are those in a
-  final block that no send, switch or claim holds: final is 6 confirmations, and
-  1 on a regtest without mainnet's rules. `confirmations` is that of the
-  youngest output that is not final, and null once all are. `sats` is the
-  bitcoin on these outputs, which is not in the wallet's bitcoin balance. Once
-  the transaction of a send is out, what it has left with the wallet is here in
-  the place of what it has spent: the units that stay, 1,000 sats, and its own
-  confirmations.
-
-`GET /history` is a list to read, and no figure to add to these: its rows are
-written at moments of their own, so one can say `sending` for a while when the
-units of its payment are back already.
-
-What is not known is null, never 0, and `reason` says why: `RECORDS_UNREADABLE`,
-`CHAIN_NO_ANSWER` where the node knows no block yet, and `CHANNEL_CLOSING` in
-`arriving` for a channel that closed before its switch was done, until the chain
-has taken one side of it. Say so when units have not come two weeks after
-`since`: in [rare cases](lightning-limits.md#limits-still-open) they never do.
-
-A channel without units closes until its bitcoin is out of it. While one channel
-that holds an asset is open, another that closes is not shown. Nor is one that
-closes without units beside an open bitcoin channel, or one that closed before
-its switch was done, or while it was held for one, beside any open channel.
-`othersClosing` says how many there are, and `GET /close?channelId=` and the
-history still tell of a close. A node with several open ones, as a
-primary has, gets `SEVERAL_CHANNELS` and no sum.
-
-`sendablePayments` says how many more payments this side's bitcoin in the
-channel carries. Each takes a few hundred satoshis of it along, and one that
-comes in brings as much back. At 0, `send` says `CHANNEL_BITCOIN_SHORT`. A
-person who still has units then can be paid once, or switch back to bitcoin:
-that sells the units, and its fee comes out of them where they are worth it.
-Where the other side has too little, `receive` says
-`PEER_CHANNEL_BITCOIN_SHORT`.
-
-A channel that closes before its switch is done, or while it is held for one,
-is `closing` with `unit` null until it is certain which side of the switch came
-back. Then it leaves `/state`, and units that came back are in the wallet.
-Bitcoin may not be: the closing transaction can still be unconfirmed, and after
-a force close the bitcoin stays locked for the channel's delay. In rare cases
-that is never certain (`close` above), nor for a channel that was held for an
-earlier switch than its newest: such a one stays until the wallet has another
-channel, and `othersClosing` can go on counting it then.
+**A route that acts names its asset,** as `assetId`, or as the `from` and `to` of
+a switch. One that is missing, that is no asset ID, or that the wallet neither
+holds nor is offered is refused with `ASSET_UNKNOWN`. What is started by a quote
+or asked about by its ID needs no asset beside it.
 
 A refusal is a code with an HTTP status and one sentence, which the daemon
 answers as `error.extension.code` and `error.message`.
@@ -4065,10 +3998,177 @@ wallet `assets:receive` and `assets:payment`, with the `paymentHash` and the
 new `phase`, and `assets:switch`, with the `id`, `phase`, `confirmations` and
 `held` of a switch, once at each change of one or of its `reason`; of a
 primary `assets:primary`; and of both `assets:onchain`, with the `id`, the
-`quoteId` and the new `phase` of a send from the chain. An event reaches only who
+`quoteId` and the new `phase` of a send from the chain. Those of a payment, a
+switch or a send have the `assetId` too. An event reaches only who
 listens at that moment, and what changed while the daemon was off is told as
 it starts. So after connecting read `/state`, and how a payment, a switch or a
 send stands that was under way.
+
+### What the wallet holds
+
+`GET /state` answers `{ assets, bitcoinChannels, unknown, offers, now }`, for
+both roles:
+
+- `assets`: a row for each asset that the primary offers, in its order, and then
+  one for each other that the wallet has a channel or units of. A primary has the
+  same rows, with the channels of all its wallets in them.
+- `bitcoinChannels`: the channels with the primary that hold bitcoin and can
+  switch, and in which no switch is under way. The first is the one that the next
+  switch takes, the one with the most of the wallet's bitcoin. Only a live quote
+  for another asset has it take the one after.
+- `unknown`: channels that hold or held an asset which no record names. There is
+  money in them, so an app says that they are there.
+- `offers`: what the rows know of the primary's list, null for a primary. `at` is
+  when it came, and `reason` why it has not since: `NO_PRIMARY`;
+  `PEER_UNREACHABLE`, away or silent; or `PRIMARY_UNSUPPORTED`, which is there and
+  has no assets at all. Both are null until the first answer. The list is kept over
+  a restart and is asked for again about every two minutes, so a row does not come
+  and go with the connection. With `PRIMARY_UNSUPPORTED` only the rows of what the
+  wallet holds are left.
+
+This is a wallet that holds one asset and is offered another:
+
+```json
+{
+	"assets": [
+		{
+			"assetId": "aa..01",
+			"unit": { "assetId": "aa..01", "shortId": "aaaaaa...000001", "name": "Dollar", "ticker": "USD", "decimals": 2, "source": "issuer" },
+			"offered": true,
+			"stage": "ready",
+			"reason": null,
+			"progress": null,
+			"balance": { "units": "3177", "inChannels": "3177", "arriving": "0", "onChain": "0", "sending": "0", "reason": null },
+			"send": { "maxUnits": "3177", "reason": null },
+			"receive": { "maxUnits": "46800", "reason": null },
+			"onChain": null,
+			"channels": [
+				{
+					"channelId": "c1..", "peer": "02..", "state": "open", "held": false, "closing": false,
+					"sats": 6550, "units": "3177", "receivableUnits": "46800", "sendablePayments": 11,
+					"arriving": null, "switch": null, "close": null
+				}
+			]
+		},
+		{
+			"assetId": "bb..02",
+			"unit": { "assetId": "bb..02", "shortId": "bbbbbb...000002", "name": "Gold", "ticker": "XAU", "decimals": 4, "source": "issuer" },
+			"offered": true,
+			"stage": "none",
+			"reason": null,
+			"progress": null,
+			"balance": { "units": "0", "inChannels": "0", "arriving": "0", "onChain": "0", "sending": "0", "reason": null },
+			"send": { "maxUnits": "0", "reason": "NO_CHANNEL" },
+			"receive": { "maxUnits": "0", "reason": "NO_CHANNEL" },
+			"onChain": null,
+			"channels": []
+		}
+	],
+	"bitcoinChannels": [],
+	"unknown": [],
+	"offers": { "at": 1796500000000, "reason": null },
+	"now": 1796500042000
+}
+```
+
+**A row.** `offered` is null while the primary has never said what it offers.
+`stage` is how far the asset is:
+
+|`stage`|What it says|
+|---|---|
+|`none`|it has no channel. Units of it can still lie on chain|
+|`setting-up`|a channel is being switched to it, with its `progress`|
+|`ready`|its channel holds it. What passes by itself is no other stage: `send` and `receive` have the reason, as `PEER_UNREACHABLE` or `CHANNEL_SETTLING`|
+|`closing`|its last channel is being switched back to bitcoin, or closes, with its `progress`|
+|`wrong`|something that does not pass by itself. `reason` is `CHANNEL_HELD`, `CHANNEL_FAILED`, `SWITCH_FAILED` or `RECORDS_UNREADABLE`|
+
+`progress` is `{ step, confirmations, needed, reason, since }`, with `switching`,
+`switching-back` or `closing` as its `step`. `reason` is what it waits for beside
+its blocks. `confirmations` is null where there is none to count yet, and for a
+channel that one side closed alone.
+
+**Each unit is in one place**, and `balance.units` is the figure to show. It is
+the sum of the next three:
+
+- `inChannels`: this side's in channels that do not close, without those that
+  payments under way carry. While a channel is being switched to the asset it has
+  none yet.
+- `arriving`: those on their way back from channels that close. The channel says
+  the same of itself, as `{ units, since, reason }`. `since` is
+  when this wallet first saw the close. A close that both sides signed gives
+  them back with its 7th block. After a force close they are back with the first
+  confirmation of the claim that pays them: about a block later where the other
+  side closed, and after the channel's delay where this side did. If that block
+  leaves the chain they are where they were before it, until the next one has
+  them.
+- `onChain`: those on chain. The row's own `onChain` says more of them, as
+  `{ sendableUnits, sats, confirmations, reason }`, and is null where there are
+  none. `sendableUnits` are those in a
+  final block that no send, switch or claim holds: final is 6 confirmations, and
+  1 on a regtest without mainnet's rules. `confirmations` is that of the
+  youngest output that is not final, and null once all are. `sats` is the
+  bitcoin on these outputs, which is not in the wallet's bitcoin balance. Once
+  the transaction of a send is out, what it has left with the wallet is here in
+  the place of what it has spent: the units that stay, 1,000 sats, and its own
+  confirmations.
+
+`balance.sending` is not in that sum: the units in
+payments out, their fees with them, that are neither decided nor back. Where
+the channel closes under a payment, the chain decides it, which takes 6 blocks
+from its claim on. A claim that brings its units home before that has them in
+`onChain` from its first confirmation, and no longer here. A payment that is
+`uncertain` in the history is here for as long as its channel has it. The
+units that [a send from the chain](#sending-units-on-chain) takes to an address
+are here as well, from its start until it has its confirmations. Then they are
+the receiver's. If it fails they are in `onChain` again.
+
+`GET /history` is a list to read, and no figure to add to these: its rows are
+written at moments of their own, so one can say `sending` for a while when the
+units of its payment are back already.
+
+What is not known is null, never 0, and `reason` says why: `RECORDS_UNREADABLE`,
+`CHAIN_NO_ANSWER` where the node knows no block yet, and `CHANNEL_CLOSING` in
+`arriving` for a channel that closed before its switch was done, until the chain
+has taken one side of it. Say so when units have not come two weeks after
+`since`: in [rare cases](lightning-limits.md#limits-still-open) they never do.
+
+**`send` and `receive`** are the most that one payment carries now, as
+`{ maxUnits, reason }`. Both can be below what the channel holds.
+
+**A channel** is one of `channels`, with the live one first and those that close
+after it, or one of the other two lists:
+
+- `state` is `opening`, `open`, `waiting`, `closing` or `failed`. `held` says that
+  it carries no payment because of a switch, and `switch` and `close` are what
+  [these](#switching-the-channel) [two](#closing-the-channel) say of it while they
+  are under way.
+- `sats` is this side's bitcoin in it, and null where nobody knows. The daemon's
+  `GET /balance` has the same bitcoin: that of a channel with bitcoin in
+  `lightning`, and that of one with an asset in `assetChannelSats`. Count one or
+  the other.
+- `units` and `receivableUnits` are this side's units and the other side's. Of one
+  that closes, `sats` and `units` say what it had, and `arriving` what has still to
+  come of it. The balance has it in one place all the same.
+- `sendablePayments` says how many more payments this side's bitcoin in the
+  channel carries. Each takes a few hundred satoshis of it along, and one that
+  comes in brings as much back. At 0, `send` says `CHANNEL_BITCOIN_SHORT`. A
+  person who still has units then can be paid once, or switch back to bitcoin:
+  that sells the units, and its fee comes out of them where they are worth it.
+  Where the other side has too little, `receive` says
+  `PEER_CHANNEL_BITCOIN_SHORT`.
+
+The module makes one channel for an asset. Where there are two all the same, the
+row adds their units up. A payment out can go over both, and one in comes over one
+of them.
+
+A channel that had units closes until they are in the wallet, and one without
+until its bitcoin is out of it. One that closes before its switch is done, or while
+it is held for one, closes until it is certain which side of the switch came
+back. Then it leaves `/state`, and units that came back are in the wallet.
+Bitcoin may not be: the closing transaction can still be unconfirmed, and after
+a force close the bitcoin stays locked for the channel's delay. In rare cases
+that is never certain, nor for a channel that was held for an earlier switch than
+its newest: such a one stays in the list.
 
 ### When the chain server does not answer
 
@@ -4094,10 +4194,18 @@ server and got none has `CHAIN_NO_ANSWER` too.
 
 ### Switching the channel
 
-A switch trades all that the wallet has in its channel for the other unit, but
+A switch trades all that the wallet has in one channel for the other unit, but
 for the bitcoin the channel must keep. It takes one transaction on chain, and
-the channel carries no payment until that has 3 confirmations. `to` is
-`bitcoin` or an asset ID, and an amount is `{ sats }` or `{ assetId, units }`.
+the channel carries no payment until that has 3 confirmations. The wallet's other
+channels go on meanwhile, and another one can switch at the same time. `from` and
+`to` are `bitcoin` on one side and an asset ID on the other, and an amount is
+`{ sats }` or `{ assetId, units }`.
+
+To an asset, a switch takes the bitcoin channel with the most of the wallet's
+bitcoin, and back to bitcoin the asset's own. An app that wants another one names
+its `channelId`. An asset that has a channel gets no second one
+(`SWITCH_NOTHING`), and one channel that was switched back is free for the next
+asset.
 
 A switch to an asset leaves the wallet some bitcoin in the channel: its
 reserve, what ten payments take, and the fee of one switch back, at most a
@@ -4107,16 +4215,17 @@ as a rule still switch back to bitcoin. Its bitcoin in the channel pays the fee
 then, or the part of it that the last units do not cover. Where payments have
 used that bitcoin or the fee has risen, it cannot: `SWITCH_FEE_SHORT` says so.
 
-- `GET /switch?to=` says whether the channel can switch now: `can`, and the
-  `reason` when it cannot. `needs` is the bitcoin that is missing at least,
+- `GET /switch?from=&to=` says whether a channel can switch now: `can`, and the
+  `reason` when it cannot. `channelId` is the one that it would take, null where
+  there is none. `needs` is the bitcoin that is missing at least,
   on the `side` of the `wallet` or the `primary`. It asks the primary
   nothing: whether that one has enough for the switch, and at what price,
   only the quote says. To an asset, `givesAbout` is what would leave the wallet
   now, the fee included, up to one unit's worth more than the quote will say.
-  Where [the network limits](#channels-on-mainnet) that, `limits` has the
-  `leastSats` and the `mostSats` of it, here and in the quote. It is null
-  elsewhere, and on every way back.
-- `POST /switch/quote { to, satPerVbyte? }` says what the switch `gives` and
+  `mostSats` is the most of it that [the network](#channels-on-mainnet) lets one
+  switch take, here and in the quote. It is null elsewhere, and on every way back.
+- `POST /switch/quote { from, to, channelId?, satPerVbyte? }` says what the switch
+  of `channelId` `gives` and
   `getsAbout`, with `feeSats` counted in. On the way back to bitcoin with
   units worth less than the fee, or none, `getsAbout` is 0 sats and
   `feeFromBalanceSats` what of the fee they do not cover. The wallet's bitcoin
@@ -4132,10 +4241,12 @@ used that bitcoin or the fee has risen, it cannot: `SWITCH_FEE_SHORT` says so.
 - `GET /switch/status?id=` says how it stands, also long after its end. The
   `id` is the `quoteId`.
 
-A switch is `{ id, phase, to, gives, gets, receiveUnits, feeSats,
-feeFromBalanceSats, satPerVbyte, txid, confirmations, needed, held, reason,
-since, at, now }`, the same in both answers and in the `conversion` of
-`/state`. `gives` and `gets` are exact, and null until both sides have agreed.
+A switch is `{ id, channelId, phase, assetId, from, to, gives, gets, receiveUnits,
+feeSats, feeFromBalanceSats, satPerVbyte, txid, confirmations, needed, held,
+reason, since, at, now }`, the same in both answers and in the `switch` of a
+channel in `/state`. `assetId` is the asset of it, whichever way it goes. Of a
+switch that something else than this module began, what nobody knows is null.
+`gives` and `gets` are exact, and null until both sides have agreed.
 `satPerVbyte` is the rate of its transaction, which nobody can raise any more.
 `since` says from when on `reason` is what it is.
 
@@ -4171,7 +4282,9 @@ is not `held` any more, and the switch is `closed`.
   nobody could tell at that moment, and the status says it later.
 - The primary gives a channel one quote at a time. While one is live, the same
   ask gets the same quote, after a restart too, until a start has used it. Any
-  other ask is `SWITCH_BUSY`, and `retryAt` says when the next can come.
+  other ask for that channel is `SWITCH_BUSY`, and `retryAt` says when the next can
+  come. So a channel with a live quote to one asset gets none to another. A switch
+  that names no `channelId` takes the next channel then, where there is one.
 - Without `held`, a switch stays `uncertain` for good only where something else
   than this module has switched the channel since. It keeps no new switch from
   starting.
@@ -4179,14 +4292,12 @@ is not `held` any more, and the switch is `closed`.
   wallet's estimate for a fast transaction, since nobody can raise the fee once
   both sides have signed. Below the estimate for six blocks, and without an
   estimate of the last half hour, the quote is refused with `SWITCH_FEERATE`.
-- Where [the network has limits](#channels-on-mainnet), a fee above a tenth of
-  the amount needs a rate that was named, on the way back too. Without one the
-  quote is refused with `SWITCH_FEE_HIGH`, and `details` has the `feeSats` and
-  the `satPerVbyte`. Show both. When the person agrees, ask again with that
-  `satPerVbyte` before `retryAt`: it is the same quote.
+- The fee is the same for a small amount and for a large one, so it can be much of
+  a small one. No amount is refused for it: show `feeSats` before the start.
 - `warnings` stand in the way of nothing. `UNPAID_INVOICES` counts the
-  invoices in the old unit that wait for their payment: nobody can pay them
-  after the switch. `SWITCH_FEE_SHORT` comes from `GET /switch?to=bitcoin`
+  invoices that wait for their payment and that nobody can pay after the switch:
+  those in the asset, or those in bitcoin where no other channel of the wallet can
+  take them in. `SWITCH_FEE_SHORT` comes from `GET /switch` on the way back
   alone: with no units left, the wallet's bitcoin in the channel would not pay
   the fee of the switch back by today's estimate, and `needs` says what it
   lacks. Show it before a person spends the last units. `CHAIN_NO_ANSWER` and
@@ -4200,13 +4311,13 @@ them.
 
 |Code|What an app can do|
 |---|---|
-|`INVALID_PARAMS`|mend the field the message names|
-|`SWITCH_NOTHING`|nothing: the wallet holds that already, or has too little to trade|
+|`INVALID_PARAMS`|mend the field the message names. One of `from` and `to` is `bitcoin`, and the other an asset|
+|`ASSET_UNKNOWN`|name an asset of `/state`|
+|`SWITCH_NOTHING`|nothing: the asset has a channel already, or the channel is empty|
 |`SWITCH_FEE_SHORT`|name a lower `satPerVbyte`, or be paid over the channel first: neither the units nor the wallet's bitcoin in the channel pay the fee of the switch back. `needs` says what is missing. A person who wants to end the channel closes it together with the primary (below), and not by force|
 |`SWITCH_BELOW_RESERVE`|one side of the channel has too little bitcoin. Pay over the channel first when it is the primary's, and be paid when it is the wallet's|
-|`SWITCH_BELOW_LIMIT`|be paid over the channel first: one switch to an asset takes no less than `limits.leastSats`. `needs` says what is missing, where the wallet finds it before it asks. A quote can still be up to one unit's worth short, and is given once that much more is there|
-|`SWITCH_ABOVE_LIMIT`|pay some of the bitcoin in the channel out first: one switch to an asset takes no more than `limits.mostSats`, and a part of what is in the channel cannot be switched|
-|`SWITCH_FEE_HIGH`|show the fee, and ask again with its `satPerVbyte` when the person agrees. Or wait until fees are lower|
+|`SWITCH_BELOW_LIMIT`|be paid over the channel first: the wallet has less bitcoin in it than what the channel must keep and the fee take, with one unit beside them. `needs` says what is missing. It is less while fees are lower. A quote can still be up to one unit's worth short, and is given once that much more is there|
+|`SWITCH_ABOVE_LIMIT`|pay some of the bitcoin in the channel out first: one switch to an asset takes no more than `mostSats`, and a part of what is in the channel cannot be switched|
 |`SWITCH_BUSY`|try again at `retryAt`. Where there is none, in a moment, or in some minutes: the primary may have quotes out to other wallets for all that it trades at a time|
 |`PRIMARY_DAILY_LIMIT`|try again at `retryAt`, 00:00 UTC. A primary gives a channel 24 quotes a day, and trades no more in a day than its operator allows|
 |`SWITCH_IN_PROGRESS`|show the switch that is under way|
@@ -4223,7 +4334,9 @@ them.
 |`WALLET_NOT_NAMED`|ask the primary's operator to name this wallet, by its node ID|
 |`ASSET_NOT_TAKEN`|use another asset: this one has a group, or was issued too early|
 |`PRIMARY_DECLINED`|ask for a new quote. The two sides did not agree, and nothing says which of them refused: the price can have ended meanwhile. Ask the primary's operator when it stays|
-|`NO_PRIMARY`, `NO_CHANNEL`, `SEVERAL_CHANNELS`, `CHANNEL_CLOSING`|`/state` shows why there is no one channel to switch|
+|`NO_PRIMARY`|name one: the wallet has no channel to switch without it|
+|`NO_CHANNEL`|open a channel with the primary that can switch: there is none with bitcoin in it. Back to bitcoin: the asset has no channel|
+|`CHANNEL_CLOSING`|nothing: what the channel has comes back on chain|
 |`CHANNEL_HELD`|force close the channel, after a reorganization once a few blocks have passed. Only beside a switch that is `confirming` or `cancelling` can the hold end by itself|
 |`SWITCH_RECORDS`|ask again, and force close the channel when it stays so|
 |`SWITCH_FAILED`|ask for a new quote. A step failed, which the daemon's log names, or the transaction was taken back, by either side, or never confirmed|
@@ -4260,15 +4373,16 @@ this order:
   nothing has changed: the channel is as it was.
 
 `warnings` stand in the way of nothing. `UNITS_ON_CHAIN`: the wallet still has
-units, so show the switch back first. `UNPAID_INVOICES` counts the invoices in
-units that nobody can pay after this, and `PAYMENTS_UNDER_WAY` the payments that
+units there, so show the switch back first. `UNPAID_INVOICES` counts the invoices
+in its asset that nobody can pay after this, and `PAYMENTS_UNDER_WAY` the payments
+that
 the close waits for. `CLOSE_FEE_SHORT`: the side that opened the channel cannot
 pay today's fee. The close can then wait until fees are lower.
 
 A close is `{ channelId, phase, assetId, units, sats, feeSats, txid,
 confirmations, needed, reason, since, at, now }`, the same in both answers, in
-the `close` of `/state` and in the history. `since` says from when on `reason`
-is what it is.
+the `close` of a channel in `/state` and in the history. `since` says from when on
+`reason` is what it is.
 
 |`phase`|What it says|
 |---|---|
@@ -4338,9 +4452,10 @@ the chain take another closing transaction within two days, the row follows it.
 
 - `POST /receive/quote { assetId, amountUnits }` says what an invoice for
   exactly these units asks for: `invoiceSats`, and `netUnits` and
-  `openingFeeUnits`, which add up to `amountUnits`. The channel has to hold
-  the asset already, so for now `openingFeeUnits` is `'0'` and `opensChannel`
-  is false.
+  `openingFeeUnits`, which add up to `amountUnits`. The asset has to have a
+  channel already, so for now `openingFeeUnits` is `'0'` and `opensChannel`
+  is false. The most is the `receive.maxUnits` of its row: above it the quote is
+  refused with `INSUFFICIENT_INBOUND`, and `details.maxUnits` has that figure.
 - `POST /receive { quoteId, description? }` makes the invoice, `bolt11`. The
   same quote answers the same invoice again. After a stop in between it is
   `QUOTE_EXPIRED`: ask anew, nobody has seen the other invoice.
@@ -4358,10 +4473,19 @@ again, for one. It takes no payment from then on, the payer gets the payment
 back, and the row stays `waiting` until its time is over. So promise no more
 than a new request if the payer says that it failed.
 
+The invoice names the way over the asset's channel. A payer whose node knows
+another way to this wallet may take that one, and it knows one when a bitcoin
+channel of the wallet is announced: at the same fee, which is the usual case,
+a Beignet node takes the announced channel. What comes over it is plain
+bitcoin, which pays no invoice in units: the wallet says no, the payment
+fails, and the request stands. So open the wallet's bitcoin channels without
+announcing them, as a trusted opening without confirmations does. `isPrivate`
+in the daemon's `GET /channels` says how one is.
+
 ### Sending units
 
-- `POST /send/quote { request, amountUnits? }` says what a payment takes.
-  `request` is a Lightning invoice, alone, after `lightning:` or in a
+- `POST /send/quote { assetId, request, amountUnits? }` says what a payment in
+  that asset takes. `request` is a Lightning invoice, alone, after `lightning:` or in a
   `bitcoin:` link. `amountUnits` and `feeUnits` add up to `totalUnits`, all
   that leaves in units, and `carrierSats` is the bitcoin that leaves this side
   of the channel with them. `sats` is what the invoice asks for. An invoice
@@ -4398,18 +4522,20 @@ than a new request if the payer says that it failed.
 
 ### What a receive or a send is refused with
 
-Beside these, each `reason` of `/state` for `send` or `receive` refuses a
+Beside these, each `reason` of an asset's row for `send` or `receive` refuses a
 quote with its own code.
 
 |Code|What an app can do|
 |---|---|
 |`INVALID_PARAMS`|mend the field the message names|
+|`ASSET_UNKNOWN`|name an asset of `/state`|
+|`NO_CHANNEL`|switch a channel to the asset first|
 |`NOT_FOUND`|nothing was begun under that payment hash|
 |`QUOTE_EXPIRED`|ask for a new quote|
 |`QUOTE_CHANGED`|more than `maxUnits` would leave: show a new quote|
 |`RATE_TOO_COARSE`|choose another amount, or ask for an invoice for more: this one is worth less than a unit or a sat, or no whole number of units|
 |`INSUFFICIENT_OUTBOUND`|pay less, or ask for an invoice for less: the payment and its fee take more units than the wallet has|
-|`INSUFFICIENT_INBOUND`|ask for fewer units, or later: the primary's side of the channel holds too few beside the quotes and invoices the wallet has. A quote nobody used and an unpaid invoice hold their units for ten minutes|
+|`INSUFFICIENT_INBOUND`|ask for fewer units, or later: the primary's side of the channel holds too few beside the quotes and invoices the wallet has. `details.maxUnits` is the most there can be. A quote nobody used and an unpaid invoice hold their units for ten minutes|
 |`PEER_GAVE_NO_PRICE`|try later: the primary has no price now. It also keeps no more than eight unused quotes of a wallet, so ask at the review and not at each key|
 |`PRIMARY_LIMIT`|choose a smaller amount, or ask for an invoice for less: the primary never trades so many units at a time|
 |`PRIMARY_DAILY_LIMIT`|try again at `details.retryAt`, the next 00:00 UTC, or choose a smaller amount: that would be more than the primary trades today|
@@ -4433,8 +4559,9 @@ person's own one elsewhere. Both roles can do it. It takes one transaction, and
 once that has its confirmations the wallet hands a proof file to the proof server
 that the address names. The receiver needs that file to use the units.
 
-- `POST /onchain/send/quote { address, satsPerVbyte? }` says what the send takes,
-  and begins nothing. `units` is what the address asks for, `feeSats` what the
+- `POST /onchain/send/quote { assetId, address, satsPerVbyte? }` says what the send
+  takes, and begins nothing. The address has to be one for that asset
+  (`ADDRESS_ASSET`). `units` is what the address asks for, `feeSats` what the
   miners get, and `alongSats` the bitcoin that goes with the units: 1,000 sats, or
   2,000 where no unit stays on the outputs that are spent. `totalSats` is the two
   together. The bitcoin that lies with the units on these outputs pays first:
@@ -4512,10 +4639,11 @@ to its `phase`, and `since` says from when on `reason` is what it is.
 |Code|What an app can do|
 |---|---|
 |`INVALID_PARAMS`|mend the field the message names. `satsPerVbyte` is 1 to 250|
+|`ASSET_UNKNOWN`|name an asset of `/state`|
 |`BAD_ADDRESS`|ask for the address again: it does not read. An address has small letters only|
 |`ADDRESS_NETWORK`|ask for an address on this network|
 |`ADDRESS_UNSUPPORTED`|ask for an address of version 1 with an exact amount and a universe as its proof server|
-|`ADDRESS_ASSET`|say that the wallet has nothing of that asset on chain|
+|`ADDRESS_ASSET`|say that the address is for another asset, or that the wallet has nothing of it on chain|
 |`COURIER_UNKNOWN`|name the proof server in `details.host`: the app has to know it first|
 |`COURIER_UNREACHABLE`|try again in a moment: the proof server does not answer|
 |`ALREADY_SENT`|show the send to that address, whose phase `details.phase` has. To pay again, ask for a new one|
@@ -4532,10 +4660,12 @@ to its `phase`, and `since` says from when on `reason` is what it is.
 
 ### The history
 
-`GET /history?before=&limit=` answers `{ rows, next, now }`: what the wallet
-sent, received, switched and closed, the one that began last first, at most 100
-rows, and 100 when `limit` is left out. Pass `next` as `before` for the rows
-after them. It is null at the end.
+`GET /history?unit=&before=&limit=` answers `{ rows, next, now }`: what the wallet
+sent, received, switched and closed in one unit, the one that began last first, at
+most 100 rows, and 100 when `limit` is left out. `unit` is an asset ID, also of one
+that the wallet has no more, or `bitcoin`, which has the switches of all assets:
+the daemon lists the wallet's payments in bitcoin itself. So a switch is in two
+lists. Pass `next` as `before` for the rows after them. It is null at the end.
 
 A row has `id`, `kind` (`send`, `receive`, `switch`, `close` or `onchain`),
 `phase`, `at`, `updatedAt`, `assetId`, `unit`, `units` and `txid`, and but for
@@ -4561,7 +4691,8 @@ money, and each number here bounds how much. Whatever the module cannot tell
 makes it offer less, never more.
 
 `POST /primary/offers` takes `{ offers: [...] }`, the whole list, at most 20,
-and answers what `GET /primary` answers. A mistake refuses all of it and
+and answers what `GET /primary` answers. Any number of them can sell. What each
+bounds is counted for its asset alone. A mistake refuses all of it and
 names the field. The list is there again after a restart.
 
 |Field of an offer|Bounds|What it is|
@@ -4580,20 +4711,18 @@ limits](#channels-on-mainnet) none can. The list is there again after a restart.
 A wallet that is not on it can be paid, pay and switch back as any other, and a
 switch that this node has signed goes on.
 
-**Where the network has limits,** a primary sells one asset. A second offer that
-sells is refused with `ONE_ASSET_ONLY`, and one with `maxUnitsOut` 0 stays
-allowed beside it, so that no wallet's way back ends when the asset is changed.
-Only a primary that has changed its asset does not pay in the former one any
-more. Of several from before that sell, none is sold. All its wallets together
-hold at the most `mostWalletsSats`. `walletsSats` is what they hold now: the
+**Where the network has limits,** the wallets hold at the most `held.mostSats` in
+all the primary's asset channels together, of all its assets. `held.sats` is what
+they hold now: the
 units in each channel that are not the primary's own, or what a switch or a live
 quote would sell there where that is more, at the last price of the app without
 the spread. A channel that closes counts until the primary's own part of it is
 home. A quote for a switch that would pass the limit is refused, and the wallet
 reads `PRIMARY_FULL`. Payments and prices can take the wallets over it: then
-nobody can switch to the asset until they are below it again. When the price of
-an asset that a wallet holds is not known, or a channel's records do not read,
-`walletsSats` is null, and nobody can either. That is also so for a moment after
+nobody can switch to an asset until they are below it again. Where the app has no
+price for an asset, each channel that holds it counts with all its bitcoin, so
+that the other assets go on. When a channel's records do not read, `held.sats` is
+null, and nobody can switch to an asset. That is also so for a moment after
 a switch to an asset, until this node has its units on record.
 
 **The price.** `price(assetId)` answers `{ rate, time }`, null for none, or a
@@ -4718,15 +4847,17 @@ of its own, and so do each wallet's way back and the claim of each payment.
 What an operator pays in is one coin, which can do one of these at a time. The
 module can split it, and does so only once it is asked to.
 
-`POST /primary/coins` takes `{ keep: { wallets, sats } }`: for how many wallets
-there should be enough, 1 to 10, and how large their channels are, 100,000 to
-1,000,000,000 sats. It answers what `GET /primary` answers. With
-`{ keep: null }` nothing new is split. These are the coins, at `r` sat/vB:
+`POST /primary/coins` takes `{ keep: { channels, sats } }`: for how many asset
+channels there should be enough, 1 to 10, and how large they are, 100,000 to
+1,000,000,000 sats. A wallet has one for each asset that it holds. It answers what
+`GET /primary` answers. With
+`{ keep: null }` nothing new is split. The coins serve all assets alike. These are
+they, at `r` sat/vB:
 
-|Coin|Sats|How many|Two wallets of 200,000 sats, at 10 sat/vB|
+|Coin|Sats|How many|Two channels of 200,000 sats, at 10 sat/vB|
 |---|---|---|---|
-|small, for the claims of payments|3 x (370 x r + 330)|2 for each wallet, plus 2|6 of 12,090|
-|for a wallet's way back|`sats` / 1.98, which is half of the channel and its reserve, or 750 x r where that is more, plus 1,546|1 for each wallet|2 of 102,557|
+|small, for the claims of payments|3 x (370 x r + 330)|2 for each channel, plus 2|6 of 12,090|
+|for the way back of a channel|`sats` / 1.98, which is half of the channel and its reserve, or 750 x r where that is more, plus 1,546|1 for each channel|2 of 102,557|
 |to stand by for a switch|3,000 x r, or a way back where that is less|1|1 of 30,000|
 |the fee of the split|r x (78.5 + 31 for each coin)||3,580|
 
@@ -4735,9 +4866,9 @@ engine pays for claims: one and a half times its estimate for six blocks, and
 10 at the least.
 
 `coins.keep` of `GET /primary` is null until this is asked for. Then it has
-`wallets` and `sats`, and:
+`channels` and `sats`, and:
 
-- `enoughFor`: for how many of the wallets there is enough. A person goes by
+- `enoughFor`: for how many of the channels there is enough. A person goes by
   this number.
 - `needsSats`: what all of it takes in one payment at the rate of now, which is
   `satPerVbyte`. `missingSats`: what one more payment has to bring, 0 when
@@ -4755,7 +4886,7 @@ engine pays for claims: one and a half times its estimate for six blocks, and
   `feeSats`.
 
 The module splits the largest free coin, when that makes enough for one more
-wallet, or for the first payments: four small coins and two larger ones. With
+channel, or for the first payments: four small coins and two larger ones. With
 no other coin there, that takes one of 111,010 sats at 10 sat/vB. It makes what
 is missing, and the last of the new coins takes the rest. A taproot coin pays
 for no claim. Where a coin for one is all that is missing, a taproot coin is
@@ -4815,9 +4946,18 @@ such a coin again and sends the split, unless something else has taken it.
   says of each piece how much of what a switch can carry its history takes, in
   percent: from 50 on the coin goes only whole, and at 100 not at all.
   `quotedPieces` is how many of them live quotes count on. `switchable` is what
-  one switch can take of them all, six at most.
-- `wallets`: the channels that hold the asset and do not close, one that
-  switches back among them. `peer` is the wallet's node ID, and `units` all that
+  one switch can take of them all, six at most. `total` is `inChannels`, `coming`
+  and `onChain` together, all that this node has of the asset. `inUse` is no part of
+  it: what the wallets hold of it in their channels, with what payments carry.
+- `can`: the most that the asset trades in one go now, as `{ units, reason }` for
+  `out` and for `in`. It is the least of what the offer, the day and the quotes that
+  are out leave, and for `out` also of the free units and of what the network
+  allows. Where it is `'0'`, the `reason` is the first of these that leaves nothing
+  (below). One line for an asset, with its price, its `offer.spreadPpm`, its
+  `units.inUse` and this, has nothing to add up.
+- `channels`: those that hold the asset and do not close, one that
+  switches back among them. A wallet has one for each asset that it holds. `peer`
+  is its node ID, and `units` all that
   are in the channel, payments under way included, which is what its way back
   counts. `own` are this side's, and add up to `inChannels`. A channel whose
   units do not read is in no list, and `RECORDS_UNREADABLE` says so.
@@ -4829,9 +4969,9 @@ such a coin again and sends the split, unless something else has taken it.
   (above).
 - `terms`: the forwarding terms that wallets are told, and what the daemon
   charges, once it has an ordinary channel to read that from.
-- `walletsSats`, `mostWalletsSats` and `named`: what the wallets hold together,
-  the most of it, and the list of the wallets that units are sold to (above).
-  `mostWalletsSats` is null where nothing is limited, and `named` without a list.
+- `held`: what the wallets hold in all asset channels together as `sats`, and the
+  most of it as `mostSats`, null where nothing is limited. `named`: the list of the
+  wallets that units are sold to (above), null without one.
 - `warnings`: each has a `code`, what it is about, and `has` and `needs` in
   numbers.
 
@@ -4842,16 +4982,29 @@ such a coin again and sends the split, unless something else has taken it.
 |`HISTORY_LONG`|each coin that holds what the largest bitcoin channel buys has a history of 50 percent or more, so before long no wallet can switch to the asset: put newly issued units beside them|
 |`LIMIT_LOW`|a limit or the cap is below what the largest channel needs, in or out. In is its way back, with the units that `room` brings|
 |`CAP_NEAR`|four fifths of the cap are used, or less is left than the largest channel needs|
-|`BITCOIN_SHORT`|the free coins do not pay for the way back of every wallet, which takes a coin also where it holds no units: add bitcoin. Or the eight largest, which is what one switch can take, do not pay for that of one wallet: put small coins together|
+|`BITCOIN_SHORT`|the free coins do not pay for the way back of every channel, which takes a coin also where its wallet holds no units: add bitcoin. Or the eight largest, which is what one switch can take, do not pay for that of one channel: put small coins together|
 |`NO_FREE_COIN`|no coin pays for a switch|
 |`SPARE_COINS_LOW`|fewer than four spare coins beyond those that claims need, so payments may be refused|
 |`ROUTING_TERMS_LOW`|`forwardingTerms` are below what the daemon charges: nothing is quoted|
 |`OFFER_MISSING`|wallets hold an asset that the primary does not buy|
 |`PRIMARY_FULL`|the wallets hold four fifths of what they may together, or more|
 |`WALLET_NOT_NAMED`|no wallet is named, and none can switch to the asset before one is|
-|`ONE_ASSET_ONLY`|more than one offer sells, so nothing is sold: set `maxUnitsOut` to 0 in all but one|
 |`ASSET_NOT_TAKEN`|the asset of an offer has a group, or was issued too early for this network, so it is not sold. It is still bought back|
 |`RECORDS_UNREADABLE`|a record does not read, and what it would say is left out|
+
+The `reason` of `can` is the first of these that holds:
+
+|`reason`|What it means|
+|---|---|
+|`OFFER_MISSING`|the offer names 0 for that way, or there is none|
+|`PRIMARY_STOPPED`|everything is stopped until it is resumed|
+|`PRICE_MISSING`, `PRICE_STALE`, `ROUTING_TERMS_LOW`|as above|
+|`PRIMARY_DAILY_LIMIT`|the day's cap is used up|
+|`QUOTES_OUT`|quotes that are out hold what is left. They end within ten minutes|
+|`ASSET_NOT_TAKEN`, `UNITS_SHORT`, `WALLET_NOT_NAMED`|of `out` alone, as the last three are too. `UNITS_SHORT`: no free unit is left. The others as above|
+|`SWITCH_ABOVE_LIMIT`|this version lets no switch to an asset begin on this network|
+|`PRIMARY_FULL`|the wallets hold all that they may together|
+|`RECORDS_UNREADABLE`, `ASSETS_STARTING`|`units` is null: what it goes by does not read, or is not there yet|
 
 A 0 that the operator chose is no shortage. The event `assets:primary` comes
 when a warning comes or goes, at a stop and its end, when a split begins or

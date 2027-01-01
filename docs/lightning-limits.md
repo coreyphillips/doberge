@@ -421,13 +421,15 @@ may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel))
   signet or a testnet, and how an app's existing wallet reaches a channel it can
   convert is not covered yet.
 - **Small amounts on mainnet.** With the extension one conversion to an asset
-  takes 100,000 to 1,000,000 sats there, its fee included, and all the wallets of
-  a primary hold 5,000,000 sats' worth of its asset at the most. A primary sells
-  one asset, without a group and issued since 2 December 2026, to the wallets
-  that its operator has named. None of this stands in the way of a conversion
-  back to bitcoin, a payment or a close. Only a primary that has changed its
-  asset does not pay in the former one any more
+  takes 1,000,000 sats there at the most, its fee included, and the wallets hold
+  5,000,000 sats' worth at the most in all asset channels of a primary together.
+  It sells assets without a group that were issued since 2 December 2026, to the
+  wallets that its operator has named. None of this stands in the way of a
+  conversion back to bitcoin, a payment or a close
   ([the limits, with their codes](./beignet.md#channels-on-mainnet)).
+- **One asset in a channel.** A wallet with several assets has a channel for each
+  of them with its primary. A conversion goes between bitcoin and an asset, and
+  from one asset to another by way of bitcoin.
 - **A wallet converts with its primary.** The wallet asks its primary, the
   channel's peer, for a quote and starts the conversion under it. The
   primary prices the trade and pays the transaction's fee from its own
