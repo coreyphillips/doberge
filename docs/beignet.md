@@ -393,6 +393,11 @@ A transfer that is short of bitcoin fails with `ERR_BEIGNET_FUNDING`. In its
 own type, has to hold for the same transfer to go through, and `keptSatoshis` is
 what lies on frozen coins.
 
+`previewTransfer(outputs, anchorSats, feeRate)` of a `BeignetWallet` says before
+that what a transfer would take: its `fee`, what the wallet's `coins` bring to
+it, and the `change`. It makes the same choice, with the same refusals, and
+freezes nothing.
+
 A transaction that is out cannot be replaced
 ([#48](https://github.com/coreyphillips/doberge/issues/48)), and one without
 change has no output of the wallet's that a second one could spend to speed it
@@ -3854,7 +3859,7 @@ The module makes the adapter and the Lightning host above, carries on
 after a restart with what was under way, and looks after both at each
 block. It is new and incomplete: a wallet receives and sends units with it, and
 switches and closes its channel, and a primary sells units, buys them back and
-forwards.
+forwards. Both send units that lie on chain to an address.
 
 The module runs on regtest, and on mainnet within
 [limits](#channels-on-mainnet). The daemon has to run the Beignet installed
@@ -3899,7 +3904,7 @@ other role, or a value that does not fit. Nothing that is down stops it. A
 chain server, a primary or a courier that does not answer is tried again
 at the next block or within a minute, and `/info` lists what fails
 meanwhile. `primaryPeer()` has 1.5 seconds to answer, after which the peer it
-named last stands, and the courier has 30.
+named last stands. A courier has 30, and longer to take a long proof.
 
 Four things no retry mends: a network the module or the host does not run
 on, an engine that lacks something or is not the one beside the module, a
@@ -3919,8 +3924,9 @@ looks after any channel of the wallet until the cause is put right.
 |`forwardingTerms`|primary|1,000 msat, 1 millionth and 40 blocks, the engine's defaults. A daemon with other routing options has to give them here too: wallets name these terms in their invoices. While they are known to be below what the daemon charges, nothing is quoted|
 |`now()`|both|the system clock, in milliseconds|
 |`lock`|both|a lock of this process, enough while no other program has the database open. One the app gives must come free: until it does, nothing is looked after, and `/info` does not say so|
-|`courier`|both|no units to or from an address; channels need none. `{ address, endpoint }` is a proof courier and its REST interface|
-|`fetch`|both|the global `fetch`. It reaches the courier, for example through Tor|
+|`courier`|both|no address of this wallet's own, and no units to an address that names this courier; channels need none. `{ address, endpoint }` is a proof courier and its REST interface|
+|`couriers`|both|units go to an address that names `courier`, and to no other. A list of more couriers, each like `courier`. An address names one of them where its host and port are the same. Two entries for one host need one endpoint|
+|`fetch`|both|the global `fetch`. It reaches the couriers, for example through Tor. It has to follow no redirect: each request comes with `redirect: 'error'`, and an answer that says `redirected` is refused|
 |`backup`|both|`/info` says that a backup is missing. `'app'` says that the app copies the wallet's database|
 
 After a force close, a channel that got its units by a switch pays for its
@@ -3958,8 +3964,9 @@ day ago.
   cannot be told: `send.maxUnits` is then null too, and the wallet may well
   hold an asset. `channel.state` is `opening`, `open`, `waiting`, `closing`
   or `failed`. `assetBalance` has the units in the channel, `sending` those in
-  payments out, `arriving` those on their way back from a channel that closes,
-  `onChain` those on chain, `send` and `receive` what one payment can carry now,
+  payments out and on their way from the chain to an address, `arriving` those on
+  their way back from a channel that closes, `onChain` those on chain, `send` and
+  `receive` what one payment can carry now,
   `conversion` the switch while one is under way, and `close` how the channel
   closes. `now` is the wallet's own time.
 - `GET /assets`: the assets the primary offers, at most 100, each with its
@@ -3991,7 +3998,10 @@ of these, of one answer:
   the channel closes under a payment, the chain decides it, which takes 6 blocks
   from its claim on. A claim that brings its units home before that has them in
   `onChain` from its first confirmation, and no longer here. A payment that is
-  `uncertain` in the history is here for as long as its channel has it.
+  `uncertain` in the history is here for as long as its channel has it. The
+  units that [a send from the chain](#sending-units-on-chain) takes to an address
+  are here as well, from its start until it has its confirmations. Then they are
+  the receiver's. If it fails they are in `onChain` again.
 - `arriving`: a row for each channel that closes and of which units have still
   to come, as `{ channelId, assetId, unit, units, since, reason }`. `since` is
   when this wallet first saw the close. A close that both sides signed gives
@@ -4005,7 +4015,10 @@ of these, of one answer:
   final block that no send, switch or claim holds: final is 6 confirmations, and
   1 on a regtest without mainnet's rules. `confirmations` is that of the
   youngest output that is not final, and null once all are. `sats` is the
-  bitcoin on these outputs, which is not in the wallet's bitcoin balance.
+  bitcoin on these outputs, which is not in the wallet's bitcoin balance. Once
+  the transaction of a send is out, what it has left with the wallet is here in
+  the place of what it has spent: the units that stay, 1,000 sats, and its own
+  confirmations.
 
 `GET /history` is a list to read, and no figure to add to these: its rows are
 written at moments of their own, so one can say `sending` for a while when the
@@ -4050,12 +4063,12 @@ text of a peer's is in an answer. Events tell an app to read a route again,
 and carry no amounts: `assets:status`, `assets:state` and `assets:error`; of a
 wallet `assets:receive` and `assets:payment`, with the `paymentHash` and the
 new `phase`, and `assets:switch`, with the `id`, `phase`, `confirmations` and
-`held` of a switch, once at each change of one or of its `reason`; and of a
-primary
-`assets:primary`. An event reaches only who
+`held` of a switch, once at each change of one or of its `reason`; of a
+primary `assets:primary`; and of both `assets:onchain`, with the `id`, the
+`quoteId` and the new `phase` of a send from the chain. An event reaches only who
 listens at that moment, and what changed while the daemon was off is told as
-it starts. So after connecting read `/state`, and how a payment or a switch
-stands that was under way.
+it starts. So after connecting read `/state`, and how a payment, a switch or a
+send stands that was under way.
 
 ### When the chain server does not answer
 
@@ -4227,8 +4240,8 @@ this order:
    for a wallet that has spent its units and cannot pay the switch back
    (`SWITCH_FEE_SHORT`), and for one whose primary trades nothing now. It asks
    for no price, and a primary that was stopped takes part. Units that the
-   wallet still has lie on chain afterwards, where this module cannot send them
-   yet.
+   wallet still has lie on chain afterwards, where they can only be
+   [sent to an address](#sending-units-on-chain).
 3. **Force close it** with the daemon's `POST /channel/forceclose`. That costs
    more, and locks what the side that closes has in it, bitcoin and units, for
    the channel's delay, 144 blocks as a rule. It is the person's choice: the
@@ -4401,7 +4414,7 @@ quote with its own code.
 |`PRIMARY_LIMIT`|choose a smaller amount, or ask for an invoice for less: the primary never trades so many units at a time|
 |`PRIMARY_DAILY_LIMIT`|try again at `details.retryAt`, the next 00:00 UTC, or choose a smaller amount: that would be more than the primary trades today|
 |`PEER_UNREACHABLE`, `ASSETS_STARTING`, `SERVICE_DRAINING`|try again in a moment|
-|`PAYMENT_UNSUPPORTED`|ask for a Lightning invoice: an asset wallet pays no address and no offer|
+|`PAYMENT_UNSUPPORTED`|ask for a Lightning invoice: units in a channel pay no address and no offer. Units that lie on chain go to an address [by routes of their own](#sending-units-on-chain)|
 |`BAD_INVOICE`, `INVOICE_EXPIRED`|ask for another invoice|
 |`AMOUNT_REQUIRED`|send `amountUnits` with it|
 |`ALREADY_PAID`|show the payment `details.phase` speaks of|
@@ -4412,6 +4425,111 @@ quote with its own code.
 |`PAYMENT_NOT_SENT`|nothing was paid: the invoice cannot be paid now|
 |`RECORDS_UNREADABLE`, `WALLET_ERROR`|the daemon's log says more|
 
+### Sending units on chain
+
+Units that lie on chain, as after the close of a channel, pay no invoice. They
+can be sent to an address for the same asset, which another wallet gives, or the
+person's own one elsewhere. Both roles can do it. It takes one transaction, and
+once that has its confirmations the wallet hands a proof file to the proof server
+that the address names. The receiver needs that file to use the units.
+
+- `POST /onchain/send/quote { address, satsPerVbyte? }` says what the send takes,
+  and begins nothing. `units` is what the address asks for, `feeSats` what the
+  miners get, and `alongSats` the bitcoin that goes with the units: 1,000 sats, or
+  2,000 where no unit stays on the outputs that are spent. `totalSats` is the two
+  together. The bitcoin that lies with the units on these outputs pays first:
+  `freedSats` of it comes back to the wallet, or `fromBalanceSats` is what the
+  wallet's balance has to add. That can be more than `totalSats`: 1,000 sats lie
+  with the units that stay as well. Above 0 it takes a coin of the wallet, and what
+  comes back of it has no block at first. A channel's way out can need a confirmed
+  coin, so an app that keeps one looks at this before it starts the send.
+  `courier` is the proof server. `expiresAt` is two minutes away, and a restart of
+  the daemon ends a quote too.
+- `POST /onchain/send { quoteId, maxFeeSats }` sends, once for a quote, and
+  answers within ten seconds with the send as it stands then. `maxFeeSats` is the
+  most that the miners may get.
+- `GET /onchain/send?quoteId=` says how it stands, also long after its end.
+- `GET /onchain/send/proof?quoteId=` gives the proof file, from `delivering` on, as
+  `{ quoteId, assetId, scriptKey, outPoint, file }` with `file` in hex. A receiver
+  who does not get it from the server can be given it in another way.
+
+A send is `{ id, quoteId, phase, phaseAt, address, assetId, units, feeSats,
+alongSats, totalSats, satsPerVbyte, txid, confirmations, needed, courier, reason,
+since, at, updatedAt, now }`, the same in both answers. `phaseAt` is when it came
+to its `phase`, and `since` says from when on `reason` is what it is.
+
+|`phase`|What it says|
+|---|---|
+|`sending`|the wallet makes it, and nothing has left yet. With `CHAIN_NO_ANSWER` it ended on the way: the units are held until the chain server says that nothing of it is out|
+|`confirming`|its transaction is out, or may be, with `confirmations` of the `needed` blocks. `SEND_FEE_LOW` and `SEND_INPUT_GONE` say that the network does not take it (below), and `CHAIN_NO_ANSWER` that the chain server gives no answer about it|
+|`delivering`|it has its confirmations, and the units are the receiver's. The proof is on its way to its server. `COURIER_UNREACHABLE`: the server does not take it. The wallet tries again at each block and once a minute, for as long as it takes. `PROOF_MISSING`: another copy of this wallet has made the transaction, and the server has no proof of it|
+|`done`|the server has the proof|
+|`failed`|the address got nothing by it. `reason` says why: `SEND_STOPPED` where the daemon stopped before it was out, `SEND_INPUT_GONE` or `SEND_UNKNOWN` where something else has spent its units, or a code of the table below|
+|`uncertain`|something that this copy of the wallet did not make has spent the units of the send (`SEND_UNKNOWN`). It goes on as `confirming` where that pays the address, and is `failed` once something else has 6 confirmations|
+
+- **An address is paid once.** A second send to it is refused with `ALREADY_SENT`,
+  however the address is written, also where the app has sent to it through the
+  library itself. To pay again, ask for a new address. After `failed` the same one
+  can be sent to, and that spends the same units. While the wallet cannot have
+  these it is refused with `ONCHAIN_UNITS_SHORT`, until something else has had them
+  for 6 blocks. A new address does not wait for them.
+- **One send at a time waits for its confirmations.** Until it has them every
+  other address is refused with `SEND_BUSY`, and `details` has the `quoteId`, the
+  `phase` and the `reason` of the one in the way. `quoteId` is null for a transfer
+  that the app has made through the library and that may be out.
+- **A send that the network refuses** stays `confirming`. `SEND_FEE_LOW` says that
+  its fee is below what the network takes now, and `SEND_INPUT_GONE` that a coin
+  which pays for it was spent elsewhere. The wallet offers it again at each block
+  and once a minute, and no other send goes out before it. The one way out is the
+  same address again, for the first at a higher rate. The quote says in `replaces`
+  which one it takes the place of. The send keeps its `id` and its row, `quoteId`
+  is the new one, and either of them finds it. Both spend the same units, so the
+  chain takes one of them at the most, and the row goes by that one, also where it
+  is the first after all.
+- **A send that is only slow** has no `reason`. `POST /tx/boost { txid }` of the
+  daemon has the bitcoin that came back to the wallet pay for it, where that is
+  768 sats or more, and the `txid` stays. Where it is less, nothing speeds it up.
+- An app that lost an answer sends the same `quoteId` again, or asks how it
+  stands: nothing goes out twice. `NOT_FOUND` means that no send was started with
+  that quote so far, and is final once the quote's `expiresAt` has come. A refused
+  `POST /onchain/send` means that nothing has left the wallet.
+- A stop of the daemon takes nothing from either side. What had not gone out is
+  taken back at the next start, and the send is `failed`. What is out, or may be,
+  goes on with the same transaction.
+- **Units go only to an address whose proof server the app names,** in `courier`
+  or `couriers`. Any other is refused before anything is sent. For a first try the
+  server is asked whether it is there for the quote, and again right before the
+  send. The proof goes up beside everything else the wallet does, and after a
+  broken line it goes on where it was.
+- An app that copies the wallet's database makes a copy when a send comes to
+  `confirming`, and one when it comes to `delivering`: the units that stay lie in
+  a new place from then on. A wallet that is put back to a copy from before a send
+  does not know of it, and would take the same address again. One that is put back
+  to a copy from the middle of a send asks the chain what became of it. Where the
+  chain server is behind, the send can say `failed` until the same address is sent
+  to again: that is refused with `ALREADY_SENT`, and the row goes on.
+
+|Code|What an app can do|
+|---|---|
+|`INVALID_PARAMS`|mend the field the message names. `satsPerVbyte` is 1 to 250|
+|`BAD_ADDRESS`|ask for the address again: it does not read. An address has small letters only|
+|`ADDRESS_NETWORK`|ask for an address on this network|
+|`ADDRESS_UNSUPPORTED`|ask for an address of version 1 with an exact amount and a universe as its proof server|
+|`ADDRESS_ASSET`|say that the wallet has nothing of that asset on chain|
+|`COURIER_UNKNOWN`|name the proof server in `details.host`: the app has to know it first|
+|`COURIER_UNREACHABLE`|try again in a moment: the proof server does not answer|
+|`ALREADY_SENT`|show the send to that address, whose phase `details.phase` has. To pay again, ask for a new one|
+|`SEND_BUSY`|show the send that is in the way. Where the network refuses it, send that one again first|
+|`ONCHAIN_UNITS_SHORT`|send less: `details.sendableUnits` is what can go now. Units need their confirmations first|
+|`COINS_SHORT`|add bitcoin, or name a lower rate. `details.missingSats` is what one more coin has to hold, and `details.keptSats` what lies on coins that are held for something else|
+|`SEND_FEERATE`|name a `satsPerVbyte` of `details.leastSatsPerVbyte` or more. Without one the wallet takes its estimate for six blocks, and needs one of the last half hour|
+|`QUOTE_EXPIRED`|ask for a new quote: its time is over, or something else has taken its units|
+|`QUOTE_CHANGED`|show a new quote: the fee would be above `maxFeeSats`|
+|`CHAIN_NO_ANSWER`, `ASSETS_STARTING`|try again in a moment|
+|`NOT_FOUND`|nothing was started with that quote|
+|`PROOF_MISSING`|ask for the proof file once the send is `delivering`|
+|`RECORDS_UNREADABLE`, `WALLET_ERROR`|the daemon's log says more|
+
 ### The history
 
 `GET /history?before=&limit=` answers `{ rows, next, now }`: what the wallet
@@ -4419,18 +4537,21 @@ sent, received, switched and closed, the one that began last first, at most 100
 rows, and 100 when `limit` is left out. Pass `next` as `before` for the rows
 after them. It is null at the end.
 
-A row has `id`, `kind` (`send`, `receive`, `switch` or `close`), `phase`, `at`,
-`updatedAt`, `assetId`, `unit`, `units`, `sats` and `txid`. A payment has a
+A row has `id`, `kind` (`send`, `receive`, `switch`, `close` or `onchain`),
+`phase`, `at`, `updatedAt`, `assetId`, `unit`, `units` and `txid`, and but for
+`onchain` its `sats`. A payment has a
 `paymentHash`, `feeUnits` and a `description` too, and its `txid` is null. A
 send has its `quoteId`. `units` is without the fee, and of a receive what came
 and stayed once it is `paid`, else what was asked for. A switch has what its
 status says beside them, and its `units` and `sats` are the two sides of the
 trade, null until both nodes have agreed. The `id` of a close is its channel's,
-and the row has what `GET /close` says of it. A row is there from the start of
+and the row has what `GET /close` says of it. An `onchain` row is a send from the
+chain, with what `GET /onchain/send` says of it. A row is there from the start of
 what it is about, and is changed in place, also after that ended. It keeps its
 place, so a page is the rows that began before `before`, as they stand now: new
 ones are on the first page alone, and none is missed or comes twice. The newest
-2,000 are kept, each one that is still open, and every switch and close.
+2,000 are kept, each one that is still open, and every switch, close and send
+from the chain.
 
 ### What a primary trades, and what that risks
 
@@ -4687,8 +4808,9 @@ such a coin again and sends the split, unless something else has taken it.
   channel that closes, until they are in a block, or have 7 blocks after a
   close that both signed. Those of a payment that was under way when its channel
   closed are among them once it has ended this side's way. `onChain` is the
-  rest, and `free` the part of it that a switch can take, by coin in `pieces`,
-  the largest first. A coin with a second asset, or one whose history is
+  rest, without what [a send from the chain](#sending-units-on-chain) takes, and
+  `free` the part of it that a switch can take, by coin in `pieces`, the largest
+  first. A coin with a second asset, or one whose history is
   missing, is not among them. `histories`
   says of each piece how much of what a switch can carry its history takes, in
   percent: from 50 on the coin goes only whole, and at 100 not at all.

@@ -3,6 +3,33 @@
 Notable changes to `doberge` and `@doberge/beignet`, which are released
 together under one version.
 
+## Unreleased
+
+- **Units that lie on chain can be sent out of the wallet by the extension.**
+  After the close of a channel they stayed where they were, unless an app used
+  the library itself. `POST /onchain/send/quote` says what it takes to send them
+  to an address for the same asset, `POST /onchain/send` sends them, once for a
+  quote, and `GET /onchain/send` says how the send stands, as the new event
+  `assets:onchain` does at each change. A wallet and a primary have them both.
+  An address is paid once, and a second send waits for the confirmations of the
+  first. One that the network refuses is made again to the same address at a
+  higher rate. `GET /onchain/send/proof` gives the proof file of a send
+  ([sending units on chain](docs/beignet.md#sending-units-on-chain)).
+  - **Units go only to an address whose proof server the app names.** The new
+    option `couriers` takes more of them beside `courier`. Requests to them
+    come with `redirect: 'error'`, and a `fetch` of your own must follow no
+    redirect.
+  - **For an app that adds up a balance nothing changes.** The units of a send
+    are in `sending` of `/state` until it has its confirmations, and what stays
+    with the wallet is in `onChain`. Nor does an app that lists the history have
+    to know the new kind `onchain`, whose rows have no `sats`.
+  - **Transfers that an app makes through the library itself** are left alone
+    until they come to their broadcast. The extension used to carry on everything
+    unfinished at its start. Their units stay reserved until the app goes on with
+    them or cancels them.
+  - The adapter's wallet has `previewTransfer`: what a transfer would take, before
+    anything is frozen for it.
+
 ## 0.2.0, 1 January 2027
 
 - **This version needs Beignet 0.47.15 or later.** Update the three packages
