@@ -506,16 +506,31 @@ export async function prepareWalletSplice(
 		bitcoin,
 		digest
 	);
+	const prefix = spliceKey(ctx.attempt),
+		id = hex(ctx.attempt);
+	/**
+	 * Once this side has signed its part of the units, it cannot give the splice
+	 * up any more, and gives out here only what it gave out before. So a coin
+	 * that another transaction has spent stops nothing here from then on, but for
+	 * the channel's own funding. `signSpliceFunding` asks about each coin again.
+	 */
+	const bound = (): boolean =>
+		spliceEvidence(store, prefix + 'auth') !== undefined;
+	const unspent: lightning.DualFundingVerification['isAnchorUnspent'] = (
+		at,
+		script
+	) =>
+		bound() && point(at) !== point(ctx.oldOutpoint)
+			? Promise.resolve(true)
+			: wallet.chain.isAnchorUnspent(at, script);
 	const plan = await lightning.prepareDualFunding(req, {
 		context: wallet.freighter.verifierContext(),
 		fetchProvenance: options.fetchProvenance,
 		resolveGroupProof: options.groupProofResolver
 			? async (k) => proof.decodeFile(await options.groupProofResolver!(hex(k)))
 			: undefined,
-		isAnchorUnspent: wallet.chain.isAnchorUnspent.bind(wallet.chain)
+		isAnchorUnspent: unspent
 	});
-	const prefix = spliceKey(ctx.attempt),
-		id = hex(ctx.attempt);
 	const parent = origin.parent;
 	const oldLocked = (assetId: Buffer): bigint =>
 		parent.balances.find((b) => b.assetId.equals(assetId))?.encumbered ?? 0n;
@@ -577,7 +592,7 @@ export async function prepareWalletSplice(
 				index: input.outputIndex
 			};
 			if (
-				!(await wallet.chain.isAnchorUnspent(
+				!(await unspent(
 					outpoint,
 					input.prevTx.txOut[input.outputIndex].pkScript
 				))
@@ -597,7 +612,7 @@ export async function prepareWalletSplice(
 			if (
 				!live ||
 				live.spent ||
-				live.spentExternally ||
+				(live.spentExternally && !bound()) ||
 				live.refused ||
 				live.watchOnly ||
 				live.asset !== r.asset ||

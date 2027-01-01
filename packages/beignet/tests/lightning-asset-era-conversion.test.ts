@@ -108,7 +108,7 @@ import {
 import { ownedRowsOf } from './lightning-conversion-owned-row';
 import { conversionWorld } from './lightning-conversion-world';
 import { openingFixture } from './lightning-dual-splice-fixture';
-import { internals } from './lightning-engine-internals';
+import { internals, ofFinalWallet } from './lightning-engine-internals';
 import {
 	engineStatesItsOwnContract,
 	fakeBackend,
@@ -2634,7 +2634,7 @@ describe('a channel conversion era, read by the profile view through one reader 
 				feeratePerKw?: number,
 				mainnetRules?: boolean
 			): boolean => {
-				const storage = fakeBackend();
+				const storage = ofFinalWallet(fakeBackend(), 'regtest', mainnetRules);
 				lightningStore(storage).transaction((tx) => {
 					for (const [key, value] of Object.entries(
 						committingAt(takerRows, taker.attempt, feerate)

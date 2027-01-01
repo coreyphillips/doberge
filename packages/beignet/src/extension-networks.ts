@@ -29,8 +29,6 @@ export interface AssetNetwork {
 	needsRules?: true;
 	/** Whether the engine has to prove the blocks that a proof names. */
 	provesBlocks: boolean;
-	/** Below this feerate the engine claims nothing of a closed channel, in sat/vB. */
-	leastClaimRate: number;
 	/**
 	 * How old the newest block that the wallet knows may be, in milliseconds,
 	 * before its chain server counts as silent. Left out where blocks come as a
@@ -56,7 +54,6 @@ const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 		tap: 'mainnet',
 		needsRules: true,
 		provesBlocks: true,
-		leastClaimRate: 1,
 		silentMs: 86_400_000,
 		// To end all new switches to an asset, make both of the first two 0. The
 		// network stays open for the units that are in channels.
@@ -82,7 +79,6 @@ const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 		tap: 'regtest',
 		activationHeight: 1,
 		provesBlocks: false,
-		leastClaimRate: 10,
 		feeCoins: {
 			maxFeeSatoshis: 10_000n,
 			maxTotalFeeSatoshis: 100_000_000n,
@@ -92,7 +88,7 @@ const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 		}
 	}
 };
-const { provesBlocks, leastClaimRate, silentMs, limits } = NETWORKS.mainnet;
+const { provesBlocks, silentMs, limits } = NETWORKS.mainnet;
 /**
  * What is another number on a network of tests whose wallet runs by mainnet's
  * rules. Its proof rules begin with its first block.
@@ -103,7 +99,6 @@ const WITH_RULES: Readonly<Record<string, Partial<AssetNetwork> | undefined>> =
 			splitTreeActivationHeight: 1,
 			minConfirmations: tapgarden.defaultMinConfirmations('mainnet'),
 			provesBlocks,
-			leastClaimRate,
 			silentMs,
 			limits: { ...limits!, issuedFrom: { height: 1, time: 0 } }
 		}

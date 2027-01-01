@@ -17,16 +17,16 @@ import {
 	closeEstimate,
 	closeShares,
 	LEAST_FEERATE,
-	leastClaimed,
 	type CloseShare
 } from './lightning-close-layout';
 import { importedChannels, keptCloses } from './lightning-close-store';
 import { openerCostSats } from './lightning-conversion-terms';
 import { unbytes } from './lightning-dual-funding-data';
-import type {
-	AssetOpenPair,
-	IAssetNode,
-	IProfileChannelInfo
+import {
+	leastClaimed,
+	type AssetOpenPair,
+	type IAssetNode,
+	type IProfileChannelInfo
 } from './lightning-engine';
 import { convertedFeerate } from './lightning-profile-view';
 import type {
@@ -153,8 +153,8 @@ const isSettled = (
 	settings.now() - close.row.updatedAt > SETTLED_MS;
 /**
  * The feerate of the commitments of a channel that holds an asset, in
- * sat/kw. Before Beignet 0.47.12 the engine does not list it, and only the
- * host's record of a switch has it.
+ * sat/kw. Where the engine has lost the channel's last state it lists none,
+ * and only the host's record of a switch has one.
  */
 export const feerateOf = (
 	{ storage }: Pick<ExtensionCore, 'storage'>,
@@ -180,11 +180,7 @@ export const isLeft = (
 	const script = node.getSweepDestinationScript?.();
 	if (recovery !== 'complete' || info?.state !== 'FORCE_CLOSED' || !script)
 		return false;
-	const least = leastClaimed(
-		script,
-		isSettled(core, close),
-		core.network.leastClaimRate
-	);
+	const least = leastClaimed(core.storage, script, isSettled(core, close));
 	// The opener paid for the commitment. Where nothing says how much, the
 	// least there is: the rest looks larger then, and is waited for.
 	const cost = (): bigint =>

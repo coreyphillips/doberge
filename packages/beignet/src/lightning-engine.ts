@@ -2177,6 +2177,20 @@ export const scripts = (): IAssetScripts => {
 	return script as unknown as IAssetScripts;
 };
 
+/**
+ * The least that a commitment has to give this side, without units, for the
+ * engine ever to claim it into `script`, in sats. `own`: it is this side's
+ * commitment. What holds more and is not claimed yet waits for cheaper blocks.
+ * The engine reads the rules of a final wallet off the `storage` that it gives
+ * an extension. It throws for that of an ordinary wallet, which can have no
+ * asset channel through this module.
+ */
+export const leastClaimed = (
+	storage: object,
+	script: Buffer,
+	own: boolean
+): bigint => BigInt(native.chain.leastClaimedOutput(storage, script, own));
+
 /** The node as the adapter calls it, or `Unsupported` naming what it lacks. */
 export const requireAssetNode = (node: unknown): IAssetNode => {
 	const candidate = node as Record<string, unknown> | null | undefined;

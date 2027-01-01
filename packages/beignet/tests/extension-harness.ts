@@ -41,6 +41,7 @@ import {
 	MAINNET_SURFACES,
 	statesMainnet
 } from './lightning-close-service-fixture';
+import { ofFinalWallet } from './lightning-engine-internals';
 import { profileStore, type ProfileUnits } from './lightning-profile-fixture';
 
 /** The engine's own loader and host of extensions, by file: no entry of Beignet exports the host. */
@@ -362,6 +363,8 @@ export const boot = async (
 		walletStorage?: IWalletStorage;
 		/** Readies the wallet before the module has it. */
 		wallet?: (wallet: Wallet) => void;
+		/** Whether the wallet is no final one, and so without a word of the engine's on its storage. */
+		ordinary?: boolean;
 		attachOnly?: boolean;
 	} = {}
 ): Promise<Booted> => {
@@ -377,6 +380,8 @@ export const boot = async (
 	}
 	const channels = given.channels ?? [];
 	const network = given.network ?? 'regtest';
+	if (!given.ordinary && (network === 'mainnet' || network === 'regtest'))
+		ofFinalWallet(rows, network, mainnetRules);
 	const wallet = await offlineWallet(chain, network, given.walletStorage);
 	given.wallet?.(wallet);
 	const node =

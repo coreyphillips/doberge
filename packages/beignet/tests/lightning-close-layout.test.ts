@@ -19,18 +19,19 @@ import {
 	closeProposal,
 	closeShares,
 	LEAST_FEERATE,
-	leastClaimed,
 	type CloseOutputValue,
 	type CloseProposal,
 	type CloseShare
 } from '../src/lightning-close-layout';
 import type { CloseKeys } from '../src/lightning-close-store';
 import { hex, pack } from '../src/lightning-dual-funding-data';
-import type {
-	AssetOpenPair,
-	IAssetCloseBitcoin,
-	IAssetCloseDescription
+import {
+	leastClaimed,
+	type AssetOpenPair,
+	type IAssetCloseBitcoin,
+	type IAssetCloseDescription
 } from '../src/lightning-engine';
+import { ofFinalWallet } from './lightning-engine-internals';
 
 /*
  * The cooperative close's pure half (#202 TC2): how a close pays out the
@@ -534,9 +535,12 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 			delay: 1,
 			ours: false
 		});
-		// The second is the least by mainnet's rules, where it claims at what
-		// blocks ask.
-		for (const rate of [bids, 1])
+		// By mainnet's rules it claims at what blocks ask, which is 1 at the least.
+		for (const [storage, rate] of [
+			[ofFinalWallet({}, 'regtest'), bids],
+			[ofFinalWallet({}, 'regtest', true), 1],
+			[ofFinalWallet({}, 'mainnet'), 1]
+		] as const)
 			for (const { output, leaf, delay, ours } of outputs)
 				for (const f of FORMS) {
 					const to = SCRIPTS[f].script;
@@ -555,7 +559,7 @@ describe('the outputs of a cooperative close (#202 TC2)', function () {
 							delay
 						);
 					};
-					const least = leastClaimed(to, ours, rate);
+					const least = leastClaimed(storage, to, ours);
 					expect(
 						[claimed(least - 1n), claimed(least)],
 						`${f}, ${delay}, ${rate}`

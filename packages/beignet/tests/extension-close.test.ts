@@ -20,12 +20,14 @@ import {
 	features,
 	hostStore,
 	knownTx,
+	newRows,
 	plain,
 	PRIMARY,
 	unnamed,
 	viewOf,
 	watchFlows,
-	type Booted
+	type Booted,
+	type ChannelRow
 } from './extension-harness';
 import {
 	closing,
@@ -33,6 +35,7 @@ import {
 	retainedCloses,
 	takenIn
 } from './lightning-close-service-fixture';
+import { ofFinalWallet } from './lightning-engine-internals';
 import { FUNDED_ASSET } from './lightning-fakes';
 
 const ASSET = FUNDED_ASSET.toString('hex');
@@ -1385,6 +1388,61 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			other.node.getSweepDestinationScript = (): Buffer => P2WPKH;
 			expect(await rest(other, 2, 1_463, theirs)).to.deep.equal(gone);
 			expect(await rest(other, 3, 1_464, theirs)).to.deep.equal(coming(1_464));
+		});
+
+		it("goes by the engine's own rule for the wallet's storage", async () => {
+			for (const [mainnetRules, least] of [
+				[true, 411],
+				[false, 1_464]
+			] as const) {
+				// The storage alone says which rules hold.
+				const rows = ofFinalWallet(newRows(), 'regtest', mainnetRules);
+				const booted = await up({}, { rows });
+				booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+				const theirs = { theirs: true } as const;
+				expect(await rest(booted, 2, least - 1, theirs)).to.deep.equal({
+					phase: 'done',
+					sats: 0
+				});
+				expect(await rest(booted, 3, least, theirs)).to.deep.equal({
+					phase: 'forced',
+					sats: least
+				});
+			}
+		});
+
+		it('waits for what the engine claims only once blocks cost less', async () => {
+			const booted = await up({}, { mainnetRules: true });
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			// At this feerate it claims nothing below ten times the fee: 72,600 sats.
+			booted.node.getFeeSnapshot = (): { currentSatPerVbyte: number } => ({
+				currentSatPerVbyte: 60
+			});
+			for (const [seed, sats] of [
+				[2, 411],
+				[3, 72_599],
+				[4, 72_600]
+			] as const)
+				expect(await rest(booted, seed, sats, { theirs: true })).to.deep.equal({
+					phase: 'forced',
+					sats
+				});
+		});
+
+		it('asks nothing of the storage of an ordinary wallet, which has no asset channel', async () => {
+			const booted = await up({}, { ordinary: true });
+			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
+			const states = ['NORMAL', 'SHUTTING_DOWN', 'CLOSED', 'FORCE_CLOSED'];
+			for (const [n, each] of (states as ChannelRow['state'][]).entries())
+				plain(booted, 2 + n, { state: each });
+			await block(booted, 121);
+			expect(await state(booted)).to.deep.include({
+				unit: 'bitcoin',
+				othersClosing: 0,
+				close: null
+			});
+			expect(await history(booted)).to.deep.equal([]);
+			expect(booted.log).to.deep.equal([]);
 		});
 
 		it('is over without it too where the engine does not list the feerate of the last commitment', async () => {

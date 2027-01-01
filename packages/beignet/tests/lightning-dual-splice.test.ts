@@ -731,6 +731,82 @@ describe('two original wallets preparing asset splice proofs', function () {
 			await plans[0].authorize(consents);
 		});
 
+	it('goes on after another transaction has spent coins of it, for a side that has signed the units, and not before', async () => {
+		const f = await fixture(opened, 'units in');
+		const raw = await f.propose();
+		const chains = f.devices.map((d) => d.wallet.chain),
+			asks = chains.map((c) => c.isAnchorUnspent);
+		const { assets } = f.devices[0].stores,
+			list = assets.listAssets.bind(assets);
+		const coin = point({ hash: proof.txid(f.btc), index: 0 }),
+			units = (await list()).find((r) => r.reservedBy)!.anchorOutPoint;
+		/** What the chain says is spent, and what the wallet's own record of the units says. */
+		const spend = (gone: string[], mark: object = {}): void => {
+			chains.forEach((c, i) => {
+				c.isAnchorUnspent = async (at, to) =>
+					!gone.includes(point(at)) && asks[i](at, to);
+			});
+			assets.listAssets = async (filter): ReturnType<typeof list> =>
+				(await list(filter)).map((r) => (r.reservedBy ? { ...r, ...mark } : r));
+		};
+		const ELSEWHERE = { spentExternally: true };
+		/** Prepares it anew, as after a restart, at one side. */
+		const prepare = (i: number): Promise<WalletSplicePlan> =>
+			f.providers()[i].prepareSplice(f.ctx[i], raw, bitcoin, layout);
+		const missing = async (i: number): Promise<void> =>
+			assert.rejects(prepare(i), /funding input is spent or missing/);
+		for (const gone of [coin, units]) {
+			spend([gone]);
+			await missing(0);
+			await missing(1);
+		}
+		spend([]);
+		const plans = [await prepare(0), await prepare(1)];
+		const consents = paired(await Promise.all(plans.map((p) => p.consent())));
+		for (const gone of [coin, units]) {
+			spend([gone]);
+			await assert.rejects(
+				plans[0].authorize(consents),
+				/Approved splice funding input was spent/
+			);
+		}
+		spend([]);
+		const first = await plans[0].authorize(consents);
+		spend([coin, units], ELSEWHERE);
+		await prepare(0);
+		await missing(1);
+		spend([]);
+		const auths = paired([first, await plans[1].authorize(consents)]);
+		spend([coin, units], ELSEWHERE);
+		const funded = await Promise.all(
+			plans.map((p) => p.finalize(consents, auths))
+		);
+		assert.deepEqual(funded[0], funded[1]);
+		for (const i of [0, 1]) {
+			const again = await prepare(i);
+			assert.deepEqual(again.digest, plans[i].digest);
+			assert.deepEqual(await again.consent(), consents[i]);
+			assert.deepEqual(await again.authorize(consents), auths[i]);
+			assert.deepEqual(await again.finalize(consents, auths), funded[i]);
+			// Never without the channel's own funding.
+			spend([point(f.ctx[i].oldOutpoint)]);
+			await assert.rejects(prepare(i), /original funding is already spent/);
+			await assert.rejects(
+				again.finalize(consents, auths),
+				/Approved splice funding input was spent/
+			);
+			spend([coin, units], ELSEWHERE);
+		}
+		// Units that this wallet has spent itself, or can spend no more.
+		for (const mark of [{ spent: true }, { refused: 'old-format' }]) {
+			spend([coin, units], { ...ELSEWHERE, ...mark });
+			await assert.rejects(
+				plans[0].finalize(consents, auths),
+				/Reserved splice input is no longer available/
+			);
+		}
+	});
+
 	it('begins anew where its wallets make another transition proof format before either has signed an input, and is finished in its own after that', async () => {
 		const f = await fixture(opened, 'units in');
 		const versions = (raw: AssetOpenPair<Buffer>): number[] =>

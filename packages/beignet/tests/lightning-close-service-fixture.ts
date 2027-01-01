@@ -45,7 +45,7 @@ export const PROFILE_SURFACES = [
 	'assetSplicePayments:v1'
 ];
 export const CLOSE = 'assetClose:v1';
-/** What a host on mainnet needs of its engine beside the rest. No engine that is released names the second yet. */
+/** What a host on mainnet needs of its engine beside the rest. */
 export const MAINNET_SURFACES = ['proveBlocks:v1', 'mainnetFinalWallets:v1'];
 const { nativeAssetFeatures } = lightning;
 

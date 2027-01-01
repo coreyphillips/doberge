@@ -5717,11 +5717,9 @@ export class AssetLightningService {
 	 * or spent, `details.gives` is what it would give now, and the quote stays
 	 * unused. Without it a start converts whatever the channel then holds.
 	 *
-	 * A side below the channel's reserve is refused early, at the least
-	 * commitment feerate where the node does not tell the channel's, as of one
-	 * that holds an asset. The engine refuses what that leaves, and on a
-	 * channel under 54,600 sats sometimes only the peer's does, which ends the
-	 * conversion after this resolved, with its quote used.
+	 * A side below the channel's reserve is refused early, at the commitment
+	 * feerate that the node lists for the channel. The engine refuses what that
+	 * leaves.
 	 */
 	async startConversion(params: {
 		channelId: Buffer;
