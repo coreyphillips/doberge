@@ -1,9 +1,9 @@
 import { AssetRefusal, codeFor } from './extension-codes';
 import type { KeptAct, SendAct } from './extension-history';
-import { idOf, textOf, unitsOf } from './extension-params';
+import { assetIdOf, idOf, textOf, unitsOf } from './extension-params';
 import { within } from './extension-pass';
 import { begunBy, Quotes, serviceOf } from './extension-quotes';
-import { stateOf } from './extension-reads';
+import { assetIn, stateOf } from './extension-reads';
 import type { ExtensionCore, ExtensionRequest } from './extension-types';
 import { native } from './lightning-engine';
 import type {
@@ -153,12 +153,13 @@ export class Sends {
 	}
 
 	async quote({ body }: ExtensionRequest): Promise<AssetExtensionSendQuote> {
+		const assetId = assetIdOf(body.assetId);
 		const invoice = invoiceIn(textOf('request', body.request));
 		const units =
 			body.amountUnits === undefined
 				? undefined
 				: unitsOf('amountUnits', body.amountUnits);
-		const quote = await this.quotes.give(this.ask(invoice, units));
+		const quote = await this.quotes.give(this.ask(assetId, invoice, units));
 		const { description: _description, ...answer } = quote;
 		return answer;
 	}
@@ -223,7 +224,11 @@ export class Sends {
 		if (news) this.tell(act);
 	}
 
-	private async ask(bolt11: string, units?: bigint): Promise<Quote> {
+	private async ask(
+		id: string,
+		bolt11: string,
+		units?: bigint
+	): Promise<Quote> {
 		const { core } = this;
 		const service = serviceOf(core);
 		const node = core.node()!;
@@ -242,13 +247,12 @@ export class Sends {
 		this.refuseAgain(service, paymentHash);
 		const ends = (invoice.timestamp + (invoice.expiry ?? 3600)) * 1000;
 		if (ends <= core.settings.now()) throw new AssetRefusal('INVOICE_EXPIRED');
-		const { channel, unit, send } = await stateOf(core);
-		if (send.reason || !channel || !unit || unit === 'bitcoin')
-			throw new AssetRefusal(send.reason ?? 'NO_CHANNEL');
-		const assetId = Buffer.from(unit.assetId, 'hex');
+		const { channels, send } = assetIn(await stateOf(core), id);
+		if (send.reason) throw new AssetRefusal(send.reason);
+		const assetId = Buffer.from(id, 'hex');
 		const amountMsat =
 			invoice.amountMsat ??
-			(await this.worth(service, channel.channelId, assetId, units!));
+			(await this.worth(service, channels[0].peer, assetId, units!));
 		const usual = amountMsat / 100n + 1000n;
 		const quote = await service
 			.quotePayment({
@@ -270,7 +274,7 @@ export class Sends {
 		return {
 			quoteId: hex(quote.quoteId),
 			paymentHash,
-			assetId: unit.assetId,
+			assetId: id,
 			amountUnits: String(amount),
 			feeUnits: String(total - amount),
 			totalUnits: String(total),
@@ -288,16 +292,15 @@ export class Sends {
 	/** The sats that units are worth to the primary now: whole ones, and no more than was typed. */
 	private async worth(
 		service: AssetLightningService,
-		id: string,
+		peer: string,
 		assetId: Buffer,
 		units: bigint
 	): Promise<bigint> {
-		const { peer } = service
-			.channels()
-			.find(({ channelId }) => channelId && hex(channelId) === id)!;
-		const { ask } = await service.peerAssetOffer(peer, assetId, {
-			skipDescription: true
-		});
+		const { ask } = await service.peerAssetOffer(
+			Buffer.from(peer, 'hex'),
+			assetId,
+			{ skipDescription: true }
+		);
 		if (!ask) throw new AssetRefusal('PEER_GAVE_NO_PRICE');
 		const msat =
 			(units * MSAT_PER_BTC * 10n ** BigInt(ask.scale)) / ask.coefficient;
@@ -409,8 +412,8 @@ export class Sends {
 	}
 
 	private tell(act: Send): void {
-		const { paymentHash, phase } = act.row;
-		this.core.emit('payment', { paymentHash, phase });
+		const { paymentHash, phase, assetId } = act.row;
+		this.core.emit('payment', { paymentHash, phase, assetId });
 		if (phase === 'sending') return;
 		for (const done of this.waiting.get(act) ?? []) done();
 		this.waiting.delete(act);

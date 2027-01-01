@@ -3,6 +3,7 @@ import { AssetRefusal, codeFor, isOpenQuestion } from './extension-codes';
 import { within } from './extension-pass';
 import { ROWS } from './extension-rows';
 import type { ExtensionCore, ExtensionPart } from './extension-types';
+import { connection, converts } from './extension-wait';
 import type { PeerAssetOffer } from './lightning-discovery';
 import type { LightningStoreBackend } from './lightning-store';
 
@@ -139,31 +140,74 @@ interface Offered {
 	peer: string;
 	assets: Map<string, { unit: AssetExtensionUnit; price: Price }>;
 }
+/** The assets that a primary offers, as it said last. */
+interface Listed {
+	peer: string;
+	/** When, in milliseconds. */
+	at: number;
+	ids: string[];
+}
+const LISTED = `${ROWS.app}offers`;
 
-/** What the wallet's primary offers. The list and its prices end with the module. */
-class Offers {
+/** What the wallet's primary offers. The list is kept over a restart, and its prices end with the module. */
+export class Offers {
+	/** Whether the primary gave no answer when it was asked last. */
+	isSilent = false;
 	private last?: Offered;
-	private round?: Promise<void>;
+	/** The ask that is under way, and whom it asks. */
+	private round?: { peer: string; done: Promise<void> };
 	private naming = false;
 	/** When a peer last answered a pass about an asset, by the two. */
 	private readonly answered = new Map<string, number>();
 
 	constructor(private readonly core: ExtensionCore) {}
 
+	/** What a primary said last. Undefined before it ever did. */
+	of(peer: string): Listed | undefined {
+		const kept = this.core.storage.get(LISTED);
+		try {
+			const listed = kept ? (JSON.parse(kept) as Listed) : undefined;
+			return listed?.peer === peer ? listed : undefined;
+		} catch {
+			// It is asked again.
+			return undefined;
+		}
+	}
+
+	/**
+	 * Has the primary asked again once its list is old, and forgets the list of
+	 * one that has no assets. No pass waits for the answer, and one that changes
+	 * something asks for a pass. True while the last ask had none.
+	 */
+	look(peer: string | undefined): boolean {
+		const { core } = this;
+		const init = connection(core, peer);
+		// Its connect asks for a pass.
+		if (!peer || !init) return false;
+		if (converts(init.features) === false) {
+			if (this.of(peer)) core.storage.delete(LISTED);
+			return false;
+		}
+		const age = core.settings.now() - (this.of(peer)?.at ?? -Infinity);
+		if (this.isSilent || Math.abs(age) >= FRESH_MS)
+			this.refresh(peer).catch((error: unknown) => this.log(error));
+		return this.isSilent;
+	}
+
 	/** What it offers now, or as it said last while it does not answer. */
 	async list(): Promise<AssetExtensionAssets> {
-		this.round ??= this.ask().finally(() => {
-			this.round = undefined;
-		});
+		if (!this.core.service()) throw new AssetRefusal('ASSETS_STARTING');
+		const peer = await this.core.primaryPeer();
 		try {
-			if ((await within(this.round, LIST_MS, 'late')) === 'late')
+			if (!peer) throw new AssetRefusal('NO_PRIMARY');
+			if ((await within(this.refresh(peer), LIST_MS, 'late')) === 'late')
 				throw new AssetRefusal('PEER_UNREACHABLE');
 		} catch (error) {
-			if (!this.last) throw error;
+			if (!peer || this.last?.peer !== peer) throw error;
 			this.log(error);
 		}
 		const now = this.core.settings.now();
-		return [...this.last!.assets.values()].map(({ unit, price }) => ({
+		return [...(this.last?.assets.values() ?? [])].map(({ unit, price }) => ({
 			...unit,
 			...((price.priceAt ?? 0) < now - FRESH_MS ? NO_PRICE : price),
 			now
@@ -208,16 +252,49 @@ class Offers {
 		void learn();
 	}
 
-	/** One round: the list, then what each asset is called and trades at. */
-	private async ask(): Promise<void> {
+	/** One ask of a primary at a time, whoever wants it. */
+	private refresh(peer: string): Promise<void> {
+		if (this.round?.peer === peer) return this.round.done;
+		const said = (): string =>
+			JSON.stringify([
+				this.isSilent,
+				this.of(peer)?.ids.map((id) => this.core.names.of(id))
+			]);
+		const before = said();
+		const done = this.ask(peer).finally(() => {
+			if (this.round?.done === done) this.round = undefined;
+			// `/state` says it from now on, which the next pass tells the app.
+			if (said() !== before) this.core.ask();
+		});
+		this.round = { peer, done };
+		return done;
+	}
+
+	/** The list, then what each asset is called and trades at. */
+	private async ask(name: string): Promise<void> {
 		const { core } = this;
 		const service = core.service();
 		if (!service) throw new AssetRefusal('ASSETS_STARTING');
-		const name = await core.primaryPeer();
-		if (!name) throw new AssetRefusal('NO_PRIMARY');
-		if (this.last?.peer !== name) this.last = undefined;
+		const isAble = converts(connection(core, name)?.features) !== false;
+		if (this.last?.peer !== name || !isAble) this.last = undefined;
+		if (!isAble) throw new AssetRefusal('PRIMARY_UNSUPPORTED');
 		const peer = Buffer.from(name, 'hex');
-		const ids = (await service.listPeerAssetIds(peer)).slice(0, MOST);
+		let ids: Buffer[];
+		try {
+			ids = (await service.listPeerAssetIds(peer)).slice(0, MOST);
+			this.isSilent = false;
+		} catch (error) {
+			this.isSilent = true;
+			throw error;
+		}
+		// The app has named another primary since.
+		if (this.round?.peer !== name) return;
+		const listed: Listed = {
+			peer: name,
+			at: core.settings.now(),
+			ids: ids.map(hex)
+		};
+		core.storage.set(LISTED, JSON.stringify(listed));
 		const before = this.last?.assets;
 		const assets: Offered['assets'] = new Map(
 			ids.map(hex).map((id) => [
@@ -283,14 +360,12 @@ export const names: ExtensionPart = {
 	],
 	events: [],
 	attach(core) {
-		const offers = new Offers(core);
+		const { offers } = core;
 		return {
 			handlers: {
-				'GET /assets': () => (core.policy ? ownOffers(core) : offers.list())
+				'GET /assets': () => (offers ? offers.list() : ownOffers(core))
 			},
-			steps: core.policy
-				? []
-				: [{ name: 'names', run: () => offers.nameHeld() }]
+			steps: offers ? [{ name: 'names', run: () => offers.nameHeld() }] : []
 		};
 	}
 };

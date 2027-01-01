@@ -17,10 +17,10 @@ import {
 import type { ProofServers } from './extension-couriers';
 import type { ChainSendAct, KeptAct } from './extension-history';
 import type { AssetExtensionUnit } from './extension-names';
-import { feeRateOf, idOf, satsOf, textOf } from './extension-params';
+import { assetIdOf, feeRateOf, idOf, satsOf, textOf } from './extension-params';
 import { waits, within } from './extension-pass';
 import { Quotes, serviceOf } from './extension-quotes';
-import { everyChannel } from './extension-reads';
+import { assetIn, everyChannel, stateOf } from './extension-reads';
 import type {
 	ExtensionCore,
 	ExtensionPart,
@@ -259,9 +259,10 @@ export class OnChainSends {
 	async quote({
 		body
 	}: ExtensionRequest): Promise<AssetExtensionChainSendQuote> {
+		const id = assetIdOf(body.assetId);
 		const text = textOf('address', body.address);
 		const { own: _own, ...answer } = await this.quotes.give(
-			this.ask(text, body.satsPerVbyte),
+			this.ask(id, text, body.satsPerVbyte),
 			'CHAIN_NO_ANSWER'
 		);
 		return answer;
@@ -507,12 +508,15 @@ export class OnChainSends {
 
 	// The quote.
 
-	private async ask(text: string, named: unknown): Promise<Quote> {
+	private async ask(id: string, text: string, named: unknown): Promise<Quote> {
 		const { core } = this;
 		serviceOf(core);
 		this.sends();
+		assetIn(await stateOf(core), id);
 		const asked = this.read(text);
 		const { to, assetId } = asked;
+		// An address says what it is for, and an app shows one asset at a time.
+		if (assetId !== id) throw new AssetRefusal('ADDRESS_ASSET');
 		const genesis = await this.genesisOf(assetId);
 		if (!genesis) throw new AssetRefusal('ADDRESS_ASSET');
 		const pays = hex(address.addressPkScript(to, genesis));
@@ -1100,8 +1104,8 @@ export class OnChainSends {
 		if (this.change(act, row, own)) this.tell(act);
 	}
 
-	private tell({ row: { id, quoteId, phase } }: Send): void {
-		this.core.emit('onchain', { id, quoteId, phase });
+	private tell({ row: { id, quoteId, phase, assetId } }: Send): void {
+		this.core.emit('onchain', { id, quoteId, phase, assetId });
 	}
 
 	/** Notes what came of an attempt to carry a transfer on. */

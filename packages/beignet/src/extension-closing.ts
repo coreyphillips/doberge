@@ -10,6 +10,7 @@ import { blindBy, payoutBlindBy } from './extension-blocks';
 import type { CloseAct, KeptAct } from './extension-history';
 import type { Channel, ChannelRow } from './extension-reads';
 import { ROWS } from './extension-rows';
+import { switchesByChannel } from './extension-standing';
 import type { ExtensionCore } from './extension-types';
 import { connection, states } from './extension-wait';
 import { CLOSE_BLOCKS } from './lightning-close-import';
@@ -404,7 +405,12 @@ const closeNow = (
 	const [units] = assets;
 	const standing: Standing = {
 		phase: 'waiting',
-		assetId: units ? hex(units.assetId) : null,
+		// Where its ledger does not read, the switch that made it says which.
+		assetId: units
+			? hex(units.assetId)
+			: (kept?.assetId ??
+				switchesByChannel(core).get(hex(channel.row.channelId))?.row.assetId ??
+				null),
 		units: units?.local === undefined ? null : String(units.local),
 		sats: null,
 		feeSats: null,

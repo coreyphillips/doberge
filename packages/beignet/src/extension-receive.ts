@@ -1,8 +1,8 @@
 import { AssetRefusal, codeFor } from './extension-codes';
 import type { KeptAct, ReceiveAct } from './extension-history';
-import { descriptionOf, idOf, unitsOf } from './extension-params';
+import { assetIdOf, descriptionOf, idOf, unitsOf } from './extension-params';
 import { begunBy, Quotes, serviceOf } from './extension-quotes';
-import { stateOf } from './extension-reads';
+import { assetIn, stateOf } from './extension-reads';
 import type { ExtensionCore, ExtensionRequest } from './extension-types';
 import type { AssetLightningService } from './lightning-service';
 
@@ -84,7 +84,7 @@ export class Receives {
 	}
 
 	async quote({ body }: ExtensionRequest): Promise<AssetExtensionReceiveQuote> {
-		const assetId = idOf('assetId', body.assetId);
+		const assetId = assetIdOf(body.assetId);
 		const amount = unitsOf('amountUnits', body.amountUnits);
 		return this.quotes.give(this.ask(assetId, amount));
 	}
@@ -149,10 +149,12 @@ export class Receives {
 	}
 
 	private async ask(assetId: string, amount: bigint): Promise<Quote> {
-		const { unit, receive } = await stateOf(this.core);
+		const { receive } = assetIn(await stateOf(this.core), assetId);
 		if (receive.reason) throw new AssetRefusal(receive.reason);
-		if (unit === 'bitcoin' || unit?.assetId !== assetId)
-			throw new AssetRefusal('NO_CHANNEL');
+		// The primary would refuse it too, and could not say how much fits.
+		const { maxUnits } = receive;
+		if (amount > BigInt(maxUnits!))
+			throw new AssetRefusal('INSUFFICIENT_INBOUND', undefined, { maxUnits });
 		const quote = await serviceOf(this.core).quoteInvoice({
 			asset: { assetId: Buffer.from(assetId, 'hex') },
 			amount,
@@ -214,7 +216,7 @@ export class Receives {
 		}
 	}
 
-	private tell({ row: { paymentHash, phase } }: Receive): void {
-		this.core.emit('receive', { paymentHash, phase });
+	private tell({ row: { paymentHash, phase, assetId } }: Receive): void {
+		this.core.emit('receive', { paymentHash, phase, assetId });
 	}
 }

@@ -1,5 +1,5 @@
 import { address, tapfreighter, type rfq } from 'doberge';
-import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
+import type { AssetExtensionCode } from './extension-codes';
 import {
 	isQuoting,
 	isSwitching,
@@ -12,7 +12,7 @@ import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionOffer } from './extension-primary';
 import type { Prices } from './extension-price';
 import { everyChannel, type Channel } from './extension-reads';
-import { walletsMsat } from './extension-sold';
+import { heldMsat } from './extension-sold';
 import type { Direction, Trades } from './extension-trades';
 import type { ExtensionCore } from './extension-types';
 import { arrivingOf, owedOf, type Owed } from './extension-units';
@@ -58,6 +58,12 @@ interface Coins {
 	sats: number;
 }
 
+/** The most units of a trade. Null where that is not known. */
+interface Able {
+	units: string | null;
+	reason: Reason;
+}
+
 /** Something the operator has to look after. */
 export interface AssetExtensionWarning {
 	code: AssetExtensionCode;
@@ -79,15 +85,17 @@ export interface AssetExtensionPrimary {
 	stopped: number | null;
 	/** The UTC day that `today` counts. */
 	day: string;
-	/**
-	 * What all the wallets hold of the assets together, in sats at the last
-	 * prices: their units in the channels, and what the quotes and switches that
-	 * are out may still sell them. A channel that closes counts until this side
-	 * has back what is its own there.
-	 */
-	walletsSats: number | null;
-	/** The most that this may be on this network: a switch to the asset that would pass it is refused. Null where nothing limits it. */
-	mostWalletsSats: number | null;
+	held: {
+		/**
+		 * What the wallets hold in all asset channels together, at the last prices:
+		 * their units there, and what the quotes and switches that are out may
+		 * still sell them. Without a price for its asset a channel counts whole. One
+		 * that closes counts until this side has back what is its own there.
+		 */
+		sats: number | null;
+		/** The most that this may be on this network: a switch to an asset that would pass it is refused. Null where nothing limits it. */
+		mostSats: number | null;
+	};
 	/** The node IDs of the wallets that units are sold to. Null without a list: then to every wallet, or to none on a network with limits. */
 	named: string[] | null;
 	/** Each asset that is offered or held, or was traded today. */
@@ -111,6 +119,10 @@ export interface AssetExtensionPrimary {
 			/** Sent here or back from a channel that closes, and not in a block yet. */
 			coming: string | null;
 			onChain: string | null;
+			/** These three together: all that this node has of it. */
+			total: string | null;
+			/** What the wallets hold of it in those channels, with what payments carry. */
+			inUse: string | null;
 			/** Of those on chain, what a switch can take now. */
 			free: string | null;
 			/** The free units by coin, the largest first. */
@@ -127,7 +139,7 @@ export interface AssetExtensionPrimary {
 			reason: Reason;
 		};
 		/** The channels that hold it and do not close, one that switches back among them. */
-		wallets:
+		channels:
 			| {
 					channelId: string;
 					/** The wallet's node ID. */
@@ -145,6 +157,12 @@ export interface AssetExtensionPrimary {
 		quoted: Both<string> | null;
 		/** The most that payments and switches under way still move. No stop ends them. */
 		underWay: Both<{ units: string; sats: number }> | null;
+		/**
+		 * The most that it trades in one go now: within the limits of the offer
+		 * and of the day, less what live quotes hold, and out of the free units.
+		 * With a 0, why it trades nothing that way.
+		 */
+		can: Both<Able>;
 	}[];
 	coins: {
 		/** What a switch or a claim can take now. */
@@ -188,11 +206,15 @@ const FEE_RATE = 10;
 /** The most coins that the flat fee pays for in a switch to bitcoin. The host takes the largest first. */
 const COINS_AT_ONCE = 8;
 const SIDES = ['out', 'in'] as const;
+const MOST_UNITS = 2n ** 64n - 1n;
 const NOTHING: Both<bigint> = { out: 0n, in: 0n };
 
-/** Whether a warning says that an asset has no price that counts. */
-const isGap = (code: AssetExtensionCode): boolean =>
-	code === 'PRICE_MISSING' || code === 'PRICE_STALE';
+/** Something that bounds a trade, and the most units that it leaves: undefined where that is not known. */
+type Bound = [AssetExtensionCode, bigint | undefined];
+/** The bound that something is, which is so or not. */
+const when = (is: boolean | undefined): bigint | undefined =>
+	is === undefined ? undefined : is ? MOST_UNITS : 0n;
+
 const larger = (a: bigint, b: bigint): bigint => (a > b ? a : b);
 const smaller = (a: bigint, b: bigint): bigint => (a < b ? a : b);
 const total = (all: readonly bigint[]): bigint =>
@@ -222,11 +244,6 @@ export const limitsOf = (
 /** Whether an offer sells units at all. */
 export const sells = (offer: AssetExtensionOffer): boolean =>
 	limitsOf(offer, 'out').most > 0n;
-/** Whether offers sell more assets than this network lets a primary sell. */
-export const sellsSeveral = (
-	{ network: { limits } }: ExtensionCore,
-	offers: readonly AssetExtensionOffer[]
-): boolean => !!limits && offers.filter(sells).length > 1;
 /** Whether this network takes the asset of an offer, as far as the units tell that this wallet has of it. */
 export const isTaken = async (
 	{ network: { limits }, adapter: { stores } }: ExtensionCore,
@@ -246,10 +263,12 @@ class Held {
 	live = false;
 	/** The most units that one channel holds, of both sides together. */
 	fullest = 0n;
-	/** The wallets that can switch back, by channel, with the units of each: maybe none. */
-	wallets: { row: ConversionChannelInfo; units: bigint }[] = [];
+	/** The channels that can switch back, with the units of the wallet in each: maybe none. */
+	backs: { row: ConversionChannelInfo; units: bigint }[] = [];
 	/** Every channel that does not close. */
-	channels: NonNullable<AssetExtensionPrimary['assets'][0]['wallets']> = [];
+	channels: NonNullable<AssetExtensionPrimary['assets'][0]['channels']> = [];
+	/** What the wallets hold in them. */
+	inUse = 0n;
 	underWay: Both<{ units: bigint; msat: bigint }> = {
 		out: { units: 0n, msat: 0n },
 		in: { units: 0n, msat: 0n }
@@ -382,6 +401,7 @@ const readChannels = (
 		if (word === 'closing') continue;
 		here.live = true;
 		here.inChannels += local;
+		here.inUse += units.amount - local;
 		here.channels.push({
 			channelId: row.channelId.toString('hex'),
 			peer: row.peerPubkey,
@@ -390,7 +410,7 @@ const readChannels = (
 		});
 		if (conversion) continue;
 		here.fullest = larger(here.fullest, local + remote);
-		here.wallets.push({ row, units: remote });
+		here.backs.push({ row, units: remote });
 	}
 	for (const { assetId, direction, units, msat } of trades.underWay()) {
 		const side = held(assetId).underWay[direction];
@@ -402,13 +422,13 @@ const readChannels = (
 
 /** More than there is. */
 const NO_SUCH_SUM = 2n ** 64n;
-/** What it takes in coins, in sats, to switch each of the wallets back, which is the fee at least. */
+/** What it takes in coins, in sats, to switch each of the channels back, which is the fee at least. */
 const wayBackSats = (
-	{ wallets }: Held,
+	{ backs }: Held,
 	ask: rfq.FixedPoint,
 	feeratePerKw: number
 ): bigint[] =>
-	wallets.map(({ row, units }) => {
+	backs.map(({ row, units }) => {
 		let worth = NO_SUCH_SUM;
 		try {
 			worth = unitsWorthMsat(units, ask);
@@ -499,16 +519,14 @@ export const primaryView = async (
 	);
 	const { limits } = core.network;
 	const named = await read(() => trades.named());
-	/** A price that is missing for it is told once all the others were looked at. */
-	let unpriced: AssetRefusal | undefined;
-	let walletsSats: number | undefined;
+	const mostHeld = limits?.heldSats ?? null;
+	let heldSats: number | undefined;
 	if (channels)
 		try {
-			walletsSats = Number((walletsMsat(core, trades, prices) + 999n) / 1000n);
+			heldSats = Number((heldMsat(core, trades, prices) + 999n) / 1000n);
 		} catch (error) {
-			if (!(error instanceof AssetRefusal)) core.fault(error);
-			if (error instanceof AssetRefusal && error.details) unpriced = error;
-			else unreadable ||= !!limits;
+			core.fault(error);
+			unreadable ||= !!limits;
 		}
 	const today = await read(() => trades.today());
 	for (const assetId of today?.keys() ?? []) held(assetId);
@@ -541,6 +559,19 @@ export const primaryView = async (
 
 	const feeratePerKw = Math.ceil(250 * (sponsor?.ratePerVbyte ?? FEE_RATE));
 	const wayBack: bigint[] = [];
+	const able = new Map<string, Both<Able>>();
+	/** What an asset trades in one go: the least of its bounds, and where that is nothing the first of them that leaves nothing. */
+	const leastOf = (bounds: readonly Bound[]): Able => {
+		const none = bounds.find(([, units]) => units !== undefined && units <= 0n);
+		if (none) return { units: '0', reason: none[0] };
+		const known = bounds.flatMap(([, units]) => units ?? []);
+		return known.length === bounds.length
+			? { units: String(known.reduce(smaller)), reason: null }
+			: {
+					units: null,
+					reason: service ? 'RECORDS_UNREADABLE' : 'ASSETS_STARTING'
+				};
+	};
 	for (const offer of offers) {
 		const { assetId } = offer;
 		const here = held(assetId);
@@ -603,39 +634,67 @@ export const primaryView = async (
 			else if (today && (left < need || left * 5n <= cap))
 				warn('CAP_NEAR', { ...about, has: String(left) });
 		}
-		if (
-			limits &&
-			sells(offer) &&
-			(await read(() => isTaken(core, offer))) === false
-		)
-			warn('ASSET_NOT_TAKEN', { assetId, direction: 'out' });
+		const isFit =
+			!limits || !sells(offer) || (await read(() => isTaken(core, offer)));
+		if (isFit === false) warn('ASSET_NOT_TAKEN', { assetId, direction: 'out' });
+		const canOf = (direction: Direction, more: Bound[] = []): Able => {
+			const { most, left } = limitsOf(offer, direction, used[direction]);
+			return leastOf([
+				['OFFER_MISSING', most],
+				['PRIMARY_STOPPED', when(trades.stoppedAt() === null)],
+				[gap?.reason ?? 'PRICE_MISSING', when(!gap)],
+				['ROUTING_TERMS_LOW', when(terms && !terms.low)],
+				['PRIMARY_DAILY_LIMIT', today && left],
+				[
+					'QUOTES_OUT',
+					today && quoted && smaller(most, left) - here.quoted[direction]
+				],
+				...more
+			]);
+		};
+		const unquoted =
+			quotedCoins &&
+			here.pieces.filter(({ outpoint }) => !quotedCoins.has(outpoint));
+		/** What so many sats buy at the price that the wallets' units are counted by. */
+		const worth = (sats: number): bigint =>
+			point && sats > 0 ? mostUnitsWithin(1000n * BigInt(sats), point) : 0n;
+		const ofLimits: Bound[] = limits
+			? [
+					[
+						'WALLET_NOT_NAMED',
+						when(named === undefined ? undefined : !!named?.length)
+					],
+					['SWITCH_ABOVE_LIMIT', worth(limits.mostSats)],
+					[
+						'PRIMARY_FULL',
+						heldSats === undefined
+							? undefined
+							: worth(limits.heldSats - heldSats)
+					]
+				]
+			: [];
+		able.set(assetId, {
+			out: canOf('out', [
+				['ASSET_NOT_TAKEN', when(isFit)],
+				['UNITS_SHORT', anchors && unquoted && mostInOneConversion(unquoted)],
+				...ofLimits
+			]),
+			in: canOf('in')
+		});
 		if (rates && limitsOf(offer, 'in').most)
 			wayBack.push(
 				...((await read(() => wayBackSats(here, rates.ask, feeratePerKw))) ??
 					[])
 			);
 	}
-	if (sellsSeveral(core, offers)) warn('ONE_ASSET_ONLY', { direction: 'out' });
 	if (limits && named === null && offers.some(sells))
 		warn('WALLET_NOT_NAMED', { direction: 'out' });
-	const { assetId: missing } = unpriced?.details ?? {};
 	if (
-		limits &&
-		missing !== undefined &&
-		!warnings.some(({ code, assetId }) => isGap(code) && assetId === missing)
+		mostHeld !== null &&
+		heldSats !== undefined &&
+		heldSats * 5 >= mostHeld * 4
 	)
-		warn('PRICE_MISSING', { assetId: missing as string });
-	const mostWalletsSats = limits?.walletsSats ?? null;
-	if (
-		mostWalletsSats !== null &&
-		walletsSats !== undefined &&
-		walletsSats * 5 >= mostWalletsSats * 4
-	)
-		warn('PRIMARY_FULL', {
-			direction: 'out',
-			has: walletsSats,
-			needs: mostWalletsSats
-		});
+		warn('PRIMARY_FULL', { direction: 'out', has: heldSats, needs: mostHeld });
 	const offerOf = (assetId: string): AssetExtensionOffer | null =>
 		offers.find((offer) => offer.assetId === assetId) ?? null;
 	for (const [assetId, { live }] of assets) {
@@ -649,7 +708,7 @@ export const primaryView = async (
 		const [largest = 0n] = free;
 		if (largest < leastCoin)
 			warn('NO_FREE_COIN', { has: Number(largest), needs: Number(leastCoin) });
-		// For all the wallets together, else for the one that takes the most.
+		// For all the channels together, else for the one that takes the most.
 		const short = [
 			[total(free), total(wayBack)],
 			[total(free.slice(0, COINS_AT_ONCE)), wayBack.reduce(larger, 0n)]
@@ -685,8 +744,7 @@ export const primaryView = async (
 		now: core.settings.now(),
 		stopped: trades.stoppedAt(),
 		day: trades.date(),
-		walletsSats: walletsSats ?? null,
-		mostWalletsSats,
+		held: { sats: heldSats ?? null, mostSats: mostHeld },
 		named: named ?? null,
 		assets: [...assets].map(([assetId, here]) => {
 			const offer = offerOf(assetId);
@@ -709,6 +767,10 @@ export const primaryView = async (
 					inChannels: channels ? String(here.inChannels) : null,
 					coming: channels ? onChain(here.coming) : null,
 					onChain: onChain(here.onChain),
+					total: channels
+						? onChain(here.inChannels + here.coming + here.onChain)
+						: null,
+					inUse: channels ? String(here.inUse) : null,
 					free: onChain(unitsOn(here.pieces)),
 					pieces: anchors
 						? here.pieces.map(({ units }) => String(units))
@@ -730,7 +792,7 @@ export const primaryView = async (
 							? null
 							: 'RECORDS_UNREADABLE'
 				},
-				wallets: channels ? here.channels : null,
+				channels: channels ? here.channels : null,
 				today: {
 					...both((direction) => ({
 						used: today ? String(used[direction]) : null,
@@ -749,7 +811,8 @@ export const primaryView = async (
 							units: String(here.underWay[direction].units),
 							sats: Number((here.underWay[direction].msat + 999n) / 1000n)
 						}))
-					: null
+					: null,
+				can: able.get(assetId) ?? both(() => leastOf([['OFFER_MISSING', 0n]]))
 			};
 		}),
 		coins: {

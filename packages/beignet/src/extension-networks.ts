@@ -8,12 +8,12 @@ export type AssetExtensionRole = 'wallet' | 'primary';
 /**
  * How much may be at stake on a network. A wallet and its primary each check the
  * amount and the asset of a switch by themselves, since the other one may be of
- * an older version. The rest is the primary's: it sells one asset there, and
- * only to the wallets that its operator has named.
+ * an older version. The rest is the primary's: it sells there only to the
+ * wallets that its operator has named.
  */
 export interface AssetLimits extends AssetConversionLimits {
-	/** What all the wallets of one primary may hold of its asset together, in sats. */
-	walletsSats: number;
+	/** What all the asset channels of one primary may hold for its wallets together, of all its assets, in sats. */
+	heldSats: number;
 }
 
 export interface AssetNetwork {
@@ -55,12 +55,13 @@ const NETWORKS: Readonly<Record<string, AssetNetwork>> = {
 		needsRules: true,
 		provesBlocks: true,
 		silentMs: 86_400_000,
-		// To end all new switches to an asset, make both of the first two 0. The
-		// network stays open for the units that are in channels.
+		// To end all new switches to an asset, make the most of one 0. The network
+		// stays open for the units that are in channels.
 		limits: {
-			leastSats: 100_000,
+			// The least is what the channel needs, which the host works out.
+			leastSats: 0,
 			mostSats: 1_000_000,
-			walletsSats: 5_000_000,
+			heldSats: 5_000_000,
 			// The first block under the proof rules that hold now.
 			issuedFrom: {
 				height: proof.networkSplitTreeActivationHeight('mainnet')!,

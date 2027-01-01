@@ -17,7 +17,7 @@ import {
 } from './extension-codes';
 import { ProofServers } from './extension-couriers';
 import { ActHistory } from './extension-history';
-import { AssetNames, names } from './extension-names';
+import { AssetNames, names, Offers } from './extension-names';
 import {
 	networkOf,
 	requireWallet,
@@ -97,15 +97,18 @@ export type {
 	AssetExtensionSendQuote
 } from './extension-send';
 export type {
+	AssetExtensionChannel,
 	AssetExtensionInfo,
 	AssetExtensionLimit,
+	AssetExtensionProgress,
+	AssetExtensionRow,
+	AssetExtensionStage,
 	AssetExtensionState
 } from './extension-reads';
 export type { AssetExtensionSwitch } from './extension-standing';
 export type {
 	AssetExtensionArriving,
-	AssetExtensionOnChain,
-	AssetExtensionSending
+	AssetExtensionOnChain
 } from './extension-units';
 export type {
 	AssetExtensionSwitchCheck,
@@ -414,6 +417,9 @@ const attach = (
 		get sends() {
 			return sends;
 		},
+		get offers() {
+			return offers;
+		},
 		policy,
 		node: () => node,
 		service: () => (started ? host.service() : undefined),
@@ -441,6 +447,7 @@ const attach = (
 	const dial = dialer(core);
 	const look = blocksLook(core);
 	const sends = new OnChainSends(core, servers);
+	const offers = policy ? undefined : new Offers(core);
 
 	const start = (): void => {
 		// One that failed late has left its service behind.

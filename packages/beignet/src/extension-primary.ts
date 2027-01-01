@@ -9,11 +9,10 @@ import {
 	limitsOf,
 	primaryView,
 	sells,
-	sellsSeveral,
 	type AssetExtensionPrimary
 } from './extension-primary-view';
 import { ROWS } from './extension-rows';
-import { walletsMsat } from './extension-sold';
+import { heldMsat } from './extension-sold';
 import type { Direction } from './extension-trades';
 import type {
 	ExtensionCore,
@@ -164,9 +163,9 @@ const walletsOf = ({ body }: ExtensionRequest): string[] | null => {
 const wishOf = ({ body }: ExtensionRequest): CoinsWish | null => {
 	const { keep } = fieldsOf('the body', body, ['keep']);
 	if (keep === null) return null;
-	const { wallets, sats } = fieldsOf('keep', keep, ['wallets', 'sats']);
+	const { channels, sats } = fieldsOf('keep', keep, ['channels', 'sats']);
 	return {
-		wallets: wholeOf('keep.wallets', wallets, WISHES.wallets),
+		channels: wholeOf('keep.channels', channels, WISHES.channels),
 		sats: wholeOf('keep.sats', sats, WISHES.sats)
 	};
 };
@@ -246,7 +245,7 @@ export const primarySide: ExtensionPart = {
 			method: 'POST',
 			path: '/primary/wallets',
 			summary:
-				'Names the wallets that the asset is sold to: the whole list of their node IDs'
+				'Names the wallets that units are sold to: the whole list of their node IDs'
 		},
 		{
 			method: 'POST',
@@ -332,11 +331,8 @@ export const primarySide: ExtensionPart = {
 				return 0n;
 			}
 		};
-		/** The host reads each of these again at every quote. With `buysOnly` it sells none of the asset. */
-		const entryOf = (
-			offer: AssetExtensionOffer,
-			buysOnly: boolean
-		): PrimaryAssetPrice => ({
+		/** The host reads each of these again at every quote. */
+		const entryOf = (offer: AssetExtensionOffer): PrimaryAssetPrice => ({
 			asset: { assetId: Buffer.from(offer.assetId, 'hex') },
 			rate: (): rfq.FixedPoint => {
 				// An asset without a price stays on the list: one that is gone from
@@ -349,13 +345,13 @@ export const primarySide: ExtensionPart = {
 			},
 			spreadPpm: offer.spreadPpm,
 			get maxUnitsOut(): bigint {
-				return buysOnly ? 0n : limit(offer, 'out');
+				return limit(offer, 'out');
 			},
 			get maxUnitsIn(): bigint {
 				return limit(offer, 'in');
 			},
 			startOfDay: {
-				out: buysOnly ? 0n : limitsOf(offer, 'out').most,
+				out: limitsOf(offer, 'out').most,
 				in: limitsOf(offer, 'in').most
 			},
 			lifetimeSeconds: QUOTE_SECONDS,
@@ -373,20 +369,13 @@ export const primarySide: ExtensionPart = {
 				} catch {
 					unread.push(key.slice(OFFERS.length));
 				}
-			// Nobody can say which one of several is meant: none is sold.
-			const several = sellsSeveral(core, offers);
-			policy.assets = offers.map((offer) => entryOf(offer, several));
+			policy.assets = offers.map(entryOf);
 		};
 		load();
 		/** Refuses offers that this network has no room for. */
 		const requireAllowed = async (
 			given: readonly AssetExtensionOffer[]
 		): Promise<void> => {
-			if (sellsSeveral(core, given))
-				throw new AssetRefusal(
-					'ONE_ASSET_ONLY',
-					'maxUnitsOut is above 0 in more than one offer'
-				);
 			for (const offer of given)
 				if (sells(offer) && !(await isTaken(core, offer)))
 					throw new AssetRefusal('ASSET_NOT_TAKEN');
@@ -394,8 +383,8 @@ export const primarySide: ExtensionPart = {
 		policy.sellsTo = (peer) => trades.sellsTo(peer.toString('hex'));
 		policy.sells = (sale, beside): boolean => {
 			if (!network.limits) return true;
-			const all = walletsMsat(core, trades, prices, [...beside, sale]);
-			if (all > 1000n * BigInt(network.limits.walletsSats)) return false;
+			const all = heldMsat(core, trades, prices, [...beside, sale]);
+			if (all > 1000n * BigInt(network.limits.heldSats)) return false;
 			trades.sell(sale);
 			return true;
 		};

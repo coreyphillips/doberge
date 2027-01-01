@@ -55,6 +55,11 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'The other side is not connected or does not answer: try again soon.'
 	},
+	PRIMARY_UNSUPPORTED: {
+		status: 409,
+		message:
+			'The primary has no assets: it runs an older version, or has them switched off.'
+	},
 	PEER_GAVE_NO_PRICE: {
 		status: 502,
 		message: 'The primary gave no price, so nothing was done.'
@@ -88,12 +93,12 @@ export const ASSET_EXTENSION_CODES = {
 		message:
 			'The newest block that the wallet knows is more than a day old: if this stays, name another server.'
 	},
-	// The wallet's channel.
-	NO_CHANNEL: { status: 409, message: 'This wallet has no asset channel.' },
-	SEVERAL_CHANNELS: {
-		status: 409,
-		message: 'There is more than one such channel, so there is no one balance.'
+	// The asset that is named, and its channel.
+	ASSET_UNKNOWN: {
+		status: 400,
+		message: 'That is no asset that this wallet holds or its primary offers.'
 	},
+	NO_CHANNEL: { status: 409, message: 'The wallet has no channel for that.' },
 	CHANNEL_CLOSING: {
 		status: 409,
 		message: 'The channel is closing, and what it held comes back on chain.'
@@ -193,7 +198,7 @@ export const ASSET_EXTENSION_CODES = {
 	SWITCH_NOTHING: {
 		status: 409,
 		message:
-			'There is nothing to switch: the channel is empty, or holds that already.'
+			'There is nothing to switch: the channel is empty, or the asset has one already.'
 	},
 	SWITCH_FEE_SHORT: {
 		status: 409,
@@ -206,16 +211,12 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	SWITCH_BELOW_LIMIT: {
 		status: 409,
-		message: 'That is less than one switch to an asset takes on this network.'
+		message:
+			'The wallet has less bitcoin in the channel than a switch to an asset takes now.'
 	},
 	SWITCH_ABOVE_LIMIT: {
 		status: 409,
 		message: 'That is more than one switch to an asset takes on this network.'
-	},
-	SWITCH_FEE_HIGH: {
-		status: 409,
-		message:
-			'The fee is more than a tenth of the amount, so its rate has to be named.'
 	},
 	ASSET_NOT_TAKEN: {
 		status: 409,
@@ -332,10 +333,6 @@ export const ASSET_EXTENSION_CODES = {
 		status: 409,
 		message: 'The asset has no daily limit, so it is not offered.'
 	},
-	ONE_ASSET_ONLY: {
-		status: 409,
-		message: 'A primary can sell only one asset on this network.'
-	},
 	CAP_NEAR: {
 		status: 409,
 		message: 'Most of what the asset may trade in a day is used.'
@@ -347,11 +344,16 @@ export const ASSET_EXTENSION_CODES = {
 	OFFER_MISSING: {
 		status: 409,
 		message:
-			'Channels hold an asset that the primary does not buy, so their wallets cannot switch back.'
+			'The primary does not trade the asset that way: a wallet cannot switch back from one that it does not buy.'
 	},
 	UNITS_SHORT: {
 		status: 409,
 		message: 'One switch can take fewer units than the largest channel needs.'
+	},
+	QUOTES_OUT: {
+		status: 409,
+		message:
+			'Quotes that are out hold all that may be traded now: they end within minutes.'
 	},
 	HISTORY_LONG: {
 		status: 409,
@@ -404,7 +406,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	PRIMARY_STOPPED: {
 		status: 409,
-		message: 'The primary is stopped, and splits no coin until it is resumed.'
+		message: 'The primary is stopped, and begins nothing until it is resumed.'
 	},
 	ROUTING_TERMS_LOW: {
 		status: 409,
@@ -440,7 +442,7 @@ export const ASSET_EXTENSION_CODES = {
 	ADDRESS_ASSET: {
 		status: 409,
 		message:
-			'That address asks for an asset of which this wallet has no units on chain.'
+			'That address asks for another asset, or for one of which the wallet has no units on chain.'
 	},
 	COURIER_UNKNOWN: {
 		status: 409,

@@ -34,6 +34,12 @@ export const states = (features: unknown, feature: number): boolean | null => {
 		: null;
 };
 
+/** The engine sets it, required or optional, only for a wallet that can switch. */
+const CONVERSION_FEATURE = 462;
+/** Whether a node states that it can switch a channel between bitcoin and an asset. Null where it says nothing. */
+export const converts = (features: unknown): boolean | null =>
+	states(features, CONVERSION_FEATURE);
+
 /** How old an estimate of the network's fees may be. */
 const ESTIMATE_AGE_MS = 1_800_000;
 /** Whether the wallet's estimates can be gone by, by the clock that it notes them with. */

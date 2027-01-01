@@ -8,9 +8,9 @@ import {
 } from './extension-codes';
 import type { SwitchAct } from './extension-history';
 import { blindBy } from './extension-blocks';
-import { feeRateOf, idOf, targetOf } from './extension-params';
+import { feeRateOf, idOf, wayOf, type Way } from './extension-params';
 import { within } from './extension-pass';
-import { stateOf } from './extension-reads';
+import { assetIn, stateOf } from './extension-reads';
 import { ROWS } from './extension-rows';
 import {
 	answerOf,
@@ -30,6 +30,7 @@ import type {
 	ExtensionPart,
 	ExtensionRequest
 } from './extension-types';
+import { unpaidOf } from './extension-unpaid';
 import { Again, blocksOf, hasFees } from './extension-wait';
 import { CONVERSION_FEERATE_MIN_PER_KW } from './lightning-conversion-quote';
 import type { AssetConversionNeeds } from './lightning-conversion-reasons';
@@ -40,7 +41,6 @@ import {
 } from './lightning-conversion-start';
 import { conversionFeeSats } from './lightning-conversion-terms';
 import { listedChannel } from './lightning-dual-conversion';
-import { native } from './lightning-engine';
 import type { AssetLightningService } from './lightning-service';
 import { DEFAULT_MAX_FEE_RATE } from './wallet';
 
@@ -53,18 +53,14 @@ interface Warning {
 	needs?: NonNullable<AssetExtensionSwitchCheck['needs']>;
 }
 
-/** The least and the most that one switch to an asset takes, the fee included. */
-interface Bounds {
-	leastSats: number;
-	mostSats: number;
-}
-
-/** `GET /switch`: whether the channel could switch now, as far as the wallet can tell without asking its primary. */
+/** `GET /switch`: whether a channel could switch now, as far as the wallet can tell without asking its primary. */
 export interface AssetExtensionSwitchCheck {
+	/** The channel that a switch would take. Null where there is none for it, or none that could. */
+	channelId: string | null;
 	can: boolean;
 	reason: AssetExtensionCode | null;
-	/** To an asset, what this network allows. Null where nothing limits it, as on every way back. */
-	limits: Bounds | null;
+	/** To an asset, the most that one switch takes on this network, the fee included. Null where nothing limits it, as on every way back. */
+	mostSats: number | null;
 	/**
 	 * To an asset, about what would leave the wallet now, the fee included. The
 	 * quote says it exactly. Null where no channel holds bitcoin that could.
@@ -83,8 +79,12 @@ export interface AssetExtensionSwitchCheck {
 export interface AssetExtensionSwitchQuote {
 	/** The ID of the quote, and of the switch that is started with it. */
 	quoteId: string;
-	/** To an asset, what this network allows `gives` to be. Null where nothing limits it, as on every way back. */
-	limits: Bounds | null;
+	channelId: string;
+	/** What the channel holds, and what it would hold: an asset's ID, or `'bitcoin'`. */
+	from: string;
+	to: string;
+	/** To an asset, the most that this network allows `gives` to be. Null where nothing limits it, as on every way back. */
+	mostSats: number | null;
 	/** What leaves the wallet, the fee included. */
 	gives: NonNullable<SwitchAct['gives']>;
 	/** 0 sats where the units are worth less than the fee, or there are none. */
@@ -103,20 +103,19 @@ export interface AssetExtensionSwitchQuote {
 	warnings: Warning[];
 }
 
-/** The last quote as it is kept: a restart ends none. */
+/** The last quote of a channel as it is kept: a restart ends none. */
 interface Quote extends Omit<
 	AssetExtensionSwitchQuote,
-	'now' | 'warnings' | 'limits'
+	'now' | 'warnings' | 'mostSats'
 > {
-	channelId: string;
 	peer: string;
-	to: string;
 	assetId: string;
 	satPerVbyte: number;
 	/** All that the wallet had to trade. A start trades all of it, or nothing. */
 	holds: string;
 }
-const QUOTE = `${ROWS.app}switch/quote`;
+/** One row for each channel. The release before kept one for all of them, without the last slash. */
+const QUOTES = `${ROWS.app}switch/quote/`;
 
 /** How long the host's own check may take. */
 const CHECK_MS = 3_000;
@@ -130,8 +129,6 @@ const CHAIN_MS = 8_000;
 const ESTIMATE_MS = 5_000;
 /** How much above the fast estimate a switch pays: nobody can raise its fee once it is agreed. */
 const FAST = 1.5;
-/** On a network with limits, a fee of more than this part of the amount needs a word of the person's. */
-const FEE_PART = 10;
 /** How long after its end a switch still wants the peer back: each side ends the connection as it takes the switch over. */
 const BACK_MS = 600_000;
 
@@ -157,6 +154,11 @@ const missing = (
 
 /** The one refusal that this module looks into further. */
 const BELOW: AssetExtensionCode = 'SWITCH_BELOW_LIMIT';
+/** The host says that there is nothing to trade, too, of a channel that has less than a trade needs. */
+const belowFor = (
+	code: AssetExtensionCode,
+	needs: AssetConversionNeeds | undefined
+): AssetExtensionCode => (code === 'SWITCH_NOTHING' && needs ? BELOW : code);
 
 /** Why the host would refuse a start now, by its answer. */
 const refusedBy = (
@@ -165,7 +167,8 @@ const refusedBy = (
 	if (!answer) return new AssetRefusal('SWITCH_BUSY');
 	if (answer.ok) return undefined;
 	const { reason, needs } = answer;
-	return new AssetRefusal(SWITCH_CODES[reason], undefined, missing(needs));
+	const code = belowFor(SWITCH_CODES[reason], needs);
+	return new AssetRefusal(code, undefined, missing(needs));
 };
 
 /** The refusal of a start that began nothing. The primary gives no other quote before `quote` has ended. */
@@ -190,22 +193,24 @@ class Switches {
 		this.again = new Again(core);
 	}
 
-	/** `GET /switch?to=` */
+	/** `GET /switch?from=&to=&channelId=` */
 	async check({ query }: ExtensionRequest): Promise<AssetExtensionSwitchCheck> {
-		const to = targetOf('to', query.get('to'));
-		const found = await this.channel();
+		const way = wayOf(query.get('from'), query.get('to'));
+		const { to } = way;
+		const found = await this.channel(way, query.get('channelId') ?? undefined);
+		let channelId: string | null = null;
 		let refusal = found instanceof AssetRefusal ? found : undefined;
 		let spare: bigint | undefined;
 		let about: ReturnType<typeof givesAbout> | undefined;
-		const limits = this.boundsOf(to);
 		if (!(found instanceof AssetRefusal)) {
+			channelId = found;
 			const answer = await this.asked(found, to);
 			refusal = refusedBy(answer);
 			spare = answer?.ok ? answer.spareSats : undefined;
 			about = this.about(found, to);
 			// The host goes by the lowest fee rate there is, and a quote by today's.
-			if (limits && (answer?.ok || refusal?.extensionCode === BELOW))
-				refusal = refusedBy(about?.check) ?? refusal;
+			if (answer?.ok || refusal?.extensionCode === BELOW)
+				refusal = refusedBy(about?.check ?? answer) ?? refusal;
 			const quote = this.counted(found);
 			if (!refusal && quote && !this.fits(quote, to))
 				refusal = this.after(quote);
@@ -218,26 +223,29 @@ class Switches {
 		const { needs = null, retryAt = null } = (refusal?.details ??
 			{}) as Partial<AssetExtensionSwitchCheck>;
 		return {
+			channelId,
 			can: !refusal,
 			reason: refusal?.extensionCode ?? null,
-			limits,
+			mostSats: this.mostSats(to),
 			givesAbout: about ? { sats: Number(about.sats) } : null,
 			needs,
 			retryAt,
 			now: retryAt && this.core.settings.now(),
-			warnings: refusal
-				? []
-				: [
-						...this.unpaid(to),
-						...this.feeShort(spare),
-						...(blind ? [{ code: blind }] : [])
-					]
+			warnings:
+				refusal || !channelId
+					? []
+					: [
+							...this.unpaid(way.from, channelId),
+							...this.feeShort(spare),
+							...(blind ? [{ code: blind }] : [])
+						]
 		};
 	}
 
 	/** `POST /switch/quote` */
 	async quote({ body }: ExtensionRequest): Promise<AssetExtensionSwitchQuote> {
-		const to = targetOf('to', body.to);
+		const way = wayOf(body.from, body.to);
+		const { channelId: wanted } = body;
 		const named = feeRateOf(
 			'satPerVbyte',
 			body.satPerVbyte,
@@ -246,19 +254,21 @@ class Switches {
 		let waits = true;
 		// Nobody waits any more for one whose turn comes late.
 		const asked = this.line.then(() =>
-			waits ? this.ask(to, named) : undefined
+			waits ? this.ask(way, wanted, named) : undefined
 		);
 		this.line = asked.catch(() => undefined);
 		const quote = await within(asked, ASK_MS, undefined).finally(() => {
 			waits = false;
 		});
 		if (!quote) throw new AssetRefusal('PEER_GAVE_NO_PRICE');
-		if (named === undefined) this.requireFee(quote);
 		const { quoteId, gives, getsAbout, feeSats, feeFromBalanceSats } = quote;
-		const { keepsSats, receiveUnits, expiresAt } = quote;
+		const { channelId, from, to, keepsSats, receiveUnits, expiresAt } = quote;
 		return {
 			quoteId,
-			limits: this.boundsOf(to),
+			channelId,
+			from,
+			to,
+			mostSats: this.mostSats(to),
 			gives,
 			getsAbout,
 			feeSats,
@@ -267,7 +277,7 @@ class Switches {
 			receiveUnits,
 			expiresAt,
 			now: this.core.settings.now(),
-			warnings: this.unpaid(to)
+			warnings: this.unpaid(from, channelId)
 		};
 	}
 
@@ -275,7 +285,7 @@ class Switches {
 	async start({ body }: ExtensionRequest): Promise<AssetExtensionSwitch> {
 		const id = idOf('quoteId', body.quoteId);
 		const begun = this.begun(id);
-		if (begun) return answerOf(this.core, begun.row);
+		if (begun) return this.answer(begun);
 		// Whoever asks meanwhile hears the same: that nothing began must not be
 		// said of a quote that another ask is about to start.
 		let start = this.starts.get(id);
@@ -293,7 +303,7 @@ class Switches {
 		// A start that is still at its check may begin it in a moment.
 		if (!act)
 			throw new AssetRefusal(this.starts.has(id) ? 'SWITCH_BUSY' : 'NOT_FOUND');
-		return answerOf(this.core, act.row);
+		return this.answer(act);
 	}
 
 	/** Takes in what the host says now of the switches it may still say something of. */
@@ -311,11 +321,13 @@ class Switches {
 		const away = acts.filter((act) => this.dial(act));
 		for (const act of acts) await this.count(act);
 		// Nothing says when the host has taken over one that has all its blocks.
-		const full = acts.find(
-			({ row: { phase, confirmations, needed } }) =>
-				phase === 'confirming' && confirmations === needed
-		);
-		this.again.after(full?.row.updatedAt);
+		const full = acts
+			.filter(
+				({ row: { phase, confirmations, needed } }) =>
+					phase === 'confirming' && confirmations === needed
+			)
+			.map(({ row }) => row.updatedAt);
+		this.again.after(full.length ? Math.max(...full) : undefined);
 		return (
 			away.length > 0 || acts.some(({ row }) => MOVING.includes(row.phase))
 		);
@@ -327,15 +339,25 @@ class Switches {
 		return service;
 	}
 
+	private answer({ row, own }: Switch): AssetExtensionSwitch {
+		return answerOf(this.core, own.channelId, row);
+	}
+
 	/**
-	 * The open ones, the newest, and the newest that has an attempt, which is
-	 * the one the engine names: a reorganization can still hold one that has
-	 * ended, or have one confirm that came to nothing.
+	 * The open ones, and of each channel the newest and the newest that has an
+	 * attempt, which is the one the engine names: a reorganization can still hold
+	 * one that has ended, or have one confirm that came to nothing.
 	 */
 	private watched(): Switch[] {
-		const acts = switchesOf(this.core);
-		const last = acts.findIndex(({ own }) => own.attempt);
-		return acts.filter(({ open }, index) => open || !index || index === last);
+		const seen = new Set<string>();
+		const isFirst = (name: string): boolean =>
+			!seen.has(name) && !!seen.add(name);
+		return switchesOf(this.core).filter(({ open, own }) => {
+			const { channelId, attempt } = own;
+			const isNewest = isFirst(channelId);
+			const isLast = !!attempt && isFirst(`${channelId}/attempt`);
+			return open || isNewest || isLast;
+		});
 	}
 
 	private begun(id: string): Switch | undefined {
@@ -353,28 +375,32 @@ class Switches {
 		if (shown() !== before) this.emit(act);
 	}
 
-	private emit({ row: { id, phase, confirmations, held } }: Switch): void {
-		this.core.emit('switch', { id, phase, confirmations, held });
+	private emit({ row }: Switch): void {
+		const { id, phase, confirmations, held, assetId } = row;
+		this.core.emit('switch', { id, phase, confirmations, held, assetId });
 	}
 
-	/** The last quote, until it ends. */
-	private last(): Quote | undefined {
-		const kept = this.core.storage.get(QUOTE);
-		let quote: Quote | undefined;
-		try {
-			quote = kept ? (JSON.parse(kept) as Quote) : undefined;
-		} catch {
-			// The primary still knows it, and refuses the next ask.
-		}
-		return quote && quote.expiresAt > this.core.settings.now()
-			? quote
-			: undefined;
+	/** The last quote of each channel, until it ends. */
+	private quotes(): Quote[] {
+		const now = this.core.settings.now();
+		return this.core.storage.list(QUOTES).flatMap(({ value }) => {
+			try {
+				const quote = JSON.parse(value) as Quote;
+				return quote.expiresAt > now ? [quote] : [];
+			} catch {
+				// The primary still knows it, and refuses the next ask.
+				return [];
+			}
+		});
+	}
+	private last(channelId: string): Quote | undefined {
+		return this.quotes().find((quote) => quote.channelId === channelId);
 	}
 
 	/** The quote a start names, where nothing of this module's is in its way. */
 	private startable(id: string): Quote {
-		const quote = this.last();
-		if (quote?.quoteId !== id) throw new AssetRefusal('QUOTE_EXPIRED');
+		const quote = this.quotes().find(({ quoteId }) => quoteId === id);
+		if (!quote) throw new AssetRefusal('QUOTE_EXPIRED');
 		const refusal = this.inTheWay(quote.channelId);
 		if (refusal) throw refusal;
 		return quote;
@@ -393,9 +419,8 @@ class Switches {
 
 	/** The last quote, while the primary gives the channel no other: until it ends, or the host has used it. */
 	private counted(channelId: string): Quote | undefined {
-		const quote = this.last();
-		if (quote?.channelId !== channelId) return undefined;
-		return this.begun(quote.quoteId)?.own.attempt ? undefined : quote;
+		const quote = this.last(channelId);
+		return quote && !this.begun(quote.quoteId)?.own.attempt ? quote : undefined;
 	}
 
 	/** Whether a quote answers an ask too. One that has started a switch answers none. */
@@ -425,12 +450,10 @@ class Switches {
 		);
 	}
 
-	/** The limits of a switch to `to`. */
-	private boundsOf(to: string): Bounds | null {
+	/** The most that one switch to `to` takes. */
+	private mostSats(to: string): number | null {
 		const { limits } = this.core.network;
-		if (!limits || to === 'bitcoin') return null;
-		const { leastSats, mostSats } = limits;
-		return { leastSats, mostSats };
+		return limits && to !== 'bitcoin' ? limits.mostSats : null;
 	}
 
 	/** Of a channel that holds bitcoin: what a switch to an asset would take now, at the fee rate that a quote goes by. */
@@ -445,37 +468,44 @@ class Switches {
 			: givesAbout(row, this.feeratePerKw(), network.limits);
 	}
 
-	/**
-	 * Refuses a quote whose fee is much for its amount, until the rate of it is
-	 * named: the primary holds to the quote, and a second ask is given the same.
-	 */
-	private requireFee(quote: Quote): void {
-		if (!this.core.network.limits) return;
-		const { gives, getsAbout, feeSats, feeFromBalanceSats } = quote;
-		const { satPerVbyte, expiresAt: retryAt } = quote;
-		const amount =
-			'sats' in gives
-				? gives.sats
-				: // What the units are worth.
-					(getsAbout as { sats: number }).sats + feeSats - feeFromBalanceSats;
-		if (feeSats * FEE_PART > amount)
-			throw new AssetRefusal('SWITCH_FEE_HIGH', undefined, {
-				feeSats,
-				satPerVbyte,
-				retryAt
-			});
-	}
-
 	private after({ expiresAt: retryAt }: Quote): AssetRefusal {
 		return new AssetRefusal('SWITCH_BUSY', undefined, { retryAt });
 	}
 
-	/** The ID of the wallet's one channel, or why it has none to switch now. */
-	private async channel(): Promise<string | AssetRefusal> {
-		const { unit, channel, send } = await stateOf(this.core);
+	/**
+	 * The ID of the channel that a switch takes, or why none can now: that of
+	 * the asset, or to an asset the one with the most of the wallet's bitcoin,
+	 * of those that no live quote keeps for another asset. `wanted` is the one
+	 * that the caller names.
+	 */
+	private async channel(
+		{ from, to, assetId }: Way,
+		wanted: unknown
+	): Promise<string | AssetRefusal> {
+		const named = wanted === undefined ? undefined : idOf('channelId', wanted);
+		const state = await stateOf(this.core);
+		const { channels } = assetIn(state, assetId);
+		const isNew = from === 'bitcoin';
+		const [live] = channels.filter(({ closing }) => !closing);
+		if (isNew && live)
+			return (
+				this.inTheWay(live.channelId) ?? new AssetRefusal('SWITCH_NOTHING')
+			);
+		const all = (isNew ? state.bitcoinChannels : channels).filter(
+			({ channelId }) => named === undefined || channelId === named
+		);
+		const open = all
+			.filter(({ closing }) => !closing)
+			.map((each) => ({ each, quoted: this.counted(each.channelId)?.to }));
+		const channel =
+			(
+				open.find(({ quoted }) => quoted === to) ??
+				open.find(({ quoted }) => !quoted)
+			)?.each ?? all[0];
 		if (!channel)
-			// Without a channel, `send` always says why.
-			return new AssetRefusal(unit ? 'SEVERAL_CHANNELS' : send.reason!);
+			return new AssetRefusal(
+				state.offers?.reason === 'NO_PRIMARY' ? 'NO_PRIMARY' : 'NO_CHANNEL'
+			);
 		if (channel.closing) return new AssetRefusal('CHANNEL_CLOSING');
 		return this.inTheWay(channel.channelId) ?? channel.channelId;
 	}
@@ -504,7 +534,7 @@ class Switches {
 			return new AssetRefusal('PRIMARY_DAILY_LIMIT', undefined, {
 				retryAt: dayEnds(this.core.settings.now())
 			});
-		const code = switchCodeFor(error);
+		const code = belowFor(switchCodeFor(error), details?.needs);
 		// Only the log can say which step of the host's it was.
 		if (code === 'SWITCH_FAILED' || isOpenQuestion(code))
 			this.core.fault(error);
@@ -512,9 +542,10 @@ class Switches {
 	}
 
 	/** What the next ask of the line is given: the quote the primary holds to, or a new one. */
-	private async ask(to: string, named?: number): Promise<Quote> {
+	private async ask(way: Way, wanted: unknown, named?: number): Promise<Quote> {
 		const { core } = this;
-		const id = await this.channel();
+		const { from, to } = way;
+		const id = await this.channel(way, wanted);
 		if (id instanceof AssetRefusal) throw id;
 		const given = this.counted(id);
 		if (given && this.fits(given, to, named)) return given;
@@ -538,7 +569,7 @@ class Switches {
 			});
 		} catch (error) {
 			const said = this.refusal(error);
-			const last = this.last();
+			const last = this.last(id);
 			throw said.extensionCode === 'SWITCH_BUSY' && last
 				? this.after(last)
 				: said;
@@ -551,6 +582,9 @@ class Switches {
 		const kept = BigInt(row!.localBalanceMsat) - (spent > 0n ? spent : 0n);
 		const quote: Quote = {
 			quoteId: hex(view.quoteId),
+			channelId: id,
+			from,
+			to,
 			gives,
 			getsAbout: gets,
 			feeSats: Number(view.feeSats),
@@ -558,14 +592,12 @@ class Switches {
 			keepsSats: Number(kept / 1000n),
 			receiveUnits: back ? null : String(view.receiveUnits),
 			expiresAt: Number(view.expiresAt) * 1000,
-			channelId: id,
 			peer: hex(view.peer),
-			to,
 			assetId: hex(assetId),
 			satPerVbyte,
 			holds
 		};
-		core.storage.set(QUOTE, JSON.stringify(quote));
+		core.storage.set(QUOTES + id, JSON.stringify(quote));
 		return quote;
 	}
 
@@ -630,12 +662,13 @@ class Switches {
 			undefined
 		);
 		if (refusal) throw refusal;
-		return answerOf(this.core, act.row);
+		return this.answer(act);
 	}
 
 	/** Writes the row of a switch, which has not begun before that. */
 	private write({
 		quoteId: id,
+		from,
 		to,
 		assetId,
 		feeSats,
@@ -644,7 +677,7 @@ class Switches {
 		peer
 	}: Quote): Switch {
 		const act = this.core.history.add<SwitchAct, SwitchOwn>(
-			{ ...NEW_SWITCH, id, to, assetId, feeSats, satPerVbyte },
+			{ ...NEW_SWITCH, id, from, to, assetId, feeSats, satPerVbyte },
 			{ channelId, peer },
 			true
 		);
@@ -741,30 +774,21 @@ class Switches {
 			: [];
 	}
 
-	/** Invoices in the unit the wallet leaves, which nobody can pay after the switch. */
-	private unpaid(to: string): Warning[] {
+	/** Invoices in the unit that the channel leaves, which nobody can pay after the switch. */
+	private unpaid(from: string, channelId: string): Warning[] {
 		const { core } = this;
-		const node = core.node()!;
-		const units = this.service().invoices();
-		const now = core.settings.now() / 1000;
-		const count =
-			to === 'bitcoin'
-				? units.filter(({ status }) => status === 'open').length
-				: (node.listInvoices?.() ?? []).filter(
-						({ paymentHash, createdAt, expiry, cancelledAt, bolt12 }) =>
-							!cancelledAt &&
-							!bolt12 &&
-							createdAt! + expiry! > now &&
-							!units.some((unit) => hex(unit.paymentHash) === paymentHash) &&
-							// Of one that was paid the engine forgets the record in time.
-							node.getPayment(bytes(paymentHash))?.status ===
-								native.node.PaymentStatus.PENDING
-					).length;
+		const count = unpaidOf(
+			core,
+			core.node()!,
+			this.service(),
+			from,
+			bytes(channelId)
+		);
 		return count ? [{ code: 'UNPAID_INVOICES', count }] : [];
 	}
 }
 
-/** Switching the wallet's channel between bitcoin and an asset. */
+/** Switching a channel of the wallet's between bitcoin and an asset. */
 export const switches: ExtensionPart = {
 	role: 'wallet',
 	routes: [
@@ -772,12 +796,12 @@ export const switches: ExtensionPart = {
 			method: 'GET',
 			path: '/switch',
 			scopes: ['readonly'],
-			summary: 'Whether the channel can switch to an asset, or back to bitcoin'
+			summary: 'Whether a channel can switch to an asset, or back to bitcoin'
 		},
 		{
 			method: 'POST',
 			path: '/switch/quote',
-			summary: 'What a switch of the channel gives, gets and costs'
+			summary: 'What a switch of a channel gives, gets and costs'
 		},
 		{
 			method: 'POST',

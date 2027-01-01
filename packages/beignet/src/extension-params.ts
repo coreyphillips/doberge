@@ -16,13 +16,32 @@ export const idOf = (name: string, value: unknown): string =>
 		? value.toLowerCase()
 		: wrong(name, '64 hex characters');
 
-/** What a wallet can hold: bitcoin, or an asset by its ID. */
-export const targetOf = (name: string, value: unknown): string =>
-	value === 'bitcoin'
-		? value
-		: typeof value === 'string' && ID.test(value)
-			? value.toLowerCase()
-			: wrong(name, "'bitcoin' or an asset ID of 64 hex characters");
+/** The asset that an act is about. What is missing or no ID is refused as an asset that nobody knows is. */
+export const assetIdOf = (value: unknown): string => {
+	if (typeof value !== 'string' || !ID.test(value))
+		throw new AssetRefusal('ASSET_UNKNOWN');
+	return value.toLowerCase();
+};
+
+/** What the wallet can hold: an asset, or bitcoin. */
+export const unitOf = (value: unknown): string =>
+	value === 'bitcoin' ? value : assetIdOf(value);
+/** What is turned into what: bitcoin on one side, and an asset on the other. */
+export interface Way {
+	from: string;
+	to: string;
+	assetId: string;
+}
+export const wayOf = (left: unknown, right: unknown): Way => {
+	const from = unitOf(left);
+	const to = unitOf(right);
+	if ((from === 'bitcoin') === (to === 'bitcoin'))
+		throw new AssetRefusal(
+			'INVALID_PARAMS',
+			"one of from and to must be 'bitcoin', and the other an asset ID"
+		);
+	return { from, to, assetId: from === 'bitcoin' ? to : from };
+};
 
 /** A feerate in sat/vB. Undefined when none is named. */
 export const feeRateOf = (
