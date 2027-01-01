@@ -3,6 +3,7 @@ import type {
 	AssetExtensionHistory,
 	AssetExtensionReceive,
 	AssetExtensionReceiveQuote,
+	AssetExtensionRow,
 	AssetExtensionSend,
 	AssetExtensionSendQuote,
 	AssetExtensionState
@@ -34,22 +35,20 @@ export interface Places {
 	onChain: number;
 }
 export const placesOf = async (wallet: Booted): Promise<Places> => {
-	const {
-		assetBalance,
-		sending = [],
-		arriving = [],
-		onChain
-	} = await wallet.get<Partial<AssetExtensionState>>('/state');
-	const sum = (rows: { units: string | null }[]): number =>
-		rows.reduce((all, { units }) => all + Number(units), 0);
-	return {
-		channel: assetBalance?.countedElsewhere
-			? 0
-			: Number(assetBalance?.totalUnits ?? 0),
-		sending: sum(sending),
-		arriving: sum(arriving),
-		onChain: sum(onChain!.assets!)
+	const { assets } = await wallet.get<AssetExtensionState>('/state');
+	const sum = (of: (row: AssetExtensionRow['balance']) => unknown): number =>
+		assets.reduce((all, { balance }) => all + Number(of(balance)), 0);
+	const places = {
+		channel: sum(({ inChannels }) => inChannels),
+		sending: sum(({ sending }) => sending),
+		arriving: sum(({ arriving }) => arriving),
+		onChain: sum(({ onChain }) => onChain)
 	};
+	// What payments carry is beside the balance, and the rest is all of it.
+	expect(sum(({ units }) => units)).to.equal(
+		places.channel + places.arriving + places.onChain
+	);
+	return places;
 };
 
 /** A wallet with units in its channel, and what the chain and the engine say of it. */
@@ -153,7 +152,7 @@ export const pays = async (
 	);
 	const { quoteId, totalUnits } = await c.wallet.post<AssetExtensionSendQuote>(
 		'/send/quote',
-		{ request: bolt11 }
+		{ assetId: HELD, request: bolt11 }
 	);
 	const { phase: said } = await c.wallet.post<AssetExtensionSend>('/send', {
 		quoteId,
@@ -186,8 +185,9 @@ export const phase = (
 	word: string
 ): Promise<void> =>
 	wallet.until(async () => {
-		const { rows } =
-			await wallet.get<AssetExtensionHistory>('/history?limit=100');
+		const { rows } = await wallet.get<AssetExtensionHistory>(
+			`/history?unit=${HELD}&limit=100`
+		);
 		return rows.some(
 			(row) =>
 				'paymentHash' in row && row.paymentHash === hash && row.phase === word

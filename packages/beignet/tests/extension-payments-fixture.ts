@@ -325,16 +325,19 @@ export const openWallet = async (
 		}
 		const pay = calls.sendPaymentToRoute;
 		calls.sendPaymentToRoute = (...args): unknown => {
-			const channel = node.channels[0];
-			const htlcId = channel.info.nextLocalHtlcId;
+			const before = node.channels.map(({ info }) => info.nextLocalHtlcId);
 			try {
 				return pay(...args);
 			} finally {
 				const { hostRecord } = (
 					args[8] as { assetPayment: { hostRecord: Buffer } }
 				).assetPayment;
-				if (channel.info.nextLocalHtlcId > htlcId)
-					life.sent.push({ quoteId: hostRecord.toString('hex'), htlcId });
+				for (const [n, { info }] of node.channels.entries())
+					if (info.nextLocalHtlcId > before[n])
+						life.sent.push({
+							quoteId: hostRecord.toString('hex'),
+							htlcId: before[n]
+						});
 			}
 		};
 		if (given.channel !== null) asset(booted, 2, given.channel);
@@ -446,10 +449,12 @@ const { COMPLETED, FAILED } = native.node.PaymentStatus;
 export interface Asked {
 	quoteId: string;
 	paymentHash: string;
+	/** The channel that the units come over, and their asset. Left out, those of `wallet.channel`. */
+	over?: { channel: FakeChannel; assetId: string };
 }
 const landed = (
 	wallet: Wallet,
-	{ paymentHash }: Asked,
+	{ paymentHash, over }: Asked,
 	htlcId: bigint,
 	units: bigint,
 	more: object
@@ -459,9 +464,9 @@ const landed = (
 		direction: RECEIVED,
 		paymentHash: Buffer.from(paymentHash, 'hex'),
 		auxiliaryAmount: units,
-		allocations: [{ assetId: HELD, units }],
+		allocations: [{ assetId: over?.assetId ?? HELD, units }],
 		peerPubkey: PRIMARY,
-		channelId: wallet.channel.info.channelId,
+		channelId: (over?.channel ?? wallet.channel).info.channelId,
 		...more
 	} as never);
 /** The invoice as the engine makes it where it can collect parts. The fake node makes none like that here. */
@@ -477,10 +482,11 @@ const inParts = (bolt11: string): string => {
 /** The primary offers these units for an invoice, each an HTLC of its own. Throws where the wallet refuses one. */
 export const offerUnits = (
 	wallet: Wallet,
-	{ quoteId, paymentHash }: Asked,
+	{ quoteId, paymentHash, over }: Asked,
 	parts: readonly bigint[]
 ): bigint[] => {
-	const { node, channel, life } = wallet;
+	const { node, life } = wallet;
+	const { channel, assetId } = over ?? { ...wallet, assetId: HELD };
 	const invoice = node.invoices.get(paymentHash)!;
 	const bolt11 = parts.length > 1 ? inParts(invoice.bolt11) : invoice.bolt11;
 	const total = parts.reduce((sum, units) => sum + units, 0n);
@@ -495,7 +501,7 @@ export const offerUnits = (
 			paymentHash: Buffer.from(paymentHash, 'hex'),
 			wireAmountMsat: 355_000n,
 			customRecords: new Map(),
-			allocations: [{ assetId: HELD, units }],
+			allocations: [{ assetId, units }],
 			hostRecord: Buffer.from(quoteId, 'hex'),
 			hopPayload: {
 				amountToForwardMsat: worth(units),

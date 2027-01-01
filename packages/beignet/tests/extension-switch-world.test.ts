@@ -5,11 +5,13 @@ import {
 } from '../src/lightning-dual-conversion-store';
 import {
 	asset,
+	type Booted,
+	type ChannelRow,
 	engineFits,
 	hostStore,
+	switchPath,
 	unnamed,
-	type Booted,
-	type ChannelRow
+	wayTo
 } from './extension-harness';
 import { DAY } from './extension-switch-fixture';
 import {
@@ -47,17 +49,21 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 	it('runs from the quote to its last block, to an asset', async () => {
 		const wallet = await world('bitcoin');
 		const { booted, clock } = wallet;
-		expect(await booted.get('/switch?to=bitcoin')).to.include({
+		// Nothing holds the asset yet.
+		expect(await booted.get(switchPath('bitcoin', ASSET_HEX))).to.include({
 			can: false,
-			reason: 'SWITCH_NOTHING'
+			reason: 'NO_CHANNEL'
 		});
-		expect(await booted.get(`/switch?to=${ASSET_HEX}`)).to.include({
+		expect(await booted.get(switchPath(ASSET_HEX))).to.include({
 			can: true
 		});
 		const quote = await wallet.quote(ASSET_HEX);
 		const { quoteId } = quote;
+		const channelId = booted.channels[0].channelId.toString('hex');
+		const between = { channelId, from: 'bitcoin', to: ASSET_HEX };
 		expect(quote).to.deep.equal({
 			quoteId,
+			...between,
 			// All but what each side has to keep, with the fee in it.
 			gives: { sats: 581_002 },
 			getsAbout: { assetId: ASSET_HEX, units: '576502' },
@@ -65,7 +71,7 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			feeFromBalanceSats: 0,
 			keepsSats: 18_998,
 			receiveUnits: '300000',
-			limits: null,
+			mostSats: null,
 			expiresAt: (Math.floor(clock.ms / 1000) + 120) * 1000,
 			now: clock.ms,
 			warnings: []
@@ -76,8 +82,9 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 		const started = await wallet.start(quoteId);
 		expect(started).to.deep.equal({
 			id: quoteId,
+			...between,
+			assetId: ASSET_HEX,
 			phase: 'agreeing',
-			to: ASSET_HEX,
 			gives: quote.gives,
 			gets: quote.getsAbout,
 			receiveUnits: '300000',
@@ -94,8 +101,9 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			now: clock.ms
 		});
 		expect(await wallet.start(quoteId)).to.deep.equal(started);
+		// It is the asset's from here on.
 		expect(await wallet.state()).to.deep.include({
-			unit: 'bitcoin',
+			unit: unnamed(ASSET_HEX),
 			conversion: started
 		});
 		await goesOn(wallet, quoteId, () => {
@@ -166,7 +174,7 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 		await block(122, { state: 'funded', candidateTxid: NEXT });
 		holds(null);
 		await block(124, { state: 'adopted' });
-		const waits = { maxUnits: null, reason: 'SWITCH_IN_PROGRESS' };
+		const waits = { maxUnits: '0', reason: 'SWITCH_IN_PROGRESS' };
 		for (const word of [undefined, 'staged'] as const) {
 			if (word) digest(word);
 			await booted.until(
@@ -174,7 +182,13 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			);
 			expect(await status(quoteId)).to.include({ phase: 'confirming' });
 			const now = await state();
-			expect(now).to.deep.include({ unit: null, send: waits, receive: waits });
+			// The switch says which asset. Until it is done the channel has none of it.
+			expect(now).to.deep.include({
+				unit: unnamed(ASSET_HEX),
+				send: waits,
+				receive: waits
+			});
+			expect(now.assetBalance).to.include({ totalUnits: '0' });
 			expect(now.conversion).to.include({ id: quoteId, phase: 'confirming' });
 		}
 		expect(phases(wallet)).to.not.deep.include(['done', 3]);
@@ -186,7 +200,7 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			unit: unnamed(ASSET_HEX),
 			conversion: null
 		});
-		expect(assetBalance).to.include({ totalUnits: '576502', reason: null });
+		expect(assetBalance).to.include({ totalUnits: '576502' });
 	});
 
 	it('runs from the quote to its last block, back to bitcoin', async () => {
@@ -194,10 +208,10 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 		const { booted, clock } = wallet;
 		for (const [to, reason] of [
 			[ASSET_HEX, 'SWITCH_NOTHING'],
-			// It has to be a bitcoin channel first.
-			[OTHER_ASSET.toString('hex'), 'SWITCH_UNFIT']
+			// Another one takes a bitcoin channel, and there is none.
+			[OTHER_ASSET.toString('hex'), 'NO_CHANNEL']
 		])
-			expect(await booted.get(`/switch?to=${to}`)).to.include({
+			expect(await booted.get(switchPath(to, ASSET_HEX))).to.include({
 				can: false,
 				reason
 			});
@@ -228,9 +242,10 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			unit: unnamed(ASSET_HEX),
 			conversion: started
 		});
-		expect(state.assetBalance).to.include({
-			totalUnits: '500000',
-			availableUnits: '0'
+		expect(state.assetBalance).to.include({ totalUnits: '500000' });
+		expect(state.send).to.deep.equal({
+			maxUnits: '0',
+			reason: 'SWITCH_IN_PROGRESS'
 		});
 		await goesOn(wallet, quoteId, () => {
 			delete booted.channels[0].auxiliary;
@@ -264,7 +279,7 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			reason: 'CHANNEL_BITCOIN_SHORT'
 		});
 		expect(assetBalance).to.include({
-			availableUnits: '500000',
+			totalUnits: '500000',
 			sendablePayments: 0
 		});
 		const quote = await wallet.quote('bitcoin');
@@ -353,7 +368,7 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 			held: true,
 			reason: null
 		});
-		expect(await booted.get(`/switch?to=${ASSET_HEX}`)).to.include({
+		expect(await booted.get(switchPath(ASSET_HEX))).to.include({
 			reason: 'CHANNEL_HELD'
 		});
 		booted.channels[0].conversion = ended;
@@ -367,9 +382,10 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 		const { booted, clock } = await world('bitcoin', {
 			peer: () => ({ reject: { code: 1, message: 'daily-limit' } })
 		});
-		const { code, details } = await booted.refused('/switch/quote', {
-			to: ASSET_HEX
-		});
+		const { code, details } = await booted.refused(
+			'/switch/quote',
+			wayTo(ASSET_HEX)
+		);
 		expect(code).to.equal('PRIMARY_DAILY_LIMIT');
 		const { retryAt, now } = details as { retryAt: number; now: number };
 		expect(retryAt % DAY).to.equal(0);
@@ -381,7 +397,7 @@ describe('a switch over the real host, in @doberge/beignet/extension', function 
 		const { booted } = await world('bitcoin', {
 			peer: () => ({ reject: { code: 0, message: 'what the peer wrote' } })
 		});
-		const refused = await booted.refused('/switch/quote', { to: ASSET_HEX });
+		const refused = await booted.refused('/switch/quote', wayTo(ASSET_HEX));
 		expect(refused.code).to.equal('PRIMARY_DECLINED');
 		expect(JSON.stringify([refused, booted.log])).to.not.include(
 			'the peer wrote'

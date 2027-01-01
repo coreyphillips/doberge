@@ -400,14 +400,14 @@ describe('the reasons of a conversion', () => {
 						localBalanceMsat: 12_000_000n,
 						remoteBalanceMsat: 988_000_000n
 					}),
-				check: no('nothing', { side: 'local', satoshis: 3_257n }),
+				check: no('nothing', { side: 'local', satoshis: 3_258n }),
 				quote: {
 					...refused('nothing', 'Asset conversion has nothing to trade'),
-					needs: { side: 'local', satoshis: 5_498n }
+					needs: { side: 'local', satoshis: 5_499n }
 				},
 				start: {
 					...refused('nothing', 'Asset conversion has nothing to trade'),
-					needs: { side: 'local', satoshis: 3_257n }
+					needs: { side: 'local', satoshis: 3_258n }
 				}
 			},
 			// It has spent its units, and keeps 10,948 sats on a bitcoin channel.

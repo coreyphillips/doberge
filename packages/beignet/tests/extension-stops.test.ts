@@ -11,6 +11,7 @@ import {
 	cutShort,
 	DAY,
 	end,
+	HELD,
 	invoiceFor,
 	openWallet,
 	out,
@@ -37,7 +38,7 @@ describe('a payment in units that is cut off, in @doberge/beignet/extension', fu
 		running.push(wallet);
 		wallet.host.onEvent((name) => {
 			if (name === 'assets:payment')
-				wallet.get('/history').catch(() => undefined);
+				wallet.get(`/history?unit=${HELD}`).catch(() => undefined);
 		});
 		return wallet;
 	};
@@ -54,7 +55,7 @@ describe('a payment in units that is cut off, in @doberge/beignet/extension', fu
 		running = [];
 	});
 	const quote = (wallet: Wallet, { bolt11 }: Invoice): Promise<Quote> =>
-		wallet.post('/send/quote', { request: bolt11 });
+		wallet.post('/send/quote', { assetId: HELD, request: bolt11 });
 	const send = (
 		wallet: Wallet,
 		{ quoteId, totalUnits }: Quote
@@ -163,7 +164,10 @@ describe('a payment in units that is cut off, in @doberge/beignet/extension', fu
 				);
 				if (row.phase !== 'failed')
 					expect(
-						await next.refused('/send/quote', { request: invoice.bolt11 })
+						await next.refused('/send/quote', {
+							assetId: HELD,
+							request: invoice.bolt11
+						})
 					).to.deep.include({
 						code: 'ALREADY_PAID',
 						details: { phase: row.phase }
@@ -295,7 +299,10 @@ describe('a payment in units that is cut off, in @doberge/beignet/extension', fu
 			const next = await stopIn(wallet, 8);
 			expect(await send(next, quoted)).to.include({ phase: 'uncertain' });
 			expect(
-				await next.refused('/send/quote', { request: invoice.bolt11 })
+				await next.refused('/send/quote', {
+					assetId: HELD,
+					request: invoice.bolt11
+				})
 			).to.deep.include({
 				code: 'ALREADY_PAID',
 				details: { phase: 'uncertain' }
@@ -367,7 +374,9 @@ describe('a payment in units that is cut off, in @doberge/beignet/extension', fu
 			};
 			const check = async (): Promise<void> => {
 				const said = `seed ${seed}: ${steps.join(', ')}`;
-				const { rows } = await wallet.get<AssetExtensionHistory>('/history');
+				const { rows } = await wallet.get<AssetExtensionHistory>(
+					`/history?unit=${HELD}`
+				);
 				const under = sent(wallet);
 				expect(new Set(under).size, said).to.equal(under.length);
 				const still = stillOut(wallet).map(({ quoteId }) => quoteId);
@@ -395,7 +404,7 @@ describe('a payment in units that is cut off, in @doberge/beignet/extension', fu
 						const of = invoices[pick(2)];
 						note(`quote ${of.paymentHash.slice(0, 4)}`);
 						const answer = await wallet
-							.post<Quote>('/send/quote', { request: of.bolt11 })
+							.post<Quote>('/send/quote', { assetId: HELD, request: of.bolt11 })
 							.catch((error: Error) => error);
 						if (!(answer instanceof Error)) quotes.push({ ...answer, of });
 						break;

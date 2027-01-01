@@ -20,8 +20,8 @@ import {
 } from './extension-coins-fixture';
 import { catchLooks, coinOf, NOON, put } from './extension-primary-fixture';
 
-/** Two wallets, each with a channel of 200,000 sats. */
-const WISH: Wish = { wallets: 2, sats: 200_000 };
+/** Two channels of 200,000 sats each. */
+const WISH: Wish = { channels: 2, sats: 200_000 };
 /** What is made for them at 10 sat/vB. */
 const SMALL = 12_090;
 const BACK = 102_557;
@@ -71,7 +71,7 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 		running = running.filter((each) => each !== after);
 		return up({ ...given, after });
 	};
-	/** A primary that wants coins for two wallets, and was paid so much in one confirmed coin. */
+	/** A primary that wants coins for two channels, and was paid so much in one confirmed coin. */
 	const paid = async (
 		sats: number,
 		wish = WISH,
@@ -156,12 +156,12 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 				[{ keep: [WISH] }, 'keep'],
 				[{ keep: WISH, more: 1 }, 'the body'],
 				[{ keep: { ...WISH, small: 6 } }, 'keep'],
-				[{ keep: { sats: 200_000 } }, 'keep.wallets'],
-				[{ keep: { ...WISH, wallets: 0 } }, 'keep.wallets'],
-				[{ keep: { ...WISH, wallets: 11 } }, 'keep.wallets'],
-				[{ keep: { ...WISH, wallets: 1.5 } }, 'keep.wallets'],
-				[{ keep: { ...WISH, wallets: '2' } }, 'keep.wallets'],
-				[{ keep: { wallets: 2 } }, 'keep.sats'],
+				[{ keep: { sats: 200_000 } }, 'keep.channels'],
+				[{ keep: { ...WISH, channels: 0 } }, 'keep.channels'],
+				[{ keep: { ...WISH, channels: 11 } }, 'keep.channels'],
+				[{ keep: { ...WISH, channels: 1.5 } }, 'keep.channels'],
+				[{ keep: { ...WISH, channels: '2' } }, 'keep.channels'],
+				[{ keep: { channels: 2 } }, 'keep.sats'],
 				[{ keep: { ...WISH, sats: 99_999 } }, 'keep.sats'],
 				[{ keep: { ...WISH, sats: 1_000_000_001 } }, 'keep.sats']
 			] as const) {
@@ -174,10 +174,25 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			}
 			expect(await p.kept()).to.deep.include(WISH);
 			for (const wish of [
-				{ wallets: 1, sats: 100_000 },
-				{ wallets: 10, sats: 1_000_000_000 }
+				{ channels: 1, sats: 100_000 },
+				{ channels: 10, sats: 1_000_000_000 }
 			])
 				expect((await p.keep(wish)).coins.keep).to.deep.include(wish);
+		});
+
+		it('and are as many as the release before was told, which counted wallets', async () => {
+			let p = await up();
+			viewOf(p.rows).set(
+				'app/1/coins/keep',
+				JSON.stringify({ version: 1, wallets: 3, sats: 200_000 })
+			);
+			p = await again(p);
+			expect(await p.kept()).to.deep.include({ channels: 3, sats: 200_000 });
+			// And so they are kept once the operator says it anew.
+			await p.keep(WISH);
+			p = await again(p);
+			expect(await p.kept()).to.deep.include(WISH);
+			expect(await p.kept()).to.not.have.property('wallets');
 		});
 
 		it('and are again once it is taken back, also after a restart', async () => {
@@ -288,7 +303,7 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			expect(await other.kept()).to.deep.include({ enoughFor: 0 });
 		});
 
-		it('for as many wallets as it holds, and says what the others take', async () => {
+		it('for as many channels as it holds, and says what the others take', async () => {
 			// Four small ones, one way back, one to stand by, and 90,000 sats beside them.
 			const p = await paid(273_567);
 			expect(p.splits()[0].sats).to.deep.equal([
@@ -326,12 +341,12 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			});
 		});
 
-		it('also of taproot, for more wallets than before, and out of the rest of an earlier split', async () => {
+		it('also of taproot, for more channels than before, and out of the rest of an earlier split', async () => {
 			const p = await up();
 			await p.receives(2_000_000, { to: p.scripts.taproot });
 			await p.keep(WISH);
 			await p.mine(6);
-			await p.keep({ ...WISH, wallets: 4 });
+			await p.keep({ ...WISH, channels: 4 });
 			const [first, second] = p.splits();
 			expect(second.coin.slice(0, 64)).to.equal(first.txid);
 			expect(second.sats.slice(0, -1)).to.deep.equal([
@@ -339,10 +354,10 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 				BACK,
 				BACK
 			]);
-			expect(await p.kept()).to.deep.include({ wallets: 4, enoughFor: 4 });
+			expect(await p.kept()).to.deep.include({ channels: 4, enoughFor: 4 });
 			// Fewer ask for nothing.
 			await p.mine(6);
-			await p.keep({ ...WISH, wallets: 1 });
+			await p.keep({ ...WISH, channels: 1 });
 			await p.mine(3);
 			expect(p.splits()).to.have.length(2);
 		});
@@ -434,7 +449,7 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 		});
 
 		it('by no payment that is under way, but once its claims have used them up', async () => {
-			const p = await settled(5_000_000, { wallets: 1, sats: 200_000 });
+			const p = await settled(5_000_000, { channels: 1, sats: 200_000 });
 			for (const point of pointsOf(p, SMALL).slice(0, 2))
 				await freeze(p, point, PLEDGE);
 			await p.mine(3);
@@ -472,7 +487,7 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 
 	describe('are split within limits', () => {
 		it('three times in 24 hours, by the clock of the module', async () => {
-			const p = await settled(5_000_000, { wallets: 1, sats: 200_000 });
+			const p = await settled(5_000_000, { channels: 1, sats: 200_000 });
 			for (const count of [2, 3]) {
 				await claimed(p, 2);
 				p.clock.now += HOUR;
@@ -506,7 +521,7 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 				const p = await up();
 				await p.receives(5_000_000);
 				p.clock.now = NOON + ahead;
-				await p.keep({ wallets: 1, sats: 200_000 });
+				await p.keep({ channels: 1, sats: 200_000 });
 				for (let i = 0; i < 2; i++) {
 					await p.mine(6);
 					await claimed(p, 2);
@@ -523,7 +538,7 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 
 		it('for 3% of the free bitcoin in 24 hours', async () => {
 			const claims = { rate: 40, needed: 0 };
-			const wish = { wallets: 1, sats: 1_000_000 };
+			const wish = { channels: 1, sats: 1_000_000 };
 			const p = await settled(1_000_000, wish, { claims });
 			// 10,600 sats of fees, and 6,880 for each of the next.
 			const small = 45_390;
@@ -899,7 +914,7 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 		it('several that are too small, though they would do together', async () => {
 			const p = await up();
 			for (let i = 0; i < 5; i++) await p.receives(LEAST - 1);
-			await p.keep({ wallets: 1, sats: 1_000_000 });
+			await p.keep({ channels: 1, sats: 1_000_000 });
 			await p.mine();
 			for (const { sats } of p.splits())
 				expect(sats.length).to.be.greaterThan(1);
@@ -1490,7 +1505,7 @@ describe('the coins of a primary of @doberge/beignet/extension', function () {
 			expect(p.told()).to.equal(0);
 			expect(await p.kept()).to.deep.include({ enoughFor: 2, reason: null });
 			expect(p.splits()).to.have.length(1);
-			await p.keep({ ...WISH, wallets: 5 });
+			await p.keep({ ...WISH, channels: 5 });
 			p = await again(p);
 			await p.look();
 			expect(p.told()).to.equal(1);

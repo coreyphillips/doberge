@@ -17,8 +17,7 @@ import type {
 	AssetExtensionHistory,
 	AssetExtensionOptions,
 	AssetExtensionPrimary,
-	AssetExtensionRole,
-	AssetExtensionState
+	AssetExtensionRole
 } from '../src/extension';
 import { Pass } from '../src/extension-pass';
 import { assetBackend } from '../src/extension-rows';
@@ -33,6 +32,7 @@ import {
 	type Rows
 } from './extension-harness';
 import { World } from './units-world';
+import { single } from './extension-single';
 
 /** The proof server as the addresses of these tests name it, and where the app finds it. */
 export const SERVER = 'universerpc://localhost:10029';
@@ -311,6 +311,10 @@ export class Sender extends World {
 		return this.comes(quoteId, 'done');
 	}
 
+	/** The asset of every test that names no other. */
+	get assetId(): string {
+		return assetIdOf(this.genesis);
+	}
 	/** An address of the receiver's, as its owner hands it out, or with something else in it. */
 	async to(
 		units: bigint,
@@ -322,10 +326,18 @@ export class Sender extends World {
 		to: string,
 		more: object = {}
 	): Promise<AssetExtensionChainSendQuote & { now: number }> {
-		return this.app.post('/onchain/send/quote', { address: to, ...more });
+		return this.app.post('/onchain/send/quote', {
+			assetId: this.assetId,
+			address: to,
+			...more
+		});
 	}
 	noQuote(to: unknown, more: object = {}): Promise<Refused> {
-		return this.app.refused('/onchain/send/quote', { address: to, ...more });
+		return this.app.refused('/onchain/send/quote', {
+			assetId: this.assetId,
+			address: to,
+			...more
+		});
 	}
 	begin(
 		{
@@ -372,8 +384,9 @@ export class Sender extends World {
 	}
 	/** The rows of the history that are of this kind, the newest first. */
 	async rowsOf(): Promise<AssetExtensionChainSend[]> {
-		const { rows } =
-			await this.app.get<AssetExtensionHistory>('/history?limit=100');
+		const { rows } = await this.app.get<AssetExtensionHistory>(
+			`/history?unit=${this.assetId}&limit=100`
+		);
 		return rows.filter(
 			({ kind }) => (kind as string) === 'onchain'
 		) as unknown as AssetExtensionChainSend[];
@@ -426,13 +439,11 @@ export class Sender extends World {
 				)
 			};
 		}
-		const { sending, onChain } =
-			await this.app.get<Required<AssetExtensionState>>('/state');
-		expect(onChain.reason).to.equal(null);
-		const [row] = onChain.assets!;
+		const { sending, onChain } = await single(this.app);
+		const [row] = onChain!;
 		return {
 			sending: sum(sending),
-			onChain: sum(onChain.assets!),
+			onChain: sum(onChain!),
 			...(row && {
 				sats: row.sats,
 				confirmations: row.confirmations,

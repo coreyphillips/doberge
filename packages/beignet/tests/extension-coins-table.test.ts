@@ -18,21 +18,21 @@ const sizesOf = (
 	};
 };
 
-/** Whether every need of so many wallets has a coin of its own, by trying: no count of the module's. */
+/** Whether every need of so many channels has a coin of its own, by trying: no count of the module's. */
 const enough = (
 	{ coins, kept }: Holding,
 	wish: Wish,
 	rate: number,
-	wallets = wish.wallets
+	channels = wish.channels
 ): boolean => {
 	const { spare, back, large } = sizesOf(wish, rate);
 	const times = <T>(count: number, each: T): T[] =>
 		Array.from({ length: Math.max(0, count) }, () => each);
 	const needs = [
 		(coin: Coin): boolean => coin.sats >= large,
-		...times(wallets, (coin: Coin) => coin.sats >= back),
+		...times(channels, (coin: Coin) => coin.sats >= back),
 		...times(
-			2 * wallets + 2 - kept,
+			2 * channels + 2 - kept,
 			(coin: Coin) => coin.claims && coin.sats >= spare
 		)
 	];
@@ -82,7 +82,7 @@ describe('the coins that a primary wants, of @doberge/beignet/extension', functi
 	/** Any wish, and any coins, most of them near the sizes that count. */
 	const caseAt = (rate: number): Case => {
 		const wish = {
-			wallets: int(1, int(1, 3) === 1 ? 10 : 3),
+			channels: int(1, int(1, 3) === 1 ? 10 : 3),
 			sats: int(100, 1_000) * 1_000
 		};
 		const { spare, small, back, stand, large } = sizesOf(wish, rate);
@@ -144,7 +144,7 @@ describe('the coins that a primary wants, of @doberge/beignet/extension', functi
 
 	it('are those of the table, and all of them out of one payment', () => {
 		const nothing = { coins: [], kept: 0 };
-		for (const [wallets, sats, rate, needs, rest] of [
+		for (const [channels, sats, rate, needs, rest] of [
 			[2, 200_000, 10, 311_234, 30_000],
 			[2, 200_000, 20, 411_414, 60_000],
 			// From 35 on one to stand by is as large as a way back, and no larger.
@@ -155,25 +155,25 @@ describe('the coins that a primary wants, of @doberge/beignet/extension', functi
 			// The fee of its split is 13,250 sats, and that is 3% of it.
 			[1, 100_000, 50, 441_667, 150_405]
 		]) {
-			const table = at({ wallets, sats }, rate);
+			const table = at({ channels, sats }, rate);
 			expect(table.missing(nothing)).to.equal(needs);
-			const { small, back } = sizesOf({ wallets, sats }, rate);
+			const { small, back } = sizesOf({ channels, sats }, rate);
 			expect(table.now(plus(nothing, needs))!.sats).to.deep.equal([
-				...Array.from({ length: 2 * wallets + 2 }, () => small),
-				...Array.from({ length: wallets }, () => back),
+				...Array.from({ length: 2 * channels + 2 }, () => small),
+				...Array.from({ length: channels }, () => back),
 				rest
 			]);
 		}
 	});
 
-	it('count as enough for as many wallets as each need finds a coin of its own', () => {
+	it('count as enough for as many channels as each need finds a coin of its own', () => {
 		for (let i = 0; i < 3_000; i++) {
 			const { wish, rate, held } = caseAt(int(10, 200));
-			const wallets = at(wish, rate).enoughFor(held);
-			const most = [...Array(wish.wallets + 1).keys()]
+			const channels = at(wish, rate).enoughFor(held);
+			const most = [...Array(wish.channels + 1).keys()]
 				.reverse()
 				.find((each) => !each || enough(held, wish, rate, each));
-			expect(wallets).to.equal(most);
+			expect(channels).to.equal(most);
 		}
 	});
 
@@ -185,7 +185,7 @@ describe('the coins that a primary wants, of @doberge/beignet/extension', functi
 			const does = (before: Holding, sats: number): boolean => {
 				const end = lastOf(stagesOf(table, plus(before, sats)));
 				const all = enough(end, wish, rate);
-				expect(table.enoughFor(end) === wish.wallets).to.equal(all);
+				expect(table.enoughFor(end) === wish.channels).to.equal(all);
 				expect(table.missing(end) === 0).to.equal(all);
 				return all;
 			};
@@ -244,7 +244,7 @@ describe('the coins that a primary wants, of @doberge/beignet/extension', functi
 			const { wish, rate, held } = caseAt(int(10, 200));
 			const { now } = at(wish, rate);
 			const splits = after(held, now).length - 1;
-			expect(splits).to.be.at.most(rate > 50 ? 1 : wish.wallets + 1);
+			expect(splits).to.be.at.most(rate > 50 ? 1 : wish.channels + 1);
 			if (rate > 200) expect(splits).to.equal(0);
 		}
 	});
@@ -279,17 +279,17 @@ describe('the coins that a primary wants, of @doberge/beignet/extension', functi
 				if (before) expect(table.enoughFor(next.held)).to.be.above(before);
 				last = next.held;
 				splits++;
-				expect(block).to.be.below(2 * (wish.wallets + 1));
+				expect(block).to.be.below(2 * (wish.channels + 1));
 			}
 			// No more than a rate that stays would make.
-			expect(splits).to.be.at.most(wish.wallets + 1);
+			expect(splits).to.be.at.most(wish.channels + 1);
 		}
 	});
 
 	it('stay enough until the fees have doubled, without another split', () => {
 		for (let rate = 10; rate <= 25; rate++)
-			for (const wallets of [1, 2, 10]) {
-				const wish = { wallets, sats: 200_000 };
+			for (const channels of [1, 2, 10]) {
+				const wish = { channels, sats: 200_000 };
 				const table = at(wish, rate);
 				const nothing = { coins: [], kept: 0 };
 				const paid = plus(nothing, table.missing(nothing));
@@ -297,10 +297,10 @@ describe('the coins that a primary wants, of @doberge/beignet/extension', functi
 				for (let next = 10; next <= 2 * rate; next++) {
 					const other = at(wish, next);
 					expect(other.now(held)).to.equal(undefined);
-					expect(other.enoughFor(held)).to.equal(wallets);
+					expect(other.enoughFor(held)).to.equal(channels);
 					expect(other.missing(held)).to.equal(0);
 				}
-				expect(at(wish, 2 * rate + 1).enoughFor(held)).to.equal(wallets - 1);
+				expect(at(wish, 2 * rate + 1).enoughFor(held)).to.equal(channels - 1);
 			}
 	});
 });

@@ -7,8 +7,7 @@ import type {
 	AssetExtensionCloseCheck,
 	AssetExtensionHistory,
 	AssetExtensionInfo,
-	AssetExtensionOptions,
-	AssetExtensionState
+	AssetExtensionOptions
 } from '../src/extension';
 import { dualRecoveryPrefix } from '../src/lightning-dual-backup';
 import { AssetLightningService } from '../src/lightning-service';
@@ -37,6 +36,7 @@ import {
 } from './lightning-close-service-fixture';
 import { ofFinalWallet } from './lightning-engine-internals';
 import { FUNDED_ASSET } from './lightning-fakes';
+import { single } from './extension-single';
 
 const ASSET = FUNDED_ASSET.toString('hex');
 /** Makes addresses without a server, which the wallet does by itself once it is online. */
@@ -140,12 +140,10 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 		channelId: string
 	): Promise<AssetExtensionClose> =>
 		booted.post<AssetExtensionClose>('/close', { channelId });
-	const state = (booted: Booted): Promise<AssetExtensionState> =>
-		booted.get<AssetExtensionState>('/state');
 	const history = async (
 		booted: Booted
 	): Promise<AssetExtensionHistory['rows']> =>
-		(await booted.get<AssetExtensionHistory>('/history')).rows;
+		(await booted.get<AssetExtensionHistory>(`/history?unit=${ASSET}`)).rows;
 	/** The last row that a pass wrote. No route is asked: that alone would write it. */
 	const kept = (booted: Booted): Partial<AssetExtensionClose> => {
 		const rows = Object.entries(allRows(booted.rows))
@@ -181,7 +179,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 		};
 		return all;
 	};
-	/** What the host says of its invoices, by how each stands. */
+	/** What the host says of its invoices of the asset, by how each stands. */
 	const withInvoices = (...statuses: string[]): void => {
 		const { invoices } = AssetLightningService.prototype;
 		undo.push(() => {
@@ -190,6 +188,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 		AssetLightningService.prototype.invoices = (): never[] =>
 			statuses.map((status, index) => ({
 				paymentHash: Buffer.alloc(32, index),
+				assetId: Buffer.from(ASSET, 'hex'),
 				status
 			})) as never[];
 	};
@@ -552,7 +551,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				});
 				expect(booted.node.closed).to.deep.equal([]);
 				expect(allRows(booted.rows)).to.deep.equal(before);
-				expect((await state(booted)).close).to.equal(null);
+				expect((await single(booted)).close).to.equal(null);
 				// Which record it is only the log says.
 				expect(warned(booted).length > 0).to.equal(
 					code === 'RECORDS_UNREADABLE'
@@ -608,7 +607,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				details: { started: false }
 			});
 			expect(allRows(booted.rows)).to.deep.equal(before);
-			expect(await state(booted)).to.deep.include({
+			expect(await single(booted)).to.deep.include({
 				send: { maxUnits: '600', reason: null },
 				close: null
 			});
@@ -650,7 +649,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			for (const answer of answers)
 				expect(answer).to.deep.equal(waiting(channelId));
 			expect(booted.node.closed.map(([kind]) => kind)).to.deep.equal(['close']);
-			expect((await state(booted)).close).to.deep.equal(waiting(channelId));
+			expect((await single(booted)).close).to.deep.equal(waiting(channelId));
 			// What comes back is told meanwhile, and nothing more can begin.
 			expect(await check(booted, channelId)).to.deep.equal({
 				can: false,
@@ -719,7 +718,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			clock.ms += 5_000;
 			await booted.rebuild();
 			await booted.until(async () => (await history(booted)).length === 1);
-			expect((await state(booted)).close).to.deep.equal(
+			expect((await single(booted)).close).to.deep.equal(
 				waiting(channelId, { at: clock.ms, now: clock.ms })
 			);
 			expect(await start(booted, channelId)).to.include({ phase: 'waiting' });
@@ -735,7 +734,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			await settle();
 			booted.node.peers.splice(0);
 			says(booted, channelId, 'SHUTTING_DOWN');
-			expect((await state(booted)).close).to.deep.equal(
+			expect((await single(booted)).close).to.deep.equal(
 				waiting(channelId, { reason: 'PEER_UNREACHABLE' })
 			);
 			await booted.until(() => asked.length > 0);
@@ -749,7 +748,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			const channelId = asset(booted, 2);
 			await start(booted, channelId);
 			const reason = async (): Promise<unknown> =>
-				(await state(booted)).close?.reason;
+				(await single(booted)).close?.reason;
 			expect(await reason()).to.equal(null);
 			expect(asked).to.deep.equal([]);
 			const [peer] = booted.node.peers.splice(0);
@@ -806,42 +805,42 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				});
 			// The other side is not needed any more.
 			booted.node.peers.splice(0);
-			expect((await state(booted)).close).to.deep.equal(said({}));
+			expect((await single(booted)).close).to.deep.equal(said({}));
 			booted.chain.blocks = {};
 			await block(booted, 121);
-			expect((await state(booted)).close).to.deep.equal(
+			expect((await single(booted)).close).to.deep.equal(
 				said({ confirmations: 0 })
 			);
 			booted.chain.blocks[txid] = 122;
 			await block(booted, 122);
-			expect((await state(booted)).close).to.deep.equal(
+			expect((await single(booted)).close).to.deep.equal(
 				said({ confirmations: 1 })
 			);
 			// Its block is gone, and comes back later.
 			booted.chain.blocks[txid] = 0;
 			await block(booted, 123);
-			expect((await state(booted)).close).to.deep.equal(
+			expect((await single(booted)).close).to.deep.equal(
 				said({ confirmations: 0 })
 			);
 			booted.chain.blocks[txid] = 124;
 			await block(booted, 128);
-			expect((await state(booted)).close).to.deep.equal(
+			expect((await single(booted)).close).to.deep.equal(
 				said({ confirmations: 5 })
 			);
 			booted.chain.blocks[txid] = 0;
 			await block(booted, 129);
-			expect((await state(booted)).close).to.deep.equal(
+			expect((await single(booted)).close).to.deep.equal(
 				said({ confirmations: 0 })
 			);
 			booted.chain.blocks[txid] = 130;
 			await block(booted, 135);
-			expect((await state(booted)).close).to.deep.equal(
+			expect((await single(booted)).close).to.deep.equal(
 				said({ confirmations: 6 })
 			);
 			// The engine names it to the host with the sixth block above its own.
 			for (const height of [136, 137]) {
 				await block(booted, height);
-				expect(await state(booted)).to.deep.include({
+				expect(await single(booted)).to.deep.include({
 					channel: { channelId, state: 'closing', held: false, closing: true },
 					othersClosing: 0,
 					close: said({ confirmations: 7 })
@@ -850,7 +849,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			takenIn(hostStore(booted.rows), channelId, attempt, txid);
 			await block(booted, 138);
 			const over = said({ phase: 'done', confirmations: 7 });
-			expect(await state(booted)).to.deep.include({
+			expect(await single(booted)).to.deep.include({
 				unit: null,
 				channel: null,
 				othersClosing: 0,
@@ -868,7 +867,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			});
 			await block(booted, 139);
 			expect(await start(booted, channelId)).to.deep.equal(over);
-			expect((await state(booted)).channel).to.equal(null);
+			expect((await single(booted)).channel).to.equal(null);
 			expect(booted.node.closed).to.have.length(1);
 		});
 
@@ -1043,11 +1042,11 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			says(booted, channelId, 'NEGOTIATING_CLOSING');
 			clock.ms += 7_000;
 			await block(booted, 122);
-			expect((await state(booted)).close).to.deep.equal(
+			expect((await single(booted)).close).to.deep.equal(
 				waiting(channelId, { at: clock.ms, now: clock.ms })
 			);
 			bothSign(booted, channelId, [330n, 330n, 8_986n, 9_670n]);
-			expect((await state(booted)).close).to.include({
+			expect((await single(booted)).close).to.include({
 				phase: 'confirming',
 				sats: 9_670,
 				feeSats: 0,
@@ -1069,14 +1068,14 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			booted.chain.blocks = {};
 			await block(booted, 121);
 			const none = { txid: null, sats: null, feeSats: null };
-			expect((await state(booted)).close).to.include({
+			expect((await single(booted)).close).to.include({
 				phase: 'confirming',
 				...none
 			});
 			booted.chain.blocks[second.txid] = 122;
 			await block(booted, 122);
 			expect(kept(booted)).to.include({ txid: second.txid, sats: 8_302 });
-			expect((await state(booted)).close).to.include({
+			expect((await single(booted)).close).to.include({
 				txid: second.txid,
 				sats: 8_302,
 				feeSats: 2 * FEE,
@@ -1089,7 +1088,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			expect(await booted.get('/info')).to.deep.include({ failing: [] });
 			booted.chain.blocks[first.txid] = 124;
 			await block(booted, 124);
-			expect((await state(booted)).close).to.include({
+			expect((await single(booted)).close).to.include({
 				txid: first.txid,
 				sats: 8_986,
 				feeSats: FEE,
@@ -1142,13 +1141,13 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				booted.chain.blocks = { [txid]: 121 };
 				await block(booted, 127);
 				const said = { units: '0', sats, feeSats, txid, confirmations: 7 };
-				expect((await state(booted)).close).to.include({
+				expect((await single(booted)).close).to.include({
 					phase: 'confirming',
 					...said
 				});
 				takenIn(hostStore(booted.rows), channelId, attempt, txid);
 				await block(booted, 128);
-				expect((await state(booted)).channel).to.equal(null);
+				expect((await single(booted)).channel).to.equal(null);
 				expect((await history(booted))[0]).to.include({
 					phase: 'done',
 					...said
@@ -1170,7 +1169,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				txid,
 				confirmations: 7
 			});
-			expect(await state(booted)).to.include({ channel: null, close: null });
+			expect(await single(booted)).to.include({ channel: null, close: null });
 			await block(booted, 122);
 			expect(await history(booted)).to.have.length(1);
 		});
@@ -1181,7 +1180,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				const channelId = asset(booted, 2);
 				await start(booted, channelId);
 				says(booted, channelId, 'CLOSED');
-				expect((await state(booted)).close).to.include({
+				expect((await single(booted)).close).to.include({
 					phase: 'confirming',
 					units: '600',
 					sats: null,
@@ -1250,7 +1249,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			const channelId = asset(booted, 2, { units: [0n, 1000n] });
 			says(booted, channelId, 'FORCE_CLOSED');
 			await block(booted, 121);
-			expect((await state(booted)).close).to.deep.equal(
+			expect((await single(booted)).close).to.deep.equal(
 				forced(channelId, { units: '0' })
 			);
 			await block(booted, 122);
@@ -1259,10 +1258,10 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			booted.node.getChannelManager = (): object => ({
 				assetOpeningCollateral: (): object => ({ funded: true, payoutSpent })
 			});
-			expect((await state(booted)).channel).to.include({ closing: true });
+			expect((await single(booted)).channel).to.include({ closing: true });
 			payoutSpent = true;
 			await block(booted, 123);
-			expect((await state(booted)).channel).to.equal(null);
+			expect((await single(booted)).channel).to.equal(null);
 			expect((await history(booted))[0]).to.include({
 				phase: 'done',
 				sats: 10_000,
@@ -1272,7 +1271,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			// A restart has no word of the engine's on it at first.
 			payoutSpent = false;
 			await booted.rebuild();
-			expect((await state(booted)).channel).to.equal(null);
+			expect((await single(booted)).channel).to.equal(null);
 			expect((await history(booted)).length).to.equal(1);
 		});
 
@@ -1291,12 +1290,12 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				}
 				says(booted, channelId, 'FORCE_CLOSED');
 				await block(booted, 122);
-				expect((await state(booted)).close).to.deep.equal(forced(channelId));
+				expect((await single(booted)).close).to.deep.equal(forced(channelId));
 				expect(await start(booted, channelId)).to.deep.equal(forced(channelId));
 				Object.assign(booted.node.channels[0].info, { closeRecovered: true });
 				await block(booted, 123);
 				expect((await history(booted))[0]).to.include({ phase: 'done' });
-				expect(await state(booted)).to.include({ channel: null, close: null });
+				expect(await single(booted)).to.include({ channel: null, close: null });
 				// The one close that anybody asked for was one of both sides.
 				expect(booted.node.closed.map(([kind]) => kind)).to.deep.equal([
 					'close'
@@ -1322,7 +1321,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				units: '600',
 				sats: 10_000
 			});
-			expect(await state(booted)).to.include({ channel: null, close: null });
+			expect(await single(booted)).to.include({ channel: null, close: null });
 		});
 
 		/** Closed alone, with no units at this side and `sats` of bitcoin, and what the wallet says of it at once. */
@@ -1341,7 +1340,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			says(booted, channelId, 'FORCE_CLOSED');
 			await block(booted, 120 + seed);
 			const { phase, sats: back } = (await check(booted, channelId)).close!;
-			const shown = await state(booted);
+			const shown = await single(booted);
 			expect(shown.othersClosing + (shown.channel ? 1 : 0)).to.equal(
 				phase === 'done' ? 0 : 1
 			);
@@ -1436,12 +1435,19 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			for (const [n, each] of (states as ChannelRow['state'][]).entries())
 				plain(booted, 2 + n, { state: each });
 			await block(booted, 121);
-			expect(await state(booted)).to.deep.include({
+			expect(await single(booted)).to.deep.include({
 				unit: 'bitcoin',
-				othersClosing: 0,
+				// The one whose close is being agreed.
+				othersClosing: 1,
 				close: null
 			});
-			expect(await history(booted)).to.deep.equal([]);
+			// It never had to do with the asset.
+			expect(await booted.refused(`/history?unit=${ASSET}`)).to.include({
+				code: 'ASSET_UNKNOWN'
+			});
+			expect(
+				await booted.get<AssetExtensionHistory>('/history?unit=bitcoin')
+			).to.deep.include({ rows: [] });
 			expect(booted.log).to.deep.equal([]);
 		});
 
@@ -1490,7 +1496,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 					phase,
 					sats: phase === 'done' ? 0 : sats
 				});
-				expect((await state(booted)).channel === null).to.equal(
+				expect((await single(booted)).channel === null).to.equal(
 					phase === 'done'
 				);
 			}
@@ -1546,7 +1552,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				rows.find(({ id }) => id === channelId)!;
 			expect(of(home)).to.include({ phase: 'done', sats: 1_500 });
 			expect(of(paying)).to.include({ phase: 'forced', sats: 1_000 });
-			expect((await state(booted)).channel).to.include({ channelId: paying });
+			expect((await single(booted)).channel).to.include({ channelId: paying });
 		});
 
 		it('says so too of one that was closing together, and of one that closed before this version looked, once and for good', async () => {
@@ -1570,7 +1576,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				expect(rows.map(({ id }) => id)).to.have.members([asked, before]);
 				for (const row of rows)
 					expect(row).to.include({ phase: 'done', units: '0', sats: 0 });
-				expect(await state(booted)).to.include({
+				expect(await single(booted)).to.include({
 					channel: null,
 					close: null,
 					othersClosing: 0
@@ -1593,7 +1599,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			): Promise<Partial<AssetExtensionClose> | string> => {
 				says(booted, channelId, engine);
 				await block(booted, ++height);
-				const { channel } = await state(booted);
+				const { channel } = await single(booted);
 				const { close } = await check(booted, channelId);
 				if (!close) return channel!.state;
 				expect(channel === null).to.equal(close.phase === 'done');
@@ -1642,7 +1648,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			// For good now, whatever a start says at first.
 			says(booted, channelId, 'NORMAL');
 			await block(booted, 128);
-			expect((await state(booted)).channel).to.equal(null);
+			expect((await single(booted)).channel).to.equal(null);
 		});
 
 		it('leaves one that closed during its switch to the switch, however little it held', async () => {
@@ -1665,7 +1671,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			says(booted, channelId, 'FORCE_CLOSED');
 			await block(booted, 121);
 			expect(await history(booted)).to.deep.equal([]);
-			expect((await state(booted)).channel).to.include({ channelId });
+			expect((await single(booted)).channel).to.include({ channelId });
 		});
 
 		it('keeps no row of one that was over before this version looked, nor of one that closed during its switch', async () => {
@@ -1697,7 +1703,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 			});
 			await block(booted, 121);
 			expect(await history(booted)).to.deep.equal([]);
-			expect(await state(booted)).to.deep.include({ close: null });
+			expect(await single(booted)).to.deep.include({ close: null });
 		});
 	});
 
@@ -1715,7 +1721,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 				({ step }) => step === 'close'
 			)
 		);
-		expect((await state(booted)).close).to.deep.equal(
+		expect((await single(booted)).close).to.deep.equal(
 			waiting(channelId, { at: null })
 		);
 		expect(await start(booted, channelId)).to.deep.equal(

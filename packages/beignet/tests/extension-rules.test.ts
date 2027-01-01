@@ -6,11 +6,12 @@ import {
 	allRows,
 	asset,
 	boot,
+	type Booted,
+	type ChannelRow,
 	engineFits,
 	newRows,
 	PRIMARY,
-	type Booted,
-	type ChannelRow
+	switchPath
 } from './extension-harness';
 import {
 	goesOn,
@@ -95,7 +96,7 @@ describe("a regtest wallet with mainnet's rules, by @doberge/beignet/extension",
 			for (const holds of ['bitcoin', 'asset'] as const) {
 				const old = await up(holds);
 				const to = holds === 'asset' ? 'bitcoin' : ASSET_HEX;
-				expect(await old.booted.get(`/switch?to=${to}`)).to.include({
+				expect(await old.booted.get(switchPath(to, ASSET_HEX))).to.include({
 					can: false,
 					reason: 'WALLET_OUTDATED'
 				});

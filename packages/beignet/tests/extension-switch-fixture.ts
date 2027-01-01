@@ -28,14 +28,15 @@ import {
 import {
 	asset,
 	boot,
+	type Booted,
+	type ChannelRow,
 	newRows,
 	plain,
 	PRIMARY,
+	type Rows,
 	SOME_TXID,
 	viewOf,
-	type Booted,
-	type ChannelRow,
-	type Rows
+	wayTo
 } from './extension-harness';
 import { FUNDED_ASSET } from './lightning-fakes';
 
@@ -155,7 +156,6 @@ export interface Attempt {
 	/** The engine has adopted it, and the host has still to take it over. */
 	behind?: true;
 }
-const RECORD = 'stand-in';
 const RUNNING: readonly string[] = ['pending', 'released', 'funded'];
 /** What the real host keeps of an attempt that this side agreed to. */
 const recordOf = (
@@ -209,9 +209,9 @@ const refusal = (
 	});
 
 /**
- * The host of a switch in the place of the real one, which switches one
- * channel. Its record is in the wallet's database, as the real one's is; what
- * the engine and the primary know outlives the daemon.
+ * The host of a switch in the place of the real one, for one channel. Its
+ * record is in the wallet's database, as the real one's is; what the engine and
+ * the primary know outlives the daemon.
  */
 export class StandIn {
 	/** The targets it was asked about, without the primary. */
@@ -260,13 +260,27 @@ export class StandIn {
 	};
 	private made = 0;
 	private readonly channelId: Buffer;
+	private readonly record: string;
 
 	constructor(
-		private readonly life: Life,
+		private readonly life: Pick<Life, 'rows' | 'over'>,
 		private readonly clock: { ms: number },
-		private readonly channel: ChannelRow
+		public channel: ChannelRow,
+		/** Its place among those of one wallet: no two have an ID in common. */
+		private readonly place = 0,
+		/** The asset that its channel holds, for a way back. */
+		public holds: Buffer = FUNDED_ASSET
 	) {
 		this.channelId = channel.channelId;
+		this.record = `stand-in${place || ''}`;
+	}
+
+	isFor(channelId: Buffer): boolean {
+		return channelId.equals(this.channelId);
+	}
+	/** The asset that a switch to `to` trades. */
+	private assetOf(to: string): Buffer {
+		return to === 'bitcoin' ? this.holds : bytes(to);
 	}
 
 	runs(service: unknown): this {
@@ -276,7 +290,9 @@ export class StandIn {
 
 	/** The oldest first. */
 	private get all(): Attempt[] {
-		return JSON.parse(viewOf(this.life.rows).get(RECORD) ?? '[]') as Attempt[];
+		return JSON.parse(
+			viewOf(this.life.rows).get(this.record) ?? '[]'
+		) as Attempt[];
 	}
 	get newest(): Attempt | undefined {
 		return this.all.at(-1);
@@ -287,7 +303,7 @@ export class StandIn {
 		const rows = viewOf(this.life.rows);
 		const others = this.all.filter((each) => each.attempt !== attempt.attempt);
 		rows.transaction(() => {
-			rows.set(RECORD, JSON.stringify([...others, attempt]));
+			rows.set(this.record, JSON.stringify([...others, attempt]));
 			if (attempt.agreed)
 				rows.set(
 					`ln/${conversionAttemptKey(attempt.attempt)}`,
@@ -362,7 +378,7 @@ export class StandIn {
 				declines.code ?? BeignetLightningErrorCode.ConversionRefused,
 				declines
 			);
-		const id = String(++this.made).padStart(64, 'e');
+		const id = String(++this.made).padStart(64, 'edcb'[this.place]);
 		const seconds = Math.floor(clock.ms / 1000) + 120;
 		this.given = { id, channelId, to, ends: seconds * 1000, used: false };
 		const feeratePerKw = Math.ceil(250 * feeRate);
@@ -371,7 +387,7 @@ export class StandIn {
 			peer: bytes(PRIMARY),
 			channelId,
 			direction: asked ? 'to-asset' : 'to-bitcoin',
-			assetId: FUNDED_ASSET,
+			assetId: this.assetOf(to),
 			rate: { coefficient: 1_000_000_000n, scale: 0 },
 			feeratePerKw,
 			feeSats: BigInt(feeratePerKw * 3),
@@ -415,7 +431,9 @@ export class StandIn {
 		});
 		if (goes === 'refused') throw failed;
 		const agreed = goes !== 'reserved';
-		const attempt = hex(Buffer.alloc(32, 0xa0 + this.starts.length));
+		const attempt = hex(
+			Buffer.alloc(32, 0xa0 + 0x10 * this.place + this.starts.length)
+		);
 		this.write({
 			attempt,
 			quoteId: id,
@@ -487,7 +505,7 @@ export class StandIn {
 					quoteId: bytes(newest.quoteId),
 					reason: PEER_TEXT,
 					trade: {
-						assetId: FUNDED_ASSET,
+						assetId: this.assetOf(to),
 						...this.tradeOf(to).exact,
 						feeSats: BigInt(FEE_SATS),
 						rate: { coefficient: 1_000_000_000n, scale: 0 },
@@ -520,7 +538,7 @@ export class StandIn {
 		const rows = viewOf(this.life.rows);
 		for (const { key } of rows.list(`ln/${conversionAttemptKey('')}`))
 			rows.delete(key);
-		rows.delete(RECORD);
+		rows.delete(this.record);
 	}
 
 	/** What the engine and the host make at their start of what they find. */
@@ -528,7 +546,7 @@ export class StandIn {
 		// The engine names one that ended early only while it runs, and after that
 		// the one before it.
 		viewOf(this.life.rows).set(
-			RECORD,
+			this.record,
 			JSON.stringify(this.all.filter(({ agreed }) => agreed))
 		);
 		const { newest } = this;
@@ -542,7 +560,34 @@ export class StandIn {
 	}
 }
 
-const STAND_INS = new WeakMap<object, StandIn>();
+const STAND_INS = new WeakMap<object, StandIn[]>();
+/** Has a stand-in switch one more channel of a wallet, whose listing has its word from then on. */
+export const standInFor = (
+	{
+		node,
+		life,
+		clock
+	}: Pick<Booted, 'node'> & {
+		life: Pick<Life, 'rows' | 'over'>;
+		clock: { ms: number };
+	},
+	channel: ChannelRow,
+	holds?: Buffer
+): StandIn => {
+	const all = STAND_INS.get(node) ?? [];
+	const standIn = new StandIn(life, clock, channel, all.length, holds);
+	STAND_INS.set(node, [...all, standIn]);
+	says(standIn, channel);
+	return standIn;
+};
+/** Puts the word of a stand-in in the listing of its channel. */
+export const says = (standIn: StandIn, channel: ChannelRow): void => {
+	standIn.channel = channel;
+	Object.defineProperty(channel, 'conversion', {
+		configurable: true,
+		get: () => standIn.listed()
+	});
+};
 const CALLS = [
 	'canConvert',
 	'quoteConversion',
@@ -556,11 +601,20 @@ export const standInHosts = (): (() => void) => {
 		unknown
 	>;
 	const real = CALLS.map((name) => host[name]);
-	for (const name of CALLS)
+	CALLS.forEach((name, index) => {
 		host[name] = function (this: { node: object }, ...args: never[]): unknown {
-			const standIn = STAND_INS.get(this.node)!.runs(this);
+			const all = STAND_INS.get(this.node);
+			if (!all)
+				return (real[index] as (...given: never[]) => unknown).apply(
+					this,
+					args
+				);
+			const [asked] = args as unknown as [Buffer | { channelId: Buffer }];
+			const id = Buffer.isBuffer(asked) ? asked : asked.channelId;
+			const standIn = (all.find((each) => each.isFor(id)) ?? all[0]).runs(this);
 			return (standIn[name] as (...given: never[]) => unknown)(...args);
 		};
+	});
 	return () =>
 		CALLS.forEach((name, index) => {
 			host[name] = real[index];
@@ -622,13 +676,8 @@ export const openWallet = async (
 		else plain(booted, 2, LISTED);
 	}
 	const channel = booted.channels[0];
-	const standIn = after?.standIn ?? new StandIn(life, clock, channel);
-	if (!after) {
-		STAND_INS.set(booted.node, standIn);
-		Object.defineProperty(channel, 'conversion', {
-			get: () => standIn.listed()
-		});
-	}
+	const standIn =
+		after?.standIn ?? standInFor({ node: booted.node, life, clock }, channel);
 	booted.wallet.feeEstimates = {
 		...booted.wallet.feeEstimates,
 		timestamp: Date.now()
@@ -661,7 +710,7 @@ export const quote = (
 	to: string,
 	more: object = {}
 ): Promise<AssetExtensionSwitchQuote> =>
-	wallet.post('/switch/quote', { to, ...more });
+	wallet.post('/switch/quote', { ...wayTo(to), ...more });
 export const start = (
 	wallet: Wallet,
 	{ quoteId }: { quoteId: string }

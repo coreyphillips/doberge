@@ -31,6 +31,7 @@ import type { StoredHtlc } from '../src/lightning-dual-update-state';
 import { AssetRecoveryService } from '../src/lightning-recovery-service';
 import { AssetLightningService } from '../src/lightning-service';
 import {
+	fakeOrdinaryChannel,
 	fakeProfileChannel,
 	FUNDED,
 	FUNDED_ASSET,
@@ -312,13 +313,14 @@ export interface Booted {
 /** Waits up to five seconds for something to become true. */
 export const until = async (
 	what: () => boolean | Promise<boolean>,
-	name = 'it'
+	name = 'it',
+	seconds = 5
 ): Promise<void> => {
-	for (let i = 0; i < 1000; i++) {
+	for (let i = 0; i < 200 * seconds; i++) {
 		if (await what()) return;
 		await new Promise((resolve) => setTimeout(resolve, 5));
 	}
-	throw new Error(`${name} did not come true in five seconds`);
+	throw new Error(`${name} did not come true in ${seconds} seconds`);
 };
 
 export const PRIMARY = KEY.toString('hex');
@@ -516,7 +518,10 @@ export const unnamed = (assetId: string): object => ({
 	source: null
 });
 
-/** A bitcoin channel of the wallet's, as the engine lists it. */
+/**
+ * A bitcoin channel of the wallet's, as the engine lists it. It is of the kind
+ * that can switch: the node gives no raw channel for it.
+ */
 export const plain = (
 	booted: Pick<Booted, 'channels'>,
 	seed: number,
@@ -530,6 +535,28 @@ export const plain = (
 		...row
 	});
 	return channelId.toString('hex');
+};
+/** From what a switch of the tests goes: back to bitcoin from the one asset that they hold, and else from bitcoin. */
+export const wayTo = (
+	to: string,
+	held = FUNDED_ASSET.toString('hex')
+): { from: string; to: string } => ({
+	from: to === 'bitcoin' ? held : 'bitcoin',
+	to
+});
+export const switchPath = (...given: Parameters<typeof wayTo>): string => {
+	const { from, to } = wayTo(...given);
+	return `/switch?from=${from}&to=${to}`;
+};
+/** An ordinary bitcoin channel, which never switches: the engine has a raw one for it. */
+export const ordinary = (
+	booted: Pick<Booted, 'channels' | 'node'>,
+	seed: number,
+	row: Partial<ChannelRow> = {}
+): string => {
+	const { peerPubkey = PRIMARY } = row;
+	booted.node.channels.push(fakeOrdinaryChannel(seed, peerPubkey));
+	return plain(booted, seed, row);
 };
 /** The features a node states, by their bits. */
 export const features = (...bits: number[]): object => ({

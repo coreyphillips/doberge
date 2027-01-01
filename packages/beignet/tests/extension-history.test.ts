@@ -29,6 +29,7 @@ import {
 	WAITS,
 	type Wallet
 } from './extension-payments-fixture';
+import { single } from './extension-single';
 
 type Row = AssetExtensionHistory['rows'][number];
 
@@ -57,6 +58,7 @@ const switched = (number: number, more: object = {}): object => ({
 	gives: { sats: 6_000 },
 	gets: { assetId: HELD, units: '600' },
 	feeSats: 300,
+	to: HELD,
 	...more
 });
 /** The close of a channel, long over. */
@@ -163,7 +165,8 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 	const page = (
 		booted: Pick<Booted, 'get'>,
 		query = ''
-	): Promise<AssetExtensionHistory> => booted.get(`/history${query}`);
+	): Promise<AssetExtensionHistory> =>
+		booted.get(`/history?unit=${HELD}${query}`);
 	const receive = async (
 		wallet: Wallet,
 		description?: string
@@ -184,7 +187,7 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 		const { bolt11, preimage } = invoiceFor(wallet, 1_499_900n, seed);
 		const { quoteId, totalUnits } = await wallet.post<AssetExtensionSendQuote>(
 			'/send/quote',
-			{ request: bolt11 }
+			{ assetId: HELD, request: bolt11 }
 		);
 		return {
 			...(await wallet.post<AssetExtensionSend>('/send', {
@@ -206,7 +209,7 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 		do {
 			const { rows, next: then }: AssetExtensionHistory = await page(
 				booted,
-				`?limit=${limit}${next ? `&before=${next}` : ''}`
+				`&limit=${limit}${next ? `&before=${next}` : ''}`
 			);
 			expect(rows.length).to.be.at.most(limit);
 			seen.push(...ids(rows));
@@ -335,17 +338,22 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 		const asked = await receive(wallet);
 		const { rows: all } = await page(wallet);
 		expect(ids(all)).to.deep.equal([asked.quoteId, id(2), id(1)]);
-		// Rows of a version that wrote neither where the fee came from, nor its
-		// rate, nor how long a reason had stood.
+		// Rows of a version that wrote neither what the channel held before, nor
+		// where the fee came from, nor its rate, nor how long a reason had stood.
 		expect(all[2]).to.deep.equal({
 			...switched(1),
+			from: 'bitcoin',
 			feeFromBalanceSats: null,
 			satPerVbyte: null,
 			since: null,
 			unit: unnamed(HELD)
 		});
-		expect(all[1]).to.include({ phase: 'returned', assetId: null });
-		expect(all[1]).to.deep.include({ unit: null });
+		// Nor the asset of one that came to nothing.
+		expect(all[1]).to.deep.include({
+			phase: 'returned',
+			assetId: HELD,
+			unit: unnamed(HELD)
+		});
 	});
 
 	it('gives as many rows as asked for, a hundred at most', async () => {
@@ -356,12 +364,12 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 		expect(first.rows).to.have.length(100);
 		expect(first.rows[0].id).to.equal(id(101));
 		expect(first.next).to.be.a('string');
-		const last = await page(booted, `?before=${first.next}`);
+		const last = await page(booted, `&before=${first.next}`);
 		expect(ids(last.rows)).to.deep.equal([id(1)]);
 		expect(last.next).to.equal(null);
 		// A page that ends with the last row says so.
-		expect((await page(booted, '?limit=100&before=101')).next).to.equal(null);
-		expect((await page(booted, '?limit=1')).rows).to.have.length(1);
+		expect((await page(booted, '&limit=100&before=101')).next).to.equal(null);
+		expect((await page(booted, '&limit=1')).rows).to.have.length(1);
 		for (const query of [
 			'limit=0',
 			'limit=101',
@@ -376,7 +384,7 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 			'before=x',
 			`before=${'9'.repeat(40)}`
 		]) {
-			const refused = await booted.refused(`/history?${query}`);
+			const refused = await booted.refused(`/history?unit=${HELD}&${query}`);
 			expect(refused, query).to.include({
 				code: 'INVALID_PARAMS',
 				status: 400
@@ -426,11 +434,11 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 			write(rows, 1, invoiced(1, 'waiting'), true);
 			for (let n = 2; n <= 2_000; n++) write(rows, n);
 			const wallet = await up(rows);
-			const { rows: some, next } = await page(wallet, '?limit=1&before=4');
+			const { rows: some, next } = await page(wallet, '&limit=1&before=4');
 			expect(ids(some)).to.deep.equal([id(3)]);
 			for (let i = 0; i < 3; i++) await receive(wallet);
 			expect(kept(rows)).to.not.include(3);
-			const rest = await page(wallet, `?before=${next}`);
+			const rest = await page(wallet, `&before=${next}`);
 			expect(ids(rest.rows)).to.deep.equal([id(1)]);
 			expect(rest.next).to.equal(null);
 		});
@@ -504,10 +512,10 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 				const { bolt11, paymentHash } = invoiceFor(wallet, 1_499_900n, 0x41);
 				const next = await restarted(wallet);
 				for (const [route, body] of [
-					['/history'],
+					[`/history?unit=${HELD}`],
 					[`/send?paymentHash=${paymentHash}`],
 					[`/receive?paymentHash=${asked.paymentHash}`],
-					['/send/quote', { request: bolt11 }],
+					['/send/quote', { assetId: HELD, request: bolt11 }],
 					['/send', { quoteId: 'ab'.repeat(32), maxUnits: '1' }],
 					['/receive', { quoteId: asked.quoteId }]
 				] as [string, object?][])
@@ -516,7 +524,7 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 						status: 500
 					});
 				// The rest of the module goes on, and /info names the step.
-				expect(await next.get('/state')).to.include({ othersClosing: 0 });
+				expect(await single(next)).to.include({ othersClosing: 0 });
 				await next.until(async () => {
 					const { failing } = await next.get<{
 						failing: { step: string; code: string }[];
@@ -538,7 +546,7 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 			away = true;
 			const lookup = `/receive?paymentHash=${asked.paymentHash}`;
 			for (const route of [
-				'/history',
+				`/history?unit=${HELD}`,
 				lookup,
 				`/send?paymentHash=${asked.paymentHash}`
 			])

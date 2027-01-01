@@ -1,16 +1,21 @@
 import { expect } from 'chai';
-import type { AssetExtensionOffer } from '../src/extension';
+import type {
+	AssetExtensionOffer,
+	AssetExtensionState
+} from '../src/extension';
 import type { AssetExtensionCode } from '../src/extension-codes';
 import {
 	asset,
+	type ChannelRow,
 	engineFits,
 	plain,
 	PRIMARY,
 	unnamed,
 	viewOf,
-	type ChannelRow
+	wayTo
 } from './extension-harness';
 import {
+	HELD,
 	invoiceFor,
 	openWallet,
 	type Wallet
@@ -81,6 +86,7 @@ const WAYS: [
 		({ p }): [string, object] => [
 			'/send/quote',
 			{
+				assetId: HELD,
 				request: invoiceFor({ clock: { ms: p.clock.now } }, 5_000_000n, 0x41)
 					.bolt11
 			}
@@ -90,13 +96,13 @@ const WAYS: [
 		'to switch to the asset',
 		'bitcoin',
 		1_000_000,
-		(): [string, object] => ['/switch/quote', { to: ASSET }]
+		(): [string, object] => ['/switch/quote', wayTo(ASSET)]
 	],
 	[
 		'to switch to bitcoin',
 		'asset',
 		1_000_000,
-		(): [string, object] => ['/switch/quote', { to: 'bitcoin' }]
+		(): [string, object] => ['/switch/quote', wayTo('bitcoin')]
 	]
 ];
 
@@ -120,7 +126,11 @@ describe('a wallet and its primary, both by @doberge/beignet/extension', functio
 		undo();
 	});
 
-	const pair = async (holds: 'bitcoin' | 'asset'): Promise<Pair> => {
+	const pair = async (
+		holds: 'bitcoin' | 'asset',
+		/** Of their channel, where it is another one, as the wallet has it. */
+		bitcoin: Partial<ChannelRow> = {}
+	): Promise<Pair> => {
 		const p = await primaryUp();
 		running.push(p);
 		await put(p, stock);
@@ -136,17 +146,31 @@ describe('a wallet and its primary, both by @doberge/beignet/extension', functio
 		if (holds === 'asset')
 			asset(p, 2, { units: [600_000n, 400_000n], row: CHANNEL });
 		else {
-			plain(p, 2, { ...CHANNEL, isOpener: false });
-			plain(wallet, 2, OPENED);
+			const row = { ...OPENED, ...bitcoin };
+			plain(wallet, 2, row);
+			plain(p, 2, {
+				...CHANNEL,
+				...bitcoin,
+				localBalanceMsat: row.remoteBalanceMsat,
+				remoteBalanceMsat: row.localBalanceMsat,
+				isOpener: false
+			});
 		}
 		return { p, wallet };
 	};
-	/** What the two send each other goes across from here on. */
-	const joined = ({ p, wallet }: Pair): void => {
+	/** What the two send each other goes across from here on, and the wallet has read what is offered. */
+	const joined = async ({ p, wallet }: Pair): Promise<void> => {
+		// It asks by itself as it starts, when nobody answers here yet.
+		await wallet.until(
+			async () =>
+				(await wallet.get<AssetExtensionState>('/state')).offers?.at !== null,
+			'the first answer about what is offered'
+		);
 		relayDiscovery(
 			{ node: wallet.node, key: WALLET },
 			{ node: p.node, key: PRIMARY }
 		);
+		await wallet.get('/assets');
 	};
 	const limits = (
 		most: number,
@@ -162,7 +186,7 @@ describe('a wallet and its primary, both by @doberge/beignet/extension', functio
 			const both = await pair(holds);
 			const { p, wallet } = both;
 			await p.offer(offerOf());
-			joined(both);
+			await joined(both);
 			expect(await wallet.get('/assets'), name).to.deep.equal([
 				{
 					...unnamed(ASSET),
@@ -183,6 +207,35 @@ describe('a wallet and its primary, both by @doberge/beignet/extension', functio
 		}
 	});
 
+	it('leave a wallet room to be paid for most of the channel, however little it brought', async () => {
+		for (const sats of [10_000n, 20_000n, 150_000n]) {
+			const both = await pair('bitcoin', {
+				fundingSatoshis: 300_000n,
+				localBalanceMsat: 1_000n * sats,
+				remoteBalanceMsat: 300_000_000n - 1_000n * sats
+			});
+			const { p, wallet } = both;
+			const { feeEstimates } = wallet.wallet;
+			wallet.wallet.feeEstimates = { ...feeEstimates, fast: 2 };
+			await p.offer(
+				offerOf({ room: { sharePpm: 500_000, maxUnits: '5000000' } })
+			);
+			await joined(both);
+			const { getsAbout, receiveUnits } = await wallet.post<{
+				getsAbout: { units: string };
+				receiveUnits: string;
+			}>('/switch/quote', wayTo(ASSET));
+			// A unit is worth a sat here. The fee and what the channel keeps go off.
+			const bought = Number(getsAbout.units);
+			expect(bought).to.be.within(1, Number(sats));
+			// Seven eighths of the channel, less half of what the wallet bought.
+			expect(Number(receiveUnits)).to.be.closeTo(
+				(7 * 300_000) / 8 - bought / 2,
+				1
+			);
+		}
+	});
+
 	it('agree on why one of them gets no quote', async () => {
 		for (const [name, holds, units, ask] of WAYS) {
 			const both = await pair(holds);
@@ -195,13 +248,13 @@ describe('a wallet and its primary, both by @doberge/beignet/extension', functio
 				conversion: AssetExtensionCode = payment,
 				details?: object
 			): Promise<void> => {
-				joined(both);
+				await joined(both);
 				const { code, details: told } = await wallet.refused(...ask(both));
 				expect(code, name).to.equal(units === 5_000 ? payment : conversion);
 				expect(told, `${name}: ${code}`).to.deep.equal(details);
 			};
 			const quotes = async (): Promise<void> => {
-				joined(both);
+				await joined(both);
 				expect(await wallet.post(...ask(both)), name).to.have.property(
 					'quoteId'
 				);
@@ -211,8 +264,9 @@ describe('a wallet and its primary, both by @doberge/beignet/extension', functio
 			await refused('PRIMARY_LIMIT', 'PRIMARY_SHORT');
 			// More than the wallet has goes before any limit of the primary's.
 			if (name === 'to pay') {
-				joined(both);
+				await joined(both);
 				const { code } = await wallet.refused('/send/quote', {
+					assetId: HELD,
 					request: invoiceFor(
 						{ clock: { ms: p.clock.now } },
 						500_000_000n,

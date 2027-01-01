@@ -6,7 +6,8 @@ import {
 	engineFits,
 	plain,
 	PRIMARY,
-	unnamed
+	unnamed,
+	viewOf
 } from './extension-harness';
 import {
 	again,
@@ -18,6 +19,7 @@ import {
 	WAITS,
 	type Wallet
 } from './extension-payments-fixture';
+import { single } from './extension-single';
 
 const DOLLAR = issued('Test dollar', { ticker: 'TUSD' }, 2);
 const PLAIN = issued('No metadata');
@@ -89,7 +91,7 @@ describe('what an asset is called, in @doberge/beignet/extension', function () {
 			return row;
 		});
 	const unit = async (wallet: Wallet): Promise<unknown> =>
-		(await wallet.get('/state')).unit;
+		(await single(wallet)).unit;
 	const pass = (wallet: Wallet): unknown =>
 		wallet.node.emit('block:processed', 121);
 	/** A pass has learned what the asset in the channel is called. */
@@ -101,6 +103,12 @@ describe('what an asset is called, in @doberge/beignet/extension', function () {
 		);
 	const away = (wallet: Wallet): Wallet['node']['peers'] =>
 		wallet.node.peers.splice(0);
+	/** The primary has just said what it offers: a pass asks it only what the asset in the channel is called. */
+	const listed = ({ rows, clock }: Wallet): void =>
+		viewOf(rows).set(
+			'app/1/offers',
+			JSON.stringify({ peer: PRIMARY, at: clock.ms, ids: [ID] })
+		);
 
 	it('is what the issuer wrote, with its price both ways and the time of it', async () => {
 		const wallet = await dollars();
@@ -143,6 +151,7 @@ describe('what an asset is called, in @doberge/beignet/extension', function () {
 
 	it('is learned of what the channel holds without anybody asking, and then never again', async () => {
 		const wallet = await dollars();
+		listed(wallet);
 		wallet.primary.asked = [];
 		pass(wallet);
 		await learned(wallet);
@@ -162,6 +171,7 @@ describe('what an asset is called, in @doberge/beignet/extension', function () {
 		const [offer] = wallet.primary.offers;
 		delete offer.says;
 		const asks = async (): Promise<string[]> => {
+			listed(wallet);
 			wallet.primary.asked = [];
 			pass(wallet);
 			// A pass that had something to ask has asked by then.
@@ -298,6 +308,8 @@ describe('what an asset is called, in @doberge/beignet/extension', function () {
 		expect(await assets(wallet)).to.have.length(3);
 		expect(kept()).to.have.length(100);
 		wallet.primary.offers.push({ assetId: DOLLAR.assetId, says: DOLLAR });
+		// A pass asked for it meanwhile, and heard that it is not offered.
+		wallet.clock.ms += HOUR;
 		pass(wallet);
 		await learned(wallet);
 		expect(await unit(wallet)).to.deep.equal(NAMED);
