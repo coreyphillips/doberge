@@ -37,6 +37,14 @@ together under one version.
   ([an app's own page](docs/beignet.md#an-apps-own-page-for-assets)). The
   extension refused such a database before. It still does, with `OLDER_RECORDS`,
   while the page has asset channels of its own, in rows under `l/`.
+- **A record that does not read stops what it is about, and nothing else.** One
+  stored quote or invoice that did not parse kept the daemon from starting while an
+  asset channel was open, and one act of the history stopped every payment and
+  every switch of the wallet. Now it is passed over, `/info` has the step `records`,
+  and the rest goes on ([what is left out](docs/beignet.md#the-extension-an-app-loads)).
+  - `createAssetLightningHost` takes `onUnreadable(key, error)` for the same, as do
+    `lightning.QuoteBook` and `lightning.AssetInvoiceBook`. Without it their calls
+    end as before. The `bind` of a host never throws over such a record any more.
 - **On mainnet a primary sells any number of assets, and a switch has no least
   amount of its own.** The 100,000 sats are gone, and with them `leastSats` of
   `GET /info`, of `GET /switch` and of a quote. `SWITCH_BELOW_LIMIT` now says that

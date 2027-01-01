@@ -1707,7 +1707,7 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 		});
 	});
 
-	it('still reads and closes where the wallet\u{2019}s own history does not, and says which step fails', async () => {
+	it('goes on where its own row does not read, in a row of its own, and /info says that one does not', async () => {
 		const booted = await up();
 		const channelId = asset(booted, 2);
 		await start(booted, channelId);
@@ -1718,15 +1718,36 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 		await booted.rebuild();
 		await booted.until(async () =>
 			(await booted.get<AssetExtensionInfo>('/info')).failing.some(
-				({ step }) => step === 'close'
+				({ step }) => step === 'records'
 			)
 		);
-		expect((await single(booted)).close).to.deep.equal(
-			waiting(channelId, { at: null })
-		);
-		expect(await start(booted, channelId)).to.deep.equal(
-			waiting(channelId, { at: null })
-		);
+		expect((await single(booted)).close).to.deep.equal(waiting(channelId));
+		expect(await start(booted, channelId)).to.deep.equal(waiting(channelId));
+		expect(
+			Object.keys(allRows(booted.rows)).filter((each) =>
+				each.includes('history/')
+			)
+		).to.have.length(2);
+		expect(allRows(booted.rows)[key]).to.equal('{');
+	});
+
+	it('is in no second row once it is over, where its own does not read', async () => {
+		const booted = await up();
+		const channelId = asset(booted, 2);
+		const { txid, attempt } = bothSign(booted, channelId);
+		takenIn(hostStore(booted.rows), channelId, attempt, txid);
+		await block(booted, 121);
+		const rows = (): string[] =>
+			Object.keys(allRows(booted.rows)).filter((each) =>
+				each.includes('history/')
+			);
+		const before = rows();
+		expect(before).to.have.length(1);
+		viewOf(booted.rows).set(before[0], '{');
+		await booted.rebuild();
+		await block(booted, 122);
+		await single(booted);
+		expect(rows()).to.deep.equal(before);
 	});
 
 	it('is the same for a primary, one channel at a time, and warns of nothing a wallet alone would lose', async () => {

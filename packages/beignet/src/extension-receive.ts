@@ -80,7 +80,7 @@ export class Receives {
 	private readonly making = new Map<string, Promise<Receive>>();
 
 	constructor(private readonly core: ExtensionCore) {
-		this.quotes = new Quotes(core.settings.now);
+		this.quotes = new Quotes(core.settings.now, core.history);
 	}
 
 	async quote({ body }: ExtensionRequest): Promise<AssetExtensionReceiveQuote> {
@@ -111,7 +111,7 @@ export class Receives {
 	find({ query }: ExtensionRequest): AssetExtensionReceive {
 		const hash = idOf('paymentHash', query.get('paymentHash'));
 		const act = this.acts().find(({ row }) => row.paymentHash === hash);
-		if (!act) throw new AssetRefusal('NOT_FOUND');
+		if (!act) throw this.core.history.none('NOT_FOUND');
 		return answerOf(this.core, act);
 	}
 

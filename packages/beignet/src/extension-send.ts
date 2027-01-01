@@ -149,7 +149,7 @@ export class Sends {
 	private readonly waiting = new Map<Send, (() => void)[]>();
 
 	constructor(private readonly core: ExtensionCore) {
-		this.quotes = new Quotes(core.settings.now);
+		this.quotes = new Quotes(core.settings.now, core.history);
 	}
 
 	async quote({ body }: ExtensionRequest): Promise<AssetExtensionSendQuote> {
@@ -192,7 +192,7 @@ export class Sends {
 	find({ query }: ExtensionRequest): AssetExtensionSend {
 		const hash = idOf('paymentHash', query.get('paymentHash'));
 		const act = this.acts().find(({ row }) => row.paymentHash === hash);
-		if (!act) throw new AssetRefusal('NOT_FOUND');
+		if (!act) throw this.core.history.none('NOT_FOUND');
 		return { ...answerOf(act), preimage: act.own.preimage ?? null };
 	}
 

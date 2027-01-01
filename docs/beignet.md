@@ -3465,6 +3465,13 @@ if (selectedId) {
   its channels hold. `maxIssuedQuotesPerPeer`, given to
   `createAssetLightningHost`, is how many live quotes one peer may hold, 8
   by default.
+- A stored quote or invoice that does not parse ends every call that goes
+  through all of them, with `ERR_LIGHTNING_STORAGE`, and so every price and
+  the payments after it. With `onUnreadable(key, error)`, given to
+  `createAssetLightningHost`, such a record is passed over there instead, and
+  the callback has its key each time. What asks for that very record is
+  refused either way. A node starts with one in any case: what its `bind` could
+  not settle is said to `onError`, and is tried again each minute.
 - The reject of a request to be paid has one of two words as its whole
   message where the wallet can ask for another amount: `rate-too-coarse`, and
   `channel-short` when the primary's side of that wallet's channels holds too
@@ -3907,6 +3914,23 @@ chain server, a primary or a courier that does not answer is tried again
 at the next block or within a minute, and `/info` lists what fails
 meanwhile. `primaryPeer()` has 1.5 seconds to answer, after which the peer it
 named last stands. A courier has 30, and longer to take a long proof.
+
+**A record that does not read** stops no start either. It is passed over and
+stays as it is, the log names its kind, and what goes by it alone is refused,
+with `RECORDS_UNREADABLE` where nobody can say what it was. Every other asset,
+channel and payment goes on, and so does the wallet's bitcoin. Three kinds are
+about more than one thing:
+
+- An act in the history. What is asked for by an ID and is not found is refused
+  with `RECORDS_UNREADABLE` in the place of `NOT_FOUND` and `QUOTE_EXPIRED`, as
+  it may be that act. No units are sent from the chain, since nobody can say that
+  an address was never paid.
+- A primary's count of what it sold today. It sells nothing until the day is over.
+- The record of an output with units. Nobody can say which bitcoin of the wallet
+  carries units then, so no asset is switched and none is sent from the chain.
+
+For as long as a payment's quote or invoice or an act of the history does not
+read, `failing` has the step `records`. It looks for no repair.
 
 Four things no retry mends: a network the module or the host does not run
 on, an engine that lacks something or is not the one beside the module, a

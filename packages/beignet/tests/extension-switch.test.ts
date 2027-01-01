@@ -1363,11 +1363,12 @@ describe('the switch of @doberge/beignet/extension', function () {
 				await wallet.refused(pathOf(given)),
 				await wallet.refused(pathOf(NO_QUOTE)),
 				await wallet.refused('/switch/start', given),
-				await wallet.refused(switchPath(ASSET))
+				await wallet.refused('/switch/start', NO_QUOTE)
 			]) {
 				expect(refused).to.include({ code: 'RECORDS_UNREADABLE', status: 500 });
 				expect(refused.details ?? {}).to.not.have.property('started');
 			}
+			expect(wallet.standIn.starts).to.have.length(1);
 			// The engine has its own word on it.
 			expect((await single(wallet)).conversion).to.deep.include({
 				id: given.quoteId,

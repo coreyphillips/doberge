@@ -150,6 +150,14 @@ export interface AssetLightningHostOptions<F = unknown> {
 	forwards?: boolean;
 	now?: () => bigint;
 	onError?: (error: unknown) => void;
+	/**
+	 * Told of a stored quote or invoice that does not read, by its key, each
+	 * time it is met. With it such a record is passed over wherever all of them
+	 * are gone through, and stays as it is: every other payment goes on. Left
+	 * out, it ends those calls, and with them every payment. What asks for that
+	 * very record is refused either way.
+	 */
+	onUnreadable?: (key: string, error: unknown) => void;
 }
 
 export interface AssetLightningHost<F = unknown> {
@@ -687,6 +695,7 @@ export const createAssetLightningHost = <F = unknown>(
 		maxIssuedQuotesPerPeer: options.maxIssuedQuotesPerPeer,
 		now: options.now,
 		onError: options.onError,
+		onUnreadable: options.onUnreadable,
 		ready: (): boolean => !!service,
 		forwarding: (): boolean => !!service && primary,
 		primaryPolicy: (): PrimaryPricePolicy | undefined =>

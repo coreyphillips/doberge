@@ -1,7 +1,7 @@
 import { tapgarden } from 'doberge';
 import { provenAnchor, type ProvenAnchor } from './anchor-proof';
 import { closesByChannel } from './extension-closing';
-import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
+import type { AssetExtensionCode } from './extension-codes';
 import type { Channel } from './extension-reads';
 import { ROWS } from './extension-rows';
 import { switchesOf } from './extension-standing';
@@ -53,15 +53,6 @@ const DEEP = 6;
 const hex = (bytes: Buffer): string => bytes.toString('hex');
 const sum = (all: readonly { units: bigint }[]): bigint =>
 	all.reduce((total, { units }) => total + units, 0n);
-/** The acts of a history that does not read are none. The steps of the module say that it does not. */
-const kept = <Act>(read: () => Act[]): Act[] => {
-	try {
-		return read();
-	} catch (error) {
-		if (!(error instanceof AssetRefusal)) throw error;
-		return [];
-	}
-};
 
 /** A payment out that the other side does not have for good. */
 interface Payment {
@@ -124,8 +115,8 @@ const paymentsOf = (
 			),
 			came: 0n
 		};
-	const sends = kept(() => history.of('send'));
-	const receives = kept(() => history.of('receive'));
+	const sends = history.of('send');
+	const receives = history.of('receive');
 	const taken = takenPayments(
 		lightningStore(storage, ROWS.lightning),
 		hex(channelId)
@@ -235,7 +226,7 @@ export const owedOf = (
 	channels: readonly Channel[]
 ): Owed[] => {
 	const closes = closesByChannel(core);
-	const switches = kept(() => switchesOf(core));
+	const switches = switchesOf(core);
 	const store = lightningStore(core.storage, ROWS.lightning);
 	return channels.flatMap((channel): Owed[] => {
 		const { row, word, over } = channel;

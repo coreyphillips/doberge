@@ -74,6 +74,13 @@ export interface QuoteBookOptions {
 	 * reads its quotes after their use while they last. None by default.
 	 */
 	keepSpent?: (quote: StoredQuote) => boolean;
+	/**
+	 * Told of a stored quote that does not read. With it such a quote is
+	 * passed over wherever all of them are gone through, and stays as it is:
+	 * no other quote waits for it. Left out, it ends such a call. Asked for
+	 * by itself it is refused either way, with `ERR_LIGHTNING_STORAGE`.
+	 */
+	onUnreadable?: (key: string, error: unknown) => void;
 }
 
 /**
@@ -250,6 +257,7 @@ export class QuoteBook {
 	private readonly maxReservations: number;
 	private readonly maxIssuedPerPeer: number;
 	private readonly keepSpent: (quote: StoredQuote) => boolean;
+	private readonly onUnreadable?: QuoteBookOptions['onUnreadable'];
 	constructor(
 		readonly store: LightningStore,
 		options: QuoteBookOptions = {}
@@ -261,6 +269,7 @@ export class QuoteBook {
 		this.maxIssuedPerPeer =
 			options.maxIssuedQuotesPerPeer ?? MAX_ISSUED_QUOTES_PER_PEER;
 		this.keepSpent = options.keepSpent ?? ((): boolean => false);
+		this.onUnreadable = options.onUnreadable;
 		if (
 			![this.maxQuotes, this.maxReservations, this.maxIssuedPerPeer].every(
 				(n) => Number.isSafeInteger(n) && n > 0 && n <= 65536
@@ -309,9 +318,10 @@ export class QuoteBook {
 			// asked for are never refused because of ones a peer asked for.
 			const all = tx.keys(prefix);
 			if (all.length >= this.maxQuotes) {
-				const mine = all
-					.map((other) => ({ other, stored: parse(tx.get(other)!) }))
-					.filter(({ stored }) => stored.origin === origin);
+				const mine = all.flatMap((other) => {
+					const stored = this.oneOfAll(tx, other);
+					return stored?.origin === origin ? [{ other, stored }] : [];
+				});
 				if (mine.length >= this.maxQuotes) {
 					// A spent quote is kept only while there is room for it:
 					// with nothing in flight under it, it goes before a new
@@ -356,8 +366,8 @@ export class QuoteBook {
 	): void {
 		let held = 0;
 		for (const other of tx.keys(`${prefix}${peer.toString('hex')}/`)) {
-			const stored = parse(tx.get(other)!);
-			if (stored.origin !== 'local') continue;
+			const stored = this.oneOfAll(tx, other);
+			if (stored?.origin !== 'local') continue;
 			if (isOver(stored, now)) tx.remove(other);
 			// A quote whose payment is over takes no further HTLC:
 			// the peer no longer holds it.
@@ -379,8 +389,22 @@ export class QuoteBook {
 
 	list(): StoredQuote[] {
 		return this.store.transaction((tx) =>
-			tx.keys(prefix).map((k) => parse(tx.get(k)!))
+			tx.keys(prefix).flatMap((k) => this.oneOfAll(tx, k) ?? [])
 		);
+	}
+
+	/** A quote read among all of them. Undefined for one that is passed over. */
+	private oneOfAll(
+		tx: LightningStoreTransaction,
+		storageKey: string
+	): StoredQuote | undefined {
+		try {
+			return parse(tx.get(storageKey)!);
+		} catch (error) {
+			if (!this.onUnreadable) throw error;
+			this.onUnreadable(storageKey, error);
+			return undefined;
+		}
 	}
 
 	findByScid(scid: bigint, peer?: Buffer): StoredQuote | undefined {
@@ -582,8 +606,9 @@ export class QuoteBook {
 		return this.store.transaction((tx) => {
 			let removed = 0;
 			for (const storageKey of tx.keys(prefix)) {
-				const quote = parse(tx.get(storageKey)!);
+				const quote = this.oneOfAll(tx, storageKey);
 				if (
+					!quote ||
 					decodeAccept(Buffer.from(quote.accept, 'hex')).expiry > this.now() ||
 					quote.reservations.some((r) => r.state === 'reserved')
 				)

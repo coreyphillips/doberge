@@ -1,6 +1,5 @@
 import { proof } from 'doberge';
 import {
-	AssetRefusal,
 	closeCodeFor,
 	isFenced,
 	isOpenQuestion,
@@ -97,17 +96,11 @@ const hex = (bytes: Buffer): string => bytes.toString('hex');
 export const closesOf = ({ history }: ExtensionCore): Close[] =>
 	history.of<'close', CloseOwn>('close');
 
-/** The same by their channel. None where a row does not read, which the step of a close says. */
+/** The same by their channel. */
 export const closesByChannel = (
 	core: ExtensionCore
-): ReadonlyMap<string, Close> => {
-	try {
-		return new Map(closesOf(core).map((act) => [act.row.id, act]));
-	} catch (error) {
-		if (!(error instanceof AssetRefusal)) throw error;
-		return new Map();
-	}
-};
+): ReadonlyMap<string, Close> =>
+	new Map(closesOf(core).map((act) => [act.row.id, act]));
 
 /** Whether the wallet's own output of a commitment on chain is spent, in a block. */
 const payoutSpent = (node: IAssetNode, channelId: Buffer): boolean => {
@@ -461,7 +454,7 @@ export const noteCloses = (
 	channels: readonly Channel[]
 ): boolean => {
 	let news = false;
-	const acts = new Map(closesOf(core).map((act) => [act.row.id, act]));
+	const acts = closesByChannel(core);
 	for (const channel of channels) {
 		const id = hex(channel.row.channelId);
 		const act = acts.get(id);
@@ -476,6 +469,8 @@ export const noteCloses = (
 			if (core.history.change(act, { row, open })) news = true;
 			continue;
 		}
+		// It may be on record, in a row that does not read.
+		if (!open && core.history.lacks) continue;
 		core.history.add<CloseAct, CloseOwn>(
 			{ kind: 'close', id, ...row },
 			{ peer: channel.row.peerPubkey },

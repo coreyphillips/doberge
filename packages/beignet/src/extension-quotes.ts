@@ -1,5 +1,5 @@
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
-import type { AssetAct, KeptAct } from './extension-history';
+import type { ActHistory, AssetAct, KeptAct } from './extension-history';
 import { within } from './extension-pass';
 import type { ExtensionCore } from './extension-types';
 import type { AssetLightningService } from './lightning-service';
@@ -18,7 +18,10 @@ const QUOTE_MS = 9_000;
 export class Quotes<Quote extends { quoteId: string; expiresAt: number }> {
 	private readonly given = new Map<string, Quote>();
 
-	constructor(private readonly now: () => number) {}
+	constructor(
+		private readonly now: () => number,
+		private readonly history: ActHistory
+	) {}
 
 	/** What the asker is told: the quote, and what time it is here. `late` says who did not answer. */
 	async give(
@@ -33,11 +36,11 @@ export class Quotes<Quote extends { quoteId: string; expiresAt: number }> {
 		return { ...quote, now: this.now() };
 	}
 
-	/** Refuses one that has run out, and one that nobody was given. */
+	/** Refuses one that has run out, and one that nobody was given since the start. */
 	take(quoteId: string): Quote {
 		const quote = this.given.get(quoteId);
-		if (!quote || quote.expiresAt <= this.now())
-			throw new AssetRefusal('QUOTE_EXPIRED');
+		if (!quote) throw this.history.none('QUOTE_EXPIRED');
+		if (quote.expiresAt <= this.now()) throw new AssetRefusal('QUOTE_EXPIRED');
 		return quote;
 	}
 }

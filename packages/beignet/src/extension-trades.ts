@@ -97,10 +97,12 @@ export class Trades {
 		/** How long a quote may be good, in seconds. */
 		private readonly longest: number,
 		/** Whether the network limits what the wallets hold: units are sold then only as they were counted, and only to the wallets that are named. */
-		private readonly limited = false
+		private readonly limited = false,
+		/** Told of a quote that does not read: it is passed over. */
+		onUnreadable?: (key: string, error: unknown) => void
 	) {
 		this.store = lightningStore(rows, ROWS.lightning);
-		this.book = new lightning.QuoteBook(this.counted());
+		this.book = new lightning.QuoteBook(this.counted(), { onUnreadable });
 	}
 
 	/** The time that quotes and days go by, in milliseconds. It waits where the clock was set back a little. */

@@ -27,7 +27,7 @@ import {
 	type AssetGroupResolver,
 	type StoredQuote
 } from './quotes';
-import type { LightningStore } from './store';
+import type { LightningStore, LightningStoreTransaction } from './store';
 
 export interface AssetInvoiceQuote {
 	peer: Buffer;
@@ -150,7 +150,13 @@ const parse = (raw: string): AssetInvoice => {
 export class AssetInvoiceBook {
 	constructor(
 		private readonly store: LightningStore,
-		private readonly maximum = 4096
+		private readonly maximum = 4096,
+		/**
+		 * Told of a stored invoice that does not read. With it `list` and
+		 * `prune` pass over such an invoice, which stays as it is. Left out,
+		 * it ends them. `get` refuses it either way.
+		 */
+		private readonly onUnreadable?: (key: string, error: unknown) => void
 	) {
 		if (!Number.isInteger(maximum) || maximum < 1 || maximum > 65536)
 			throw new TapError(E.Storage, 'invalid invoice capacity');
@@ -180,15 +186,28 @@ export class AssetInvoiceBook {
 	}
 	list(): AssetInvoice[] {
 		return this.store.transaction((tx) =>
-			tx.keys(prefix).map((id) => parse(tx.get(id)!))
+			tx.keys(prefix).flatMap((id) => this.oneOfAll(tx, id) ?? [])
 		);
+	}
+	private oneOfAll(
+		tx: LightningStoreTransaction,
+		id: string
+	): AssetInvoice | undefined {
+		try {
+			return parse(tx.get(id)!);
+		} catch (error) {
+			if (!this.onUnreadable) throw error;
+			this.onUnreadable(id, error);
+			return undefined;
+		}
 	}
 	/** The host must prove retirement and absence of accepted or replayable HTLCs. */
 	prune(isRetired: (invoice: AssetInvoice) => boolean): number {
 		return this.store.transaction((tx) => {
 			let removed = 0;
 			for (const id of tx.keys(prefix)) {
-				const retired = isRetired(parse(tx.get(id)!));
+				const invoice = this.oneOfAll(tx, id);
+				const retired = !!invoice && isRetired(invoice);
 				if (typeof retired !== 'boolean')
 					throw new TapError(
 						E.InvalidState,

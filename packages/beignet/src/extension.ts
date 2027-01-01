@@ -208,7 +208,8 @@ const createHost = (
 	network: ExtensionCore['network'],
 	settings: ExtensionSettings,
 	trades: Trades | undefined,
-	onError: (error: unknown) => void
+	onError: (error: unknown) => void,
+	onUnreadable: (key: string, error: unknown) => void
 ): ExtensionCore['host'] => {
 	const declined = async (): Promise<never> => {
 		throw new Error('This wallet takes no asset opening and no asset splice');
@@ -232,7 +233,8 @@ const createHost = (
 				selectSplice: declined
 			},
 			now: secondsOf(settings, trades),
-			onError
+			onError,
+			onUnreadable
 		});
 	} catch (error) {
 		// The engine has all the host asks for: it is the network it refuses.
@@ -263,7 +265,8 @@ const provenanceOf =
 /** What every pass looks after, before what the parts add. */
 const ownSteps = (
 	{ adapter, service, host, history, sends, lookAtBlocks }: ExtensionCore,
-	start: () => void
+	start: () => void,
+	records: () => void
 ): PassStep[] => [
 	{ name: 'start', once: true, run: start },
 	// Before all that rests on a block, and at the first start already: an app
@@ -273,6 +276,7 @@ const ownSteps = (
 		run: () =>
 			lookAtBlocks(() => {
 				try {
+					history.whole();
 					return [
 						...history.of('switch'),
 						...history.of('close'),
@@ -285,6 +289,8 @@ const ownSteps = (
 				}
 			})
 	},
+	// What does not read is passed over, and everything else goes on. This says so.
+	{ name: 'records', run: records },
 	// Units on their way from the chain, an app's own transfers too.
 	{ name: 'freighter', run: () => sends.pass() },
 	// What the wallet had under way when it stopped.
@@ -358,6 +364,15 @@ const attach = (
 		if (!isNotYet(error)) fault(error);
 	};
 
+	/** The keys of the host's records that do not read. */
+	const unread = new Set<string>();
+	const onUnreadable = (key: string, error: unknown): void => {
+		if (isFenced(error)) return;
+		const named = key.replace(/[0-9a-f]{16,}/g, '*');
+		if (!unread.has(key)) logger.warn(`A record does not read: ${named}`);
+		unread.add(key);
+	};
+
 	const servers = new ProofServers(settings, {
 		taken: (): void => pass.ask(),
 		failed: (): void => void sends.lookAll().catch(fault),
@@ -373,10 +388,23 @@ const attach = (
 		requireWallet(network, context);
 		const trades =
 			settings.role === 'primary'
-				? new Trades(storage, settings.now, QUOTE_SECONDS, !!network.limits)
+				? new Trades(
+						storage,
+						settings.now,
+						QUOTE_SECONDS,
+						!!network.limits,
+						onUnreadable
+					)
 				: undefined;
 		// The host first: where it may not run, no key is made for it.
-		const host = createHost(context, network, settings, trades, reported);
+		const host = createHost(
+			context,
+			network,
+			settings,
+			trades,
+			reported,
+			onUnreadable
+		);
 		return {
 			network,
 			adapter: createAdapter(context, network, settings, servers),
@@ -487,7 +515,13 @@ const attach = (
 
 	const parts = partsOf(settings.role).map((part) => part.attach(core));
 	const pass = new Pass(
-		[...ownSteps(core, start), ...parts.flatMap(({ steps }) => steps)],
+		[
+			...ownSteps(core, start, () => {
+				core.history.whole();
+				if (unread.size) throw new AssetRefusal('RECORDS_UNREADABLE');
+			}),
+			...parts.flatMap(({ steps }) => steps)
+		],
 		{
 			now: settings.now,
 			failed({ step, code }, error): void {
