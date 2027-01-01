@@ -126,7 +126,11 @@ describe('@doberge/beignet/extension', function () {
 				['GET', '/state', 'readonly'],
 				['GET', '/assets', 'readonly'],
 				['GET', '/close', 'readonly'],
-				['POST', '/close', 'admin alone', 'once']
+				['POST', '/close', 'admin alone', 'once'],
+				['POST', '/onchain/send/quote', 'admin alone'],
+				['POST', '/onchain/send', 'admin alone', 'once'],
+				['GET', '/onchain/send', 'readonly'],
+				['GET', '/onchain/send/proof', 'admin alone']
 			];
 			expect(shown(extension)).to.have.deep.members([
 				...either,
@@ -148,7 +152,8 @@ describe('@doberge/beignet/extension', function () {
 				'state',
 				'receive',
 				'payment',
-				'switch'
+				'switch',
+				'onchain'
 			]);
 			// A primary holds no units of its own to pay with, and switches no channel.
 			const other: IBeignetExtension = entry.createAssetExtension(primary());
@@ -166,6 +171,7 @@ describe('@doberge/beignet/extension', function () {
 				'status',
 				'error',
 				'primary',
+				'onchain',
 				'state'
 			]);
 		});
@@ -251,6 +257,46 @@ describe('@doberge/beignet/extension', function () {
 				wallet({ courier: { ...at, endpoint: 'u:1' } }),
 				/courier/
 			],
+			...(
+				[
+					['couriers that are no list', at, /couriers must be a list/],
+					['no courier in the list', [at, 5], /couriers\[1\] must be/],
+					[
+						'a listed courier without its endpoint',
+						[{ address: at.address }],
+						/couriers\[0\] must name/
+					],
+					[
+						'a listed courier with a name it has not',
+						[{ ...at, port: 1 }],
+						/there is no option "couriers\[0\].port"/
+					],
+					[
+						'a listed courier whose address does not read',
+						[at, { ...at, address: 'u:1' }],
+						/couriers\[1\] does not read/
+					],
+					[
+						'one server in the list with two endpoints',
+						[at, { ...at, endpoint: 'https://v' }],
+						/couriers\[1\] names u:1, which has another endpoint already/
+					]
+				] as [string, unknown, RegExp][]
+			).map(([name, couriers, text]): [string, unknown, RegExp] => [
+				name,
+				primary({ couriers }),
+				text
+			]),
+			[
+				'the courier in the list too, by another scheme, with another endpoint',
+				wallet({
+					courier: at,
+					couriers: [
+						{ address: 'authmailbox+universerpc://U:1', endpoint: 'https://v' }
+					]
+				}),
+				/couriers\[0\] names u:1, which has another endpoint already/
+			],
 			...[-1, 1.5, '5', NaN, 2 ** 32].map(
 				(value): [string, unknown, RegExp] => [
 					`terms with a fee of ${JSON.stringify(value)}`,
@@ -304,6 +350,10 @@ describe('@doberge/beignet/extension', function () {
 				now: (): number => 5,
 				lock: <T>(_scope: string, run: () => Promise<T>): Promise<T> => run(),
 				courier: at,
+				couriers: [
+					at,
+					{ address: 'authmailbox+universerpc://v:2', endpoint: 'https://v' }
+				],
 				fetch: async (): Promise<never> => {
 					throw new Error('not reached');
 				},
@@ -921,8 +971,9 @@ describe('@doberge/beignet/extension', function () {
 				await until(async () => !(await failing(booted)).length);
 				await until(() => flows.calls.at(-1) === 'reconcile');
 				expect(flows.calls.slice(6)).to.deep.equal([
-					// The units on chain are looked at in every pass.
-					...(step === 'reconcile' ? [] : [step]),
+					// The sends and the units on chain are looked at in every pass.
+					'freighter',
+					...(step === 'receives' ? [step] : []),
 					'lightning',
 					'recovery',
 					'proofs',
@@ -1065,7 +1116,7 @@ describe('@doberge/beignet/extension', function () {
 			flows = watchFlows();
 		});
 		afterEach(() => flows.undo());
-		const EVERY = ['lightning', 'recovery', 'proofs', 'reconcile'];
+		const EVERY = ['freighter', 'lightning', 'recovery', 'proofs', 'reconcile'];
 		const started = async (): Promise<Booted> => {
 			const booted = await up(wallet({ primaryPeer: () => PRIMARY }));
 			await until(() => flows.calls.includes('reconcile'));
@@ -1103,7 +1154,7 @@ describe('@doberge/beignet/extension', function () {
 			for (const height of [122, 123, 124])
 				booted.node.emit('block:processed', height);
 			await quiet();
-			expect(flows.calls).to.deep.equal(['lightning', 'recovery']);
+			expect(flows.calls).to.deep.equal(['freighter', 'lightning', 'recovery']);
 			flows.instead.clear();
 			open();
 			await until(() => flows.calls.length >= 2 * EVERY.length);
@@ -1126,7 +1177,7 @@ describe('@doberge/beignet/extension', function () {
 			for (const height of [122, 123])
 				booted.node.emit('block:processed', height);
 			await quiet();
-			expect(flows.calls).to.deep.equal(['lightning', 'recovery']);
+			expect(flows.calls).to.deep.equal(['freighter', 'lightning', 'recovery']);
 			expect(await booted.get<Info>('/info')).to.deep.include({
 				ready: true,
 				reason: null,
@@ -1158,11 +1209,11 @@ describe('@doberge/beignet/extension', function () {
 			open();
 			await stopping;
 			// The step that ran is the last one, and nothing is said of the end.
-			expect(flows.calls).to.deep.equal(['lightning']);
+			expect(flows.calls).to.deep.equal(['freighter', 'lightning']);
 			booted.node.emit('block:processed', 122);
 			booted.node.emit('peer:connect', PRIMARY);
 			await quiet();
-			expect(flows.calls).to.deep.equal(['lightning']);
+			expect(flows.calls).to.deep.equal(['freighter', 'lightning']);
 			expect(booted.log.filter(({ level }) => level !== 'info')).to.deep.equal(
 				[]
 			);
@@ -1225,8 +1276,8 @@ describe('@doberge/beignet/extension', function () {
 			// Not done yet: the next pass takes it up again.
 			flows.instead.clear();
 			booted.node.emit('block:processed', 121);
-			await until(() => flows.calls.length === 1 + EVERY.length);
-			expect(flows.calls).to.deep.equal(['freighter', ...EVERY]);
+			await until(() => flows.calls.length === EVERY.length);
+			expect(flows.calls).to.deep.equal(EVERY);
 		});
 
 		it('says a failure once, with a code, until it works again', async () => {

@@ -61,7 +61,13 @@ export interface FetchResponse {
 /** Subset of fetch usable in Node, React Native and browsers. */
 export type CourierFetch = (
 	url: string,
-	init: { method: string; headers: Record<string, string>; body?: string }
+	init: {
+		method: string;
+		headers: Record<string, string>;
+		body?: string;
+		/** Given where no answer may come from another address than the one asked. */
+		redirect?: 'error';
+	}
 ) => Promise<FetchResponse>;
 
 /**

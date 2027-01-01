@@ -1103,7 +1103,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 				const pass = async (height: number): Promise<void> => {
 					const before = flows.calls.length;
 					booted.node.emit('block:processed', height);
-					await booted.until(() => flows.calls.length === before + 4);
+					await booted.until(() => flows.calls.length === before + 5);
 					await new Promise((resolve) => setTimeout(resolve, 20));
 				};
 				await booted.until(() => cues().length === 1);

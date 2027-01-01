@@ -15,6 +15,7 @@ import path from 'path';
 import tls from 'tls';
 import { proof, tapfreighter, type lightning } from 'doberge';
 import { unwrap } from '../src';
+import type { BlockProver } from '../src/chain';
 import {
 	createAssetExtension,
 	type AssetExtension,
@@ -157,6 +158,8 @@ export interface FakeChain {
 	proves?: boolean;
 	/** The heights that the node was asked about. */
 	asked?: number[];
+	/** What the node proves them with instead, over a server with blocks of its own. */
+	prover?: BlockProver;
 }
 /** A header of such a server, as Electrum gives it. */
 const headerOf = ({ mined }: FakeChain, height: number): string =>
@@ -391,7 +394,8 @@ export const boot = async (
 			given.online === false ? [] : [{ pubkey: PRIMARY, remoteInit: {} }],
 			(): bigint => BigInt(Math.floor((options.now ?? Date.now)() / 1000))
 		);
-	if (chain.proves !== undefined) Object.assign(node, proverOf(chain));
+	if (chain.prover) Object.assign(node, chain.prover);
+	else if (chain.proves !== undefined) Object.assign(node, proverOf(chain));
 	(node as unknown as { listChannels: unknown }).listChannels =
 		(): ChannelRow[] => channels;
 	const log: LogLine[] = [];

@@ -19,14 +19,17 @@ import type { AssetLightningService } from './lightning-service';
 import { lightningStore } from './lightning-store';
 
 /*
- * Where the units of a channel are that are not in its balance: in a payment
- * out, on their way back once it closes, or on chain. Each unit is in one
- * place, and the records that say which are written by others for their own
- * ends, so a restart changes no answer. `/state` and `GET /primary` both read
- * it here.
+ * Where the units are that are in the balance of no channel: in a payment out,
+ * on their way back from a channel that closes, on chain, or on their way from
+ * there to an address. Each unit is in one place, and the records that say
+ * which are written by others for their own ends, so a restart changes no
+ * answer. `/state` and `GET /primary` both read it here.
  */
 
-/** The wallet's units of one asset in payments out that are neither decided nor home. */
+/**
+ * The wallet's units of one asset in payments out that are neither decided nor
+ * home, and in sends from the chain that have not got their confirmations.
+ */
 export interface AssetExtensionSending {
 	assetId: string;
 	unit: AssetExtensionUnit;
@@ -403,16 +406,21 @@ export interface OnChainOutput {
 	/** All of it can be sent: a send moves whatever lies on an output. */
 	isSendable: boolean;
 }
+/** How deep an output has to be before its units can be used. */
+export const finalDepth = ({
+	minConfirmations,
+	tap
+}: Pick<ExtensionCore['network'], 'minConfirmations' | 'tap'>): number =>
+	minConfirmations ?? tapgarden.defaultMinConfirmations(tap);
+
 /** The wallet's `coins`, each with what the chain says of it. */
 export const outputsOf = async (
 	core: ExtensionCore,
 	coins: readonly tapgarden.UtxoView[],
 	tip: number
 ): Promise<OnChainOutput[]> => {
-	const { network } = core;
 	const { proofs } = core.adapter.stores;
-	const final =
-		network.minConfirmations ?? tapgarden.defaultMinConfirmations(network.tap);
+	const final = finalDepth(core.network);
 	const known = deep.get(proofs) ?? new Map<string, ProvenAnchor>();
 	deep.set(proofs, known);
 	const outPoints = new Set(coins.map(({ outPoint }) => outPoint));
@@ -445,10 +453,74 @@ export const outputsOf = async (
 	return outputs;
 };
 
+/** An output as far as it counts. */
+export type Counted = Omit<OnChainOutput, 'coin'> & {
+	coin: {
+		outPoint: string;
+		assets: Pick<tapgarden.UtxoAsset, 'assetId' | 'amount' | 'refused'>[];
+	};
+};
+
+/**
+ * What the sends from the chain that are under way make of the wallet's
+ * outputs, for one answer. The library lists an output until its send has its
+ * confirmations, and what the send leaves only from then on.
+ */
+export class Moving {
+	/** Their units, by asset, until they are the receiver's. */
+	readonly sending = new Map<string, bigint>();
+	/** What transactions that are out have left with this wallet. */
+	readonly made: Counted[] = [];
+	/** Outputs that are spent, and those that are in `made` already. */
+	private readonly gone = new Set<string>();
+	/** Outputs of a send that is not out, with the units that it has still to take from them. */
+	private readonly held = new Map<string, { assetId: string; units: bigint }>();
+
+	send(assetId: string, units: bigint): void {
+		this.sending.set(assetId, (this.sending.get(assetId) ?? 0n) + units);
+	}
+
+	hold(outPoints: readonly string[], assetId: string, units: bigint): void {
+		const send = { assetId, units };
+		for (const outPoint of outPoints) this.held.set(outPoint, send);
+	}
+
+	spend(outPoints: readonly string[]): void {
+		for (const outPoint of outPoints) this.gone.add(outPoint);
+	}
+
+	isSpent(outPoint: string): boolean {
+		return this.gone.has(outPoint);
+	}
+
+	isFree(outPoint: string): boolean {
+		return !this.gone.has(outPoint) && !this.held.has(outPoint);
+	}
+
+	/** What is this wallet's of an output. To be asked once for each. */
+	left<Asset extends { assetId: string; amount: bigint }>({
+		outPoint,
+		assets
+	}: {
+		outPoint: string;
+		assets: readonly Asset[];
+	}): Asset[] {
+		if (this.gone.has(outPoint)) return [];
+		const send = this.held.get(outPoint);
+		if (!send) return [...assets];
+		return assets.map((each) => {
+			if (each.assetId !== send.assetId) return each;
+			const taken = send.units < each.amount ? send.units : each.amount;
+			send.units -= taken;
+			return { ...each, amount: each.amount - taken };
+		});
+	}
+}
+
 /** What the wallet has on chain, by asset. */
 const onChainRows = (
 	{ names }: ExtensionCore,
-	outputs: readonly OnChainOutput[],
+	outputs: readonly Counted[],
 	tip: number
 ): AssetExtensionOnChain[] => {
 	const rows = new Map<
@@ -509,11 +581,24 @@ export const unitsOf = async (
 	};
 }> => {
 	const all: Arriving[] = [];
+	const sending = new Map<string, bigint>();
+	const send = (assetId: string, units: bigint): void =>
+		void sending.set(assetId, (sending.get(assetId) ?? 0n) + units);
 	let assets: AssetExtensionOnChain[] | null = null;
 	try {
+		// The sends first: what one of them changes in between is counted as it was.
+		const moving = await core.sends.moving();
+		for (const [assetId, units] of moving.sending) send(assetId, units);
 		const listed = await core.adapter.freighter.listUtxos();
 		const { arriving, coins } = await arrivingOf(core, owed, listed);
-		assets = onChainRows(core, await outputsOf(core, coins, tip), tip);
+		const outputs = (await outputsOf(core, coins, tip)).map(
+			({ coin, isSendable, ...output }): Counted => ({
+				...output,
+				coin: { outPoint: coin.outPoint, assets: moving.left(coin) },
+				isSendable: isSendable && moving.isFree(coin.outPoint)
+			})
+		);
+		assets = onChainRows(core, [...outputs, ...moving.made], tip);
 		all.push(...arriving);
 	} catch (error) {
 		core.fault(error);
@@ -531,10 +616,8 @@ export const unitsOf = async (
 				});
 		}
 	}
-	const sending = new Map<string, bigint>();
 	for (const { assetId, sending: units } of all)
-		if (assetId !== null && units)
-			sending.set(assetId, (sending.get(assetId) ?? 0n) + units);
+		if (assetId !== null && units) send(assetId, units);
 	return {
 		sending: [...sending].map(([assetId, units]) => ({
 			assetId,

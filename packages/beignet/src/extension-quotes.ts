@@ -1,4 +1,4 @@
-import { AssetRefusal } from './extension-codes';
+import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import type { AssetAct, KeptAct } from './extension-history';
 import { within } from './extension-pass';
 import type { ExtensionCore } from './extension-types';
@@ -20,10 +20,13 @@ export class Quotes<Quote extends { quoteId: string; expiresAt: number }> {
 
 	constructor(private readonly now: () => number) {}
 
-	/** What the asker is told: the quote, and what time it is here. */
-	async give(asked: Promise<Quote>): Promise<Quote & { now: number }> {
+	/** What the asker is told: the quote, and what time it is here. `late` says who did not answer. */
+	async give(
+		asked: Promise<Quote>,
+		late: AssetExtensionCode = 'PEER_UNREACHABLE'
+	): Promise<Quote & { now: number }> {
 		const quote = await within(asked, QUOTE_MS, undefined);
-		if (!quote) throw new AssetRefusal('PEER_UNREACHABLE');
+		if (!quote) throw new AssetRefusal(late);
 		for (const { quoteId, expiresAt } of this.given.values())
 			if (expiresAt <= this.now()) this.given.delete(quoteId);
 		this.given.set(quote.quoteId, quote);

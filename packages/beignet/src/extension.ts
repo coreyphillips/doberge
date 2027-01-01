@@ -15,6 +15,7 @@ import {
 	isOpenQuestion,
 	loggable
 } from './extension-codes';
+import { ProofServers } from './extension-couriers';
 import { ActHistory } from './extension-history';
 import { AssetNames, names } from './extension-names';
 import {
@@ -23,12 +24,13 @@ import {
 	type AssetExtensionRole,
 	type AssetNetwork
 } from './extension-networks';
+import { onchain, OnChainSends } from './extension-onchain';
 import {
 	checkOptions,
 	type AssetExtensionOptions,
 	type ExtensionSettings
 } from './extension-options';
-import { Pass, within, type PassStep } from './extension-pass';
+import { Pass, waits, within, type PassStep } from './extension-pass';
 import { payments } from './extension-payments';
 import { primarySide, QUOTE_SECONDS } from './extension-primary';
 import { reads } from './extension-reads';
@@ -82,6 +84,11 @@ export type {
 	AssetExtensionUnit
 } from './extension-names';
 export type {
+	AssetExtensionChainSend,
+	AssetExtensionChainSendProof,
+	AssetExtensionChainSendQuote
+} from './extension-onchain';
+export type {
 	AssetExtensionReceive,
 	AssetExtensionReceiveQuote
 } from './extension-receive';
@@ -116,6 +123,7 @@ const PARTS: readonly ExtensionPart[] = [
 	closes,
 	primarySide,
 	names,
+	onchain,
 	reads
 ];
 const partsOf = (role: AssetExtensionRole): ExtensionPart[] =>
@@ -171,14 +179,15 @@ const requireEngine = (
 const createAdapter = (
 	{ wallet, storage }: ExtensionContext,
 	network: ExtensionCore['network'],
-	{ lock, courier }: ExtensionSettings
+	{ lock }: ExtensionSettings,
+	servers: ProofServers
 ): BeignetAdapter => {
 	const { stores, keyIndexes } = store.keyValueStores(assetBackend(storage));
 	return createBeignetAdapter(wallet, {
 		stores,
 		keyIndexes,
 		lock,
-		courier,
+		courier: (uri) => servers.courier(uri),
 		tapNetwork: network.tap,
 		activationHeight: network.activationHeight,
 		splitTreeActivationHeight: network.splitTreeActivationHeight,
@@ -247,19 +256,9 @@ const provenanceOf =
 		return proof.decodeFile(file);
 	};
 
-/** Whether what a flow looked after is still open. The first real fault among it is thrown. */
-const waits = (results: readonly { error?: unknown }[]): boolean => {
-	const errors = results
-		.map(({ error }) => error)
-		.filter((error) => error !== undefined);
-	const fault = errors.find((error) => !isNotYet(error));
-	if (fault !== undefined) throw fault;
-	return errors.length > 0;
-};
-
 /** What every pass looks after, before what the parts add. */
 const ownSteps = (
-	{ adapter, service, host, history, lookAtBlocks }: ExtensionCore,
+	{ adapter, service, host, history, sends, lookAtBlocks }: ExtensionCore,
 	start: () => void
 ): PassStep[] => [
 	{ name: 'start', once: true, run: start },
@@ -270,9 +269,11 @@ const ownSteps = (
 		run: () =>
 			lookAtBlocks(() => {
 				try {
-					return [...history.of('switch'), ...history.of('close')].some(
-						({ open }) => open
-					);
+					return [
+						...history.of('switch'),
+						...history.of('close'),
+						...history.of('onchain')
+					].some(({ open }) => open);
 				} catch (error) {
 					if (!(error instanceof AssetRefusal)) throw error;
 					// Of one that does not read nobody can say that it is over.
@@ -280,12 +281,9 @@ const ownSteps = (
 				}
 			})
 	},
+	// Units on their way from the chain, an app's own transfers too.
+	{ name: 'freighter', run: () => sends.pass() },
 	// What the wallet had under way when it stopped.
-	{
-		name: 'freighter',
-		once: true,
-		run: async () => waits(await adapter.freighter.resume())
-	},
 	{
 		name: 'receives',
 		once: true,
@@ -311,7 +309,7 @@ const ownSteps = (
 	},
 	{
 		name: 'proofs',
-		run: async () => waits(await adapter.freighter.repairProofs())
+		run: async () => waits(sends.sift(await adapter.freighter.repairProofs()))
 	},
 	// In every pass: a wrong answer of the chain server takes units out of the
 	// balance until this looks again. After the proofs, since units whose proof
@@ -351,6 +349,11 @@ const attach = (
 		if (!isNotYet(error)) fault(error);
 	};
 
+	const servers = new ProofServers(settings, {
+		taken: (): void => pass.ask(),
+		failed: (): void => void sends.lookAll().catch(fault),
+		fault
+	});
 	const build = (): Pick<
 		ExtensionCore,
 		'network' | 'adapter' | 'trades' | 'host'
@@ -367,7 +370,7 @@ const attach = (
 		const host = createHost(context, network, settings, trades, reported);
 		return {
 			network,
-			adapter: createAdapter(context, network, settings),
+			adapter: createAdapter(context, network, settings, servers),
 			trades,
 			host
 		};
@@ -408,6 +411,9 @@ const attach = (
 		names: new AssetNames(storage),
 		history: new ActHistory(storage, settings.now),
 		starting: new Set(),
+		get sends() {
+			return sends;
+		},
 		policy,
 		node: () => node,
 		service: () => (started ? host.service() : undefined),
@@ -434,6 +440,7 @@ const attach = (
 	};
 	const dial = dialer(core);
 	const look = blocksLook(core);
+	const sends = new OnChainSends(core, servers);
 
 	const start = (): void => {
 		// One that failed late has left its service behind.

@@ -132,11 +132,15 @@ export interface AssetExtensionState {
 		countedElsewhere: boolean;
 		reason: Reason;
 	} | null;
-	/** What payments out carry that nobody has decided, also once their channel closes, until the wallet has it on chain. */
+	/**
+	 * What payments out carry that nobody has decided, also once their channel
+	 * closes, until the wallet has it on chain. And what a send from the chain
+	 * takes to its address, until it has its confirmations.
+	 */
 	sending: AssetExtensionSending[];
 	/** A row for each channel that closes and of which units have still to come back, or may have. */
 	arriving: AssetExtensionArriving[];
-	/** Every asset the wallet has units of on chain. */
+	/** Every asset the wallet has units of on chain, without those that a send takes away. */
 	onChain: {
 		assets: AssetExtensionOnChain[] | null;
 		reason: Reason;

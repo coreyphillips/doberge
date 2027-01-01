@@ -92,7 +92,39 @@ export interface CloseAct extends Act {
 	/** When that began to be the reason. */
 	since: number | null;
 }
-export type AssetAct = SendAct | ReceiveAct | SwitchAct | CloseAct;
+/** Units that lay on chain, sent to an address: one for each payment, however many tries it took. */
+export interface ChainSendAct extends Act {
+	kind: 'onchain';
+	/** The quote of the try that counts now. */
+	quoteId: string;
+	/**
+	 * `uncertain`: its outputs were spent by a transaction that this copy of
+	 * the wallet does not know.
+	 */
+	phase:
+		'sending' | 'confirming' | 'delivering' | 'done' | 'failed' | 'uncertain';
+	/** When it came to this phase. */
+	phaseAt: number;
+	address: string;
+	assetId: string;
+	units: string;
+	feeSats: number;
+	/** The bitcoin that goes with the units, to the receiver and to what stays. */
+	alongSats: number;
+	totalSats: number;
+	satsPerVbyte: number;
+	/** The blocks its transaction has, up to `needed`. Null before it may be out. */
+	confirmations: number | null;
+	needed: number;
+	/** The proof server, as the app's own option names it. */
+	courier: string;
+	/** Why it failed, or what one under way waits for beside its blocks. */
+	reason: AssetExtensionCode | null;
+	/** When that began to be the reason. */
+	since: number | null;
+}
+export type AssetAct =
+	SendAct | ReceiveAct | SwitchAct | CloseAct | ChainSendAct;
 
 /** `GET /history`: the wallet's acts, the one that began last first. */
 export interface AssetExtensionHistory {
@@ -118,7 +150,7 @@ export interface KeptAct<Row extends AssetAct = AssetAct, Own = unknown> {
 }
 
 const KEPT = 2_000;
-const STAYS: readonly AssetAct['kind'][] = ['switch', 'close'];
+const STAYS: readonly AssetAct['kind'][] = ['switch', 'close', 'onchain'];
 const PAGE = 100;
 const PREFIX = `${ROWS.app}history/`;
 /** Wide enough for any number, so that the keys sort as the numbers do. */
@@ -187,7 +219,8 @@ export class ActHistory {
 			open
 		};
 		// A switch stays: that there is none of an ID says that none began. So
-		// does a close, whose channel the engine lists for good.
+		// does a close, whose channel the engine lists for good, and a send on
+		// chain: that there is none to an address says that it was never paid.
 		const old = new Set(
 			acts
 				.slice(KEPT - 1)
