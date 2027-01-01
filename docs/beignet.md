@@ -1876,7 +1876,7 @@ A conversion (beignet#2151) turns a channel between bitcoin and an asset in
 one splice. Its option, `dualFunding.assetConversion`, and the host's members
 for it are described in the next section, "Recovering an unlocked splice",
 from the paragraph that begins "Set `dualFunding.assetConversion`". A
-conversion has run on regtest between three Beignet 0.47.11 nodes and Bitcoin
+conversion has run on regtest between three Beignet 0.47.15 nodes and Bitcoin
 Core: a primary and a wallet, each with this library's host as its extension,
 and a payer with no host. This library has no example of it yet. Such a run
 takes these steps:

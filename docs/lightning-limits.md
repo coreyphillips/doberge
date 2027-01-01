@@ -533,19 +533,18 @@ may offer it ([how it works, and how it ran](./beignet.md#converting-a-channel))
   It should keep a confirmed coin apart from its conversions and its claim
   fee coins: without one, a cancel its held coins cannot pay is refused,
   and the channel waits for the conversion to confirm or for a force close.
-- **What it ran on.** It has run on regtest on Beignet 0.47.11, between two
+- **What it ran on.** It has run on regtest on Beignet 0.47.15, between two
   hosts of this library and a payer: both directions, the wallet as the
   channel's opener and as its acceptor, conversions back and again, splices
   over converted channels, the primary's cancel, reverts, reorganisations,
   restarts at each step, force closes, a breach, restores and the cooperative
-  close. Five of these ran again with units of the primary's own in the
-  conversion. Every host in it checked transfer proofs by the stricter rules
-  mainnet has had since block 971,750, and made the proof format from before
-  block 978,493. Ten of these runs were made again with
-  `splitTreeActivationHeight` at block 1, so in the format mainnet has needed
-  since that block: an opening, conversions both ways, the primary's cancel, a
-  revert, force closes, a breach and the cooperative close. tapd v0.8.9
-  verified the proofs of each.
+  close, and the extension's own routes for all of it that an app uses. All of
+  it ran twice, the second time with every wallet under mainnet's rules, which
+  Beignet has a regtest option for. Every host checked transfer proofs by the
+  stricter rules mainnet has had since block 971,750, and made the proof
+  format mainnet has needed since block 978,493 (`splitTreeActivationHeight`
+  at block 1); only the extension's hosts made the older format in the first
+  of the two runs. tapd v0.8.9 verified the proofs of each.
 - **A wallet from before Beignet 0.47.11.** Start each such wallet once on the
   new Beignet before its machine reboots, so that it takes a new record. Without
   it the wallet can refuse to start after the reboot (beignet#2399).
@@ -1124,7 +1123,7 @@ has to be told of the commitment before it can spend its side. The step
 that prepares this is written and its refusals are tested, but it is not
 part of the package until it has run to the end against such a node.
 
-The conversion has run on regtest on Beignet 0.47.11; "What it ran on" under
+The conversion has run on regtest on Beignet 0.47.15; "What it ran on" under
 [Converting a channel](#converting-a-channel) says
 what that run covered. No channel that both sides can fund had run on mainnet by
 30 December 2026.

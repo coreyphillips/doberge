@@ -3,7 +3,7 @@
 Notable changes to `doberge` and `@doberge/beignet`, which are released
 together under one version.
 
-## 0.2.0, (day)
+## 0.2.0, 1 January 2027
 
 - **This version needs Beignet 0.47.15 or later.** Update the three packages
   together: `npm install @doberge/beignet doberge beignet@0.47`.
