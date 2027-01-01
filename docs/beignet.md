@@ -1755,7 +1755,7 @@ only**: no such channel had run there by 30 December 2026. It takes three things
 
   No other mainnet wallet can hold an asset in such a channel, and none can be
   turned into one. With the extension it stays the bitcoin wallet that it is, and
-  `GET /extensions` says `WALLET_UNSUPPORTED`.
+  shows [what its primary offers](#a-wallet-that-can-hold-no-asset-yet).
 - **A chain server that gives what it takes to check a block.** `failing` of
   `GET /info` says when one [does not](#when-the-chain-server-does-not-answer).
 
@@ -3872,9 +3872,7 @@ The module runs on regtest, and on mainnet within
 beside the module, so start it from the loader's own folder. Another version
 is refused, and so is an engine without asset conversion. A daemon can
 switch a channel only with a wallet made for it (see "Converting a channel").
-On regtest the module runs with any other wallet too, and `/info` says
-`converts: false`. On mainnet it does not, and `GET /extensions` says
-`WALLET_UNSUPPORTED`: the wallet stays the bitcoin wallet that it is.
+What it does in any other wallet is [below](#a-wallet-that-can-hold-no-asset-yet).
 
 A wallet can hold any number of assets, each in a channel of its own with its
 primary, the node that converts for it, and its bitcoin in an ordinary channel
@@ -3932,14 +3930,14 @@ about more than one thing:
 For as long as a payment's quote or invoice or an act of the history does not
 read, `failing` has the step `records`. It looks for no repair.
 
-Four things no retry mends: a network the module or the host does not run
-on, an engine that lacks something or is not the one beside the module, a
-mainnet wallet that was not made for assets, and the asset channels of an app's
-own page ([below](#an-apps-own-page-for-assets)). Without an asset channel
-the daemon then runs without its assets, and `GET /extensions` and the routes say
-why. With one in its database it does not start, and `START_FAILED` gives the
-same reason (`ASSET_PROVIDER_REQUIRED` from `BeignetNode.create()`): nothing
-looks after any channel of the wallet until the cause is put right.
+Three things no retry mends: a network the module or the host does not run
+on, an engine that lacks something or is not the one beside the module, and the
+asset channels of an app's own page ([below](#an-apps-own-page-for-assets)).
+Without an asset channel the daemon then runs without its assets, and
+`GET /extensions` and the routes say why. With one in its database it does not
+start, and `START_FAILED` gives the same reason (`ASSET_PROVIDER_REQUIRED` from
+`BeignetNode.create()`): nothing looks after any channel of the wallet until the
+cause is put right.
 
 |Option|Role|When left out|
 |---|---|---|
@@ -3974,17 +3972,17 @@ time beside it, as `now`, for an app whose clock is another. An answer that the
 daemon repeats for an idempotency key has the `now` of the first one, up to a
 day ago.
 
-- `GET /info`: `role`, `ready`, `network` with `open` (assets run on it: on
-  any other no route answers), `limits` (below), `provesBlocks` (the node proves
-  the blocks that a proof names, see [chain trust](#chain-trust)), whether this
-  node and its `primary` can convert a channel (`converts`), whether the primary
-  is connected, `backup`, and `failing`: each step that does not work now, with
-  a code and since when. `limits` is null where nothing is limited. Else it has
-  `switchSats`, the most of one switch to an asset, `heldSats` for all the asset
-  channels of one primary together, and `mintedSince`,
-  the first block of an asset that is taken, as `{ height, time }`. They are
-  there before the wallet has a channel, so an app can say the most before
-  anybody pays more in.
+- `GET /info`: `role`, `ready` and why not (`reason`), `network` with `open`
+  (assets run on it: on any other no route answers), `limits` (below),
+  `provesBlocks` (the node proves the blocks that a proof names, see [chain
+  trust](#chain-trust)), whether this node and its `primary` can convert a
+  channel (`converts`), whether the primary is connected, `backup`, and
+  `failing`: each step that does not work now, with a code and since when.
+  `limits` is null where nothing is limited. Else it has `switchSats`, the most
+  of one switch to an asset, `heldSats` for all the asset channels of one primary
+  together, and `mintedSince`, the first block of an asset that is taken, as
+  `{ height, time }`. They are there before the wallet has a channel, so an app
+  can say the most before anybody pays more in.
 - `GET /state`: a row for each asset, and the channels beside them ([below](#what-the-wallet-holds)).
 - `GET /assets`: the assets the primary offers, at most 100, each with its
   name and its price. It asks the primary now, so an app calls it as it opens its
@@ -4027,6 +4025,25 @@ switch or a send have the `assetId` too. An event reaches only who
 listens at that moment, and what changed while the daemon was off is told as
 it starts. So after connecting read `/state`, and how a payment, a switch or a
 send stands that was under way.
+
+### A wallet that can hold no asset yet
+
+Only a wallet that was made for it can hold an asset in a channel. In any other
+one, on mainnet and on regtest alike, the module shows what there is to choose,
+so that an app can make the person such a wallet when they choose an asset:
+
+- `GET /info` has `ready: false` and the `reason` `WALLET_UNSUPPORTED`. This is
+  the one place to ask it. The rest of it is as ever.
+- `GET /state` of a wallet has a row for each asset that its primary offers, with
+  `stage: 'none'` and `WALLET_UNSUPPORTED` as the reason of `send` and `receive`.
+  `GET /assets` has their prices. Both work as they do in every wallet, and the
+  event `assets:state` comes when the list changes.
+- Every other route refuses with `WALLET_UNSUPPORTED`, and of a primary all but
+  `GET /info`.
+
+The module has no part in the channels of such a wallet, also not in those of an
+app's own page. It makes no key there and keeps nothing but the list and the
+names, and the daemon starts with it, without it and with one that fails.
 
 ### An app's own page for assets
 

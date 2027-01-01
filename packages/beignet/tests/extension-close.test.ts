@@ -25,8 +25,7 @@ import {
 	unnamed,
 	viewOf,
 	watchFlows,
-	type Booted,
-	type ChannelRow
+	type Booted
 } from './extension-harness';
 import {
 	closing,
@@ -1426,29 +1425,6 @@ describe('closing a channel together, by @doberge/beignet/extension', function (
 					phase: 'forced',
 					sats
 				});
-		});
-
-		it('asks nothing of the storage of an ordinary wallet, which has no asset channel', async () => {
-			const booted = await up({}, { ordinary: true });
-			booted.node.getSweepDestinationScript = (): Buffer => P2WPKH;
-			const states = ['NORMAL', 'SHUTTING_DOWN', 'CLOSED', 'FORCE_CLOSED'];
-			for (const [n, each] of (states as ChannelRow['state'][]).entries())
-				plain(booted, 2 + n, { state: each });
-			await block(booted, 121);
-			expect(await single(booted)).to.deep.include({
-				unit: 'bitcoin',
-				// The one whose close is being agreed.
-				othersClosing: 1,
-				close: null
-			});
-			// It never had to do with the asset.
-			expect(await booted.refused(`/history?unit=${ASSET}`)).to.include({
-				code: 'ASSET_UNKNOWN'
-			});
-			expect(
-				await booted.get<AssetExtensionHistory>('/history?unit=bitcoin')
-			).to.deep.include({ rows: [] });
-			expect(booted.log).to.deep.equal([]);
 		});
 
 		it('is over without it too where the engine does not list the feerate of the last commitment', async () => {

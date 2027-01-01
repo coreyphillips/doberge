@@ -1,6 +1,5 @@
 import { expect } from 'chai';
 import type { IBeignetExtension } from 'beignet/node';
-import * as native from 'beignet/lightning';
 import { Transaction } from 'bitcoinjs-lib';
 import fs from 'fs';
 import { createRequire } from 'module';
@@ -440,13 +439,8 @@ describe('@doberge/beignet/extension', function () {
 		afterEach(async () => {
 			for (const node of nodes.splice(0)) await node.destroy();
 		});
-		/** The docs' loader of a role in a whole node, with no chain server. */
-		const run = async (role: string, options: object): Promise<WholeNode> => {
-			const code = loaders.find((text) => text.includes(`role: '${role}'`));
-			const extensions = await loadExtensions([loaderFile(code ?? '')], {
-				network: 'regtest',
-				env: {}
-			});
+		/** A whole node with no chain server. */
+		const made = async (options: object): Promise<WholeNode> => {
 			const { BeignetNode } = load('beignet/node') as {
 				BeignetNode: { create(options: object): Promise<WholeNode> };
 			};
@@ -458,10 +452,19 @@ describe('@doberge/beignet/extension', function () {
 				electrumHost: '127.0.0.1',
 				electrumPort: 65529,
 				electrumTls: false,
-				extensions,
 				...options
 			});
 			nodes.push(node);
+			return node;
+		};
+		/** The docs' loader of a role in such a node. */
+		const run = async (role: string, options: object): Promise<WholeNode> => {
+			const code = loaders.find((text) => text.includes(`role: '${role}'`));
+			const extensions = await loadExtensions([loaderFile(code ?? '')], {
+				network: 'regtest',
+				env: {}
+			});
+			const node = await made({ extensions, ...options });
 			await node.extensionHost.started;
 			expect(node.extensionHost.describe()[0]).to.include({
 				id: 'assets',
@@ -476,20 +479,47 @@ describe('@doberge/beignet/extension', function () {
 			)({ body: {}, query: new URLSearchParams() })) as T;
 
 		for (const role of ['wallet', 'primary'])
-			it(`runs a ${role} in a node with any wallet, which then does not convert`, async function () {
+			it(`leaves an ordinary wallet of a ${role} to start with the module, with a broken one and without any`, async function () {
 				if (!engineFits()) this.skip();
-				const node = await run(role, {
+				const ordinary = {
+					dataDir: folder(),
 					mnemonic:
-						'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
-					storage: new native.storage.MemoryStorage()
-				});
+						'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+				};
+				const stop = (): Promise<void> => nodes.pop()!.destroy();
+				const node = await run(role, ordinary);
+				const { nodeId } = node.getInfo();
 				expect(await get<Info>(node, '/info')).to.include({
 					role,
-					ready: true,
+					ready: false,
+					reason: 'WALLET_UNSUPPORTED',
 					network: 'regtest',
 					converts: false
 				});
-				expect(await get(node, '/state')).to.deep.include({ assets: [] });
+				// The engine has no provider of it that its channels would need.
+				expect(node.extensionHost.auxiliarySupply()).to.equal(undefined);
+				await stop();
+
+				const broken = await made({
+					...ordinary,
+					extensions: [
+						{
+							...entry.createAssetExtension({ role } as AssetExtensionOptions),
+							attach: (): never => {
+								throw new Error('it is broken');
+							}
+						}
+					]
+				});
+				await broken.extensionHost.started;
+				expect(broken.extensionHost.describe()[0].state).to.equal('failed');
+				expect(broken.getInfo().nodeId).to.equal(nodeId);
+				await stop();
+
+				expect((await made(ordinary)).getInfo().nodeId).to.equal(nodeId);
+				await stop();
+				// And it goes on with the module after that.
+				expect((await run(role, ordinary)).getInfo().nodeId).to.equal(nodeId);
 			});
 
 		it('serves a wallet and its primary, two nodes with a wallet that converts', async function () {
@@ -566,7 +596,7 @@ describe('@doberge/beignet/extension', function () {
 				);
 			});
 
-		it('mainnet, by an engine that does not name both of its surfaces, and in a wallet that was not made for assets', async () => {
+		it('mainnet, by an engine that does not name both of its surfaces', async () => {
 			const network = 'mainnet';
 			const [PROVES, OPEN] = MAINNET_SURFACES;
 			for (const options of [wallet(), primary()])
@@ -591,10 +621,6 @@ describe('@doberge/beignet/extension', function () {
 					] as const)
 						expect(await refused(names)).to.match(
 							new RegExp(`Beignet \\d+\\.\\d+\\.\\d+ lacks ${lacks}\\.$`)
-						);
-					if (!mainnetRules)
-						expect(await refused(MAINNET_SURFACES)).to.include(
-							'This wallet was not made for assets, and only a new one can hold them.'
 						);
 				}
 		});

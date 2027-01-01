@@ -4,6 +4,8 @@ import {
 	isNotYet,
 	type AssetExtensionCode
 } from './extension-codes';
+import type { ExtensionCore } from './extension-types';
+import type { IAssetNode } from './lightning-engine';
 
 /** How long a pass is waited for when the daemon stops. The engine waits 5 seconds. */
 const STOP_MS = 4_000;
@@ -55,6 +57,26 @@ export interface FailingStep {
 	/** Milliseconds since the Unix epoch. */
 	since: number;
 }
+
+/** Asks for a pass at each block, and when the primary comes or goes. Answers what ends that. */
+export const followed = (
+	node: IAssetNode,
+	core: Pick<ExtensionCore, 'ask' | 'primaryPeer'>
+): (() => void) => {
+	const onBlock = (): void => core.ask();
+	const onPeer = async (peer: unknown): Promise<void> => {
+		if (peer === (await core.primaryPeer())) core.ask();
+	};
+	const onLink = (peer: unknown): void => void onPeer(peer);
+	node.on('block:processed', onBlock);
+	node.on('peer:connect', onLink);
+	node.on('peer:disconnect', onLink);
+	return (): void => {
+		node.off('block:processed', onBlock);
+		node.off('peer:connect', onLink);
+		node.off('peer:disconnect', onLink);
+	};
+};
 
 export interface PassReport {
 	now(): number;

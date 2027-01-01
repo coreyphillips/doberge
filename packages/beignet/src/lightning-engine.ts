@@ -2191,6 +2191,22 @@ export const leastClaimed = (
 	own: boolean
 ): bigint => BigInt(native.chain.leastClaimedOutput(storage, script, own));
 
+/**
+ * Whether `storage`, as the engine gives it to an extension, is that of an
+ * ordinary wallet, which can hold no asset in a channel. The engine marks that
+ * of every other one. A mark that another copy of it has made counts too: such
+ * a wallet does not start without the provider of its channels.
+ */
+export const isOrdinaryStorage = (storage: object): boolean => {
+	if (Object.getOwnPropertySymbols(storage).length) return false;
+	try {
+		leastClaimed(storage, Buffer.alloc(34), true);
+		return false;
+	} catch {
+		return true;
+	}
+};
+
 /** The node as the adapter calls it, or `Unsupported` naming what it lacks. */
 export const requireAssetNode = (node: unknown): IAssetNode => {
 	const candidate = node as Record<string, unknown> | null | undefined;

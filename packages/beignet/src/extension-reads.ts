@@ -10,7 +10,7 @@ import {
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionRole, AssetNetwork } from './extension-networks';
-import type { FailingStep } from './extension-pass';
+import type { FailingStep, PassStep } from './extension-pass';
 import {
 	OVER,
 	switchesByChannel,
@@ -235,7 +235,7 @@ const WORDS = new Map<string, ChannelWord>([
 const hex = (bytes: Buffer): string => bytes.toString('hex');
 
 const primaryOf = async (
-	core: ExtensionCore
+	core: Pick<ExtensionCore, 'node' | 'primaryPeer'>
 ): Promise<AssetExtensionInfo['primary']> => {
 	const peer = await core.primaryPeer();
 	const init = connection(core, peer);
@@ -258,19 +258,21 @@ const limitsOf = ({ limits }: AssetNetwork): AssetExtensionInfo['limits'] => {
 	};
 };
 
-const infoOf = async (core: ExtensionCore): Promise<AssetExtensionInfo> => {
+export const infoOf = async (
+	core: Pick<
+		ExtensionCore,
+		'settings' | 'network' | 'node' | 'primaryPeer' | 'failing'
+	>,
+	can: Pick<AssetExtensionInfo, 'ready' | 'reason' | 'provesBlocks'>
+): Promise<AssetExtensionInfo> => {
 	const { role, backup } = core.settings;
 	const primary = role === 'wallet' ? await primaryOf(core) : null;
 	const node = core.node() as { getLocalFeatures?: () => unknown } | undefined;
-	const ready = !!core.service();
 	return {
 		role,
-		ready,
-		reason: ready ? null : 'ASSETS_STARTING',
+		...can,
 		network: core.network.name,
 		open: true,
-		// The host asks its node at its start.
-		provesBlocks: ready ? !!core.adapter.chain.provenBlocks : null,
 		converts: converts(node?.getLocalFeatures?.()),
 		limits: limitsOf(core.network),
 		primary,
@@ -618,12 +620,14 @@ const sumOf = (all: readonly (string | null)[]): string | null =>
 		: String(all.reduce((sum, each) => sum + BigInt(each!), 0n));
 
 /** The row of an asset, by its channels and by what there is of it elsewhere. */
-const rowOf = (
-	{ names }: ExtensionCore,
+export const rowOf = (
+	{ names }: Pick<ExtensionCore, 'names'>,
 	assetId: string,
 	offered: boolean | null,
 	parts: readonly Part[],
-	{ sending, onChain }: Elsewhere
+	{ sending, onChain }: Elsewhere,
+	/** Why it can do nothing without a channel. */
+	without: AssetExtensionCode = 'NO_CHANNEL'
 ): AssetExtensionRow => {
 	const channels = parts.map(({ shown }) => shown);
 	const comes = channels.flatMap(({ arriving }) => arriving ?? []);
@@ -636,7 +640,7 @@ const rowOf = (
 	/** Several channels carry one payment together, and a single one of them will do. */
 	const limitOf = (way: 'send' | 'receive'): AssetExtensionLimit =>
 		(parts.find((part) => !part[way].reason) ?? parts[0])?.[way] ??
-		none('NO_CHANNEL');
+		none(without);
 	return {
 		assetId,
 		unit: names.of(assetId),
@@ -669,8 +673,8 @@ const rowOf = (
 };
 
 /** The assets that are offered, where that is known: to a wallet by its primary's word, and by a primary itself. */
-const offersOf = (
-	{ offers, policy }: ExtensionCore,
+export const offersOf = (
+	{ offers, policy }: Pick<ExtensionCore, 'offers' | 'policy'>,
 	primary: string | undefined,
 	init: ReturnType<typeof connection>
 ): { ids?: readonly string[]; said: AssetExtensionState['offers'] } => {
@@ -793,6 +797,35 @@ export const assetIn = (
 	return { channels: [], send: nothing, receive: nothing };
 };
 
+/** Tells the app that `/state` answers something else now, and has the primary asked again. */
+export const stateStep = (
+	core: Pick<ExtensionCore, 'emit' | 'offers' | 'primaryPeer'> & {
+		service(): unknown;
+	},
+	read: (
+		primary: string | undefined
+	) => AssetExtensionState | Promise<AssetExtensionState>
+): PassStep => {
+	let last: string | undefined;
+	return {
+		name: 'state',
+		async run(): Promise<boolean> {
+			if (!core.service()) return false;
+			const primary = await core.primaryPeer();
+			const { offers, ...state } = await read(primary);
+			// The wallet's own time beside a switch is no change of it, nor is
+			// it one that the primary has said the same again.
+			const shown = JSON.stringify(
+				[state, offers?.reason],
+				(name, value: unknown) => (name === 'now' ? undefined : value)
+			);
+			if (shown !== last) core.emit('state', {});
+			last = shown;
+			return core.offers?.look(primary) ?? false;
+		}
+	};
+};
+
 /** The two reads, and the cue that `/state` answers something else now. */
 export const reads: ExtensionPart = {
 	routes: [
@@ -810,32 +843,19 @@ export const reads: ExtensionPart = {
 		}
 	],
 	events: ['state'],
-	attach(core) {
-		let last: string | undefined;
-		return {
-			handlers: {
-				'GET /info': () => infoOf(core),
-				'GET /state': () => stateOf(core, true)
+	attach: (core) => ({
+		handlers: {
+			'GET /info': () => {
+				const ready = !!core.service();
+				return infoOf(core, {
+					ready,
+					reason: ready ? null : 'ASSETS_STARTING',
+					// The host asks its node at its start.
+					provesBlocks: ready ? !!core.adapter.chain.provenBlocks : null
+				});
 			},
-			steps: [
-				{
-					name: 'state',
-					async run(): Promise<boolean> {
-						if (!core.service()) return false;
-						const primary = await core.primaryPeer();
-						const { offers, ...state } = await readState(core, primary, false);
-						// The wallet's own time beside a switch is no change of it, nor is
-						// it one that the primary has said the same again.
-						const shown = JSON.stringify(
-							[state, offers?.reason],
-							(name, value: unknown) => (name === 'now' ? undefined : value)
-						);
-						if (shown !== last) core.emit('state', {});
-						last = shown;
-						return core.offers?.look(primary) ?? false;
-					}
-				}
-			]
-		};
-	}
+			'GET /state': () => stateOf(core, true)
+		},
+		steps: [stateStep(core, (primary) => readState(core, primary, false))]
+	})
 };

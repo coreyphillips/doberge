@@ -29,8 +29,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	WALLET_UNSUPPORTED: {
 		status: 503,
-		message:
-			'This wallet was not made for assets, and only a new one can hold them.'
+		message: 'This wallet is not set up for assets yet.'
 	},
 	OLDER_RECORDS: {
 		status: 503,

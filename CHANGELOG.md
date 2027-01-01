@@ -45,6 +45,13 @@ together under one version.
   - `createAssetLightningHost` takes `onUnreadable(key, error)` for the same, as do
     `lightning.QuoteBook` and `lightning.AssetInvoiceBook`. Without it their calls
     end as before. The `bind` of a host never throws over such a record any more.
+- **A wallet that can hold no asset yet shows what its primary offers.** The
+  extension did not run in an ordinary wallet on mainnet. Now it does, and
+  `GET /state` and `GET /assets` have the primary's assets, so that an app can
+  make the person a wallet for assets once they choose one. `GET /info` says
+  `WALLET_UNSUPPORTED`, and so does every other route. An ordinary wallet on
+  regtest is the same case, where before the whole extension ran in it
+  ([such a wallet](docs/beignet.md#a-wallet-that-can-hold-no-asset-yet)).
 - **On mainnet a primary sells any number of assets, and a switch has no least
   amount of its own.** The 100,000 sats are gone, and with them `leastSats` of
   `GET /info`, of `GET /switch` and of a quote. `SWITCH_BELOW_LIMIT` now says that

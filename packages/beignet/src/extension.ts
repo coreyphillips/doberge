@@ -20,7 +20,7 @@ import { ActHistory } from './extension-history';
 import { AssetNames, names, Offers } from './extension-names';
 import {
 	networkOf,
-	requireWallet,
+	isOrdinary,
 	type AssetExtensionRole,
 	type AssetNetwork
 } from './extension-networks';
@@ -30,7 +30,15 @@ import {
 	type AssetExtensionOptions,
 	type ExtensionSettings
 } from './extension-options';
-import { Pass, waits, within, type PassStep } from './extension-pass';
+import { attachOrdinary } from './extension-ordinary';
+import {
+	followed,
+	Pass,
+	waits,
+	within,
+	type PassReport,
+	type PassStep
+} from './extension-pass';
 import { payments } from './extension-payments';
 import { primarySide, QUOTE_SECONDS } from './extension-primary';
 import { reads } from './extension-reads';
@@ -378,14 +386,10 @@ const attach = (
 		failed: (): void => void sends.lookAll().catch(fault),
 		fault
 	});
-	const build = (): Pick<
-		ExtensionCore,
-		'network' | 'adapter' | 'trades' | 'host'
-	> => {
-		const network = networkOf(context);
+	const build = (
+		network: ExtensionCore['network']
+	): Pick<ExtensionCore, 'network' | 'adapter' | 'trades' | 'host'> => {
 		refuseOlderRows(storage);
-		requireEngine(settings.role, network, context.engineVersion);
-		requireWallet(network, context);
 		const trades =
 			settings.role === 'primary'
 				? new Trades(
@@ -426,9 +430,50 @@ const attach = (
 		const retryAt = dayEnds(settings.now());
 		return refusalOf(new AssetRefusal(code, undefined, { retryAt }));
 	};
+	const answered =
+		(handler: ExtensionHandler): ExtensionHandler =>
+		async (request) => {
+			try {
+				return await handler(request);
+			} catch (error) {
+				throw refusalOf(error);
+			}
+		};
+	let primary: string | undefined;
+	const primaryPeer = async (): Promise<string | undefined> => {
+		try {
+			const peer = await within(settings.primaryPeer?.(), PEER_MS, 'late');
+			if (peer && !NODE_ID.test(peer))
+				throw new Error('primaryPeer() did not answer a node ID');
+			primary = peer ? peer.toLowerCase() : undefined;
+		} catch (error) {
+			fault(error);
+		}
+		return primary;
+	};
+	const report: PassReport = {
+		now: settings.now,
+		failed({ step, code }, error): void {
+			logger.warn(`${step} failed: ${loggable(error)}`, { code });
+			context.emit('error', { step, code });
+		},
+		mended: (step): void => logger.info(`${step} works again`),
+		ended(): void {
+			toldBefore = told;
+			told = new Set();
+		}
+	};
+
 	let built: ReturnType<typeof build>;
 	try {
-		built = build();
+		const network = networkOf(context);
+		requireEngine(settings.role, network, context.engineVersion);
+		if (isOrdinary(network, context))
+			return attachOrdinary(
+				{ context, settings, network, primaryPeer, fault, report, answered },
+				partsOf(settings.role).flatMap(({ routes }) => routes)
+			);
+		built = build(network);
 	} catch (error) {
 		throw refusalOf(error);
 	}
@@ -439,7 +484,6 @@ const attach = (
 			? { assets: [], forwardingTerms: settings.forwardingTerms }
 			: undefined;
 	let begun = (): void => undefined;
-	let primary: string | undefined;
 	const core: ExtensionCore = {
 		...built,
 		settings,
@@ -460,17 +504,7 @@ const attach = (
 		started: new Promise((resolve) => {
 			begun = resolve;
 		}),
-		async primaryPeer(): Promise<string | undefined> {
-			try {
-				const peer = await within(settings.primaryPeer?.(), PEER_MS, 'late');
-				if (peer && !NODE_ID.test(peer))
-					throw new Error('primaryPeer() did not answer a node ID');
-				primary = peer ? peer.toLowerCase() : undefined;
-			} catch (error) {
-				fault(error);
-			}
-			return primary;
-		},
+		primaryPeer,
 		dial: (peer) => dial(peer),
 		lookAtBlocks: (again) => look(again),
 		failing: () => pass.failing(),
@@ -522,34 +556,10 @@ const attach = (
 			}),
 			...parts.flatMap(({ steps }) => steps)
 		],
-		{
-			now: settings.now,
-			failed({ step, code }, error): void {
-				logger.warn(`${step} failed: ${loggable(error)}`, { code });
-				core.emit('error', { step, code });
-			},
-			mended: (step): void => logger.info(`${step} works again`),
-			ended(): void {
-				toldBefore = told;
-				told = new Set();
-			}
-		}
+		report
 	);
 
-	const onBlock = (): void => pass.ask();
-	const onPeer = async (peer: unknown): Promise<void> => {
-		if (peer === (await core.primaryPeer())) pass.ask();
-	};
-	const onLink = (peer: unknown): void => void onPeer(peer);
-	const answered =
-		(handler: ExtensionHandler): ExtensionHandler =>
-		async (request) => {
-			try {
-				return await handler(request);
-			} catch (error) {
-				throw refusalOf(error);
-			}
-		};
+	let unfollow: (() => void) | undefined;
 	return {
 		...host.attachment,
 		handlers: Object.fromEntries(
@@ -562,16 +572,12 @@ const attach = (
 			node = bound as IAssetNode;
 		},
 		start(): void {
-			node?.on('block:processed', onBlock);
-			node?.on('peer:connect', onLink);
-			node?.on('peer:disconnect', onLink);
+			unfollow = node && followed(node, core);
 			pass.ask();
 		},
 		async stop(): Promise<void> {
 			stopped = true;
-			node?.off('block:processed', onBlock);
-			node?.off('peer:connect', onLink);
-			node?.off('peer:disconnect', onLink);
+			unfollow?.();
 			await pass.stop();
 			for (const part of parts) part.stop?.();
 			host.close();

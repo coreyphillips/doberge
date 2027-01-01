@@ -63,8 +63,9 @@ export interface ExtensionFeePolicy {
 type Host = AssetLightningHost<ExtensionFeePolicy>;
 export interface ExtensionAttachment {
 	handlers: Record<string, ExtensionHandler>;
-	auxiliaryChannels: Host['attachment']['auxiliaryChannels'];
-	fixedOutputFees: Host['attachment']['fixedOutputFees'];
+	/** Left out in a wallet that can hold no asset. */
+	auxiliaryChannels?: Host['attachment']['auxiliaryChannels'];
+	fixedOutputFees?: Host['attachment']['fixedOutputFees'];
 	bind(node: unknown): void;
 	start(): void;
 	stop(): Promise<void>;
@@ -127,6 +128,19 @@ export interface ExtensionCore {
 	emit(event: string, data: Record<string, unknown>): void;
 	/** Logs a fault once, without its private data. */
 	fault(error: unknown): void;
+}
+
+/** What a primary's offers are asked with, in a wallet that can hold an asset and in one that cannot. */
+export interface AskingCore extends Pick<
+	ExtensionCore,
+	'settings' | 'storage' | 'names' | 'node' | 'primaryPeer' | 'ask' | 'fault'
+> {
+	service():
+		| Pick<
+				AssetLightningService,
+				'channels' | 'listPeerAssetIds' | 'peerAssetOffer'
+		  >
+		| undefined;
 }
 
 /**
