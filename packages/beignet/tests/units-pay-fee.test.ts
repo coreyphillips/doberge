@@ -23,6 +23,11 @@ const RATES = [1, 2, 10, 20, 100];
 const BARE: Record<number, number> = { 1: 154, 5: 384 };
 /** The size below which Beignet prices none of its transactions under 2 sat/vB. */
 const FLOOR = 256;
+/** An output of nobody here. */
+const TAPROOT = Buffer.from(
+	'512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',
+	'hex'
+);
 const KIND: Record<string, { dust: number; output: number }> = {
 	[p2wpkh]: { dust: 294, output: 31 },
 	[p2tr]: { dust: 330, output: 43 },
@@ -440,5 +445,66 @@ describe('The bitcoin that lies on units pays for sending them', function () {
 				coins
 			);
 		}
+	});
+
+	it('says beforehand what a transfer costs, whatever its outputs will pay to', async () => {
+		await sources.coins([5_000, 1], [40_000, 1]);
+		for (const [held, feeRate] of [
+			[[1_000], 10],
+			[[1_000], 100],
+			[[5_550], 1],
+			[[5_550], 10],
+			[[1_000, 1_000], 1]
+		] as const) {
+			const id = 'send:said';
+			const outputs = [1_000n, 1_000n].map((value) => ({
+				value,
+				pkScript: TAPROOT
+			}));
+			const sats = held.map(BigInt);
+			const said = await anchor.previewTransfer(outputs, sats, feeRate);
+			assert.deepEqual(frozen(), []);
+			const { fee, coins, change } = await send([...held], feeRate, { id });
+			assert.deepEqual(said, {
+				fee: BigInt(fee),
+				coins: BigInt(coins.reduce((sum, value) => sum + value, 0)),
+				change: BigInt(change)
+			});
+			const before = frozen();
+			// As it would be in the place of that one.
+			assert.deepEqual(
+				await anchor.previewTransfer(outputs, sats, feeRate, { without: id }),
+				said
+			);
+			assert.deepEqual(frozen(), before);
+			await anchor.releaseFunding(id);
+		}
+	});
+
+	it('counts no coin as free beforehand but those of the one it takes the place of', async () => {
+		await sources.coins([5_000, 1], [6_000, 1]);
+		const outputs = [1_000n, 1_000n].map((value) => ({
+			value,
+			pkScript: TAPROOT
+		}));
+		await send([1_000], 1, { id: 'send:a' });
+		await freeze(6_000, 'claims');
+		const preview = (without?: string): Promise<{ coins: bigint }> =>
+			anchor.previewTransfer(outputs, [1_000n], 1, { without });
+		assert.equal((await preview('send:a')).coins, 5_000n);
+		for (const without of [undefined, 'send:b', 'a', 'claims'])
+			assert.equal(
+				(await refused(preview(without), BeignetErrorCode.Funding)).details
+					?.keptSatoshis,
+				11_000n
+			);
+		await refused(
+			anchor.previewTransfer(outputs, [900_000n], 9_000),
+			BeignetErrorCode.Fee
+		);
+		await refused(
+			anchor.previewTransfer(outputs, [1_000n], 0),
+			BeignetErrorCode.Fee
+		);
 	});
 });

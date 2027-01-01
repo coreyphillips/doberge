@@ -226,9 +226,9 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 
 		it('is looked for in a wallet whose own history does not read, and no other step asks for it there', async () => {
 			for (const [proves, steps] of [
-				[true, ['payments', 'switch', 'close']],
-				[false, ['blocks', 'payments', 'switch', 'close']],
-				[undefined, ['payments', 'switch', 'close']]
+				[true, ['freighter', 'payments', 'switch', 'close']],
+				[false, ['blocks', 'freighter', 'payments', 'switch', 'close']],
+				[undefined, ['freighter', 'payments', 'switch', 'close']]
 			] as const) {
 				const rows = newRows();
 				viewOf(rows).set(`app/1/history/${'1'.padStart(16, '0')}`, '{');
