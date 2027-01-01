@@ -89,9 +89,10 @@ describe('@doberge/beignet/extension', function () {
 	};
 
 	describe('the entry', () => {
-		it('exports the factory and the list of codes, and nothing else', () => {
+		it('exports the factory, the list of codes and the store of the units, and nothing else', () => {
 			expect(Object.keys(entry).sort()).to.deep.equal([
 				'ASSET_EXTENSION_CODES',
+				'assetRows',
 				'createAssetExtension'
 			]);
 		});
@@ -627,15 +628,16 @@ describe('@doberge/beignet/extension', function () {
 			}
 		});
 
-		for (const key of ['h/chain', 'l/quote/1', 'T/asset/1'])
-			it(`the rows of an older asset host, which stay as they are: ${key}`, async () => {
-				const rows = newRows();
+		it('the asset channels of an app\u{2019}s own page, whose rows stay as they are', async () => {
+			const rows = newRows();
+			for (const key of ['h/chain', 'l/quote/1', 'T/asset/1', 't/batch/1'])
 				viewOf(rows).set(key, 'kept');
-				viewOf(rows).set('t/batch/1', 'kept');
-				const before = allRows(rows);
-				expect(await refusal(wallet(), { rows })).to.match(/older asset host/);
-				expect(allRows(rows)).to.deep.equal(before);
-			});
+			const before = allRows(rows);
+			expect(await refusal(wallet(), { rows })).to.match(
+				/asset channels of an older kind.*under l\//
+			);
+			expect(allRows(rows)).to.deep.equal(before);
+		});
 
 		it('nothing when it finds rows of its own', async () => {
 			const rows = newRows();

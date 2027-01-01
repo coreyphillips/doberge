@@ -34,7 +34,7 @@ import { Pass, waits, within, type PassStep } from './extension-pass';
 import { payments } from './extension-payments';
 import { primarySide, QUOTE_SECONDS } from './extension-primary';
 import { reads } from './extension-reads';
-import { assetBackend, refuseOlderRows, ROWS } from './extension-rows';
+import { assetRows, refuseOlderRows, ROWS } from './extension-rows';
 import { switches } from './extension-switch';
 import { Trades } from './extension-trades';
 import type {
@@ -114,6 +114,7 @@ export type {
 	AssetExtensionSwitchCheck,
 	AssetExtensionSwitchQuote
 } from './extension-switch';
+export { assetRows } from './extension-rows';
 export type { AssetExtension } from './extension-types';
 
 /** The package's own. */
@@ -185,7 +186,7 @@ const createAdapter = (
 	{ lock }: ExtensionSettings,
 	servers: ProofServers
 ): BeignetAdapter => {
-	const { stores, keyIndexes } = store.keyValueStores(assetBackend(storage));
+	const { stores, keyIndexes } = store.keyValueStores(assetRows(storage));
 	return createBeignetAdapter(wallet, {
 		stores,
 		keyIndexes,

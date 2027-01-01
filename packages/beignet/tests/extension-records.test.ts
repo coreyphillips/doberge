@@ -14,7 +14,7 @@ import {
 	type AssetExtensionCode
 } from '../src/extension-codes';
 import { checkOptions } from '../src/extension-options';
-import { assetBackend, refuseOlderRows } from '../src/extension-rows';
+import { assetBackend } from '../src/extension-rows';
 import {
 	ASSET_CONVERSION_REASONS,
 	ASSET_PAYMENT_REFUSALS,
@@ -375,17 +375,6 @@ for (const [kind, open] of [
 			}
 			expect(failure).to.be.instanceOf(Error);
 			expect(allRows(rows)).to.deep.equal({});
-		});
-
-		it('are refused where the older host wrote any, all of its prefixes by name', () => {
-			const rows = open();
-			const view = viewOf(rows);
-			for (const key of ['t/batch/1', 'ln/x', 'app/1/x', 'he', 'lx/1'])
-				view.set(key, '');
-			refuseOlderRows(view);
-			view.set('h/chain', '');
-			view.set('T/x', '');
-			expect(() => refuseOlderRows(view)).to.throw(/under h\/ and T\/\.$/);
 		});
 	});
 

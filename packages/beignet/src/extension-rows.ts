@@ -15,16 +15,27 @@ export const ROWS = {
 	app: 'app/1/'
 } as const;
 
-/** The prefixes of an older asset host: its own rows, its Lightning records, its long keys. */
-const OLDER = ['h/', 'l/', 'T/'];
+/*
+ * An app's own page for assets, where it is an extension of the same name,
+ * writes among the same rows: units under `ROWS.assets` by the same library,
+ * what it keeps for itself under `h/`, which nobody else reads, and these two.
+ */
+/** The records of the asset channels of its own. */
+const PAGE_LIGHTNING = 'l/';
+/** Where it has put long keys. */
+const PAGE_LONG = 'T/';
 
-/** Refuses a database the older host has written to, before anything is written. */
+/**
+ * Refuses a database with the page's own asset channels, before anything is
+ * written: only the page can look after those. Once the module has records of
+ * channels too it opens what it finds, since without it a daemon whose channel
+ * holds an asset does not start.
+ */
 export const refuseOlderRows = (rows: LightningStoreBackend): void => {
-	const found = OLDER.filter((prefix) => rows.list(prefix).length);
-	if (found.length)
+	if (rows.list(PAGE_LIGHTNING).length && !rows.list(ROWS.lightning).length)
 		throw new AssetRefusal(
 			'OLDER_RECORDS',
-			`it has rows under ${found.join(' and ')}`
+			`it has rows under ${PAGE_LIGHTNING}`
 		);
 };
 
@@ -85,3 +96,33 @@ export const assetBackend = (
 		});
 	}
 });
+
+/** Puts the page's long keys where `assetBackend` looks for them: all of them, or none. */
+const takeOver = (rows: LightningStoreBackend): void => {
+	const found = rows.list(PAGE_LONG);
+	if (!found.length) return;
+	rows.transaction(() => {
+		for (const { key, value } of found) {
+			rows.set(ROWS.assets + LONG + key.slice(PAGE_LONG.length), value);
+			rows.delete(key);
+		}
+	});
+};
+
+const shared = new WeakMap<object, store.KeyValueBackend>();
+/**
+ * The store of the units, for the module and an app's own page for assets
+ * alike. It is one object for the same `storage`: the library takes turns by
+ * it, and over two of them both could give out the same key, or take the same
+ * coin.
+ */
+export const assetRows = (
+	storage: LightningStoreBackend
+): store.KeyValueBackend => {
+	const known = shared.get(storage);
+	if (known) return known;
+	takeOver(storage);
+	const made = assetBackend(storage);
+	shared.set(storage, made);
+	return made;
+};

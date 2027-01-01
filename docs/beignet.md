@@ -3910,8 +3910,8 @@ named last stands. A courier has 30, and longer to take a long proof.
 
 Four things no retry mends: a network the module or the host does not run
 on, an engine that lacks something or is not the one beside the module, a
-mainnet wallet that was not made for assets, and a database that holds the
-rows of an older asset host, which is left as it is. Without an asset channel
+mainnet wallet that was not made for assets, and the asset channels of an app's
+own page ([below](#an-apps-own-page-for-assets)). Without an asset channel
 the daemon then runs without its assets, and `GET /extensions` and the routes say
 why. With one in its database it does not start, and `START_FAILED` gives the
 same reason (`ASSET_PROVIDER_REQUIRED` from `BeignetNode.create()`): nothing
@@ -3925,7 +3925,7 @@ looks after any channel of the wallet until the cause is put right.
 |`price(assetId)`|primary|no asset has a price, so nothing is quoted (see "What a primary trades" below)|
 |`forwardingTerms`|primary|1,000 msat, 1 millionth and 40 blocks, the engine's defaults. A daemon with other routing options has to give them here too: wallets name these terms in their invoices. While they are known to be below what the daemon charges, nothing is quoted|
 |`now()`|both|the system clock, in milliseconds|
-|`lock`|both|a lock of this process, enough while no other program has the database open. One the app gives must come free: until it does, nothing is looked after, and `/info` does not say so|
+|`lock`|both|a lock of this process, enough while no other program has the database open. One the app gives must come free: until it does, nothing is looked after, and `/info` does not say so. An app that changes asset records itself gives the lock that it works under ([below](#an-apps-own-page-for-assets))|
 |`courier`|both|no address of this wallet's own, and no units to an address that names this courier; channels need none. `{ address, endpoint }` is a proof courier and its REST interface|
 |`couriers`|both|units go to an address that names `courier`, and to no other. A list of more couriers, each like `courier`. An address names one of them where its host and port are the same. Two entries for one host need one endpoint|
 |`fetch`|both|the global `fetch`. It reaches the couriers, for example through Tor. It has to follow no redirect: each request comes with `redirect: 'error'`, and an answer that says `redirected` is refused|
@@ -4003,6 +4003,31 @@ switch or a send have the `assetId` too. An event reaches only who
 listens at that moment, and what changed while the daemon was off is told as
 it starts. So after connecting read `/state`, and how a payment, a switch or a
 send stands that was under way.
+
+### An app's own page for assets
+
+An app may have an extension of its own under the ID `assets`: a page that
+mints, sends and receives units with this library, and keeps them in the same
+rows. Page and module then work on the same units, and what the page made is
+what a primary sells. Two things are theirs together:
+
+- **One store.** `assetRows(context.storage)`, which the module exports, is the
+  same object for the same `storage`. The page makes its stores of it
+  (`store.keyValueStores(assetRows(context.storage))`). Over two of them both
+  could give out the same key, or take the same coin.
+- **One lock.** The `FlowLock` that the page's own calls take is the module's
+  option `lock`.
+
+What a send of the page has taken is not for sale from the moment it is
+prepared, and what it mints is not before it has its blocks. Among the page's
+other rows the module changes one thing, once: a key longer than 300 characters
+that such a page has put under `T/` moves to `t/~/`, where `assetRows` looks for
+it. Rows under `h/` are the page's own, and are neither read nor changed.
+
+**Rows under `l/`** are asset channels of the page's own, which only the page can
+look after. While there is one, and the module has no records under `ln/` yet, it
+does not attach and says `OLDER_RECORDS`. Close those channels and remove the rows
+first.
 
 ### What the wallet holds
 

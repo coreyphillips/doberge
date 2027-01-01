@@ -30,6 +30,13 @@ together under one version.
     `walletsSats` and `mostWalletsSats` are `held.sats` and `held.mostSats`.
     `POST /primary/coins` counts `channels` in the place of `wallets`; what was
     asked for before stays.
+- **An app's own page for assets and the extension share their units.** What such
+  a page minted or received is what a primary sells. `assetRows(storage)`, exported
+  by `@doberge/beignet/extension`, is the store for both, and a long key of the
+  page's is moved once to where it looks for it
+  ([an app's own page](docs/beignet.md#an-apps-own-page-for-assets)). The
+  extension refused such a database before. It still does, with `OLDER_RECORDS`,
+  while the page has asset channels of its own, in rows under `l/`.
 - **On mainnet a primary sells any number of assets, and a switch has no least
   amount of its own.** The 100,000 sats are gone, and with them `leastSats` of
   `GET /info`, of `GET /switch` and of a quote. `SWITCH_BELOW_LIMIT` now says that

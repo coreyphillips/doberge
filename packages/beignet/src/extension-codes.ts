@@ -34,7 +34,7 @@ export const ASSET_EXTENSION_CODES = {
 	OLDER_RECORDS: {
 		status: 503,
 		message:
-			'The database holds the records of an older asset host, which this module does not open.'
+			'The wallet still has asset channels of an older kind: close them first.'
 	},
 	INVALID_PARAMS: {
 		status: 400,
