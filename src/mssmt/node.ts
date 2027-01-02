@@ -1,4 +1,5 @@
 import { sha256 as nobleSha256 } from '@noble/hashes/sha256';
+import { isBytes } from '@noble/hashes/utils';
 import { TapError } from '../errors';
 import { BoundedCache } from '../cache';
 import { MssmtErrorCode } from './errors';
@@ -27,7 +28,7 @@ const checkSum = (sum: bigint): bigint => {
 };
 
 const requireHashLength = (b: Uint8Array, what = 'hash'): void => {
-	if (!(b instanceof Uint8Array) || b.length !== HASH_SIZE) {
+	if (!isBytes(b) || b.length !== HASH_SIZE) {
 		throw new TapError(
 			MssmtErrorCode.InvalidHashLength,
 			`${what}: expected ${HASH_SIZE} bytes, got ${b.length}`
