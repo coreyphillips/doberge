@@ -55,6 +55,8 @@ export interface AssetExtensionHoldQuote {
 	feeSats: number;
 	/** What stays the wallet's bitcoin in the new channel. */
 	keepsSats: number;
+	/** What buys the first units in the switch: max(0, inside + movesSats - keepsSats - switchFee). */
+	buysSats: number;
 	/** About how many units it can receive in it at once. */
 	receiveUnits: string;
 	/** How many blocks it takes at the least. */
@@ -79,7 +81,12 @@ interface Quote {
 	blocks: number;
 	row: Pick<
 		HoldAct,
-		'assetId' | 'movesSats' | 'feeSats' | 'keepsSats' | 'receiveUnits'
+		| 'assetId'
+		| 'movesSats'
+		| 'feeSats'
+		| 'keepsSats'
+		| 'buysSats'
+		| 'receiveUnits'
 	>;
 	own: HoldOwn;
 }
@@ -213,6 +220,35 @@ class Holds {
 		return this.answer(act);
 	}
 
+	/** `POST /hold/cancel`. Cancels a hold in `asking` or `opening`, idempotently. */
+	cancel({ body }: ExtensionRequest): AssetExtensionHold {
+		const hasId = body.id !== undefined;
+		const hasAsset = body.assetId !== undefined;
+		if (hasId === hasAsset)
+			throw new AssetRefusal(
+				'INVALID_PARAMS',
+				'provide exactly one of id or assetId'
+			);
+		let act: Hold | undefined;
+		if (hasId) {
+			const id = idOf('id', body.id);
+			act = this.find(id);
+		} else {
+			const assetId = assetIdOf(body.assetId);
+			act = holdsOf(this.core).find(({ row }) => row.assetId === assetId);
+		}
+		if (!act) throw this.core.history.none('NOT_FOUND');
+		if (act.row.phase === 'cancelled') return this.answer(act);
+		if (act.row.phase !== 'asking' && act.row.phase !== 'opening')
+			throw new AssetRefusal('HOLD_CANNOT_CANCEL');
+		this.change(act, {
+			row: { phase: 'cancelled', reason: null, confirmations: null },
+			open: false
+		});
+		this.core.emit('state', {});
+		return this.answer(act);
+	}
+
 	private find(id: string): Hold | undefined {
 		return holdsOf(this.core).find(({ row }) => row.id === id);
 	}
@@ -290,9 +326,11 @@ class Holds {
 			satPerVbyte,
 			channel
 		);
-		const movesSats = Math.max(
+		const inside = channel ? satsIn(channel) : 0;
+		const movesSats = Math.max(0, amounts.needs - inside);
+		const buysSats = Math.max(
 			0,
-			amounts.needs - (channel ? satsIn(channel) : 0)
+			inside + movesSats - amounts.keeps - amounts.switchFee
 		);
 		const forwardSats = forwardFor(terms, movesSats);
 		if (movesSats)
@@ -309,6 +347,7 @@ class Holds {
 				movesSats,
 				feeSats: amounts.switchFee + forwardSats,
 				keepsSats: amounts.keeps,
+				buysSats,
 				receiveUnits: String(terms.units)
 			},
 			own: {
@@ -499,7 +538,7 @@ class Holds {
 					return await this.switching(act);
 			}
 		} catch (error) {
-			if (this.over) return false;
+			if (this.over || !act.open) return false;
 			const code = codeFor(error);
 			if (!PASSING.includes(code)) return this.fail(act, code);
 			this.wait(act, code);
@@ -534,6 +573,7 @@ class Holds {
 	/** Asks for the channel until the primary has named it. */
 	private async asking(act: Hold): Promise<boolean> {
 		const { channelId: named } = await this.agreed(act);
+		if (!act.open) return false;
 		const channelId = named && hex(named);
 		// One that the act has just missed is not here now either: only a later ask may help.
 		if (
@@ -579,6 +619,7 @@ class Holds {
 			const needed = minimumDepth ?? this.openingBlocks();
 			const confirmations =
 				txid && (await blocksOf(core, txid, needed, !!act.row.confirmations));
+			if (!act.open) return false;
 			this.change(act, {
 				row: { txid, needed, confirmations: confirmations || 0 }
 			});
@@ -830,6 +871,13 @@ export const holds: ExtensionPart = {
 			idempotent: true,
 			summary:
 				'Sets up the asset of a quote: its channel, and all that goes with it'
+		},
+		{
+			method: 'POST',
+			path: '/hold/cancel',
+			idempotent: true,
+			summary:
+				'Cancels a hold that is still in asking or opening, before funds move'
 		}
 	],
 	events: ['hold'],
@@ -838,7 +886,8 @@ export const holds: ExtensionPart = {
 		return {
 			handlers: {
 				'POST /hold/quote': (request) => all.quote(request),
-				'POST /hold': (request) => all.begin(request)
+				'POST /hold': (request) => all.begin(request),
+				'POST /hold/cancel': (request) => all.cancel(request)
 			},
 			steps: [{ name: 'hold', run: () => all.pass() }],
 			stop: () => all.stop()

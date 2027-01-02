@@ -5,6 +5,16 @@ together under one version.
 
 ## Unreleased
 
+- **Swap between balances.** A wallet pays itself through its primary to
+  move between bitcoin and an asset or between two assets. A single swap
+  appears in both histories. See [the swap routes](docs/beignet.md#swapping-between-balances).
+- **Pay a wallet or its primary directly in units.** Both can use the send
+  and receive routes over their shared asset channel.
+- **Cancel setup** while the wallet is asking for a channel or waiting for
+  it to open. Both the quote and setup record now say how many sats buy the
+  first units in `buysSats`.
+- The host keeps small coins for claims and opens unannounced channels.
+
 - **Asset payments reuse repeated work.** The library keeps up to 30,000
   MS-SMT branch hashes, 8,192 compacted leaf paths and 8,192 successful public
   point checks or Taproot tweaks in memory. These results are shared by

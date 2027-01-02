@@ -133,16 +133,22 @@ const paymentsOf = (
 	const out: Payment[] = [];
 	let came = 0n;
 	for (const { id, isOut, hash, units } of payments) {
+		const hashHex = hex(hash);
+		const swap = core.lookSwap?.(hashHex);
+		const lost = swap?.reason === 'SWAP_LOST';
+		const paid =
+			swap?.status === 'done' ||
+			(isOut && (lost || swap?.reason === 'SWAP_TAKEN_UNPAID'));
 		const has = (phase: string): boolean =>
 			(isOut ? sends : receives).some(
-				({ row }) => row.paymentHash === hex(hash) && row.phase === phase
-			);
+				({ row }) => row.paymentHash === hashHex && row.phase === phase
+			) || (phase === 'paid' ? paid : lost);
 		if (isOut) {
 			// Of one that the other side took on the chain only the row says it.
 			const end = manager?.assetPaymentsOfferedEnd?.(channelId, id, hash)?.end;
 			const isBack = BACK.includes(end ?? '');
 			if (isBack || !has('paid')) out.push({ units, isBack });
-		} else if (has('paid') || (!has('lost') && taken.has(hex(hash))))
+		} else if (has('paid') || (!has('lost') && taken.has(hashHex)))
 			came += units;
 	}
 	return { out, came };

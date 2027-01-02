@@ -52,7 +52,7 @@ export const stageOfHold = (
 	{ row, open }: Hold
 ): Stage | undefined => {
 	const { phase, confirmations, needed, reason, since, updatedAt } = row;
-	if (open && phase !== 'done' && phase !== 'failed')
+	if (open && phase !== 'done' && phase !== 'failed' && phase !== 'cancelled')
 		return {
 			stage: 'setting-up',
 			reason: null,

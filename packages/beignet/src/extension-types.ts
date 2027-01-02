@@ -8,7 +8,7 @@ import type {
 	AssetLightningService
 } from './lightning-service';
 import type { LightningStoreBackend } from './lightning-store';
-import type { ActHistory } from './extension-history';
+import type { ActHistory, SwapAct } from './extension-history';
 import type { AssetNames, Offers } from './extension-names';
 import type { AssetExtensionRole, AssetNetwork } from './extension-networks';
 import type { OnChainSends } from './extension-onchain';
@@ -102,6 +102,8 @@ export interface ExtensionCore {
 	starting: Set<string>;
 	/** Of a wallet: what its holds switch their channels with. Set by the part that switches. */
 	switches?: HoldSwitches;
+	/** Of a wallet: checks one swap against the node on an event or a read. */
+	lookSwap?: (paymentHash: string) => SwapAct | undefined;
 	/** Units on their way from the chain to an address. */
 	sends: OnChainSends;
 	/** Of a primary: the host reads `assets` again at every quote. */

@@ -5,7 +5,7 @@ import {
 	type AssetExtensionCode
 } from './extension-codes';
 import type { ExtensionCore } from './extension-types';
-import type { IAssetNode } from './lightning-engine';
+import type { IAssetNode, IPaymentInfo } from './lightning-engine';
 
 /** How long a pass is waited for when the daemon stops. The engine waits 5 seconds. */
 const STOP_MS = 4_000;
@@ -58,23 +58,36 @@ export interface FailingStep {
 	since: number;
 }
 
-/** Asks for a pass at each block, when a channel has opened, and when the primary comes or goes. Answers what ends that. */
+/**
+ * Asks for a pass at each block, when an ordinary channel emits `channel:ready`,
+ * and when the primary comes or goes. Channels that can switch do not emit
+ * `channel:ready` and advance on `block:processed` instead. Answers what ends that.
+ */
 export const followed = (
 	node: IAssetNode,
-	core: Pick<ExtensionCore, 'ask' | 'primaryPeer'>
+	core: Pick<ExtensionCore, 'ask' | 'primaryPeer' | 'lookSwap'>
 ): (() => void) => {
 	const onNews = (): void => core.ask();
+	const onPayment = (record: IPaymentInfo): void => {
+		if (record?.itself && record.paymentHash)
+			core.lookSwap?.(record.paymentHash.toString('hex'));
+		core.ask();
+	};
 	const onPeer = async (peer: unknown): Promise<void> => {
 		if (peer === (await core.primaryPeer())) core.ask();
 	};
 	const onLink = (peer: unknown): void => void onPeer(peer);
 	node.on('block:processed', onNews);
 	node.on('channel:ready', onNews);
+	node.on('payment:itself', onPayment);
+	node.on('payment:failed', onPayment);
 	node.on('peer:connect', onLink);
 	node.on('peer:disconnect', onLink);
 	return (): void => {
 		node.off('block:processed', onNews);
 		node.off('channel:ready', onNews);
+		node.off('payment:itself', onPayment);
+		node.off('payment:failed', onPayment);
 		node.off('peer:connect', onLink);
 		node.off('peer:disconnect', onLink);
 	};

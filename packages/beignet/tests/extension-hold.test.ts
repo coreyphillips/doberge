@@ -101,11 +101,16 @@ describe('holding an asset with @doberge/beignet/extension', function () {
 				'movesSats',
 				'feeSats',
 				'keepsSats',
+				'buysSats',
 				'receiveUnits',
 				'blocks',
 				'expiresAt',
 				'now'
 			]);
+			expect(quote.buysSats).to.equal(
+				Math.max(0, quote.movesSats - KEEPS - SWITCH)
+			);
+			expect(quote.buysSats).to.be.within(1, 5);
 			expect([
 				allRows(world.wallet.rows),
 				allRows(world.primary.rows)
@@ -122,7 +127,7 @@ describe('holding an asset with @doberge/beignet/extension', function () {
 			const { id } = await world.hold(quote);
 			await world.reaches(id, ['opening']);
 			expect(world.opens).to.deep.equal([
-				{ peer: WALLET, fundingSatoshis: 460_000n }
+				{ peer: WALLET, fundingSatoshis: 460_000n, announce: false }
 			]);
 			for (const [receiveUnits, code] of [
 				['6000000', 'PRIMARY_SHORT'],
@@ -340,7 +345,7 @@ describe('holding an asset with @doberge/beignet/extension', function () {
 			const act = await world.hold(quote);
 			const opened = await holdsOnce(world, act);
 			expect(world.opens).to.deep.equal([
-				{ peer: WALLET, fundingSatoshis: 300_000n }
+				{ peer: WALLET, fundingSatoshis: 300_000n, announce: false }
 			]);
 			expect(world.pays).to.have.length(1);
 			const [{ fromChannelId, toChannelId, amountSats, maxFeeSats }] =
@@ -1396,6 +1401,197 @@ describe('holding an asset with @doberge/beignet/extension', function () {
 			expect(await world.ask(1)).to.deep.equal({
 				refusal: 'PRIMARY_DAILY_LIMIT'
 			});
+		});
+
+		it('ignores AWAITING_REESTABLISH channels when counting existing openings for a wallet', async () => {
+			const world = await up();
+			const first = await world.ask(1);
+			world.sign();
+			const second = await world.ask(2, more);
+			world.sign();
+			expect(world.opens).to.have.length(2);
+			// Mark both channels AWAITING_REESTABLISH (e.g. a wallet restored without them):
+			// primary must not count them toward the two-opening cap or reuse them.
+			world.changes(world.find(first.channelId!), 'AWAITING_REESTABLISH');
+			world.changes(world.find(second.channelId!), 'AWAITING_REESTABLISH');
+			const third = await world.ask(3);
+			expect(third.refusal).to.equal(undefined);
+			expect(third.channelId).to.not.equal(first.channelId);
+			expect(third.channelId).to.not.equal(second.channelId);
+			expect(world.opens).to.have.length(3);
+		});
+	});
+
+	describe('buysSats and POST /hold/cancel', () => {
+		it('reports buysSats on quote, hold act, and history (including when a plain channel holds sats already)', async () => {
+			const world = await up();
+			const quote1 = await world.quote();
+			expect(quote1.buysSats).to.equal(
+				Math.max(0, quote1.movesSats - quote1.keepsSats - SWITCH)
+			);
+			expect(quote1.buysSats).to.be.within(1, 5);
+			const begun = await world.hold(quote1);
+			expect(begun.buysSats).to.equal(quote1.buysSats);
+			const done = await world.reaches(begun.id, OVER);
+			expect(done.phase).to.equal('done');
+			expect(done.buysSats).to.equal(quote1.buysSats);
+
+			// With a plain channel already holding 15,000 sats, buysSats reflects inside + movesSats - keepsSats - switchFee.
+			const world2 = await up();
+			world2.addPlain(15_000);
+			await world2.pass();
+			const quote2 = await world2.quote(B);
+			expect(quote2.movesSats).to.equal(0);
+			expect(quote2.buysSats).to.equal(15_000 - KEEPS - SWITCH);
+			const begun2 = await world2.hold(quote2);
+			expect(begun2.buysSats).to.equal(quote2.buysSats);
+		});
+
+		it('cancels a hold in asking by id, clears setting-up from GET /state, emits hold and state, and is idempotent', async () => {
+			const world = await up();
+			const quote = await world.quote();
+			world.connect(false);
+			const begun = await world.hold(quote);
+			expect(begun.phase).to.equal('asking');
+			expect((await world.row()).stage).to.equal('setting-up');
+
+			const eventsBefore = world.wallet.events.length;
+			const cancelled = await world.cancel({ id: begun.id });
+			expect(cancelled).to.include({
+				id: begun.id,
+				assetId: A,
+				phase: 'cancelled',
+				reason: null
+			});
+			expect((await world.row()).stage).to.equal('none');
+			expect((await world.row()).progress).to.equal(null);
+
+			const newEvents = world.wallet.events
+				.slice(eventsBefore)
+				.map(({ name }) => name);
+			expect(newEvents).to.include('assets:hold');
+			expect(newEvents).to.include('assets:state');
+
+			// Idempotent repeat by id returns the same cancelled act.
+			expect(await world.cancel({ id: begun.id })).to.deep.equal(cancelled);
+			// And a new hold for the same asset can start right after.
+			world.connect(true);
+			const again = await world.begin();
+			expect(again.id).to.not.equal(begun.id);
+			await holdsOnce(world, await world.reaches(again.id, OVER));
+		});
+
+		it('cancels a hold in opening by assetId, leaves the channel alone for the primary to reclaim, and does not advance on mine', async () => {
+			const world = await up();
+			const begun = await world.begin();
+			const opening = await world.reaches(begun.id, ['opening'], true);
+			expect(opening.channelId).to.be.a('string');
+
+			const cancelled = await world.cancel({ assetId: A });
+			expect(cancelled).to.include({
+				id: begun.id,
+				assetId: A,
+				phase: 'cancelled',
+				channelId: opening.channelId
+			});
+			expect((await world.row()).stage).to.equal('none');
+			expect(world.closes).to.deep.equal([]);
+			expect(world.forced).to.deep.equal([]);
+
+			expect(await world.cancel({ assetId: A })).to.deep.equal(cancelled);
+			// Even after signing & mining the channel, the cancelled hold never fills or switches.
+			world.sign();
+			world.mine(3);
+			await world.pass();
+			expect((await world.hold({ quoteId: begun.id })).phase).to.equal(
+				'cancelled'
+			);
+			expect(world.pays).to.deep.equal([]);
+			expect(await historyOf(world, A)).to.have.length(1);
+			expect((await historyOf(world, A))[0]).to.include({
+				kind: 'hold',
+				phase: 'cancelled'
+			});
+		});
+
+		it('refuses POST /hold/cancel in filling, switching, done, or failed, and validates body params', async () => {
+			const world = await up();
+			// Missing or both id and assetId -> INVALID_PARAMS.
+			expect((await world.wallet.refused('/hold/cancel', {})).code).to.equal(
+				'INVALID_PARAMS'
+			);
+			expect(
+				(
+					await world.wallet.refused('/hold/cancel', {
+						id: 'aa'.repeat(32),
+						assetId: A
+					})
+				).code
+			).to.equal('INVALID_PARAMS');
+			// Unknown id or assetId with no open hold -> NOT_FOUND.
+			expect(
+				(await world.wallet.refused('/hold/cancel', { id: 'aa'.repeat(32) }))
+					.code
+			).to.equal('NOT_FOUND');
+			expect(
+				(await world.wallet.refused('/hold/cancel', { assetId: A })).code
+			).to.equal('NOT_FOUND');
+
+			// Filling -> HOLD_CANNOT_CANCEL (409).
+			world.endings.push('hangs');
+			const begun = await world.begin();
+			await world.reaches(begun.id, ['filling']);
+			const inFilling = await world.wallet.refused('/hold/cancel', {
+				id: begun.id
+			});
+			expect(inFilling).to.include({
+				code: 'HOLD_CANNOT_CANCEL',
+				status: 409
+			});
+			const byAssetFilling = await world.wallet.refused('/hold/cancel', {
+				assetId: A
+			});
+			expect(byAssetFilling.code).to.equal('HOLD_CANNOT_CANCEL');
+			world.settle!(true);
+
+			// Switching -> HOLD_CANNOT_CANCEL (409).
+			await world.reaches(begun.id, ['switching'], true);
+			expect(
+				(await world.wallet.refused('/hold/cancel', { id: begun.id })).code
+			).to.equal('HOLD_CANNOT_CANCEL');
+
+			// Done -> HOLD_CANNOT_CANCEL (409).
+			await holdsOnce(world, await world.reaches(begun.id, OVER));
+			expect(
+				(await world.wallet.refused('/hold/cancel', { id: begun.id })).code
+			).to.equal('HOLD_CANNOT_CANCEL');
+
+			// Failed -> HOLD_CANNOT_CANCEL (409).
+			const world2 = await up();
+			world2.endings.push('fails', 'fails', 'fails');
+			const failAct = await world2.begin(B);
+			expect((await world2.reaches(failAct.id, OVER)).phase).to.equal('failed');
+			expect(
+				(await world2.wallet.refused('/hold/cancel', { id: failAct.id })).code
+			).to.equal('HOLD_CANNOT_CANCEL');
+		});
+
+		it('wins the race when cancelled while asking is already in flight', async () => {
+			const world = await up();
+			const quote = await world.quote();
+			// Delay primary custom message response by holding page 4 briefly.
+			world.deaf = [4];
+			const begun = await world.hold(quote);
+			expect(begun.phase).to.equal('asking');
+			// Kick a pass (which begins asking) and cancel immediately while in flight.
+			const passing = world.pass();
+			const cancelled = await world.cancel({ id: begun.id });
+			expect(cancelled.phase).to.equal('cancelled');
+			world.deaf = [];
+			await passing;
+			expect((await world.hold({ quoteId: begun.id })).phase).to.equal(
+				'cancelled'
+			);
 		});
 	});
 });

@@ -243,13 +243,17 @@ export class Openings {
 		const isEnough = (sats: number): boolean =>
 			10n * market.brings(sats) >= 9n * wanted;
 		/** What waits for this wallet and asset by another act, which is over if this one asks. */
-		const others = rows.filter(
-			(row) =>
-				row.key !== key &&
-				row.wallet === wallet &&
-				row.assetId === hex(assetId) &&
-				(this.talks.has(row.key) || channels.has(row.channelId ?? ''))
-		);
+		const others = rows.filter((row) => {
+			if (
+				row.key === key ||
+				row.wallet !== wallet ||
+				row.assetId !== hex(assetId)
+			)
+				return false;
+			if (this.talks.has(row.key)) return true;
+			const live = channels.get(row.channelId ?? '');
+			return !!live && live.row.state !== 'AWAITING_REESTABLISH';
+		});
 		if (!channel && !talked) {
 			const there = channels.get(named ?? '');
 			channel = [
@@ -376,7 +380,8 @@ export class Openings {
 			talk = this.core.node()!.openChannelV2!(row.wallet, {
 				fundingSatoshis: BigInt(row.sats),
 				finalTaproot: true,
-				fundingFeeratePerkw: Math.ceil(250 * satPerVbyte)
+				fundingFeeratePerkw: Math.ceil(250 * satPerVbyte),
+				announce: false
 			});
 		} catch (error) {
 			storage.delete(key);

@@ -121,7 +121,11 @@ export class World {
 	primary!: Primary & { life: Life };
 	readonly opened: Opened[] = [];
 	/** Each opening that the primary's module asked its engine for. */
-	readonly opens: { peer: string; fundingSatoshis: bigint }[] = [];
+	readonly opens: {
+		peer: string;
+		fundingSatoshis: bigint;
+		announce?: boolean;
+	}[] = [];
 	/** Each payment that the wallet's module asked its engine for. */
 	readonly pays: Asked[] = [];
 	/** The channels that a side asked its engine to close. */
@@ -476,10 +480,18 @@ export class World {
 
 	private readonly openChannelV2 = (
 		peer: string,
-		params: { fundingSatoshis: bigint; finalTaproot?: boolean }
+		params: {
+			fundingSatoshis: bigint;
+			finalTaproot?: boolean;
+			announce?: boolean;
+		}
 	): object => {
 		if (params.finalTaproot !== true) throw new Error('no final channel');
-		this.opens.push({ peer, fundingSatoshis: params.fundingSatoshis });
+		this.opens.push({
+			peer,
+			fundingSatoshis: params.fundingSatoshis,
+			announce: params.announce
+		});
 		if (this.refusesOpening) throw this.refusesOpening;
 		if (!this.connected) throw new Error('Not connected to peer');
 		const state: { channelId: Buffer | null } = { channelId: null };
@@ -779,6 +791,9 @@ export class World {
 	}
 	hold({ quoteId }: { quoteId: string }): Promise<AssetExtensionHold> {
 		return this.wallet.post('/hold', { quoteId });
+	}
+	cancel(body: { id?: string; assetId?: string }): Promise<AssetExtensionHold> {
+		return this.wallet.post('/hold/cancel', body);
 	}
 	async begin(assetId = A, more: object = {}): Promise<AssetExtensionHold> {
 		return this.hold(await this.quote(assetId, more));

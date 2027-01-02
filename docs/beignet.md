@@ -3986,7 +3986,7 @@ and `app/1/` for the module. One copy of that database holds all of it. It
 repairs the same wallet, and does not move it to another device.
 
 The routes are under `/x/assets`. A `readonly` token can read, an `invoice`
-token can receive, and the admin alone can send, switch and run a primary.
+token can receive, and the admin alone can send, swap, set up or switch a channel, and run a primary.
 Units are decimal strings of whole base units, sats are numbers, and times
 are milliseconds. Where an amount has a part of a sat, what leaves is rounded
 up and what comes in is rounded down. What is not known is null, never 0, and
@@ -4029,7 +4029,7 @@ and once it no longer offers the asset. Anyone can use the name of another, so
 show the `shortId` beside it: the first and the last six characters of the ID.
 
 **A route that acts names its asset,** as `assetId`, or as the `from` and `to` of
-a switch. One that is missing, that is no asset ID, or that the wallet neither
+a switch or swap. One that is missing, that is no asset ID, or that the wallet neither
 holds nor is offered is refused with `ASSET_UNKNOWN`. What is started by a quote
 or asked about by its ID needs no asset beside it.
 
@@ -4037,19 +4037,19 @@ A refusal is a code with an HTTP status and one sentence, which the daemon
 answers as `error.extension.code` and `error.message`.
 `ASSET_EXTENSION_CODES` lists them all. What went wrong inside goes to the
 daemon's log, with every long run of letters and digits taken out, and no
-text of a peer's is in an answer. Events tell an app to read a route again,
-and carry no amounts: `assets:status`, `assets:state` and `assets:error`; of a
-wallet `assets:receive` and `assets:payment`, with the `paymentHash` and the
-new `phase`, `assets:hold`, with the `id`, `phase` and `confirmations` of an
-asset that gets [its first channel](#holding-an-asset), and `assets:switch`, with
-the `id`, `phase`, `confirmations` and `held` of a switch, both once at each
-change of one or of its `reason`; of a
-primary `assets:primary`; and of both `assets:onchain`, with the `id`, the
-`quoteId` and the new `phase` of a send from the chain. Those of a payment, a
-switch, a first channel or a send have the `assetId` too. An event reaches only
-who listens at that moment, and what changed while the daemon was off is told as
-it starts. So after connecting read `/state`, and how a payment, a switch or a
-send stands that was under way.
+text of a peer's is in an answer. Events tell an app to refresh its view. They carry no amounts.
+
+- Both roles emit `assets:status`, `assets:state` and `assets:error`. Both emit
+  `assets:receive` and `assets:payment` with the asset ID, payment hash and phase,
+  and `assets:onchain` with the asset ID, ID, quote ID and phase.
+- A wallet emits `assets:hold` and `assets:switch` with the asset ID, ID, phase and
+  confirmations. A switch also has `held`. Each change of `reason` sends an event.
+  `assets:swap` carries `id`, `from`, `to`, `status`, `reason`, `assetId` and
+  `assets`, the list of asset IDs involved.
+- A primary also emits `assets:primary`.
+
+An app can miss events while disconnected. On reconnect, read `/state` and
+look up each operation still in progress.
 
 ### A wallet that can hold no asset yet
 
@@ -4296,20 +4296,27 @@ start again at any moment. What it takes is an ordinary channel with the primary
 that has enough of the wallet's bitcoin in it.
 
 - `POST /hold/quote { assetId, receiveUnits? }` says what it takes, and begins
-  nothing: `{ quoteId, assetId, movesSats, feeSats, keepsSats, receiveUnits,
+  nothing: `{ quoteId, assetId, movesSats, feeSats, keepsSats, buysSats, receiveUnits,
   blocks, expiresAt, now }`. `movesSats` goes over from the ordinary channel into
   the new one. `feeSats` is what is gone in the end: the fee of the switch, which
   comes out of `movesSats`, and what the primary takes for the payment, which
   comes beside it. `keepsSats` stays the wallet's bitcoin in the new channel, and
-  the little that is left buys the first units. `receiveUnits` is about what the
+  `buysSats` buys the first units. Add `movesSats` to what the wallet already
+  has in this channel, then subtract `keepsSats` and the switch fee. The least
+  `buysSats` can be is zero. `receiveUnits` is about what the
   wallet can be paid in it at once. An app that asks for so many of them gets a
   larger channel where that takes one. `blocks` is how many it takes at the least.
   A quote is good for ten minutes.
 - `POST /hold { quoteId }` begins it, once for a quote however often it is asked
   for, and answers how it stands.
+- `POST /hold/cancel { id }` ends setup during `asking` or `opening`. The answer
+  has `phase: 'cancelled'`. The wallet stops showing `setting-up` and makes no
+  payment. A channel the primary has opened can still be used later. Repeating
+  the request returns the same act. Pass `{ assetId }` alone to refer to the
+  most recent setup of that asset. Use the ID when retrying an earlier request.
 
-From then on the asset has the `stage` `setting-up`, up to the moment it is
-`ready`. The `step` of its `progress` is the one of these that is under way:
+While setup runs, the asset has `stage: 'setting-up'`. The `step` of its
+`progress` says how far it has got.
 
 |`step`|What happens|
 |---|---|
@@ -4342,8 +4349,8 @@ ten minutes where another payment holds the bitcoin that should go over. A payme
 that is out is waited for however long that takes.
 
 What `POST /hold` answers is `{ id, phase, assetId, movesSats, feeSats, keepsSats,
-receiveUnits, units, channelId, txid, confirmations, needed, reason, since, at, now
-}`. `phase` is one of the four steps, `done` or `failed`. `units` are the first
+buysSats, receiveUnits, units, channelId, txid, confirmations, needed, reason, since, at, now
+}`. `phase` is one of the four steps, `done`, `failed` or `cancelled`. `units` are the first
 ones, null until the switch is agreed. `txid` is the transaction of the opening,
 and then that of the switch. The act is one row of [the history](#the-history).
 
@@ -4359,6 +4366,7 @@ can come as well, and mean the same.
 |`HOLD_IN_PROGRESS`|show the one that is under way|
 |`BITCOIN_CHANNEL_MISSING`|open an ordinary channel with the primary first|
 |`BITCOIN_CHANNEL_SHORT`|be paid over the ordinary channel first. `needs` says how many sats are missing|
+|`HOLD_CANNOT_CANCEL`|read the act again. Only a setup still in `asking` or `opening` can be cancelled|
 |`HOLD_COSTS_MORE`|ask for a new quote: nothing was paid|
 |`HOLD_FAILED`|ask for a new quote: the channel did not open, or the payment found no way three times|
 |`PRIMARY_SHORT`|try later, and ask the primary's operator when it stays: it has too few units or coins|
@@ -4620,6 +4628,53 @@ the chain take another closing transaction within two days, the row follows it.
 |`INVALID_PARAMS`|name the `channelId` that `/state` shows|
 |`RECORDS_UNREADABLE`, `WALLET_ERROR`|force close the channel when it stays so. The daemon's log says more|
 
+### Swapping between balances
+
+A wallet can swap bitcoin for an asset, an asset for bitcoin, or one asset
+for another. It pays its own invoice through its primary in one payment. The
+payment goes out over the channel of the first balance and comes back over
+the channel of the second. Both channels must be open with that primary.
+Each side must fit a single channel. When several channels hold the same
+asset, the quote uses the one with the most units available for that side.
+The engine must advertise `sendPaymentToRoute:toItself` or the request
+returns `ENGINE_UNSUPPORTED`.
+
+1. Ask `POST /swap/quote` with `from`, `to` and exactly one amount. Each side
+   is `'bitcoin'` or an asset ID, and they must differ. Set `gives` for a
+   spending limit or `gets` for the amount to receive. Use whole sats as a
+   number for bitcoin and whole base units as a decimal string for an asset.
+   For example, `{ from: 'bitcoin', to: assetId, gets: '100' }` prices a swap
+   for 100 units.
+2. Show the returned `gives` and `gets` before submitting `POST /swap { quoteId }`.
+   The quote also has `from`, `to`, `feeSats`, `rate`, `expiresAt` and `now`.
+   The primary's forwarding fee, rounded up in `feeSats`, is already priced
+   into the quote. Each asset payment also moves the bitcoin its HTLC carries.
+   A spending limit can leave a remainder after rounding to whole units.
+   `rate` is a decimal string in base units per bitcoin, or for two assets
+   the destination units per source unit. A cross rate below one millionth
+   gets extra decimal places to keep it visible. The quote lasts at most
+   a minute and expires on restart.
+3. Use `GET /swap?id=` with the quote ID to check progress. The response
+   from either route includes `id`, `paymentHash`, the terms of the swap,
+   `status` (`pending`, `done` or `failed`), `reason`, `message`, `since`, `at`
+   and `now`. A slow payment can still settle. The wallet writes down its
+   payment hash before sending. Repeating the start with the same quote ID
+   or request key returns the same swap, even after a restart.
+
+A quote can be refused with `INSUFFICIENT_OUTBOUND`, `INSUFFICIENT_INBOUND`
+or `BITCOIN_CHANNEL_SHORT`. Look for `maxUnits`, `maxSats` and `needs` in
+the details. Ask again after `QUOTE_EXPIRED` or `QUOTE_CHANGED`. When a swap
+has failed, a new attempt requires a new quote and a new invoice.
+
+|Reason|What happened|
+|---|---|
+|`SWAP_NOT_SENT`|The outgoing payment did not start.|
+|`SWAP_DECLINED`|The primary could not trade at that price or amount.|
+|`SWAP_REJECTED`|The wallet refused the incoming units.|
+|`SWAP_FAILED`|The payment failed. Check the code in `message` when present.|
+|`SWAP_TAKEN_UNPAID`|The outgoing payment settled and the incoming payment never arrived. Check the payment hash before taking further action.|
+|`SWAP_LOST`|The outgoing payment settled and the incoming units went back on chain. This can change a previously completed swap.|
+
 ### Receiving units
 
 - `POST /receive/quote { assetId, amountUnits }` says what an invoice for
@@ -4645,14 +4700,19 @@ again, for one. It takes no payment from then on, the payer gets the payment
 back, and the row stays `waiting` until its time is over. So promise no more
 than a new request if the payer says that it failed.
 
-The invoice names the way over the asset's channel. A payer whose node knows
-another way to this wallet may take that one, and it knows one when a bitcoin
-channel of the wallet is announced: at the same fee, which is the usual case,
-a Beignet node takes the announced channel. What comes over it is plain
-bitcoin, which pays no invoice in units: the wallet says no, the payment
-fails, and the request stands. So open the wallet's bitcoin channels without
-announcing them, as a trusted opening without confirmations does. `isPrivate`
-in the daemon's `GET /channels` says how one is.
+Both roles can send and receive units. The primary pays a wallet's asset
+invoice directly over their shared asset channel, using the quote it gave
+that wallet. In the other direction the primary sets the price of its
+invoice. Any of its wallets with a matching channel can pay that invoice
+with a payment quote from this primary. The primary includes the asset
+and exact number of units in its signed BOLT 11 payment metadata. If a
+new price would change those units, `/send/quote` returns `QUOTE_CHANGED`.
+Ask the primary for a new invoice. Quoting the wrong asset returns
+`BAD_INVOICE` and leaves any valid quote usable.
+
+A direct payment needs one hop, has `feeUnits: '0'`, and still carries
+bitcoin. Plain bitcoin cannot settle an asset invoice. Setup opens
+channels with `announce: false`.
 
 ### Sending units
 
@@ -4678,7 +4738,9 @@ in the daemon's `GET /channels` says how one is.
 |`uncertain`|it may have been paid, and nothing can tell: the node has no record of it. It is not paid again by itself, and becomes `paid` or `failed` only if the node can tell after all, as when the daemon's own route has paid the invoice in bitcoin: no units left then, and it is `failed`|
 
 - An app that lost an answer asks `GET /send?paymentHash=` how the payment
-  stands. The same `quoteId` sent again pays nothing twice, but with the same
+  stands. Each direct quote has its own ID, even for the same invoice.
+  Asking again leaves an old refusal or expiry in place.
+  The same `quoteId` sent again pays nothing twice, but with the same
   `X-Idempotency-Key` the daemon repeats its first answer for a day.
 - A quote starts nothing once its `expiresAt` has come or the daemon has
   restarted. It is good for 60 seconds at most, and never for longer in a later
@@ -4704,7 +4766,7 @@ quote with its own code.
 |`NO_CHANNEL`|switch a channel to the asset first|
 |`NOT_FOUND`|nothing was begun under that payment hash|
 |`QUOTE_EXPIRED`|ask for a new quote|
-|`QUOTE_CHANGED`|more than `maxUnits` would leave: show a new quote|
+|`QUOTE_CHANGED`|show a new quote if more than `maxUnits` would leave. When pricing a primary's direct invoice, ask for a new invoice|
 |`RATE_TOO_COARSE`|choose another amount, or ask for an invoice for more: this one is worth less than a unit or a sat, or no whole number of units|
 |`INSUFFICIENT_OUTBOUND`|pay less, or ask for an invoice for less: the payment and its fee take more units than the wallet has|
 |`INSUFFICIENT_INBOUND`|ask for fewer units, or later: the primary's side of the channel holds too few beside the quotes and invoices the wallet has. `details.maxUnits` is the most there can be. A quote nobody used and an unpaid invoice hold their units for ten minutes|
@@ -4833,13 +4895,18 @@ to its `phase`, and `since` says from when on `reason` is what it is.
 ### The history
 
 `GET /history?unit=&before=&limit=` answers `{ rows, next, now }`: what the wallet
-sent, received, set up, switched and closed in one unit, the one that began last first, at
+sent, received, swapped, set up, switched and closed in one unit, the one that began last first, at
 most 100 rows, and 100 when `limit` is left out. `unit` is an asset ID, also of one
 that the wallet has no more, or `bitcoin`, which has the switches of all assets and
 their first channels: the daemon lists the wallet's payments in bitcoin itself. So
 these are in two lists. Pass `next` as `before` for the rows after them. It is null at the end.
 
-A row has `id`, `kind` (`send`, `receive`, `hold`, `switch`, `close` or
+A swap appears once under each side, including `unit=bitcoin` when bitcoin
+is one side. Use the same `id` to match the two views. A `kind: 'swap'` row
+has the fields of `GET /swap`, with `status` for its progress, and adds
+`updatedAt`, `assetId`, `unit` and `txid: null`. The page supplies `now`.
+
+Each other row has `id`, `kind` (`send`, `receive`, `hold`, `switch`, `close` or
 `onchain`), `phase`, `at`, `updatedAt`, `assetId`, `unit`, `units` and `txid`, and
 but for `hold` and `onchain` its `sats`. A payment has a
 `paymentHash`, `feeUnits` and a `description` too, and its `txid` is null. A
@@ -4854,7 +4921,7 @@ the chain, with what `GET /onchain/send` says of it. A row is there from the sta
 what it is about, and is changed in place, also after that ended. It keeps its
 place, so a page is the rows that began before `before`, as they stand now: new
 ones are on the first page alone, and none is missed or comes twice. The newest
-2,000 are kept, each one that is still open, and every first channel, switch,
+2,000 are kept, each one that is still open, and every first channel, swap, switch,
 close and send from the chain.
 
 ### What a primary trades, and what that risks
@@ -5042,6 +5109,14 @@ one address for each coin. The asset need not be offered yet.
 of its own, and so do each wallet's way back and the claim of each payment.
 What an operator pays in is one coin, which can do one of these at a time. The
 module can split it, and does so only once it is asked to.
+
+The host's `claimCoins()` asks the engine to keep small coins available for
+claims while the wallet holds assets or has asset channels, including closing
+channels. A primary's offers and requested channel count also count. It keeps
+at least four coins and uses the recorded size of the small coins it made
+even when fees change. Once assets are off and the last channel is over,
+the host releases this reserve. A force-closed channel stops counting
+when the engine reports that its outputs have been recovered.
 
 `POST /primary/coins` takes `{ keep: { channels, sats } }`: for how many asset
 channels there should be enough, 1 to 10, and how large they are, 100,000 to

@@ -129,6 +129,41 @@ export interface CoinRecords {
 const KEEP = `${ROWS.app}coins/keep`;
 const SPLIT = `${ROWS.app}coins/split`;
 const DAY = `${ROWS.app}coins/day`;
+/** Keep the size that the split actually made even if the sponsor rate changes. */
+const CLAIM_COINS_CAP = `${ROWS.app}claim-coins`;
+type CoinStorage = Pick<ExtensionCore['storage'], 'get'>;
+const readRecord = <T>(
+	storage: CoinStorage,
+	key: string
+): (T & { version: 1 }) | undefined => {
+	const raw = storage.get(key);
+	if (raw === null) return undefined;
+	let row: (T & { version: 1 }) | undefined;
+	try {
+		row = JSON.parse(raw) as T & { version: 1 };
+	} catch {
+		// The text of the error would quote it in the log.
+	}
+	if (row?.version !== 1) throw new AssetRefusal('RECORDS_UNREADABLE');
+	return row;
+};
+export const readClaimCoinsCap = (storage: CoinStorage): bigint => {
+	const row = readRecord<{ smallSats: number }>(storage, CLAIM_COINS_CAP);
+	if (!row) return 0n;
+	if (!Number.isSafeInteger(row.smallSats) || row.smallSats <= 0)
+		throw new AssetRefusal('RECORDS_UNREADABLE');
+	return BigInt(row.smallSats);
+};
+export const readKeepWish = (storage: CoinStorage): CoinsWish | undefined => {
+	const row = readRecord<CoinsWish & { wallets?: number }>(storage, KEEP);
+	if (!row) return undefined;
+	// The release before counted wallets, which had one channel each.
+	const { wallets, channels = wallets, sats } = row;
+	// With other numbers the search for what is missing would have no end.
+	if (!isWhole(channels, WISHES.channels) || !isWhole(sats, WISHES.sats))
+		throw new AssetRefusal('RECORDS_UNREADABLE');
+	return { channels, sats };
+};
 const DAY_MS = 86_400_000;
 /** The most splits in that time. */
 const MOST_A_DAY = 3;
@@ -262,11 +297,15 @@ export const canOpen = (
 	const { ready, needed } = sponsor;
 	if (ready - taken < Math.min(ready, needed)) return false;
 	if (!wish) return true;
-	const enoughFor = (coins: BitcoinCoin[]): number =>
-		tableOf(wish, sponsor).enoughFor(
-			holdingOf({ free: coins, kept, unconfirmed }, sponsor).held
-		);
-	return enoughFor([...left, ...change]) >= enoughFor(free);
+	// The sponsor counts the wallet before the opening. Work out how many
+	// ready coins it already keeps once. Counting the change instead of the
+	// input here would appear to free or bind an unrelated claim coin.
+	const before = holdingOf({ free, kept, unconfirmed }, sponsor).held;
+	const table = tableOf(wish, sponsor);
+	return (
+		table.enoughFor({ coins: [...left, ...change], kept: before.kept }) >=
+		table.enoughFor(before)
+	);
 };
 
 /**
@@ -287,14 +326,7 @@ export class CoinKeeper {
 
 	/** Undefined while the operator wants none. */
 	wish(): CoinsWish | undefined {
-		const row = this.read<CoinsWish & { wallets?: number }>(KEEP);
-		if (!row) return undefined;
-		// The release before counted wallets, which had one channel each.
-		const { wallets, channels = wallets, sats } = row;
-		// With other numbers the search for what is missing would have no end.
-		if (!isWhole(channels, WISHES.channels) || !isWhole(sats, WISHES.sats))
-			throw new AssetRefusal('RECORDS_UNREADABLE');
-		return { channels, sats };
+		return readKeepWish(this.core.storage);
 	}
 	set(wish: CoinsWish | null): void {
 		const { storage } = this.core;
@@ -384,7 +416,7 @@ export class CoinKeeper {
 			quoting,
 			day
 		});
-		return split ? this.make(split, wish) : SOON.includes(reason);
+		return split ? this.make(split, wish, sponsor) : SOON.includes(reason);
 	}
 
 	/** The split to make now, or why there is none although something is missing. */
@@ -457,7 +489,8 @@ export class CoinKeeper {
 
 	private async make(
 		{ coin, sats, feeSats }: Split<BitcoinCoin>,
-		wish: CoinsWish
+		wish: CoinsWish,
+		sponsor: SponsorStatus
 	): Promise<boolean> {
 		const { adapter, settings, wallet } = this.core;
 		const { anchor, chain } = adapter;
@@ -482,7 +515,13 @@ export class CoinKeeper {
 			for (const value of sats) psbt.addOutput({ script: to, value });
 			if (await chain.isAnchorUnspent(pointOf(coin), script)) {
 				const tx = await anchor.signTransfer(psbt.toBase64());
-				if (await this.isStillRight(coin, wish)) sent = this.keep(row, tx);
+				const smallSats = 3 * Number(sponsor.coinSatoshis);
+				if (await this.isStillRight(coin, wish))
+					sent = this.keep(
+						row,
+						tx,
+						sats.includes(smallSats) ? smallSats : undefined
+					);
 			}
 		} finally {
 			if (!sent) {
@@ -519,13 +558,25 @@ export class CoinKeeper {
 		);
 	}
 	/** Keeps the signed transaction where the row is still this one's own, and counts it. */
-	private keep(row: SplitRow, tx: proof.MsgTx): SentRow | undefined {
+	private keep(
+		row: SplitRow,
+		tx: proof.MsgTx,
+		smallSats?: number
+	): SentRow | undefined {
 		const { at, feeSats } = row;
 		const txid = idOf(tx);
 		const sent = { ...row, signed: { txid, tx: hex(proof.encodeTx(tx)) } };
-		const isKept = this.swap(row, sent, () =>
-			this.count([...this.records().day, { txid, at, feeSats }])
-		);
+		const isKept = this.swap(row, sent, () => {
+			this.count([...this.records().day, { txid, at, feeSats }]);
+			if (
+				smallSats !== undefined &&
+				BigInt(smallSats) > readClaimCoinsCap(this.core.storage)
+			)
+				this.core.storage.set(
+					CLAIM_COINS_CAP,
+					JSON.stringify({ version: 1, smallSats })
+				);
+		});
 		if (!isKept) return undefined;
 		this.changed();
 		return sent;
@@ -633,15 +684,6 @@ export class CoinKeeper {
 		this.core.storage.set(DAY, JSON.stringify({ version: 1, splits }));
 	}
 	private read<T>(key: string): (T & { version: 1 }) | undefined {
-		const raw = this.core.storage.get(key);
-		if (raw === null) return undefined;
-		let row: (T & { version: 1 }) | undefined;
-		try {
-			row = JSON.parse(raw) as T & { version: 1 };
-		} catch {
-			// The text of the error would quote it in the log.
-		}
-		if (row?.version !== 1) throw new AssetRefusal('RECORDS_UNREADABLE');
-		return row;
+		return readRecord<T>(this.core.storage, key);
 	}
 }

@@ -961,6 +961,30 @@ const fail = (message: string): never => {
 	throw new TapError(BeignetLightningErrorCode.Payment, message);
 };
 const peerKey = (peer: string): Buffer => Buffer.from(peer, 'hex');
+// A primary does not know which wallet will pay. Bind the asset and whole
+// units in the signed invoice, independently of the later payment quote.
+// BOLT 11 metadata is returned unchanged in the final hop.
+const DIRECT = Buffer.from('asset-direct-v1');
+const directTerms = (asset: rfq.AssetSpecifier, amount: bigint): Buffer => {
+	const units = Buffer.alloc(8);
+	units.writeBigUInt64BE(amount);
+	return Buffer.concat([DIRECT, asset.assetId ?? asset.groupKey!, units]);
+};
+const directAmount = (
+	invoice: IInvoice,
+	asset: rfq.AssetSpecifier
+): bigint | undefined => {
+	const metadata = invoice.metadata;
+	if (!metadata?.subarray(0, DIRECT.length).equals(DIRECT)) return undefined;
+	const amount = metadata.readBigUInt64BE(metadata.length - 8);
+	if (!amount || !metadata.equals(directTerms(asset, amount)))
+		return refuse(
+			BeignetLightningErrorCode.BadInvoice,
+			'the direct invoice names another asset or amount'
+		);
+	return amount;
+};
+
 /** The platform's own generator, so that no Node built-in is imported. */
 const randomBytes = (length: number): Uint8Array =>
 	globalThis.crypto.getRandomValues(new Uint8Array(length));
@@ -994,6 +1018,7 @@ interface MakingRow {
 	milliSatoshi: string;
 	expiresAt: string;
 	rate: { coefficient: string; scale: number };
+	directPeer?: true;
 }
 /** The short channel ID that an invoice made under a quote names as its hint. */
 const hintOf = (quoteId: Buffer): Buffer => {
@@ -1751,6 +1776,7 @@ export class AssetPayments {
 			amount: BigInt(row.amount),
 			milliSatoshi: BigInt(row.milliSatoshi),
 			expiresAt: BigInt(row.expiresAt),
+			...(row.directPeer ? { directPeer: true as const } : {}),
 			quotes: [
 				{
 					peer: Buffer.from(row.peer, 'hex'),
@@ -2010,7 +2036,7 @@ export class AssetPayments {
 		// a part or the whole, is worth what its onion declares, as long as
 		// its units come to that at the rate within one unit.
 		let declaredMsat: bigint | undefined;
-		if (context.isFinalHop && invoice) {
+		if (context.isFinalHop && invoice && !invoice.directPeer) {
 			const peer = peerKey(context.peerPubkey);
 			const hint = invoice.quotes.find(
 				(allowed) => allowed.peer.equals(peer) && allowed.id.equals(rfqId)
@@ -4217,12 +4243,67 @@ export class AssetPayments {
 	}
 
 	/**
+	 * Prices an invoice on a primary node itself for its own direct wallet peers
+	 * at the primary's live ask rate, without sending an RFQ to the wallet.
+	 */
+	quoteDirectInvoice(params: AssetReceiveOptions): AssetReceiveQuote {
+		const { quoteLifetime } = this.lifetimes(params);
+		this.reconcileReservations();
+		this.selectChannel(params.peer, params.asset, params.amount);
+		const policy = this.options.primaryPolicy?.();
+		const entry = policy?.assets.find((candidate) =>
+			sameAsset(candidate.asset, params.asset)
+		);
+		if (!entry)
+			refuse(
+				BeignetLightningErrorCode.NoQuote,
+				'primary has no price for this asset'
+			);
+		let rate: rfq.FixedPoint;
+		try {
+			rate = primaryRates(entry!).ask;
+		} catch (error) {
+			throw new TapError(
+				BeignetLightningErrorCode.NoQuote,
+				'primary has no live price for this asset',
+				{ cause: error }
+			);
+		}
+		requireFineRate(params.amount, rate);
+		const milliSatoshi = rfq.unitsToMilliSatoshi(
+			{ coefficient: params.amount, scale: 0 },
+			rate
+		);
+		const expiresAt = this.now() + BigInt(quoteLifetime);
+		if (!milliSatoshi || expiresAt <= this.now())
+			refuse(
+				BeignetLightningErrorCode.RateTooCoarse,
+				'primary quote has no payable value'
+			);
+		return {
+			quoteId: rfq.generateQuoteId(this.random),
+			peer: Buffer.from(params.peer),
+			assetAmount: params.amount,
+			milliSatoshi,
+			rate,
+			expiresAt,
+			priced: true
+		};
+	}
+
+	/**
 	 * An invoice for `amount` of the asset, payable through the peer's
 	 * quote. It offers basic_mpp where the engine can collect its parts
 	 * (`asksInParts`), and `inParts` in the result says whether it does.
 	 */
 	async createInvoice(
-		params: AssetReceiveOptions
+		params: AssetReceiveOptions,
+		direct?: {
+			quoteId: Buffer;
+			milliSatoshi: bigint;
+			rate: rfq.FixedPoint;
+			expiresAt: bigint;
+		}
 	): Promise<AssetInvoiceResult> {
 		if (params.inParts !== undefined && typeof params.inParts !== 'boolean')
 			refuse(
@@ -4279,7 +4360,17 @@ export class AssetPayments {
 			);
 		}
 		let quote: AssetReceiveQuote;
-		if (params.quoteId) {
+		if (direct) {
+			// A primary sets its price itself. Any wallet with a matching channel
+			// may pay the invoice under a quote this primary gives to that wallet.
+			this.selectChannel(params.peer, params.asset, params.amount);
+			quote = {
+				...direct,
+				peer: params.peer,
+				assetAmount: params.amount,
+				priced: true
+			};
+		} else if (params.quoteId) {
 			const stored = this.quotes.get(params.peer, params.quoteId);
 			if (stored && isConversionQuote(stored))
 				fail(CONVERSION_PRICES_NO_PAYMENT);
@@ -4307,7 +4398,7 @@ export class AssetPayments {
 			quote = this.receiveQuoteOf(params.peer, stored, params.amount);
 			requireFineRate(params.amount, quote.rate);
 		} else quote = await this.quoteInvoice(params);
-		const page = await this.pageTerms(params);
+		const page = direct ? undefined : await this.pageTerms(params);
 		const expiry = Math.min(lifetime, Number(quote.expiresAt - this.now()));
 		if (!quote.milliSatoshi || expiry < 1)
 			throw new TapError(
@@ -4320,6 +4411,7 @@ export class AssetPayments {
 		// record, and Bitcoin never settles it. The engine gives the hash, so
 		// the record itself cannot be first.
 		const row: MakingRow = {
+			...(direct ? { directPeer: true as const } : {}),
 			peer: params.peer.toString('hex'),
 			quoteId: quote.quoteId.toString('hex'),
 			scid: scid.toString('hex'),
@@ -4356,6 +4448,9 @@ export class AssetPayments {
 	): AssetInvoiceResult {
 		const invoice = createAssetInvoice(node, {
 			amountMsat: quote.milliSatoshi,
+			...(row.directPeer
+				? { paymentMetadata: directTerms(params.asset, params.amount) }
+				: {}),
 			description: params.description ?? `Asset payment of ${params.amount}`,
 			expiry,
 			minFinalCltvExpiry: Math.max(
@@ -4371,7 +4466,9 @@ export class AssetPayments {
 					}
 				]
 			],
-			...(this.asksInParts(params, quote.rate) ? {} : { inParts: false })
+			...(!row.directPeer && this.asksInParts(params, quote.rate)
+				? {}
+				: { inParts: false })
 		});
 		// The row above stays if this write fails, and stands in for it.
 		this.keep(row, invoice.paymentHash);
@@ -4543,8 +4640,25 @@ export class AssetPayments {
 	 * Whether the end of an HTLC that pays an invoice is still to come. Its
 	 * reservation ends last, after its units are written down.
 	 */
-	holdsFor({ paymentHash, quotes }: lightning.AssetInvoice): boolean {
+	holdsFor(
+		{ paymentHash, quotes, directPeer }: lightning.AssetInvoice,
+		batch: { direct?: Set<string> }
+	): boolean {
 		const hash = paymentHash.toString('hex');
+		// The primary does not know which peer or quote will pay its invoice.
+		// Read the active reservations once per synchronous history refresh.
+		if (directPeer) {
+			if (!batch.direct) {
+				const held = new Set<string>();
+				for (const quote of this.quotes.list()) {
+					if (quote.origin !== 'local') continue;
+					for (const item of quote.reservations)
+						if (item.state === 'reserved') held.add(item.paymentHash);
+				}
+				batch.direct = held;
+			}
+			return batch.direct.has(hash);
+		}
 		return quotes.some(({ peer, id }) =>
 			this.quotes
 				.get(peer, id)
@@ -4552,6 +4666,41 @@ export class AssetPayments {
 					(each) => each.paymentHash === hash && each.state === 'reserved'
 				)
 		);
+	}
+
+	/**
+	 * Pin direct invoices to the payee's shared channels. The primary marks
+	 * its invoices in payment metadata. A wallet names its ReceivePayment
+	 * quote from this primary in its route hint.
+	 */
+	directPeerForInvoice(
+		invoice: IInvoice,
+		asset: rfq.AssetSpecifier
+	): string | undefined {
+		const node = this.requireNode();
+		const destination = invoice.payeeNodeKey ?? invoice.recoveredPubkey;
+		if (!destination) return undefined;
+		const payee = destination.toString('hex');
+		if (directAmount(invoice, asset) !== undefined) return payee;
+		for (const path of invoice.routingHints ?? []) {
+			if (
+				path.length !== 1 ||
+				path[0].pubkey.toString('hex') !== node.getNodeId()
+			)
+				continue;
+			const saved = this.quotes.findByScid(
+				path[0].shortChannelId.readBigUInt64BE()
+			);
+			if (!saved || isConversionQuote(saved)) continue;
+			if (
+				saved.peer === payee &&
+				saved.origin === 'local' &&
+				rfq.decodeRequest(Buffer.from(saved.request, 'hex')).transferType ===
+					rfq.TransferType.ReceivePayment
+			)
+				return payee;
+		}
+		return undefined;
 	}
 
 	private statusOf(invoice: lightning.AssetInvoice): AssetInvoiceStatus {
@@ -4720,7 +4869,23 @@ export class AssetPayments {
 		if (directQuotes.size > 1)
 			fail('Invoice contains ambiguous direct asset quotes');
 		const direct = [...directQuotes.values()][0];
-		if (direct && (route.hops.length !== 1 || routed !== amountMsat))
+		if (
+			direct &&
+			!sameAsset(
+				lightning.quoteAssetSpecifier(
+					rfq.decodeRequest(Buffer.from(direct.request, 'hex'))
+				),
+				params.asset
+			)
+		)
+			return refuse(
+				BeignetLightningErrorCode.BadInvoice,
+				'the direct invoice names another asset'
+			);
+		if (
+			(direct || directAmount(invoice, params.asset) !== undefined) &&
+			(route.hops.length !== 1 || routed !== amountMsat)
+		)
 			fail('Direct asset invoice requires a direct peer route');
 		// The quote this wallet gave for an invoice is spent by the payment
 		// that settled under it, and by nothing else on this side.
@@ -5250,7 +5415,7 @@ export class AssetPayments {
 		};
 		// One HTLC, over each channel in turn, priced by the channel's peer.
 		let failure: unknown;
-		let direct = false;
+		let direct = directAmount(invoice, params.asset) !== undefined;
 		/** A channel lacked the units or a route for the whole payment. */
 		let short = false;
 		/** The route of the whole payment over each channel tried: null for none. */
@@ -5283,6 +5448,12 @@ export class AssetPayments {
 					stored = plan.direct;
 				} else stored = await quoteOf(plan.selected.peerPubkey, plan.routed);
 				const one = this.payQuoteOf(plan, stored);
+				const units = directAmount(plan.invoice, params.asset);
+				if (units !== undefined && one.assetAmount !== units)
+					refuse(
+						BeignetLightningErrorCode.PriceBound,
+						'the price changed, ask for a new direct invoice'
+					);
 				if (one.assetAmount > plan.selected.localAssetBalance) {
 					short = true;
 					refuse(
@@ -5708,7 +5879,29 @@ export class AssetPayments {
 		this.reconcileReservations();
 		if (params.parts && params.parts.length > 1)
 			return this.payParts(params, params.parts);
-		const plan = this.plan(params);
+		return this.sendOne(node, this.plan(params), params);
+	}
+
+	/** The same quote, carrier and admission checks for a payment and the first leg of a swap. */
+	private sendOne(
+		node: IAssetNode,
+		plan: {
+			invoice: Pick<
+				IInvoice,
+				'paymentHash' | 'minFinalCltvExpiry' | 'paymentSecret' | 'metadata'
+			>;
+			amountMsat: bigint;
+			route: IAssetRoute;
+			routed: bigint;
+			selected: Info;
+			direct?: lightning.StoredQuote;
+		},
+		params: Pick<
+			AssetPayOptions,
+			'channelId' | 'quoteId' | 'onHandover' | 'onAnswer'
+		> & { maxAssetAmount?: bigint },
+		toItself = false
+	): AssetPaymentResult {
 		const stored = this.quotes.get(
 			peerKey(plan.selected.peerPubkey),
 			params.quoteId
@@ -5784,8 +5977,10 @@ export class AssetPayments {
 				paymentHash: plan.invoice.paymentHash,
 				finalCltvExpiry: plan.invoice.minFinalCltvExpiry ?? 18,
 				paymentSecret: plan.invoice.paymentSecret,
+				paymentMetadata: plan.invoice.metadata,
 				totalMsat: plan.amountMsat,
-				assetPayment: prepared.payment
+				assetPayment: prepared.payment,
+				...(toItself ? { toItself: true } : {})
 			});
 			if (
 				payment.status === native.node.PaymentStatus.FAILED &&
@@ -5810,6 +6005,110 @@ export class AssetPayments {
 		} finally {
 			params.onAnswer?.(!unadmitted());
 		}
+	}
+
+	/**
+	 * Requests a PayInvoice RFQ from `peer` to sell `asset` for `milliSatoshi`
+	 * (e.g. for Hop 1 of a swap over `toItself`), storing the peer quote in the
+	 * QuoteBook so `sendToItself` can reserve and settle it.
+	 */
+	async quotePayForAmount(params: {
+		peer: Buffer;
+		asset: rfq.AssetSpecifier;
+		milliSatoshi: bigint;
+		quoteLifetimeSeconds?: number;
+	}): Promise<{
+		quoteId: Buffer;
+		rate: rfq.FixedPoint;
+		assetAmount: bigint;
+		milliSatoshi: bigint;
+		expiresAt: bigint;
+	}> {
+		const client = this.requireClient();
+		this.reconcileReservations();
+		const lifetime = params.quoteLifetimeSeconds ?? 60;
+		if (!Number.isInteger(lifetime) || lifetime < 1 || lifetime > 3600)
+			fail('Invalid quote lifetime');
+		if (typeof params.milliSatoshi !== 'bigint' || params.milliSatoshi <= 0n)
+			fail('Invalid quote amount');
+		const response = await this.ask(
+			client,
+			params.peer,
+			{
+				version: 1,
+				id: rfq.generateQuoteId(this.random),
+				transferType: rfq.TransferType.PayInvoice,
+				expiry: this.now() + BigInt(lifetime),
+				inAsset: { assetId: Buffer.alloc(32) },
+				outAsset: params.asset,
+				maxInAsset: params.milliSatoshi,
+				minOutAsset: params.milliSatoshi,
+				executionPolicy: rfq.ExecutionPolicy.FillOrKill
+			},
+			CODE_OF_PAY_WORD
+		);
+		const stored = this.quotes.put(response, 'peer');
+		const request = rfq.decodeRequest(Buffer.from(stored.request, 'hex'));
+		const accept = rfq.decodeAccept(Buffer.from(stored.accept, 'hex'));
+		const rate = lightning.quoteAssetRate(request, accept);
+		const assetAmount = this.outgoingUnits(stored, params.milliSatoshi);
+		return {
+			quoteId: Buffer.from(stored.id, 'hex'),
+			rate,
+			assetAmount,
+			milliSatoshi: params.milliSatoshi,
+			expiresAt: accept.expiry < request.expiry ? accept.expiry : request.expiry
+		};
+	}
+
+	/**
+	 * Sends an outbound asset HTLC on a circular route to this node's own
+	 * invoice (`toItself: true`), reserving its quote in the QuoteBook and
+	 * releasing the reservation immediately if admission fails before send.
+	 */
+	sendToItself(params: {
+		channelId: Buffer;
+		quoteId: Buffer;
+		route: IAssetRoute;
+		paymentHash: Buffer;
+		finalCltvExpiry: number;
+		paymentSecret?: Buffer;
+		totalMsat: bigint;
+		maxAssetAmount?: bigint;
+	}): AssetPaymentResult {
+		const node = this.requireNode();
+		this.reconcileReservations();
+		const selected = this.paymentInfo(params.channelId);
+		if (selected) this.requireReadable(selected);
+		if (!selected || selected.state !== native.channel.ChannelState.NORMAL)
+			return refuse(
+				BeignetLightningErrorCode.UnknownChannel,
+				'no open asset channel with this ID'
+			);
+		const { route, paymentHash, finalCltvExpiry, paymentSecret, totalMsat } =
+			params;
+		if (
+			route.hops.length !== 2 ||
+			route.hops[0].pubkey.toString('hex') !== selected.peerPubkey ||
+			route.hops[1].pubkey.toString('hex') !== node.getNodeId()
+		)
+			fail('a swap pays this node through the peer of the selected channel');
+		return this.sendOne(
+			node,
+			{
+				selected,
+				route,
+				invoice: {
+					paymentHash,
+					minFinalCltvExpiry: finalCltvExpiry,
+					paymentSecret
+				},
+				amountMsat: totalMsat,
+				routed: route.hops[0].amountToForwardMsat
+			},
+			params,
+			true
+		);
 	}
 
 	/**
