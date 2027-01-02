@@ -15,6 +15,17 @@ together under one version.
   first units in `buysSats`.
 - The host keeps small coins for claims and opens unannounced channels.
 
+- **Asset payments reuse repeated work.** The library keeps up to 30,000
+  MS-SMT branch hashes, 8,192 compacted leaf paths and 8,192 successful public
+  point checks or Taproot tweaks in memory. These results are shared by
+  content. Returned bytes are independent copies. Signing and verification
+  still run on every call. Direct tree hash calls reject children of the
+  wrong byte length and sums outside the unsigned 64-bit range.
+- **Asset discovery gives queued replies one more turn.** When a read times
+  out during work on the same thread, a response already waiting for the
+  transport can still arrive before the read fails. Disconnecting a peer
+  ends only its outstanding reads. A new connection can request fresh
+  terms immediately.
 - **An asset gets its first channel in one act.** `POST /hold/quote` says what it
   takes to hold an asset that the wallet has no channel for, and `POST /hold` does
   all of it: the primary opens a channel to the wallet with its own coins, the

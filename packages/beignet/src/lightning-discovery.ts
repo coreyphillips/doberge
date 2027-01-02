@@ -97,10 +97,25 @@ const MAX_READS = 8;
 const MAX_IDS = 65_536;
 const TIMEOUT_MS = 5_000;
 
+interface TermsRead {
+	read?: Promise<AssetForwardingTerms | undefined>;
+}
+
 interface PendingPage {
 	resolve: (payload: Buffer) => void;
 	reject: (error: unknown) => void;
 }
+
+// A peer's reply can already be queued when synchronous work on this
+// thread runs past the deadline. Give the transport a turn before failing.
+const afterPoll = (expire: () => void): (() => void) => {
+	if (typeof setImmediate === 'function') {
+		const handle = setImmediate(expire);
+		return () => clearImmediate(handle);
+	}
+	const handle = setTimeout(expire, 0);
+	return () => clearTimeout(handle);
+};
 
 /** One read of the wallet's own proofs, which every ask shares. */
 interface OwnRead {
@@ -380,10 +395,7 @@ export class PeerAssetDiscovery {
 	private reads = 0;
 	private closed = false;
 	/** The terms read waiting on each peer: one in flight per peer. */
-	private readonly termsReads = new Map<
-		string,
-		Promise<AssetForwardingTerms | undefined>
-	>();
+	private readonly termsReads = new Map<string, TermsRead>();
 	private offerReads = 0;
 	/** The last read of the wallet's own proofs for each asset of `describedList`. */
 	private readonly descriptions = new Map<string, OwnRead>();
@@ -391,8 +403,18 @@ export class PeerAssetDiscovery {
 	/** How many asks of each peer wait for a description, or for a channel. */
 	private readonly waiting = new Map<string, number>();
 
+	private readonly disconnected = (peer: string): void => {
+		const id = peer.toLowerCase();
+		this.termsReads.delete(id);
+		for (const [key, page] of this.pending) {
+			if (!key.startsWith(id + ':')) continue;
+			this.pending.delete(key);
+			page.reject(new TapError(E.PeerOffline, 'the peer is not connected'));
+		}
+	};
+
 	constructor(
-		node: IAssetNode,
+		private readonly node: IAssetNode,
 		private readonly policy: PrimaryPricePolicy | undefined,
 		private readonly connected: (peer: Buffer) => boolean,
 		/** The host declares the payments version: it answers the terms page. */
@@ -400,6 +422,12 @@ export class PeerAssetDiscovery {
 		private readonly wallet: DiscoveryWallet = {}
 	) {
 		this.transport = new BeignetPeerTransport(node, [REQUEST, RESPONSE]);
+		try {
+			node.on('peer:disconnect', this.disconnected);
+		} catch (error) {
+			this.transport.close();
+			throw error;
+		}
 		this.transport.subscribe(({ peer, type, payload }) => {
 			if (payload.length < HEADER) return;
 			if (type === RESPONSE) {
@@ -633,9 +661,12 @@ export class PeerAssetDiscovery {
 		globalThis.crypto.getRandomValues(header.subarray(1));
 		const key = pageKey(peer, header);
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		let cancelExpiry: (() => void) | undefined;
 		try {
 			return await new Promise<Buffer>((resolve, reject) => {
-				timer = setTimeout(() => reject(new TapError(E.Timeout, late)), wait);
+				timer = setTimeout(() => {
+					cancelExpiry = afterPoll(() => reject(new TapError(E.Timeout, late)));
+				}, wait);
 				this.pending.set(key, { resolve, reject });
 				this.transport.send({
 					peer,
@@ -645,6 +676,7 @@ export class PeerAssetDiscovery {
 			});
 		} finally {
 			clearTimeout(timer);
+			cancelExpiry?.();
 			this.pending.delete(key);
 		}
 	}
@@ -703,9 +735,13 @@ export class PeerAssetDiscovery {
 			return refuse(E.Invalid, 'expected a compressed peer public key');
 		const identity = keys.parseCompressedPubKey(peer, 'asset discovery peer');
 		const key = identity.toString('hex');
-		const waiting = this.termsReads.get(key);
+		const waiting = this.termsReads.get(key)?.read;
 		if (waiting) return waiting;
-		const read = this.page(
+		// Sending can itself disconnect the peer. Reserve this read before
+		// sending and leave any immediate replacement on reconnect alone.
+		const current: TermsRead = {};
+		this.termsReads.set(key, current);
+		current.read = this.page(
 			identity,
 			TERMS,
 			undefined,
@@ -726,9 +762,10 @@ export class PeerAssetDiscovery {
 					cltvExpiryDelta: Math.max(payload.readUInt16BE(HEADER + 8), MIN_DELTA)
 				};
 			})
-			.finally(() => this.termsReads.delete(key));
-		this.termsReads.set(key, read);
-		return read;
+			.finally(() => {
+				if (this.termsReads.get(key) === current) this.termsReads.delete(key);
+			});
+		return current.read;
 	}
 
 	/** What a connected peer says of one asset. Its reads are counted apart from the list's. */
@@ -829,7 +866,10 @@ export class PeerAssetDiscovery {
 	}
 
 	close(): void {
+		if (this.closed) return;
 		this.closed = true;
+		this.node.off('peer:disconnect', this.disconnected);
+		this.termsReads.clear();
 		for (const wait of this.pending.values())
 			wait.reject(new TapError(E.NotReady, 'asset discovery has closed'));
 		this.pending.clear();

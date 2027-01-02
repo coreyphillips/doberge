@@ -1,6 +1,11 @@
-import * as ecc from '@bitcoinerlab/secp256k1';
 import { Transaction } from 'bitcoinjs-lib';
-import { lightning, proof, tapchannelmsg, tapgarden } from 'doberge';
+import {
+	keys as tapKeys,
+	lightning,
+	proof,
+	tapchannelmsg,
+	tapgarden
+} from 'doberge';
 import {
 	scripts,
 	type AssetOpenPair,
@@ -152,7 +157,7 @@ function read<T>(
 }
 function copyView(v: SpliceHolderView): SpliceHolderView {
 	if (
-		!ecc.isPoint(v.point) ||
+		!tapKeys.ecc.isPoint(v.point) ||
 		v.point.length !== 33 ||
 		typeof v.localBalanceMsat !== 'bigint' ||
 		v.localBalanceMsat < 0n ||
@@ -163,8 +168,8 @@ function copyView(v: SpliceHolderView): SpliceHolderView {
 		!Number.isInteger(v.toSelfDelay) ||
 		v.toSelfDelay < 1 ||
 		v.toSelfDelay > 65535 ||
-		!ecc.isPoint(v.keys.revocationPubkey) ||
-		!ecc.isPoint(v.keys.localDelayedPubkey)
+		!tapKeys.ecc.isPoint(v.keys.revocationPubkey) ||
+		!tapKeys.ecc.isPoint(v.keys.localDelayedPubkey)
 	)
 		throw Error('Invalid original commitment holder state or HTLCs');
 	const tx = Transaction.fromBuffer(v.tx.toBuffer());
@@ -222,7 +227,9 @@ function snapshot(v: WalletSpliceExitViews): WalletSpliceExitViews {
 		v.finalDigest.length !== 32 ||
 		v.layoutDigest.length !== 32 ||
 		v.paymentBasepoints.length !== 2 ||
-		!v.paymentBasepoints.every((k) => k.length === 33 && ecc.isPoint(k)) ||
+		!v.paymentBasepoints.every(
+			(k) => k.length === 33 && tapKeys.ecc.isPoint(k)
+		) ||
 		!Number.isSafeInteger(v.fundingFeeratePerkw) ||
 		v.fundingFeeratePerkw < 1
 	)
@@ -530,7 +537,7 @@ function checkedCommitment(
 		side === 'local'
 			? witness.length !== 1 ||
 				witness[0].length !== 64 ||
-				!ecc.verifySchnorr(
+				!tapKeys.ecc.verifySchnorr(
 					actual.hashForWitnessV1(0, [prevout.script], [prevout.value], 0),
 					prevout.script.subarray(2),
 					witness[0]

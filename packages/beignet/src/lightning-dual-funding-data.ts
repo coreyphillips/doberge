@@ -1,8 +1,8 @@
 import { Transaction } from 'bitcoinjs-lib';
-import * as ecc from '@bitcoinerlab/secp256k1';
 import {
 	encoding,
 	keychain,
+	keys as tapKeys,
 	lightning,
 	mssmt,
 	proof,
@@ -279,9 +279,9 @@ export function checkedPair(
 		const jointKey = unhex(p.jointKey, 32),
 			payoutKey = unhex(p.payoutKey, 33);
 		if (
-			!ecc.isXOnlyPoint(jointKey) ||
+			!tapKeys.ecc.isXOnlyPoint(jointKey) ||
 			payoutKey[0] !== 2 ||
-			!ecc.isPoint(payoutKey)
+			!tapKeys.ecc.isPoint(payoutKey)
 		)
 			throw Error('Invalid participant funding or payout key');
 		if (p.group) unhex(p.group, 33);

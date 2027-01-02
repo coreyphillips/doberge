@@ -1,6 +1,6 @@
-import * as ecc from '@bitcoinerlab/secp256k1';
 import {
 	encoding,
+	keys as tapKeys,
 	proof,
 	tapgarden,
 	type asset,
@@ -235,10 +235,10 @@ function peerProposal(
 		// The seven fields alone, each as this attempt has it.
 		if (
 			encodeProposal(at, owner, version, read).equals(raw) &&
-			ecc.isXOnlyPoint(unhex(read.consentKey, 32)) &&
-			ecc.isPoint(unhex(read.anchorKey, 33)) &&
+			tapKeys.ecc.isXOnlyPoint(unhex(read.consentKey, 32)) &&
+			tapKeys.ecc.isPoint(unhex(read.anchorKey, 33)) &&
 			script[0] === 2 &&
-			ecc.isPoint(script)
+			tapKeys.ecc.isPoint(script)
 		)
 			p = read;
 	} catch {
