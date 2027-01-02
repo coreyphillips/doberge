@@ -871,6 +871,12 @@ describe('asset HTLC valuation guards', () => {
 			'ERR_LIGHTNING_INVALID_AMOUNT'
 		);
 		expect(short.quotes.get(peer, id)!.reservations).to.deep.equal([]);
+		const extra = forwarded(sold(), 'local', 11n);
+		extra.invoices.put(terms);
+		expect(() => value(extra, { finalHop: true })).to.throw(
+			'ERR_LIGHTNING_INVALID_AMOUNT'
+		);
+		expect(extra.quotes.get(peer, id)!.reservations).to.deep.equal([]);
 		const paid = forwarded(sold(), 'local');
 		paid.invoices.put(terms);
 		expect(value(paid, { finalHop: true })).to.equal(10n);

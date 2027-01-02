@@ -5,6 +5,7 @@ import { encoding, rfq } from 'doberge';
 import type {
 	AssetExtensionHistory,
 	AssetExtensionOptions,
+	AssetExtensionState,
 	AssetExtensionSwap,
 	AssetExtensionSwapQuote
 } from '../src/extension';
@@ -12,6 +13,7 @@ import {
 	asset,
 	boot,
 	engineFits,
+	hostStore,
 	newRows,
 	ordinary,
 	PRIMARY,
@@ -20,7 +22,8 @@ import {
 	type Booted,
 	type Rows
 } from './extension-harness';
-import { TEN_SAT } from './lightning-profile-fixture';
+import { stored } from './extension-units-fixture';
+import { profileStore, TEN_SAT } from './lightning-profile-fixture';
 import { statesApi } from './lightning-close-service-fixture';
 import {
 	fakeNode,
@@ -782,6 +785,20 @@ describe('swaps over toItself', function () {
 			expect(done2.status).to.equal('done');
 		});
 
+		it('keeps significant digits for a positive cross rate below one millionth', async () => {
+			const many = { coefficient: 10000000000n, scale: 0 },
+				few = { coefficient: 10000n, scale: 0 };
+			const w = await up({
+				unitsA: [20000000n, 100n],
+				rates: new Map([
+					[A, { bid: many, ask: many }],
+					[B, { bid: few, ask: few }]
+				])
+			});
+			const quote = await w.quote({ from: A, to: B, gets: '2' });
+			expect(Number(quote.rate)).to.be.above(0).and.below(0.000001);
+			expect(quote.rate).to.match(/^0\.0{6}[1-9]\d{3,}$/);
+		});
 		it('swaps asset A -> asset B by gets and by gives without 1-msat rounding shortfall', async () => {
 			const w = await up({
 				rates: new Map([
@@ -903,6 +920,61 @@ describe('swaps over toItself', function () {
 			});
 			expect(refused.code).to.equal('QUOTE_CHANGED');
 			expect(w.calls).to.have.length(0);
+		});
+		it('updates the closing balance and emits one loss event before any history read', async () => {
+			const w = await up();
+			const done = await w.swap(
+				await w.quote({ from: 'bitcoin', to: A, gets: '100' })
+			);
+			expect(done.status).to.equal('done');
+			const b = w.booted;
+			const rec = b.node.payments.get(done.paymentHash) as {
+				status: string;
+				itself: { in: { lost?: true } };
+			};
+			const a = b.node.channels.find(
+				(c) => c.info.channelId.toString('hex') === w.assetAChannelId
+			)!;
+			const item = {
+				...stored('peer', 0, done.paymentHash, 100n),
+				allocations: [{ assetId: A, units: '100' }]
+			};
+			profileStore(hostStore(w.rows), {
+				channelId: a.info.channelId,
+				initiator: false,
+				fundingSatoshis: 300000,
+				assets: [{ assetId: ASSET_A, local: 1n, peer: 99999n }],
+				head: {
+					stateNumber: 2n,
+					balances: [{ assetId: ASSET_A, local: 50000n, peer: 49900n }],
+					htlcs: [item],
+					next: { local: 0n, peer: 1n }
+				}
+			});
+			a.info.state = 'FORCE_CLOSED';
+			b.channels.find((c) => c.channelId.equals(a.info.channelId))!.state =
+				'FORCE_CLOSED';
+			const arriving = async (): Promise<string | null> =>
+				(await b.get<AssetExtensionState>('/state')).assets.find(
+					(r) => r.assetId === A
+				)!.balance.arriving;
+			expect(await arriving()).to.equal('50100');
+			b.events.length = 0;
+			rec.status = FAILED;
+			rec.itself.in.lost = true;
+			b.node.emit('payment:failed', rec);
+			b.node.emit('payment:failed', rec);
+			expect(await arriving()).to.equal('50000');
+			const emitted = b.events
+				.filter((e) => e.name === 'assets:swap')
+				.map((e) => (e.data as AssetExtensionSwap).reason);
+			expect(emitted).to.deep.equal(['SWAP_LOST']);
+			expect(
+				(await w.history(A)).rows.find((row) => row.id === done.id)
+			).to.include({
+				status: 'failed',
+				reason: 'SWAP_LOST'
+			});
 		});
 		it('shows units taken back on chain even after a completion', async () => {
 			const w = await up();
@@ -1137,6 +1209,34 @@ describe('swaps over toItself', function () {
 			expect(r2.details).to.have.property('maxSats');
 		});
 
+		it('bounds a single payment by one channel even when more units can go out in parts', async () => {
+			const w = await up({ unitsA: [200n, 50000n] });
+			asset(w.booted, 4, {
+				assetId: ASSET_A,
+				units: [150n, 20000n],
+				msat: [10000000n, 290000000n],
+				theirs: true,
+				row: {
+					peerPubkey: PRIMARY,
+					fundingSatoshis: 300000n,
+					feeratePerKw: 253
+				}
+			});
+			for (const amount of [{ gets: 2800 }, { gives: '281' }]) {
+				const refusal = await w.booted.refused('/swap/quote', {
+					from: A,
+					to: 'bitcoin',
+					...amount
+				});
+				expect(refusal.code).to.equal('INSUFFICIENT_OUTBOUND');
+				expect(refusal.details).to.include({ maxUnits: '200' });
+			}
+			expect(w.calls).to.be.empty;
+			const paid = await w.swap(
+				await w.quote({ from: A, to: 'bitcoin', gets: 1900 })
+			);
+			expect(paid.status).to.equal('done');
+		});
 		it('refuses when asset outbound or inbound is short, or gives is too small', async () => {
 			const w = await up({
 				unitsA: [100n, 200n],

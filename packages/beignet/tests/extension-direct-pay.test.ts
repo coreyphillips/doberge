@@ -239,6 +239,23 @@ class DirectWorld {
 		return this;
 	}
 
+	async restartPrimary(): Promise<void> {
+		const { channels, rows, node, prices } = this.primary;
+		await this.primary.stop();
+		this.primary = await primaryUp({
+			channels,
+			rows,
+			node,
+			prices,
+			clock: this.clock
+		});
+		this.sides.get(PRIMARY)!.booted = this.primary;
+		this.wire();
+		await this.primary.until(
+			async () => (await this.primary.get<{ ready: boolean }>('/info')).ready
+		);
+	}
+
 	private addSharedChannel(
 		seed: number,
 		walletPub: string,
@@ -301,12 +318,13 @@ class DirectWorld {
 			};
 
 			// Sign invoices with each node's own key and enforce engine assetInvoiceTerms.
-			let made = 0;
+			let made = node.invoices.size;
 			node.createInvoice = (params: {
 				amountMsat: bigint;
 				description?: string;
 				expiry?: number;
 				minFinalCltvExpiry?: number;
+				paymentMetadata?: Buffer;
 				extraRoutingHints?: native.invoice.IRoutingHintHop[][];
 				assetInvoice?: { inParts?: boolean };
 			}): { bolt11: string; paymentHash: Buffer; paymentSecret: Buffer } => {
@@ -343,7 +361,10 @@ class DirectWorld {
 				const featureBits = FeatureFlags.empty();
 				featureBits.setCompulsory(Feature.TLV_ONION);
 				featureBits.setCompulsory(Feature.PAYMENT_SECRET);
+				if (params.paymentMetadata)
+					featureBits.setOptional(Feature.PAYMENT_METADATA);
 				const bolt11 = native.invoice.encode({
+					metadata: params.paymentMetadata,
 					network: native.invoice.Network.REGTEST,
 					amountMsat: params.amountMsat,
 					timestamp: Number(seconds()),
@@ -424,6 +445,11 @@ class DirectWorld {
 				};
 				node.payments.set(hashHex, record as never);
 
+				const expected = target.node.invoices.get(hashHex)?.bolt11;
+				if (expected && native.invoice.decode(expected).metadata)
+					expect(args[7]).to.deep.equal(
+						native.invoice.decode(expected).metadata
+					);
 				const units = (ap.allocations ?? []).reduce((s, a) => s + a.units, 0n);
 				const inv = target.node.invoices.get(hashHex) as
 					| { amountMsat: bigint; preimage: Buffer; settledAt?: number }
@@ -603,6 +629,191 @@ describe('primary-wallet direct asset payments both ways', function () {
 		worlds = [];
 		undoLooks?.();
 		undoLooks = undefined;
+	});
+
+	const invoiceFor = async (
+		receiver: Booted,
+		amountUnits = '750'
+	): Promise<AssetExtensionReceive> => {
+		const quote = await receiver.post<AssetExtensionReceiveQuote>(
+			'/receive/quote',
+			{ assetId: ASSET, amountUnits }
+		);
+		return receiver.post('/receive', { quoteId: quote.quoteId });
+	};
+	const request = (invoice: AssetExtensionReceive): object => ({
+		assetId: ASSET,
+		request: invoice.bolt11
+	});
+	const quoteFrom = async (
+		payer: Booted,
+		invoice: AssetExtensionReceive
+	): Promise<AssetExtensionSendQuote> =>
+		payer.post('/send/quote', request(invoice));
+	const order = (quote: AssetExtensionSendQuote): object => ({
+		quoteId: quote.quoteId,
+		maxUnits: quote.totalUnits
+	});
+
+	it('refuses the wrong asset in either direction and keeps the original quote usable', async () => {
+		const w = await up();
+		const other = Buffer.alloc(32, 0xab);
+		asset(w.primary, 4, {
+			assetId: other,
+			units: [2000n, 8000n],
+			msat: [290000000n, 10000000n],
+			row: {
+				peerPubkey: WALLET_PUB,
+				fundingSatoshis: 300000n,
+				feeratePerKw: 253
+			}
+		});
+		w.primary.node.channels.at(-1)!.info.peerPubkey = WALLET_PUB;
+		asset(w.wallet, 4, {
+			assetId: other,
+			units: [8000n, 2000n],
+			msat: [10000000n, 290000000n],
+			theirs: true,
+			row: { peerPubkey: PRIMARY, fundingSatoshis: 300000n, feeratePerKw: 253 }
+		});
+		for (const [receiver, payer] of [
+			[w.wallet, w.primary],
+			[w.primary, w.wallet]
+		]) {
+			const invoice = await invoiceFor(receiver);
+			const proper = await quoteFrom(payer, invoice);
+			const wrong = await payer.refused('/send/quote', {
+				assetId: other.toString('hex'),
+				request: invoice.bolt11
+			});
+			expect(wrong.code).to.equal('BAD_INVOICE');
+			expect(
+				(await payer.post<AssetExtensionSend>('/send', order(proper))).phase
+			).to.equal('paid');
+		}
+	});
+	for (const rate of [99000000, 101000000])
+		it(
+			'requires a new primary invoice after a price change to ' + rate,
+			async () => {
+				const w = await up();
+				const invoice = await invoiceFor(w.primary);
+				await w.primary.price(rate);
+				expect(
+					(await w.wallet.refused('/send/quote', request(invoice))).code
+				).to.equal('QUOTE_CHANGED');
+				expect(w.sentRoutes).to.be.empty;
+				const fresh = await invoiceFor(w.primary);
+				const quote = await quoteFrom(w.wallet, fresh);
+				expect(quote.totalUnits).to.equal('750');
+				expect(
+					(await w.wallet.post<AssetExtensionSend>('/send', order(quote))).phase
+				).to.equal('paid');
+			}
+		);
+	it('keeps the quoted units when the primary pays a previously priced wallet invoice', async () => {
+		const w = await up();
+		const invoice = await invoiceFor(w.wallet);
+		await w.primary.price(101000000);
+		const quote = await quoteFrom(w.primary, invoice);
+		expect(quote.totalUnits).to.equal('750');
+		expect(
+			(await w.primary.post<AssetExtensionSend>('/send', order(quote))).phase
+		).to.equal('paid');
+	});
+	it('uses a fresh direct quote after refusal and keeps the old failure', async () => {
+		const w = await up();
+		const inv = await invoiceFor(w.wallet);
+		const quote = await quoteFrom(w.primary, inv);
+		const send = w.primary.node.sendPaymentToRoute;
+		w.primary.node.sendPaymentToRoute = (): never => {
+			throw Object.assign(new Error('not admitted'), {
+				code: 'ASSET_PAYMENT_REFUSED',
+				reason: 'SERVICE_DRAINING'
+			});
+		};
+		try {
+			await w.primary.refused('/send', order(quote));
+		} finally {
+			w.primary.node.sendPaymentToRoute = send;
+		}
+		const fresh = await quoteFrom(w.primary, inv);
+		expect(fresh.quoteId).to.not.equal(quote.quoteId);
+		expect(
+			(await w.primary.post<AssetExtensionSend>('/send', order(fresh))).phase
+		).to.equal('paid');
+		expect(
+			(await w.primary.post<AssetExtensionSend>('/send', order(quote))).phase
+		).to.equal('failed');
+		expect(w.sentRoutes).to.have.length(1);
+	});
+	it('does not revive an expired direct quote when asking again', async () => {
+		const w = await up();
+		const inv = await invoiceFor(w.wallet);
+		const quote = await quoteFrom(w.primary, inv);
+		w.clock.ms = quote.expiresAt + 1000;
+		const fresh = await quoteFrom(w.primary, inv);
+		expect(fresh.quoteId).to.not.equal(quote.quoteId);
+		expect((await w.primary.refused('/send', order(quote))).code).to.equal(
+			'QUOTE_EXPIRED'
+		);
+		expect(w.sentRoutes).to.be.empty;
+		expect(
+			(await w.primary.post<AssetExtensionSend>('/send', order(fresh))).phase
+		).to.equal('paid');
+	});
+
+	it('refuses a sub-sat unit that rounds to zero and pays exactly two units', async () => {
+		const w = await up();
+		const tooSmall = await w.primary.refused('/receive/quote', {
+			assetId: ASSET,
+			amountUnits: '1'
+		});
+		expect(tooSmall.code).to.equal('RATE_TOO_COARSE');
+		const inv = await invoiceFor(w.primary, '2');
+		const quote = await quoteFrom(w.wallet, inv);
+		expect(quote.totalUnits).to.equal('2');
+		expect(
+			(await w.wallet.post<AssetExtensionSend>('/send', order(quote))).phase
+		).to.equal('paid');
+		const received = await w.primary.get<AssetExtensionReceive>(
+			'/receive?paymentHash=' + inv.paymentHash
+		);
+		expect(received.receivedUnits).to.equal('2');
+	});
+	it('allows one payment when two fresh direct quotes start together', async () => {
+		const w = await up();
+		const inv = await invoiceFor(w.wallet);
+		const one = await quoteFrom(w.primary, inv);
+		const two = await quoteFrom(w.primary, inv);
+		expect(one.quoteId).to.not.equal(two.quoteId);
+		const [sent, refused] = await Promise.all([
+			w.primary.post<AssetExtensionSend>('/send', order(one)),
+			w.primary.refused('/send', order(two))
+		]);
+		expect(sent.phase).to.equal('paid');
+		expect(refused.code).to.equal('ALREADY_PAID');
+		expect(w.sentRoutes).to.have.length(1);
+	});
+	it('keeps the old direct quote expired after restarting the primary', async () => {
+		const w = await up();
+		const inv = await invoiceFor(w.wallet);
+		const old = await quoteFrom(w.primary, inv);
+		await w.restartPrimary();
+		// A primary drops its unused receive offers on restart. A new
+		// request by the wallet can get a new offer.
+		expect(
+			(await w.primary.refused('/send/quote', request(inv))).code
+		).to.equal('PEER_GAVE_NO_PRICE');
+		const next = await quoteFrom(w.primary, await invoiceFor(w.wallet));
+		expect(next.quoteId).to.not.equal(old.quoteId);
+		expect((await w.primary.refused('/send', order(old))).code).to.equal(
+			'QUOTE_EXPIRED'
+		);
+		expect(
+			(await w.primary.post<AssetExtensionSend>('/send', order(next))).phase
+		).to.equal('paid');
+		expect(w.sentRoutes).to.have.length(1);
 	});
 
 	it('primary pays its own wallet asset invoice directly over their shared asset channel', async () => {

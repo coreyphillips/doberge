@@ -16,6 +16,7 @@ import {
 	type Wish
 } from './extension-coins-fixture';
 import { catchLooks, coinOf, offerOf, put } from './extension-primary-fixture';
+import { openCase, over, says } from './extension-units-fixture';
 import { fakeNode } from './lightning-fakes';
 
 const ASSET_A = Buffer.alloc(32, 0xaa);
@@ -51,6 +52,14 @@ describe('claimCoins() host hook', function () {
 		undo = [];
 	});
 
+	it('releases the reserve once the last force close is recovered', async () => {
+		const c = await openCase(0n);
+		running.push(c.wallet);
+		says(c, 'FORCE_CLOSED');
+		expect(claimCoinsOf(c.wallet)?.count).to.equal(4);
+		over(c);
+		expect(claimCoinsOf(c.wallet)).to.equal(undefined);
+	});
 	it('wallet returns undefined with no asset channel or assets, and {count, mostSatoshis} while holding channels or assets', async () => {
 		const node = fakeNode([{ pubkey: PRIMARY, remoteInit: {} }]);
 		const coinSatoshis = 4_030n;
