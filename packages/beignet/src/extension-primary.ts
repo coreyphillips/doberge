@@ -7,9 +7,10 @@ import { Prices } from './extension-price';
 import {
 	isTaken,
 	limitsOf,
-	primaryView,
+	lookAtPrimary,
 	sells,
-	type AssetExtensionPrimary
+	type AssetExtensionPrimary,
+	type PrimaryLook
 } from './extension-primary-view';
 import { ROWS } from './extension-rows';
 import { heldMsat } from './extension-sold';
@@ -19,6 +20,7 @@ import type {
 	ExtensionPart,
 	ExtensionRequest
 } from './extension-types';
+import { Openings } from './extension-hold-primary';
 import { calledBy } from './lightning-discovery';
 import {
 	forwardingTermsBelow,
@@ -284,13 +286,7 @@ export const primarySide: ExtensionPart = {
 		let told = '';
 		/** Answers `GET /primary`, and tells the app when it warns of something else now. */
 		const look = async (): Promise<AssetExtensionPrimary> => {
-			const view = await primaryView(core, {
-				offers,
-				unread,
-				trades,
-				prices,
-				keeper
-			});
+			const { view } = await found();
 			const { stopped, warnings, coins } = view;
 			const news = [
 				stopped !== null && 'stopped',
@@ -317,6 +313,8 @@ export const primarySide: ExtensionPart = {
 			fault: core.fault
 		});
 		const keeper = new CoinKeeper(core, trades, lookAgain);
+		const found = (): Promise<PrimaryLook> =>
+			lookAtPrimary(core, { offers, unread, trades, prices, keeper });
 
 		/** What a quote may still commit the primary to. None where the count does not read. */
 		const limit = (
@@ -388,6 +386,9 @@ export const primarySide: ExtensionPart = {
 			trades.sell(sale);
 			return true;
 		};
+
+		const openings = new Openings(core, found, keeper);
+		policy.hold = openings.answer.bind(openings);
 
 		const askAndLook = (): void => void prices.ask().then(lookAgain);
 		void core.started.then(() => {
@@ -472,6 +473,7 @@ export const primarySide: ExtensionPart = {
 					}
 				},
 				{ name: 'names', run: () => nameHeld(core) },
+				{ name: 'holds', run: () => openings.pass() },
 				{ name: 'coins', run: () => keeper.run() }
 			],
 			stop(): void {

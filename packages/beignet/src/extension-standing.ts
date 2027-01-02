@@ -90,6 +90,8 @@ export interface SwitchOwn {
 	peer: string;
 	/** The host's attempt, once it has named it. */
 	attempt?: string;
+	/** The act that it is a part of, which the app is told of instead. */
+	hold?: string;
 }
 export type Switch = KeptAct<SwitchAct, SwitchOwn>;
 

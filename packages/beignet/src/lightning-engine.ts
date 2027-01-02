@@ -1878,6 +1878,39 @@ export interface IAssetNode extends Partial<BlockProver> {
 	): IAssetRoute | null;
 	createInvoice(params: Record<string, unknown>): ICreateInvoiceResult;
 	sendPaymentToRoute(...args: unknown[]): IPaymentInfo;
+	/**
+	 * Opens a channel with coins of this node's alone, here one that can switch.
+	 * It has its ID once the peer has answered. Throws what stands in its way.
+	 */
+	openChannelV2?(
+		peerPubkey: string,
+		params: {
+			fundingSatoshis: bigint;
+			finalTaproot: true;
+			fundingFeeratePerkw: number;
+		}
+	): {
+		/** What the engine lists it by until then. */
+		getTemporaryChannelId(): Buffer;
+		getFullState(): { channelId?: Buffer | null };
+	};
+	/**
+	 * The blocks that this node asks of such an opening of its peer's, when it
+	 * brings so many sats itself. Absent on an engine that always asks for 3.
+	 */
+	finalOpeningDepth?(localSatoshis: bigint): number;
+	/**
+	 * Pays this node itself, out over one channel and in over the other, and
+	 * settles once that is over. `onPaymentHash` is called before anything is
+	 * sent, and its throw sends nothing.
+	 */
+	rebalanceChannel?(payment: {
+		fromChannelId: Buffer;
+		toChannelId: Buffer;
+		amountSats: bigint;
+		maxFeeSats: bigint;
+		onPaymentHash(paymentHash: Buffer): void;
+	}): Promise<unknown>;
 	closeChannel(channelId: Buffer, ...rest: unknown[]): unknown;
 	forceCloseChannel(channelId: Buffer, ...rest: unknown[]): unknown;
 }

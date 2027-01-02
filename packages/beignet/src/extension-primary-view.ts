@@ -4,6 +4,7 @@ import {
 	isQuoting,
 	isSwitching,
 	readCoins,
+	type BitcoinCoins,
 	type AssetExtensionKeep,
 	type CoinKeeper
 } from './extension-coins';
@@ -29,7 +30,11 @@ import {
 	mostUnitsWithin,
 	unitsWorthMsat
 } from './lightning-conversion-terms';
-import type { ConversionChannelInfo, IAssetNode } from './lightning-engine';
+import type {
+	ConversionChannelInfo,
+	IAssetNode,
+	SponsorStatus
+} from './lightning-engine';
 import {
 	chargedForwardingTerms,
 	forwardingTermsBelow,
@@ -447,10 +452,18 @@ const wayBackSats = (
 		);
 	});
 
-export const primaryView = async (
+/** What a look at a primary finds: the answer of `GET /primary`, and what it was made from. */
+export interface PrimaryLook {
+	view: AssetExtensionPrimary;
+	/** The coins that hold an asset's units, without those that live quotes count on. */
+	pieces(assetId: string): readonly UnitCoin[];
+	coins?: BitcoinCoins;
+	sponsor?: SponsorStatus;
+}
+export const lookAtPrimary = async (
 	core: ExtensionCore,
 	{ offers, unread, trades, prices, keeper }: Offered
-): Promise<AssetExtensionPrimary> => {
+): Promise<PrimaryLook> => {
 	const assets = new Map<string, Held>();
 	const held: HeldOf = (assetId) => {
 		const here = assets.get(assetId) ?? new Held();
@@ -740,7 +753,7 @@ export const primaryView = async (
 	});
 	const countOf = (values: readonly bigint[] | undefined): Coins | null =>
 		values ? { count: values.length, sats: Number(total(values)) } : null;
-	return {
+	const view: AssetExtensionPrimary = {
 		now: core.settings.now(),
 		stopped: trades.stoppedAt(),
 		day: trades.date(),
@@ -838,5 +851,14 @@ export const primaryView = async (
 					: 'TERMS_UNCHECKED'
 		},
 		warnings
+	};
+	return {
+		view,
+		pieces: (assetId) =>
+			held(assetId).pieces.filter(
+				({ outpoint }) => !quotedCoins?.has(outpoint)
+			),
+		coins,
+		sponsor
 	};
 };

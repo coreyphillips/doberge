@@ -3379,6 +3379,19 @@ read is allowed five seconds, and eight may wait at once beside those of the
 list. A primary from before this page ignores the request, and the read times
 out.
 
+A request of kind `4` asks for a channel to hold an asset in, and
+`service.askToHold(peer, ask)` sends it. It is the header and a TLV stream: type 1
+the asset ID, 3 the 32 bytes of the wallet's act, 5 how many units it wants to be
+able to receive (u64), 7 the ID of a channel between the two that it has no other
+use for. Without type 3 it only asks, and nothing is opened. The reply is the header
+and a TLV stream: type 1 a refusal, one word of capitals, and nothing beside it, or 3
+the capacity in sats, 5 the units that can be received, 7 the ID of the channel once
+it has one, 9 what a unit costs in msat, 11 the base fee in msat and 13 the
+proportional fee in millionths of a payment into it (u64 each but the two IDs).
+Unknown types are treated as on page 3, and the read has the same five seconds and
+counts as one of the same eight. A primary without `hold` in its policy ignores the
+request.
+
 ```ts
 const ids = await service.listPeerAssetIds(primaryPubkey);
 // Eight may wait at once: ask for more in turns.
@@ -3606,6 +3619,10 @@ if (selectedId) {
   units as `sale` says, or more where the wallet was paid since, so a host that
   must hold to a number has to check the start as well, as the extension does.
   With either one left out, every wallet is sold to and every sale made.
+- `hold(peer, ask)` of the policy answers a wallet that asks for a channel to hold
+  an asset in, and opens it. Left out, no such ask is answered, as by a primary
+  from before it. The library opens nothing by itself, and the extension has a
+  `hold` of its own.
 - The reject of a payment's quote, either way, says `primary-short`,
   `no-price`, `live-quote` or `daily-limit` in the same cases where one of
   the primary's limits is in the way. The wallet's call then fails with
@@ -3863,9 +3880,10 @@ channel. An app writes a small loader, names it to the daemon
 (`--extension`, see `docs/EXTENSIONS.md` in Beignet), and calls the routes.
 The module makes the adapter and the Lightning host above, carries on
 after a restart with what was under way, and looks after both at each
-block. It is new and incomplete: a wallet receives and sends units with it, and
-switches and closes its channel, and a primary sells units, buys them back and
-forwards. Both send units that lie on chain to an address.
+block. It is new and incomplete: a wallet gets a channel for an asset with it,
+receives and sends units, and switches and closes that channel, and a primary
+sells units, buys them back and forwards. Both send units that lie on chain to an
+address.
 
 The module runs on regtest, and on mainnet within
 [limits](#channels-on-mainnet). The daemon has to run the Beignet installed
@@ -4017,12 +4035,14 @@ daemon's log, with every long run of letters and digits taken out, and no
 text of a peer's is in an answer. Events tell an app to read a route again,
 and carry no amounts: `assets:status`, `assets:state` and `assets:error`; of a
 wallet `assets:receive` and `assets:payment`, with the `paymentHash` and the
-new `phase`, and `assets:switch`, with the `id`, `phase`, `confirmations` and
-`held` of a switch, once at each change of one or of its `reason`; of a
+new `phase`, `assets:hold`, with the `id`, `phase` and `confirmations` of an
+asset that gets [its first channel](#holding-an-asset), and `assets:switch`, with
+the `id`, `phase`, `confirmations` and `held` of a switch, both once at each
+change of one or of its `reason`; of a
 primary `assets:primary`; and of both `assets:onchain`, with the `id`, the
 `quoteId` and the new `phase` of a send from the chain. Those of a payment, a
-switch or a send have the `assetId` too. An event reaches only who
-listens at that moment, and what changed while the daemon was off is told as
+switch, a first channel or a send have the `assetId` too. An event reaches only
+who listens at that moment, and what changed while the daemon was off is told as
 it starts. So after connecting read `/state`, and how a payment, a switch or a
 send stands that was under way.
 
@@ -4081,7 +4101,9 @@ both roles:
   one for each other that the wallet has a channel or units of. A primary has the
   same rows, with the channels of all its wallets in them.
 - `bitcoinChannels`: the channels with the primary that hold bitcoin and can
-  switch, and in which no switch is under way. The first is the one that the next
+  switch, and in which no switch is under way. One that is there for an asset that
+  is [being set up](#holding-an-asset) stands in the row of that asset, and not
+  here. The first is the one that the next
   switch takes, the one with the most of the wallet's bitcoin. Only a live quote
   for another asset has it take the one after.
 - `unknown`: channels that hold or held an asset which no record names. There is
@@ -4145,14 +4167,14 @@ This is a wallet that holds one asset and is offered another:
 |`stage`|What it says|
 |---|---|
 |`none`|it has no channel. Units of it can still lie on chain|
-|`setting-up`|a channel is being switched to it, with its `progress`|
+|`setting-up`|it gets [its first channel](#holding-an-asset), or one is being switched to it, with its `progress`|
 |`ready`|its channel holds it. What passes by itself is no other stage: `send` and `receive` have the reason, as `PEER_UNREACHABLE` or `CHANNEL_SETTLING`|
 |`closing`|its last channel is being switched back to bitcoin, or closes, with its `progress`|
-|`wrong`|something that does not pass by itself. `reason` is `CHANNEL_HELD`, `CHANNEL_FAILED`, `SWITCH_FAILED` or `RECORDS_UNREADABLE`|
+|`wrong`|something that does not pass by itself. `reason` is `CHANNEL_HELD`, `CHANNEL_FAILED`, `SWITCH_FAILED` or `RECORDS_UNREADABLE`. An asset that could not be set up says so for a day, with [the reason](#what-holding-an-asset-is-refused-with), or until it is asked for again|
 
-`progress` is `{ step, confirmations, needed, reason, since }`, with `switching`,
-`switching-back` or `closing` as its `step`. `reason` is what it waits for beside
-its blocks. `confirmations` is null where there is none to count yet, and for a
+`progress` is `{ step, confirmations, needed, reason, since }`, with `asking`,
+`opening`, `filling`, `switching`, `switching-back` or `closing` as its `step`.
+`reason` is what it waits for beside its blocks. `confirmations` is null where there is none to count yet, and for a
 channel that one side closed alone.
 
 **Each unit is in one place**, and `balance.units` is the figure to show. It is
@@ -4259,6 +4281,83 @@ which the step `payouts` names as well. A close by one side alone has
 minutes. An app that sees the same code for an hour offers to name another
 server. Any other step that needed an answer of the
 server and got none has `CHAIN_NO_ANSWER` too.
+
+### Holding an asset
+
+An asset gets its first channel in one act. A person chooses an asset, sees once
+what it takes and agrees, and some blocks later it is there. There is nothing to
+pay in and nothing to copy, and the app, the phone and both nodes can stop and
+start again at any moment. What it takes is an ordinary channel with the primary
+that has enough of the wallet's bitcoin in it.
+
+- `POST /hold/quote { assetId, receiveUnits? }` says what it takes, and begins
+  nothing: `{ quoteId, assetId, movesSats, feeSats, keepsSats, receiveUnits,
+  blocks, expiresAt, now }`. `movesSats` goes over from the ordinary channel into
+  the new one. `feeSats` is what is gone in the end: the fee of the switch, which
+  comes out of `movesSats`, and what the primary takes for the payment, which
+  comes beside it. `keepsSats` stays the wallet's bitcoin in the new channel, and
+  the little that is left buys the first units. `receiveUnits` is about what the
+  wallet can be paid in it at once. An app that asks for so many of them gets a
+  larger channel where that takes one. `blocks` is how many it takes at the least.
+  A quote is good for ten minutes.
+- `POST /hold { quoteId }` begins it, once for a quote however often it is asked
+  for, and answers how it stands.
+
+From then on the asset has the `stage` `setting-up`, up to the moment it is
+`ready`. The `step` of its `progress` is the one of these that is under way:
+
+|`step`|What happens|
+|---|---|
+|`asking`|the wallet asks its primary for a channel|
+|`opening`|the primary has opened one with its own coins alone, and the channel waits for its blocks|
+|`filling`|the wallet pays itself over the primary, out of its ordinary channel and into the new one|
+|`switching`|the new channel is [switched](#switching-the-channel) to the asset|
+
+One act is about one asset, and any number of them can run side by side, beside
+the payments of the wallet too. A channel between the two that can switch already
+is used in the place of a new one while the wallet has no more in it than about
+what goes over. One with more in it is left alone, since a switch takes all.
+
+**What was agreed to holds.** Before the wallet pays it asks the primary once
+more, and looks at the fees of that moment. Up to a tenth more than the quote said
+goes on without a word. Above that the act is over, with `HOLD_COSTS_MORE`.
+
+**Nothing is opened or paid twice.** Each step is written down before it is done,
+on both sides, and the same act always gets the same channel. Where a stop left an
+opening that the wallet has not signed with the primary alone, the primary gives it
+up and opens another one. The hash of the payment is written down before anything is
+sent, and the payment is looked up before another one is made. An act that is over
+early leaves the bitcoin in a channel of the wallet's: the new one is then in
+`bitcoinChannels`, and serves the next act for any asset.
+
+**What passes by itself is waited for,** with its code as the `reason` of
+`progress`: a primary that is away or has too little for the moment, a price that is
+missing, a channel that still settles. An act waits for two days at the most, and for
+ten minutes where another payment holds the bitcoin that should go over. A payment
+that is out is waited for however long that takes.
+
+What `POST /hold` answers is `{ id, phase, assetId, movesSats, feeSats, keepsSats,
+receiveUnits, units, channelId, txid, confirmations, needed, reason, since, at, now
+}`. `phase` is one of the four steps, `done` or `failed`. `units` are the first
+ones, null until the switch is agreed. `txid` is the transaction of the opening,
+and then that of the switch. The act is one row of [the history](#the-history).
+
+### What holding an asset is refused with
+
+The quote and the start refuse with these, and an act that is over has one of them
+as the `reason` of its asset. Those of [a switch](#what-a-switch-is-refused-with)
+can come as well, and mean the same.
+
+|Code|What an app can do|
+|---|---|
+|`ASSET_HELD`|nothing: the asset has a channel already|
+|`HOLD_IN_PROGRESS`|show the one that is under way|
+|`BITCOIN_CHANNEL_MISSING`|open an ordinary channel with the primary first|
+|`BITCOIN_CHANNEL_SHORT`|be paid over the ordinary channel first. `needs` says how many sats are missing|
+|`HOLD_COSTS_MORE`|ask for a new quote: nothing was paid|
+|`HOLD_FAILED`|ask for a new quote: the channel did not open, or the payment found no way three times|
+|`PRIMARY_SHORT`|try later, and ask the primary's operator when it stays: it has too few units or coins|
+|`PRIMARY_OUTDATED`|ask the primary's operator to update it: it answers, and does not know this question|
 
 ### Switching the channel
 
@@ -4729,27 +4828,29 @@ to its `phase`, and `since` says from when on `reason` is what it is.
 ### The history
 
 `GET /history?unit=&before=&limit=` answers `{ rows, next, now }`: what the wallet
-sent, received, switched and closed in one unit, the one that began last first, at
+sent, received, set up, switched and closed in one unit, the one that began last first, at
 most 100 rows, and 100 when `limit` is left out. `unit` is an asset ID, also of one
-that the wallet has no more, or `bitcoin`, which has the switches of all assets:
-the daemon lists the wallet's payments in bitcoin itself. So a switch is in two
-lists. Pass `next` as `before` for the rows after them. It is null at the end.
+that the wallet has no more, or `bitcoin`, which has the switches of all assets and
+their first channels: the daemon lists the wallet's payments in bitcoin itself. So
+these are in two lists. Pass `next` as `before` for the rows after them. It is null at the end.
 
-A row has `id`, `kind` (`send`, `receive`, `switch`, `close` or `onchain`),
-`phase`, `at`, `updatedAt`, `assetId`, `unit`, `units` and `txid`, and but for
-`onchain` its `sats`. A payment has a
+A row has `id`, `kind` (`send`, `receive`, `hold`, `switch`, `close` or
+`onchain`), `phase`, `at`, `updatedAt`, `assetId`, `unit`, `units` and `txid`, and
+but for `hold` and `onchain` its `sats`. A payment has a
 `paymentHash`, `feeUnits` and a `description` too, and its `txid` is null. A
 send has its `quoteId`. `units` is without the fee, and of a receive what came
 and stayed once it is `paid`, else what was asked for. A switch has what its
 status says beside them, and its `units` and `sats` are the two sides of the
 trade, null until both nodes have agreed. The `id` of a close is its channel's,
-and the row has what `GET /close` says of it. An `onchain` row is a send from the
-chain, with what `GET /onchain/send` says of it. A row is there from the start of
+and the row has what `GET /close` says of it. A `hold` is an asset's first channel,
+with what `POST /hold` says of it. The switch in it has no row of its own. The
+payment in it is one of the daemon's, in bitcoin. An `onchain` row is a send from
+the chain, with what `GET /onchain/send` says of it. A row is there from the start of
 what it is about, and is changed in place, also after that ended. It keeps its
 place, so a page is the rows that began before `before`, as they stand now: new
 ones are on the first page alone, and none is missed or comes twice. The newest
-2,000 are kept, each one that is still open, and every switch, close and send
-from the chain.
+2,000 are kept, each one that is still open, and every first channel, switch,
+close and send from the chain.
 
 ### What a primary trades, and what that risks
 
@@ -4778,6 +4879,28 @@ list away: then every wallet can switch, but where [the network has
 limits](#channels-on-mainnet) none can. The list is there again after a restart.
 A wallet that is not on it can be paid, pay and switch back as any other, and a
 switch that this node has signed goes on.
+
+**A channel for a wallet that asks.** A wallet that units are sold to can ask for
+[its first channel](#holding-an-asset) for an asset, and this node opens it with
+its own coins, with nobody there. It has 300,000 sats, or as many as the units
+take that the wallet wants to be paid, up to 5,000,000. None is opened that could
+not switch now: for want of a price or of units, or where the offer, the day's cap,
+the quotes that are out or the limit of all wallets together leave no room for all
+that the channel buys. Nor is one where the coins that are left would pay for fewer
+claims or for fewer channels of `coins.keep` than they do now. An act waits for the
+coins: where one large coin is all there is, two acts get their channels one after
+the other, the second once what the first left of the coin has a block.
+
+One act of a wallet gets one channel, however often it asks. A new act for the same
+asset gets the one of an older act in which the wallet has nothing yet, and at most
+two of them wait for one wallet and asset. A channel that this node opened for an act,
+and that the wallet has put nothing into for a day since it last asked, is closed
+together with the wallet, once that has been connected for some minutes and has not
+asked again. One that the operator opened stays. An opening that the wallet never
+signed is given up after the day, without it. So what a wallet can cost by asking
+alone is the fees of an opening and of a close, and the use of these coins for a day,
+for each of these channels and each time that it asks anew. Without a list of
+wallets, and on a network without limits, each wallet that is connected can ask.
 
 **Where the network has limits,** the wallets hold at the most `held.mostSats` in
 all the primary's asset channels together, of all its assets. `held.sats` is what

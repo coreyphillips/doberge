@@ -125,8 +125,37 @@ export interface ChainSendAct extends Act {
 	/** When that began to be the reason. */
 	since: number | null;
 }
+/**
+ * An asset that gets its first channel: one that the primary opens, a payment
+ * of the wallet's to itself into it, and a switch of it. The switch has no row
+ * of its own.
+ */
+export interface HoldAct extends Act {
+	kind: 'hold';
+	phase: 'asking' | 'opening' | 'filling' | 'switching' | 'done' | 'failed';
+	assetId: string;
+	/** What goes over from the bitcoin channel, by the quote. */
+	movesSats: number;
+	/** What of it, and beside it, is gone in the end. */
+	feeSats: number;
+	/** What of it stays the wallet's bitcoin in the new channel. */
+	keepsSats: number;
+	/** About how many units it can receive in it at once. */
+	receiveUnits: string;
+	/** The few that its switch buys. Null before that is agreed. */
+	units: string | null;
+	/** Null before the primary has named it. */
+	channelId: string | null;
+	/** The blocks that the opening or the switch has, up to `needed`. */
+	confirmations: number | null;
+	needed: number;
+	/** Why it failed, or what one under way waits for beside its blocks. */
+	reason: AssetExtensionCode | null;
+	/** When that began to be the reason. */
+	since: number | null;
+}
 export type AssetAct =
-	SendAct | ReceiveAct | SwitchAct | CloseAct | ChainSendAct;
+	SendAct | ReceiveAct | SwitchAct | CloseAct | ChainSendAct | HoldAct;
 
 /** `GET /history`: the wallet's acts in one unit, the one that began last first. */
 export interface AssetExtensionHistory {
@@ -152,7 +181,12 @@ export interface KeptAct<Row extends AssetAct = AssetAct, Own = unknown> {
 }
 
 const KEPT = 2_000;
-const STAYS: readonly AssetAct['kind'][] = ['switch', 'close', 'onchain'];
+const STAYS: readonly AssetAct['kind'][] = [
+	'switch',
+	'close',
+	'onchain',
+	'hold'
+];
 const PAGE = 100;
 const PREFIX = `${ROWS.app}history/`;
 /** Wide enough for any number, so that the keys sort as the numbers do. */
@@ -308,9 +342,13 @@ export class ActHistory {
 		limit: number
 	): { rows: AssetAct[]; next: string | null } {
 		const acts = this.all().filter(
-			({ number, row }) =>
+			({ number, row, own }) =>
 				number < before &&
-				(unit === 'bitcoin' ? row.kind === 'switch' : row.assetId === unit)
+				(unit === 'bitcoin'
+					? row.kind === 'switch' || row.kind === 'hold'
+					: row.assetId === unit) &&
+				// The switch of a hold is told by the row of that.
+				!(own as { hold?: string } | undefined)?.hold
 		);
 		const shown = acts.slice(0, limit);
 		return {

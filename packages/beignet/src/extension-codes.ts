@@ -242,7 +242,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	PRIMARY_OUTDATED: {
 		status: 409,
-		message: 'The primary has to be updated before this channel can switch.'
+		message: 'The primary has to be updated before it can do that.'
 	},
 	WALLET_OUTDATED: {
 		status: 409,
@@ -263,7 +263,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	PRIMARY_SHORT: {
 		status: 409,
-		message: 'The primary has too little to make this switch.'
+		message: 'The primary has too little for that now.'
 	},
 	PRIMARY_FULL: {
 		status: 409,
@@ -288,6 +288,35 @@ export const ASSET_EXTENSION_CODES = {
 		status: 409,
 		message:
 			'Invoices in the unit of the channel are not paid yet, and cannot be after this.'
+	},
+	// Holding an asset that has no channel yet.
+	ASSET_HELD: {
+		status: 409,
+		message: 'The wallet has a channel for that asset already.'
+	},
+	HOLD_IN_PROGRESS: {
+		status: 409,
+		message: 'The asset is still being set up.'
+	},
+	BITCOIN_CHANNEL_MISSING: {
+		status: 409,
+		message:
+			'It takes a bitcoin channel with the primary, and this wallet has none.'
+	},
+	BITCOIN_CHANNEL_SHORT: {
+		status: 409,
+		message:
+			'The bitcoin channel of the wallet has too little to spend for that.'
+	},
+	HOLD_COSTS_MORE: {
+		status: 409,
+		message:
+			'It costs more now than was agreed to, so nothing was paid: try again.'
+	},
+	HOLD_FAILED: {
+		status: 502,
+		message:
+			'The asset could not be set up, and its bitcoin is still in the wallet: try again.'
 	},
 	// Closing the channel together with the other side.
 	CLOSE_NOT_OFFERED: {

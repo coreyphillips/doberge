@@ -1,6 +1,8 @@
+import { AssetRefusal } from './extension-codes';
 import { within } from './extension-pass';
 import type { ExtensionCore } from './extension-types';
 import { BeignetErrorCode } from './keys';
+import { DEFAULT_MAX_FEE_RATE } from './wallet';
 
 /*
  * What a switch and a close wait for: the blocks of their transaction, the
@@ -45,6 +47,26 @@ const ESTIMATE_AGE_MS = 1_800_000;
 /** Whether the wallet's estimates can be gone by, by the clock that it notes them with. */
 export const hasFees = ({ wallet }: Pick<ExtensionCore, 'wallet'>): boolean =>
 	Date.now() - wallet.feeEstimates.timestamp <= ESTIMATE_AGE_MS;
+
+/** How much above the fast estimate a switch pays, and an opening for one: nobody can raise its fee once it is agreed. */
+export const FAST = 1.5;
+/** How long the wallet's fee estimates may take to be read again. */
+const ESTIMATE_MS = 5_000;
+/** What a switch pays now, in sat/vB. The host refuses the start of one below the wallet's estimate for six blocks. */
+export const switchRate = async (
+	core: Pick<ExtensionCore, 'wallet' | 'fault'>,
+	named?: number
+): Promise<number> => {
+	const { wallet, fault } = core;
+	await within(wallet.updateFeeEstimates(), ESTIMATE_MS, undefined).catch(
+		fault
+	);
+	const { fast, normal } = wallet.feeEstimates;
+	const rate = named ?? fast * FAST;
+	if (hasFees(core) && rate >= normal && rate <= DEFAULT_MAX_FEE_RATE)
+		return rate;
+	throw new AssetRefusal('SWITCH_FEERATE');
+};
 
 /** The blocks a transaction has, `needed` at most, and 0 where it is in none. `known`: it was in one before. */
 export const blocksOf = async (

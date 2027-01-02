@@ -8,6 +8,7 @@ import {
 	type AssetExtensionClose
 } from './extension-closing';
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
+import { channelOfHold, holdsOf, stageOfHold } from './extension-holding';
 import type { AssetExtensionUnit } from './extension-names';
 import type { AssetExtensionRole, AssetNetwork } from './extension-networks';
 import type { FailingStep, PassStep } from './extension-pass';
@@ -95,17 +96,24 @@ export interface AssetExtensionLimit {
 export type AssetExtensionStage =
 	/** It has no channel. */
 	| 'none'
-	/** A channel is being switched to it. */
+	/** It gets its first channel, or one is being switched to it. */
 	| 'setting-up'
 	| 'ready'
 	/** Its last channel is being switched back to bitcoin, or closes. */
 	| 'closing'
-	/** Something that does not pass by itself: the `reason` of the row says what. */
+	/** Something that does not pass by itself, or that came to nothing within a day: the `reason` of the row says what. */
 	| 'wrong';
 
 /** What is under way while an asset is set up, or closes. */
 export interface AssetExtensionProgress {
-	step: 'switching' | 'switching-back' | 'closing';
+	/** An asset that gets its first channel goes through the first four. */
+	step:
+		| 'asking'
+		| 'opening'
+		| 'filling'
+		| 'switching'
+		| 'switching-back'
+		| 'closing';
 	/** The blocks that its transaction has, up to `needed`. Null where there is none yet, and of a channel that one side closed alone. */
 	confirmations: number | null;
 	needed: number;
@@ -193,7 +201,8 @@ export interface AssetExtensionState {
 	 * The channels with the primary that hold bitcoin and can switch, and in
 	 * which no switch is under way: the first is the one that the next switch
 	 * takes, unless a live quote for another asset keeps it. An ordinary channel
-	 * can never switch, and is in no answer.
+	 * can never switch, and is in no answer. One that is there for an asset that
+	 * is being set up stands in the row of that.
 	 */
 	bitcoinChannels: AssetExtensionChannel[];
 	/** Channels that hold or held an asset which no record names. */
@@ -291,6 +300,8 @@ export interface ChannelRow {
 	auxiliary?: boolean;
 	conversion?: IConversionStatus;
 	fundingSatoshis?: bigint;
+	/** This side opened it. */
+	isOpener?: boolean;
 	/** What each side has in it, before any fee. Both are 0 where the engine lost the last state. */
 	localBalanceMsat?: bigint;
 	remoteBalanceMsat?: bigint;
@@ -466,7 +477,7 @@ const stageOf = (
 	});
 	const going = (
 		stage: 'setting-up' | 'closing',
-		step: AssetExtensionProgress['step'],
+		step: 'switching' | 'switching-back' | 'closing',
 		act: Omit<AssetExtensionProgress, 'step'> | null
 	): Part['stage'] => ({
 		stage,
@@ -627,7 +638,9 @@ export const rowOf = (
 	parts: readonly Part[],
 	{ sending, onChain }: Elsewhere,
 	/** Why it can do nothing without a channel. */
-	without: AssetExtensionCode = 'NO_CHANNEL'
+	without: AssetExtensionCode = 'NO_CHANNEL',
+	/** What no channel says of it. */
+	stage?: Part['stage']
 ): AssetExtensionRow => {
 	const channels = parts.map(({ shown }) => shown);
 	const comes = channels.flatMap(({ arriving }) => arriving ?? []);
@@ -645,7 +658,8 @@ export const rowOf = (
 		assetId,
 		unit: names.of(assetId),
 		offered,
-		...(parts[0]?.stage ?? { stage: 'none', reason: null, progress: null }),
+		...(stage ??
+			parts[0]?.stage ?? { stage: 'none', reason: null, progress: null }),
 		balance: {
 			units: sumOf([inChannels, arriving, landed]),
 			inChannels,
@@ -714,12 +728,19 @@ const readState = async (
 	const owed = owedOf(core, node, service, channels);
 	const closes = closesByChannel(core);
 	const switches = switchesByChannel(core);
+	const acts = holdsOf(core);
+	const holding = new Map(
+		acts.flatMap((act) => (act.open ? [[channelOfHold(act), act]] : []))
+	);
 	const parts = channels
 		.filter(
 			(channel) =>
 				(!channel.over || owed.some((each) => each.channel === channel)) &&
 				// The engine gives a raw channel for an ordinary one, which never switches.
-				(channel.row.auxiliary || !node.getRawChannel(channel.row.channelId))
+				(channel.row.auxiliary ||
+					!node.getRawChannel(channel.row.channelId) ||
+					// Nor does one that two nodes have only just agreed on, and that one will.
+					holding.has(hex(channel.row.channelId)))
 		)
 		.map((channel) => ({
 			...partOf(
@@ -743,6 +764,9 @@ const readState = async (
 		byAsset.set(assetId, all);
 		return all;
 	};
+	const isAsking = [...holding.values()].some(
+		({ row }) => row.phase === 'asking'
+	);
 	const bitcoinChannels: AssetExtensionChannel[] = [];
 	const unnamed: AssetExtensionChannel[] = [];
 	for (const part of parts) {
@@ -754,7 +778,18 @@ const readState = async (
 			shown.arriving = { units, since, reason };
 		}
 		const assetId = part.assetId ?? coming?.assetId;
-		if (assetId) partsOf(assetId).push(part);
+		const hold = part.assetId === null && holding.get(shown.channelId);
+		if (hold)
+			partsOf(hold.row.assetId).push({
+				...part,
+				shown: { ...shown, units: '0', receivableUnits: '0' },
+				send: none('HOLD_IN_PROGRESS'),
+				receive: none('HOLD_IN_PROGRESS'),
+				stage: stageOfHold(core, hold)!
+			});
+		// One that has only just come up: the primary is about to name it.
+		else if (isAsking && shown.state === 'opening' && !shown.sats) continue;
+		else if (assetId) partsOf(assetId).push(part);
 		else if (part.assetId === undefined || coming) unnamed.push(shown);
 		// Which of a wallet's channels are with its primary, only the app says.
 		else if (core.policy || shown.peer === primary) bitcoinChannels.push(shown);
@@ -764,10 +799,30 @@ const readState = async (
 		...(elsewhere.onChain?.keys() ?? [])
 	])
 		partsOf(assetId);
+	/** What the newest act says of an asset that it gives no channel yet, or gave none. */
+	const saidOf = (
+		assetId: string,
+		all: readonly Part[]
+	): Part['stage'] | undefined => {
+		const act = acts.find(({ row }) => row.assetId === assetId);
+		const isThere = ({ shown }: Part): boolean =>
+			!act?.open || shown.channelId === channelOfHold(act);
+		return act && !all.some(isThere) ? stageOfHold(core, act) : undefined;
+	};
+	for (const { row } of acts) if (saidOf(row.assetId, [])) partsOf(row.assetId);
 	return {
-		assets: [...byAsset].map(([assetId, all]) =>
-			rowOf(core, assetId, ids?.includes(assetId) ?? null, all, elsewhere)
-		),
+		assets: [...byAsset].map(([assetId, all]) => {
+			const stage = saidOf(assetId, all);
+			return rowOf(
+				core,
+				assetId,
+				ids?.includes(assetId) ?? null,
+				all,
+				elsewhere,
+				stage?.progress ? 'HOLD_IN_PROGRESS' : undefined,
+				stage
+			);
+		}),
 		bitcoinChannels,
 		unknown: unnamed,
 		offers: said,

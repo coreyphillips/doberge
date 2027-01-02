@@ -100,6 +100,8 @@ export interface ExtensionCore {
 	history: ActHistory;
 	/** The switches that begin, by their quote's ID: the host may have none of them yet. */
 	starting: Set<string>;
+	/** Of a wallet: what its holds switch their channels with. Set by the part that switches. */
+	switches?: HoldSwitches;
 	/** Units on their way from the chain to an address. */
 	sends: OnChainSends;
 	/** Of a primary: the host reads `assets` again at every quote. */
@@ -128,6 +130,19 @@ export interface ExtensionCore {
 	emit(event: string, data: Record<string, unknown>): void;
 	/** Logs a fault once, without its private data. */
 	fault(error: unknown): void;
+}
+
+/** What a hold needs of the wallet's switches, which are its own act otherwise. */
+export interface HoldSwitches {
+	/** Answers the ID of the quote, which is that of the switch too. A refusal is thrown. */
+	quoteFor(
+		hold: string,
+		channelId: string,
+		assetId: string,
+		satPerVbyte: number
+	): Promise<string>;
+	/** Starts the switch of a quote, once however often it is asked for. */
+	startOf(quoteId: string): Promise<unknown>;
 }
 
 /** What a primary's offers are asked with, in a wallet that can hold an asset and in one that cannot. */

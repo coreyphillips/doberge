@@ -227,6 +227,48 @@ const holdingOf = (
 	};
 };
 
+/** In vbytes, what an opening takes beside its coins, its change among it, and for each coin. */
+const OPENING = 85;
+const OPENING_COIN = 68;
+/**
+ * Whether openings of so many sats each, one after the other, leave the coins
+ * as good as they are: the claims of payments have as many of the coins that
+ * they need now, and there is enough for as many channels of the operator's
+ * wish once the change is back. The engine takes the largest free coins first.
+ */
+export const canOpen = (
+	{ free, kept, unconfirmed }: BitcoinCoins,
+	openings: readonly number[],
+	satPerVbyte: number,
+	sponsor?: SponsorStatus,
+	wish?: CoinsWish
+): boolean => {
+	const left = [...free];
+	const change: BitcoinCoin[] = [];
+	for (const sats of openings) {
+		let over = -sats - OPENING * satPerVbyte;
+		let last: BitcoinCoin | undefined;
+		while (over < 0) {
+			last = left.shift();
+			if (!last) return false;
+			over += last.sats - OPENING_COIN * satPerVbyte;
+		}
+		change.push({ ...last!, sats: Math.floor(over), claims: true });
+	}
+	if (!sponsor) return true;
+	const taken = free
+		.slice(0, free.length - left.length)
+		.filter((coin) => isReady(coin, sponsor)).length;
+	const { ready, needed } = sponsor;
+	if (ready - taken < Math.min(ready, needed)) return false;
+	if (!wish) return true;
+	const enoughFor = (coins: BitcoinCoin[]): number =>
+		tableOf(wish, sponsor).enoughFor(
+			holdingOf({ free: coins, kept, unconfirmed }, sponsor).held
+		);
+	return enoughFor([...left, ...change]) >= enoughFor(free);
+};
+
 /**
  * Splits what the wallet has into the coins that the operator wants, one coin
  * at a time and in one transaction. That is signed once, kept before it is

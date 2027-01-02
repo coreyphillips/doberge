@@ -31,7 +31,7 @@ import type {
 	ExtensionRequest
 } from './extension-types';
 import { unpaidOf } from './extension-unpaid';
-import { Again, blocksOf, hasFees } from './extension-wait';
+import { Again, blocksOf, FAST, hasFees, switchRate } from './extension-wait';
 import { CONVERSION_FEERATE_MIN_PER_KW } from './lightning-conversion-quote';
 import type { AssetConversionNeeds } from './lightning-conversion-reasons';
 import {
@@ -113,6 +113,8 @@ interface Quote extends Omit<
 	satPerVbyte: number;
 	/** All that the wallet had to trade. A start trades all of it, or nothing. */
 	holds: string;
+	/** The act that asked for it, as a part of its own. */
+	hold?: string;
 }
 /** One row for each channel. The release before kept one for all of them, without the last slash. */
 const QUOTES = `${ROWS.app}switch/quote/`;
@@ -125,10 +127,6 @@ const START_MS = 6_000;
 const ASK_MS = 20_000;
 /** How long the chain server may take to have a block proved. */
 const CHAIN_MS = 8_000;
-/** How long the wallet's fee estimates may take to be read again. */
-const ESTIMATE_MS = 5_000;
-/** How much above the fast estimate a switch pays: nobody can raise its fee once it is agreed. */
-const FAST = 1.5;
 /** How long after its end a switch still wants the peer back: each side ends the connection as it takes the switch over. */
 const BACK_MS = 600_000;
 
@@ -253,16 +251,7 @@ class Switches {
 			body.satPerVbyte,
 			DEFAULT_MAX_FEE_RATE
 		);
-		let waits = true;
-		// Nobody waits any more for one whose turn comes late.
-		const asked = this.line.then(() =>
-			waits ? this.ask(way, wanted, named) : undefined
-		);
-		this.line = asked.catch(() => undefined);
-		const quote = await within(asked, ASK_MS, undefined).finally(() => {
-			waits = false;
-		});
-		if (!quote) throw new AssetRefusal('PEER_GAVE_NO_PRICE');
+		const quote = await this.inLine(() => this.ask(way, wanted, named));
 		const { quoteId, gives, getsAbout, feeSats, feeFromBalanceSats } = quote;
 		const { channelId, from, to, keepsSats, receiveUnits, expiresAt } = quote;
 		return {
@@ -283,9 +272,44 @@ class Switches {
 		};
 	}
 
+	/** The next ask of the primary, after the ones before it. */
+	private async inLine(ask: () => Promise<Quote>): Promise<Quote> {
+		let waits = true;
+		// Nobody waits any more for one whose turn comes late.
+		const asked = this.line.then(() => (waits ? ask() : undefined));
+		this.line = asked.catch(() => undefined);
+		const quote = await within(asked, ASK_MS, undefined).finally(() => {
+			waits = false;
+		});
+		if (!quote) throw new AssetRefusal('PEER_GAVE_NO_PRICE');
+		return quote;
+	}
+
+	/** For a hold: the quote of its own channel, whose switch is told as a part of it. */
+	async quoteFor(
+		hold: string,
+		channelId: string,
+		assetId: string,
+		satPerVbyte: number
+	): Promise<string> {
+		const refusal = this.inTheWay(channelId);
+		if (refusal) throw refusal;
+		const { quoteId } = await this.inLine(() =>
+			this.askOf(
+				channelId,
+				{ from: 'bitcoin', to: assetId, assetId },
+				satPerVbyte,
+				hold
+			)
+		);
+		return quoteId;
+	}
+
 	/** `POST /switch/start`. A quote starts one switch, however often it is asked for. */
-	async start({ body }: ExtensionRequest): Promise<AssetExtensionSwitch> {
-		const id = idOf('quoteId', body.quoteId);
+	start({ body }: ExtensionRequest): Promise<AssetExtensionSwitch> {
+		return this.startOf(idOf('quoteId', body.quoteId));
+	}
+	async startOf(id: string): Promise<AssetExtensionSwitch> {
 		const begun = this.begun(id);
 		if (begun) return this.answer(begun);
 		// An older one may have started a switch whose row does not read now.
@@ -381,7 +405,9 @@ class Switches {
 		if (shown() !== before) this.emit(act);
 	}
 
-	private emit({ row }: Switch): void {
+	private emit({ row, own }: Switch): void {
+		// The act that it is a part of says it.
+		if (own.hold) return this.core.ask();
 		const { id, phase, confirmations, held, assetId } = row;
 		this.core.emit('switch', { id, phase, confirmations, held, assetId });
 	}
@@ -549,18 +575,26 @@ class Switches {
 
 	/** What the next ask of the line is given: the quote the primary holds to, or a new one. */
 	private async ask(way: Way, wanted: unknown, named?: number): Promise<Quote> {
-		const { core } = this;
-		const { from, to } = way;
 		const id = await this.channel(way, wanted);
 		if (id instanceof AssetRefusal) throw id;
+		return this.askOf(id, way, named);
+	}
+	private async askOf(
+		id: string,
+		{ from, to }: Way,
+		named?: number,
+		hold?: string
+	): Promise<Quote> {
+		const { core } = this;
 		const given = this.counted(id);
-		if (given && this.fits(given, to, named)) return given;
+		if (given && given.hold === hold && this.fits(given, to, named))
+			return given;
 		const refusal = refusedBy(await this.asked(id, to));
 		if (refusal) throw refusal;
 		if (given) throw this.after(given);
 		const back = to === 'bitcoin';
 		if (!back) await this.seesBlocks();
-		const satPerVbyte = await this.feeRate(named);
+		const satPerVbyte = await switchRate(core, named);
 		const channelId = bytes(id);
 		// The host refuses a channel that is gone by now, and estimates by what is
 		// there at the call.
@@ -601,7 +635,8 @@ class Switches {
 			peer: hex(view.peer),
 			assetId: hex(assetId),
 			satPerVbyte,
-			holds
+			holds,
+			...(hold && { hold })
 		};
 		core.storage.set(QUOTES + id, JSON.stringify(quote));
 		this.made.add(quote.quoteId);
@@ -623,19 +658,6 @@ class Switches {
 			core.ask();
 			throw error;
 		}
-	}
-
-	/** In sat/vB. The host refuses the start of one below the wallet's estimate for six blocks. */
-	private async feeRate(named?: number): Promise<number> {
-		const { wallet, fault } = this.core;
-		await within(wallet.updateFeeEstimates(), ESTIMATE_MS, undefined).catch(
-			fault
-		);
-		const { fast, normal } = wallet.feeEstimates;
-		const rate = named ?? fast * FAST;
-		if (hasFees(this.core) && rate >= normal && rate <= DEFAULT_MAX_FEE_RATE)
-			return rate;
-		throw new AssetRefusal('SWITCH_FEERATE');
 	}
 
 	/** Starts the switch of a quote that has no row, and gives its phase after a while. */
@@ -681,11 +703,12 @@ class Switches {
 		feeSats,
 		satPerVbyte,
 		channelId,
-		peer
+		peer,
+		hold
 	}: Quote): Switch {
 		const act = this.core.history.add<SwitchAct, SwitchOwn>(
 			{ ...NEW_SWITCH, id, from, to, assetId, feeSats, satPerVbyte },
-			{ channelId, peer },
+			{ channelId, peer, ...(hold && { hold }) },
 			true
 		);
 		// Before anybody is told: who hears of it may ask at once how it stands.
@@ -826,6 +849,7 @@ export const switches: ExtensionPart = {
 	events: ['switch'],
 	attach(core) {
 		const all = new Switches(core);
+		core.switches = all;
 		/** What a route answers is as the host has it now. */
 		const looked =
 			(handler: ExtensionHandler): ExtensionHandler =>

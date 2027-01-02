@@ -37,6 +37,7 @@ import {
 	type IAssetConversionTerms
 } from './lightning-engine';
 import { HELD } from './lightning-asset-era';
+import type { AssetHoldAnswer, AssetHoldAsk } from './lightning-discovery';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
 import { BeignetRfqTransport } from './lightning-transport';
 import { AssetChannelProvider, decodeAssetFunding } from './lightning-channel';
@@ -6310,6 +6311,14 @@ export interface PrimaryPricePolicy {
 		beside: readonly PrimarySale[]
 	) => boolean;
 	/**
+	 * Answers a wallet that asks for a channel to hold an asset in, and opens
+	 * it. A throw answers nothing. Left out, no such ask is answered.
+	 */
+	hold?: (
+		peer: Buffer,
+		ask: AssetHoldAsk
+	) => AssetHoldAnswer | Promise<AssetHoldAnswer>;
+	/**
 	 * The node's default forwarding terms, its `forwarding` config, at
 	 * which every channel of the private splice profile forwards. Stated to
 	 * its wallets on the terms page of its discovery message, for the hints
@@ -6323,6 +6332,7 @@ export interface PrimaryPricePolicy {
 export const PRIMARY_QUOTE_MAX_LIFETIME_SECONDS = 3600;
 
 const PPM = 1_000_000n;
+const smaller = (a: bigint, b: bigint): bigint => (a < b ? a : b);
 /**
  * The engine's listing state of an open asset channel of the splice
  * profile. A string, compared with the state widened: ChannelState has
@@ -6484,6 +6494,7 @@ export const livePrimaryPolicy = (
 		now: configured.now ?? now,
 		sellsTo: (peer) => configured.sellsTo?.(peer) ?? true,
 		sells: (...sale) => configured.sells?.(...sale) ?? true,
+		hold: configured.hold?.bind(configured),
 		...(terms === undefined
 			? {}
 			: {
@@ -6508,6 +6519,36 @@ export const livePrimaryPolicy = (
 			return offered;
 		}
 	};
+};
+
+/** The most that a channel may hold with units of this node's own, however many a conversion of it sells. `fill` is what its whole capacity buys. */
+const channelMostOf = (entry: PrimaryAssetPrice, fill: bigint): bigint =>
+	smaller(
+		// A quote back to bitcoin counts every unit in the channel.
+		entry.startOfDay?.in ?? entry.maxUnitsIn,
+		fill + (fill * BigInt(entry.conversionRoom?.sharePpm ?? 0)) / PPM
+	);
+/**
+ * From how many units to how many a conversion of a channel to an asset takes
+ * from this node in all, as `conversionAmount` has it: the `sale`, and beside
+ * it the node's own, up to the `asked`.
+ */
+export const conversionRange = (
+	entry: PrimaryAssetPrice,
+	fill: bigint,
+	sale: bigint,
+	asked: bigint
+): { sale: bigint; least: bigint; most: bigint } => {
+	const room = entry.conversionRoom;
+	const most =
+		asked && room?.sharePpm
+			? [sale + room.maxUnits, sale + asked].reduce(
+					smaller,
+					channelMostOf(entry, fill)
+				)
+			: sale;
+	const top = most < sale ? sale : most;
+	return { sale, least: smaller(sale + fill / 4n, top), most: top };
 };
 
 /** A quote priced here that the book does not hold yet. */
@@ -7036,7 +7077,6 @@ export const primaryNodePrice = (
 			);
 		if (units) requireLimit(book, now, entry, toAsset, units);
 		payments.quotes.requirePlace(peer);
-		const smaller = (a: bigint, b: bigint): bigint => (a < b ? a : b);
 		const lifetime = Math.min(
 			entry.lifetimeSeconds ?? PRIMARY_QUOTE_MAX_LIFETIME_SECONDS,
 			CONVERSION_QUOTE_MAX_LIFETIME_SECONDS
@@ -7088,22 +7128,15 @@ export const primaryNodePrice = (
 					'the wallets of this node hold as many units together as it sells them'
 				);
 		}
-		const setting = entry.conversionRoom;
-		/** The most the channel may hold with units of the node's own, however many the start sells. */
-		const channelMost = smaller(
-			// A quote back to bitcoin counts every unit in the channel.
-			entry.startOfDay?.in ?? entry.maxUnitsIn,
-			fill + (fill * BigInt(setting?.sharePpm ?? 0)) / PPM
+		const channelMost = channelMostOf(entry, fill);
+		const range = conversionRange(
+			entry,
+			fill,
+			sale,
+			sale && asked && entry.conversionRoom?.sharePpm && soldWith(1n) > sale
+				? asked
+				: 0n
 		);
-		/** What the start may take in all, if it brings any. */
-		let most = sale;
-		if (sale && asked && setting?.sharePpm && soldWith(1n) > sale)
-			most = [sale + setting.maxUnits, sale + asked].reduce(
-				smaller,
-				channelMost
-			);
-		if (most < sale) most = sale;
-		const range = { sale, least: smaller(sale + fill / 4n, most), most };
 		/** The coins that other live quotes count on, those that are being priced among them. */
 		const elsewhere = (): Set<string> => {
 			const coins = host.quotedCoins(current(now), now, marker.channelId);
