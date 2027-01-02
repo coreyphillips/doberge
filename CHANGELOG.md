@@ -5,6 +5,16 @@ together under one version.
 
 ## Unreleased
 
+- **Swap between balances.** A wallet pays itself through its primary to
+  move between bitcoin and an asset or between two assets. A single swap
+  appears in both histories. See [the swap routes](docs/beignet.md#swapping-between-balances).
+- **Pay a wallet or its primary directly in units.** Both can use the send
+  and receive routes over their shared asset channel.
+- **Cancel setup** while the wallet is asking for a channel or waiting for
+  it to open. Both the quote and setup record now say how many sats buy the
+  first units in `buysSats`.
+- The host keeps small coins for claims and opens unannounced channels.
+
 - **An asset gets its first channel in one act.** `POST /hold/quote` says what it
   takes to hold an asset that the wallet has no channel for, and `POST /hold` does
   all of it: the primary opens a channel to the wallet with its own coins, the
