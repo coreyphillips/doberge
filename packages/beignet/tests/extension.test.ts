@@ -141,6 +141,8 @@ describe('@doberge/beignet/extension', function () {
 				['POST', '/send', 'admin alone', 'once'],
 				['GET', '/send', 'readonly'],
 				['GET', '/history', 'readonly'],
+				['POST', '/hold/quote', 'admin alone'],
+				['POST', '/hold', 'admin alone', 'once'],
 				['GET', '/switch', 'readonly'],
 				['POST', '/switch/quote', 'admin alone'],
 				['POST', '/switch/start', 'admin alone', 'once'],
@@ -152,6 +154,7 @@ describe('@doberge/beignet/extension', function () {
 				'state',
 				'receive',
 				'payment',
+				'hold',
 				'switch',
 				'onchain'
 			]);

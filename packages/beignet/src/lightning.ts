@@ -62,6 +62,8 @@ export {
 	primaryNodePrice
 } from './lightning-payments';
 export type {
+	AssetHoldAnswer,
+	AssetHoldAsk,
 	PeerAssetOffer,
 	PeerAssetOfferOptions
 } from './lightning-discovery';

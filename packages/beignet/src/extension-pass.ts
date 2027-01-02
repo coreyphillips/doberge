@@ -58,21 +58,23 @@ export interface FailingStep {
 	since: number;
 }
 
-/** Asks for a pass at each block, and when the primary comes or goes. Answers what ends that. */
+/** Asks for a pass at each block, when a channel has opened, and when the primary comes or goes. Answers what ends that. */
 export const followed = (
 	node: IAssetNode,
 	core: Pick<ExtensionCore, 'ask' | 'primaryPeer'>
 ): (() => void) => {
-	const onBlock = (): void => core.ask();
+	const onNews = (): void => core.ask();
 	const onPeer = async (peer: unknown): Promise<void> => {
 		if (peer === (await core.primaryPeer())) core.ask();
 	};
 	const onLink = (peer: unknown): void => void onPeer(peer);
-	node.on('block:processed', onBlock);
+	node.on('block:processed', onNews);
+	node.on('channel:ready', onNews);
 	node.on('peer:connect', onLink);
 	node.on('peer:disconnect', onLink);
 	return (): void => {
-		node.off('block:processed', onBlock);
+		node.off('block:processed', onNews);
+		node.off('channel:ready', onNews);
 		node.off('peer:connect', onLink);
 		node.off('peer:disconnect', onLink);
 	};

@@ -59,6 +59,36 @@ const OFFER_RECORDS: ReadonlySet<bigint> = new Set(Object.values(OfferRecord));
 /** The most encoded metadata a reply carries, which leaves room for the rest of its frame. */
 const META_MOST = 65_000;
 const TICKER_MOST = 16;
+/**
+ * Page kind 4: a wallet asks the primary for a channel to hold an asset in,
+ * or with no `Id` what such a channel would be. The request and the reply are
+ * each the header and a TLV stream. A primary whose policy has no `hold`
+ * drops the request, as one from before this kind does.
+ */
+const HOLD = 4;
+const HoldAskRecord = {
+	Asset: 1n,
+	Id: 3n,
+	Units: 5n,
+	Channel: 7n
+} as const;
+const HoldRecord = {
+	Refusal: 1n,
+	Capacity: 3n,
+	Units: 5n,
+	Channel: 7n,
+	Unit: 9n,
+	FeeBase: 11n,
+	FeePpm: 13n
+} as const;
+const HOLD_ASK_RECORDS: ReadonlySet<bigint> = new Set(
+	Object.values(HoldAskRecord)
+);
+const HOLD_RECORDS: ReadonlySet<bigint> = new Set(Object.values(HoldRecord));
+/** The most bytes of an ask: its four records, and some that a later wallet adds. */
+const HOLD_ASK_MOST = 1_024;
+/** A refusal is one word, which the wallet has its own text for. */
+const WORD = /^[A-Z][A-Z_]{1,63}$/;
 /** How long after a wallet read that found nothing, or failed, an ask may start another. */
 const READ_AGAIN_MS = 60_000;
 // A Lightning frame has room for 65,533 payload bytes after its type.
@@ -111,6 +141,32 @@ export interface PeerAssetOffer {
 	ask?: rfq.FixedPoint;
 	/** When the answer came, in Unix seconds by this wallet's clock. */
 	receivedAt: bigint;
+}
+
+/** What a wallet asks its primary for: a channel that it can hold an asset in. */
+export interface AssetHoldAsk {
+	assetId: Buffer;
+	/** The wallet's act, 32 bytes: the same one is always answered with the same channel. Left out, nothing is opened. */
+	id?: Buffer;
+	/** How many units the wallet wants to be able to receive. */
+	units?: bigint;
+	/** A bitcoin channel between the two that is there already, and that the wallet has no other use for. */
+	channelId?: Buffer;
+}
+/** What the primary says to it. */
+export interface AssetHoldAnswer {
+	/** Why not, in one word of capitals. Nothing else counts beside it. */
+	refusal?: string;
+	capacitySats?: bigint;
+	/** About how many units the wallet can receive in it, once it holds the asset. */
+	units?: bigint;
+	/** The channel, once it has an ID. */
+	channelId?: Buffer;
+	/** What one unit costs now, in msat and rounded up. */
+	unitMsat?: bigint;
+	/** What the primary takes for a payment that it forwards into the channel. */
+	feeBaseMsat?: bigint;
+	feePpm?: bigint;
 }
 
 export interface PeerAssetOfferOptions {
@@ -221,6 +277,68 @@ const readOffer = (
 	}
 };
 
+const u64 = (value: bigint): Buffer => {
+	const bytes = Buffer.alloc(8);
+	bytes.writeBigUInt64BE(value);
+	return bytes;
+};
+const readU64 = (value: Buffer | undefined): bigint | undefined =>
+	value && sized(value, 8).readBigUInt64BE();
+const sized = (value: Buffer, bytes: number): Buffer => {
+	if (value.length !== bytes)
+		throw new Error(`a record of the hold page is not of ${bytes} bytes`);
+	return value;
+};
+/** The records of a hold page that are there, sorted. */
+const holdStream = (
+	records: readonly (readonly [bigint, Buffer | undefined])[]
+): Buffer =>
+	encoding.encodeTlvStreamSorted(
+		records.flatMap(([type, value]) => (value ? [{ type, value }] : []))
+	);
+const readHold = (
+	page: Buffer,
+	types: ReadonlySet<bigint>
+): ReadonlyMap<bigint, Buffer> =>
+	encoding.partitionTlv(encoding.decodeTlvStream(page.subarray(HEADER)), types)
+		.known;
+const readHoldAsk = (page: Buffer): AssetHoldAsk => {
+	const known = readHold(page, HOLD_ASK_RECORDS);
+	const [assetId, id, channelId] = [
+		HoldAskRecord.Asset,
+		HoldAskRecord.Id,
+		HoldAskRecord.Channel
+	].map((type) => known.get(type) && sized(known.get(type)!, ID_BYTES));
+	if (!assetId) throw new Error('a hold ask names no asset');
+	return {
+		assetId,
+		id,
+		channelId,
+		units: readU64(known.get(HoldAskRecord.Units))
+	};
+};
+const readHoldAnswer = (page: Buffer): AssetHoldAnswer => {
+	if (page[0] !== HOLD) return refuse(E.Invalid, 'invalid peer hold page');
+	try {
+		const known = readHold(page, HOLD_RECORDS);
+		const channelId = known.get(HoldRecord.Channel);
+		const refusal = known.get(HoldRecord.Refusal)?.toString('latin1');
+		if (refusal !== undefined && !WORD.test(refusal))
+			throw new Error('the refusal is no word');
+		return {
+			refusal,
+			capacitySats: readU64(known.get(HoldRecord.Capacity)),
+			units: readU64(known.get(HoldRecord.Units)),
+			channelId: channelId && sized(channelId, ID_BYTES),
+			unitMsat: readU64(known.get(HoldRecord.Unit)),
+			feeBaseMsat: readU64(known.get(HoldRecord.FeeBase)),
+			feePpm: readU64(known.get(HoldRecord.FeePpm))
+		};
+	} catch (error) {
+		return refuse(E.Invalid, 'invalid peer hold page', error);
+	}
+};
+
 /** A genesis of a name a proof can verify with. */
 const readGenesis = (bytes: Buffer): taprootAsset.Genesis => {
 	const genesis = taprootAsset.decodeGenesis(bytes);
@@ -270,7 +388,7 @@ export class PeerAssetDiscovery {
 	/** The last read of the wallet's own proofs for each asset of `describedList`. */
 	private readonly descriptions = new Map<string, OwnRead>();
 	private describedList?: readonly PrimaryAssetPrice[];
-	/** How many asks of each peer wait for a description. */
+	/** How many asks of each peer wait for a description, or for a channel. */
 	private readonly waiting = new Map<string, number>();
 
 	constructor(
@@ -302,6 +420,11 @@ export class PeerAssetDiscovery {
 				)
 					// As for the other pages, an answer that cannot be sent is dropped.
 					void this.answerOffer(peer, payload).catch(() => undefined);
+				return;
+			}
+			if (payload[0] === HOLD) {
+				if (payload.length <= HOLD_ASK_MOST && this.connected(peer))
+					void this.answerHold(peer, payload).catch(() => undefined);
 				return;
 			}
 			if (
@@ -357,18 +480,11 @@ export class PeerAssetDiscovery {
 		let entry = offered();
 		let records: encoding.TlvRecord[] = [];
 		if (entry && request[OFFER_BYTES - 1] === 0) {
-			const key = peer.toString('hex');
-			const waiting = this.waiting.get(key) ?? 0;
-			// A wallet waits for no more answers than this itself.
-			if (waiting >= MAX_READS) return;
-			this.waiting.set(key, waiting + 1);
-			try {
-				records = await this.describe(entry, id);
-			} finally {
-				const left = this.waiting.get(key)! - 1;
-				if (left) this.waiting.set(key, left);
-				else this.waiting.delete(key);
-			}
+			const described = await this.inTurn(peer, () =>
+				this.describe(entry!, id)
+			);
+			if (!described) return;
+			records = described;
 			// Withdrawn or priced anew, or the peer gone, while the wallet was read.
 			entry = offered();
 			if (!this.connected(peer)) return;
@@ -380,6 +496,54 @@ export class PeerAssetDiscovery {
 				request.subarray(0, HEADER),
 				encoding.encodeTlvStreamSorted(
 					entry ? [...records, ...priceRecords(entry)] : []
+				)
+			])
+		});
+	}
+
+	/** What `work` answers, or nothing where the peer waits for as many answers as a wallet itself does. */
+	private async inTurn<T>(
+		peer: Buffer,
+		work: () => T | Promise<T>
+	): Promise<T | undefined> {
+		const key = peer.toString('hex');
+		const waiting = this.waiting.get(key) ?? 0;
+		if (waiting >= MAX_READS) return undefined;
+		this.waiting.set(key, waiting + 1);
+		try {
+			return await work();
+		} finally {
+			const left = this.waiting.get(key)! - 1;
+			if (left) this.waiting.set(key, left);
+			else this.waiting.delete(key);
+		}
+	}
+
+	private async answerHold(peer: Buffer, request: Buffer): Promise<void> {
+		const ask = readHoldAsk(request);
+		const answer = await this.inTurn(peer, () =>
+			this.policy?.hold?.(Buffer.from(peer), ask)
+		);
+		if (!answer || !this.connected(peer)) return;
+		const { refusal, channelId } = answer;
+		const number = (value: bigint | undefined): Buffer | undefined =>
+			value === undefined ? undefined : u64(value);
+		this.transport.send({
+			peer,
+			type: RESPONSE,
+			payload: Buffer.concat([
+				request.subarray(0, HEADER),
+				holdStream(
+					refusal
+						? [[HoldRecord.Refusal, Buffer.from(refusal, 'latin1')]]
+						: [
+								[HoldRecord.Capacity, number(answer.capacitySats)],
+								[HoldRecord.Units, number(answer.units)],
+								[HoldRecord.Channel, channelId],
+								[HoldRecord.Unit, number(answer.unitMsat)],
+								[HoldRecord.FeeBase, number(answer.feeBaseMsat)],
+								[HoldRecord.FeePpm, number(answer.feePpm)]
+							]
 				)
 			])
 		});
@@ -456,7 +620,9 @@ export class PeerAssetDiscovery {
 				? "the peer's forwarding terms page timed out"
 				: kind === OFFER
 					? "the peer's asset offer page timed out"
-					: 'asset discovery timed out';
+					: kind === HOLD
+						? "the peer's hold page timed out"
+						: 'asset discovery timed out';
 		if (this.closed) return refuse(E.NotReady, 'asset discovery has closed');
 		if (!this.connected(peer))
 			return refuse(E.PeerOffline, 'the peer is not connected');
@@ -597,6 +763,34 @@ export class PeerAssetDiscovery {
 				...(ask ? { ask } : {}),
 				receivedAt
 			};
+		} finally {
+			this.offerReads--;
+		}
+	}
+
+	/** What a connected peer says to an ask for a channel. Its reads are counted with the offers'. */
+	async hold(peer: Buffer, ask: AssetHoldAsk): Promise<AssetHoldAnswer> {
+		const { assetId, id, units, channelId } = ask;
+		for (const bytes of [assetId, id, channelId])
+			if (bytes !== undefined && bytes?.length !== ID_BYTES)
+				return refuse(E.Invalid, 'expected IDs of 32 bytes');
+		if (this.offerReads >= MAX_READS)
+			throw new TapError(lightning.LightningErrorCode.TooManyRequests);
+		this.offerReads++;
+		try {
+			return readHoldAnswer(
+				await this.page(
+					keys.parseCompressedPubKey(peer, 'asset discovery peer'),
+					HOLD,
+					holdStream([
+						[HoldAskRecord.Asset, assetId],
+						[HoldAskRecord.Id, id],
+						[HoldAskRecord.Units, units === undefined ? undefined : u64(units)],
+						[HoldAskRecord.Channel, channelId]
+					]),
+					performance.now() + TIMEOUT_MS
+				)
+			);
 		} finally {
 			this.offerReads--;
 		}

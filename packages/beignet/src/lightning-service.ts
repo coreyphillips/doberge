@@ -40,6 +40,8 @@ import {
 import { BeignetFundingTransport } from './lightning-transport';
 import {
 	PeerAssetDiscovery,
+	type AssetHoldAnswer,
+	type AssetHoldAsk,
 	type PeerAssetOffer,
 	type PeerAssetOfferOptions
 } from './lightning-discovery';
@@ -1880,6 +1882,17 @@ export class AssetLightningService {
 	): Promise<PeerAssetOffer> {
 		this.active();
 		return this.discovery.offer(peer, assetId, options);
+	}
+
+	/**
+	 * Asks a connected primary for a channel to hold an asset in, or what such
+	 * a channel would be. The same ask of the same act has the same channel for
+	 * an answer. A primary that opens none drops the request, which then times
+	 * out after five seconds.
+	 */
+	async askToHold(peer: Buffer, ask: AssetHoldAsk): Promise<AssetHoldAnswer> {
+		this.active();
+		return this.discovery.hold(peer, ask);
 	}
 
 	/**

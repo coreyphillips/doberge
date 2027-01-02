@@ -5,6 +5,26 @@ together under one version.
 
 ## Unreleased
 
+- **An asset gets its first channel in one act.** `POST /hold/quote` says what it
+  takes to hold an asset that the wallet has no channel for, and `POST /hold` does
+  all of it: the primary opens a channel to the wallet with its own coins, the
+  wallet pays itself over the primary into it, out of its ordinary channel, and the
+  channel is switched. Nobody has to pay in or copy anything, and the app and both
+  nodes can stop and start at any moment of it
+  ([holding an asset](docs/beignet.md#holding-an-asset)):
+  - **`GET /state` says how far it is** in the row of the asset. `stage` is
+    `setting-up` all along, and `progress.step` can be `asking`, `opening` and
+    `filling` beside what it was. An asset that could not be set up is `wrong` for a
+    day. The history has the new kind `hold`, and the event is `assets:hold`.
+  - **A primary opens channels by itself,** for the wallets that it sells to, of
+    300,000 sats or as large as the units take that the wallet wants to be paid. It
+    takes no coin that claims need, and closes a channel that nobody has filled for a
+    day ([a channel for a wallet that asks](docs/beignet.md#what-a-primary-trades-and-what-that-risks)).
+    Without a list of wallets, and on a network without limits, it does so for every
+    wallet that asks. An older primary is told by `PRIMARY_OUTDATED`.
+  - It takes an engine whose `rebalanceChannel` pays into a channel that can switch.
+  - `service.askToHold(peer, ask)` and `hold` of a primary's policy are the same
+    question for an app that uses the library itself.
 - **One wallet holds several assets, and one primary sells several.** Each asset
   has a channel of its own with the same primary, beside the wallet's bitcoin, and
   each is paid, switched and closed while the others go on. An app that uses the

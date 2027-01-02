@@ -17,6 +17,7 @@ import {
 } from './extension-codes';
 import { ProofServers } from './extension-couriers';
 import { ActHistory } from './extension-history';
+import { holds } from './extension-hold';
 import { AssetNames, names, Offers } from './extension-names';
 import {
 	networkOf,
@@ -81,6 +82,10 @@ export type {
 } from './extension-options';
 export type { FailingStep } from './extension-pass';
 export type { AssetExtensionHistory } from './extension-history';
+export type {
+	AssetExtensionHold,
+	AssetExtensionHoldQuote
+} from './extension-hold';
 export type { AssetPrice, AssetPriceSource } from './extension-price';
 export type { AssetExtensionOffer } from './extension-primary';
 export type {
@@ -133,6 +138,7 @@ const PARTS: readonly ExtensionPart[] = [
 	payments,
 	switches,
 	closes,
+	holds,
 	primarySide,
 	names,
 	onchain,
@@ -288,7 +294,8 @@ const ownSteps = (
 					return [
 						...history.of('switch'),
 						...history.of('close'),
-						...history.of('onchain')
+						...history.of('onchain'),
+						...history.of('hold')
 					].some(({ open }) => open);
 				} catch (error) {
 					if (!(error instanceof AssetRefusal)) throw error;
