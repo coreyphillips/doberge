@@ -4629,6 +4629,8 @@ A wallet can swap bitcoin for an asset, an asset for bitcoin, or one asset
 for another. It pays its own invoice through its primary in one payment. The
 payment goes out over the channel of the first balance and comes back over
 the channel of the second. Both channels must be open with that primary.
+Each side must fit a single channel. When several channels hold the same
+asset, the quote uses the one with the most units available for that side.
 The engine must advertise `sendPaymentToRoute:toItself` or the request
 returns `ENGINE_UNSUPPORTED`.
 
@@ -4644,8 +4646,9 @@ returns `ENGINE_UNSUPPORTED`.
    into the quote. Each asset payment also moves the bitcoin its HTLC carries.
    A spending limit can leave a remainder after rounding to whole units.
    `rate` is a decimal string in base units per bitcoin, or for two assets
-   the destination units per source unit. The quote lasts at most a minute
-   and expires on restart.
+   the destination units per source unit. A cross rate below one millionth
+   gets extra decimal places to keep it visible. The quote lasts at most
+   a minute and expires on restart.
 3. Use `GET /swap?id=` with the quote ID to check progress. The response
    from either route includes `id`, `paymentHash`, the terms of the swap,
    `status` (`pending`, `done` or `failed`), `reason`, `message`, `since`, `at`
@@ -4696,9 +4699,15 @@ Both roles can send and receive units. The primary pays a wallet's asset
 invoice directly over their shared asset channel, using the quote it gave
 that wallet. In the other direction the primary sets the price of its
 invoice. Any of its wallets with a matching channel can pay that invoice
-with a payment quote from this primary. A direct payment needs one hop,
-has `feeUnits: '0'`, and still carries bitcoin. Plain bitcoin cannot settle
-an asset invoice. Setup opens channels with `announce: false`.
+with a payment quote from this primary. The primary includes the asset
+and exact number of units in its signed BOLT 11 payment metadata. If a
+new price would change those units, `/send/quote` returns `QUOTE_CHANGED`.
+Ask the primary for a new invoice. Quoting the wrong asset returns
+`BAD_INVOICE` and leaves any valid quote usable.
+
+A direct payment needs one hop, has `feeUnits: '0'`, and still carries
+bitcoin. Plain bitcoin cannot settle an asset invoice. Setup opens
+channels with `announce: false`.
 
 ### Sending units
 
@@ -4724,7 +4733,9 @@ an asset invoice. Setup opens channels with `announce: false`.
 |`uncertain`|it may have been paid, and nothing can tell: the node has no record of it. It is not paid again by itself, and becomes `paid` or `failed` only if the node can tell after all, as when the daemon's own route has paid the invoice in bitcoin: no units left then, and it is `failed`|
 
 - An app that lost an answer asks `GET /send?paymentHash=` how the payment
-  stands. The same `quoteId` sent again pays nothing twice, but with the same
+  stands. Each direct quote has its own ID, even for the same invoice.
+  Asking again leaves an old refusal or expiry in place.
+  The same `quoteId` sent again pays nothing twice, but with the same
   `X-Idempotency-Key` the daemon repeats its first answer for a day.
 - A quote starts nothing once its `expiresAt` has come or the daemon has
   restarted. It is good for 60 seconds at most, and never for longer in a later
@@ -4750,7 +4761,7 @@ quote with its own code.
 |`NO_CHANNEL`|switch a channel to the asset first|
 |`NOT_FOUND`|nothing was begun under that payment hash|
 |`QUOTE_EXPIRED`|ask for a new quote|
-|`QUOTE_CHANGED`|more than `maxUnits` would leave: show a new quote|
+|`QUOTE_CHANGED`|show a new quote if more than `maxUnits` would leave. When pricing a primary's direct invoice, ask for a new invoice|
 |`RATE_TOO_COARSE`|choose another amount, or ask for an invoice for more: this one is worth less than a unit or a sat, or no whole number of units|
 |`INSUFFICIENT_OUTBOUND`|pay less, or ask for an invoice for less: the payment and its fee take more units than the wallet has|
 |`INSUFFICIENT_INBOUND`|ask for fewer units, or later: the primary's side of the channel holds too few beside the quotes and invoices the wallet has. `details.maxUnits` is the most there can be. A quote nobody used and an unpaid invoice hold their units for ten minutes|
@@ -5099,7 +5110,8 @@ claims while the wallet holds assets or has asset channels, including closing
 channels. A primary's offers and requested channel count also count. It keeps
 at least four coins and uses the recorded size of the small coins it made
 even when fees change. Once assets are off and the last channel is over,
-the host releases this reserve.
+the host releases this reserve. A force-closed channel stops counting
+when the engine reports that its outputs have been recovered.
 
 `POST /primary/coins` takes `{ keep: { channels, sats } }`: for how many asset
 channels there should be enough, 1 to 10, and how large they are, 100,000 to
