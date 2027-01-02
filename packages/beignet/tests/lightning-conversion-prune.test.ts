@@ -771,9 +771,20 @@ describe('the conversion host prune (#2151 T7c)', () => {
 			dropQuotes(c);
 			put(c, 'tap/quotes/' + KEY_HEX + '/' + 'ab'.repeat(32), 'not a quote');
 			const before = all(c);
+			// What the rest of a resume looks at, counted.
+			const { payments } = c.made.service as unknown as {
+				payments: { listChannels(): unknown };
+			};
+			const list = payments.listChannels.bind(payments);
+			let looks = 0;
+			payments.listChannels = (): unknown => {
+				looks++;
+				return list();
+			};
 			expect(await outcome(() => c.made.service.resume())).to.equal(
 				'ERR_LIGHTNING_STORAGE invalid stored quote'
 			);
+			const looked = looks;
 			expect(all(c)).to.deep.equal(without(before, 'tap/ln/' + T(0x45)));
 			expect(all(c)).to.have.property('tap/ln/' + use(c, v));
 			expect(await outcome(() => c.made.service.resume())).to.equal(
@@ -781,8 +792,10 @@ describe('the conversion host prune (#2151 T7c)', () => {
 			);
 			expect(said(c)).to.deep.equal(['invalid stored quote']);
 			remove(c, 'tap/quotes/' + KEY_HEX + '/' + 'ab'.repeat(32));
+			looks = 0;
 			await c.made.service.resume();
 			expect(all(c)).not.to.have.property('tap/ln/' + use(c, v));
+			expect(looked, 'the rest of it ran too').to.equal(looks);
 		});
 	});
 

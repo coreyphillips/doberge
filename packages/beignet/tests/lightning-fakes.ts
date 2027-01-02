@@ -600,6 +600,8 @@ export interface FakeNode {
 	closed: unknown[][];
 	/** Says an event to whoever listens, as the engine does. */
 	emit: (event: string, ...args: unknown[]) => void;
+	/** How many listen for an event. */
+	listening: (event: string) => number;
 	/** The provider the engine was attached with, called as the engine calls it. */
 	hooks?: IAuxiliaryChannelConfig;
 	/** Every call of `sendPaymentToRoute`, as it was made. */
@@ -1562,6 +1564,7 @@ export const fakeNode = (
 			for (const listener of [...(listeners.get(event) ?? [])])
 				listener(...args);
 		},
+		listening: (event: string): number => listeners.get(event)?.size ?? 0,
 		getNodeId: (): string => KEY.toString('hex'),
 		// The engine names a network by its address prefix.
 		getNodeInfo: (): { network: string } => ({

@@ -187,6 +187,8 @@ class Switches {
 	private line: Promise<unknown> = Promise.resolve();
 	/** The starts that run, by their quote's ID. */
 	private readonly starts = new Map<string, Promise<AssetExtensionSwitch>>();
+	/** The quotes made since the start, by their ID. */
+	private readonly made = new Set<string>();
 	private readonly again: Again;
 
 	constructor(private readonly core: ExtensionCore) {
@@ -286,6 +288,8 @@ class Switches {
 		const id = idOf('quoteId', body.quoteId);
 		const begun = this.begun(id);
 		if (begun) return this.answer(begun);
+		// An older one may have started a switch whose row does not read now.
+		if (!this.made.has(id)) this.core.history.whole();
 		// Whoever asks meanwhile hears the same: that nothing began must not be
 		// said of a quote that another ask is about to start.
 		let start = this.starts.get(id);
@@ -302,7 +306,9 @@ class Switches {
 		const act = this.begun(id);
 		// A start that is still at its check may begin it in a moment.
 		if (!act)
-			throw new AssetRefusal(this.starts.has(id) ? 'SWITCH_BUSY' : 'NOT_FOUND');
+			throw this.starts.has(id)
+				? new AssetRefusal('SWITCH_BUSY')
+				: this.core.history.none('NOT_FOUND');
 		return this.answer(act);
 	}
 
@@ -598,6 +604,7 @@ class Switches {
 			holds
 		};
 		core.storage.set(QUOTES + id, JSON.stringify(quote));
+		this.made.add(quote.quoteId);
 		return quote;
 	}
 

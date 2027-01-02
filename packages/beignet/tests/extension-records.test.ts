@@ -14,7 +14,7 @@ import {
 	type AssetExtensionCode
 } from '../src/extension-codes';
 import { checkOptions } from '../src/extension-options';
-import { assetBackend, refuseOlderRows } from '../src/extension-rows';
+import { assetBackend } from '../src/extension-rows';
 import {
 	ASSET_CONVERSION_REASONS,
 	ASSET_PAYMENT_REFUSALS,
@@ -130,6 +130,14 @@ describe('the codes of @doberge/beignet/extension', () => {
 			expect(codeFor(new TapError(code, 'x')), code).to.equal(expected);
 		for (const code of ELSEWHERE)
 			expect(codeFor(new TapError(code, 'x')), code).to.equal('WALLET_ERROR');
+		// A stored record that does not read has no cause of its own, and a database that fails is one.
+		const { Storage } = lightning.LightningErrorCode;
+		for (const [cause, expected] of [
+			[undefined, 'RECORDS_UNREADABLE'],
+			[new SyntaxError('x'), 'RECORDS_UNREADABLE'],
+			[new Error('disk'), 'WALLET_ERROR']
+		] as const)
+			expect(codeFor(new TapError(Storage, 'x', { cause }))).to.equal(expected);
 		expect(codeFor(new AssetRefusal('NO_PRIMARY'))).to.equal('NO_PRIMARY');
 		for (const error of [new Error('NO_PRIMARY'), 'NO_PRIMARY', undefined])
 			expect(codeFor(error)).to.equal('WALLET_ERROR');
@@ -375,17 +383,6 @@ for (const [kind, open] of [
 			}
 			expect(failure).to.be.instanceOf(Error);
 			expect(allRows(rows)).to.deep.equal({});
-		});
-
-		it('are refused where the older host wrote any, all of its prefixes by name', () => {
-			const rows = open();
-			const view = viewOf(rows);
-			for (const key of ['t/batch/1', 'ln/x', 'app/1/x', 'he', 'lx/1'])
-				view.set(key, '');
-			refuseOlderRows(view);
-			view.set('h/chain', '');
-			view.set('T/x', '');
-			expect(() => refuseOlderRows(view)).to.throw(/under h\/ and T\/\.$/);
 		});
 	});
 

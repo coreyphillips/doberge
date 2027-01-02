@@ -703,6 +703,27 @@ describe('asset invoice book', () => {
 		expect(book.list()).to.deep.equal([]);
 	});
 
+	it('passes over a corrupt stored invoice where it is told to say so, and leaves it where it is', () => {
+		book.put(invoice());
+		const other = Buffer.alloc(32, 5);
+		const bad = `lightning/invoice/${other.toString('hex')}`;
+		store.transaction((tx) => tx.put(bad, '{'));
+		expect(() => book.list()).to.throw('ERR_LIGHTNING_STORAGE');
+		expect(() => book.prune(() => true)).to.throw('ERR_LIGHTNING_STORAGE');
+
+		const told: string[] = [];
+		const open = new lightning.AssetInvoiceBook(store, undefined, (key) => {
+			told.push(key);
+		});
+		expect(open.list().map((one) => one.paymentHash)).to.deep.equal([hash]);
+		expect(told.splice(0)).to.deep.equal([bad]);
+		expect(() => open.get(other)).to.throw('ERR_LIGHTNING_STORAGE');
+		expect(open.prune(() => true)).to.equal(1);
+		expect(told.splice(0)).to.deep.equal([bad]);
+		expect(open.list()).to.deep.equal([]);
+		expect(store.transaction((tx) => tx.get(bad))).to.equal('{');
+	});
+
 	it('reads a corrupt stored invoice as a storage error that keeps its cause', () => {
 		book.put(invoice());
 		const key = `lightning/invoice/${hash.toString('hex')}`;

@@ -366,6 +366,49 @@ describe('quote book guards', () => {
 		expect(() => book.findByScid(-1n)).to.throw('ERR_RFQ_OVERFLOW');
 	});
 
+	it('passes over a corrupt stored quote where it is told to say so, and leaves it where it is', () => {
+		let now = 100n;
+		const second = Buffer.alloc(32, 9);
+		book.put(quoted({ peer: otherPeer }), 'local');
+		const bad = storageKey(peer, second);
+		store.transaction((tx) => tx.put(bad, '{'));
+		const strict = new lightning.QuoteBook(store, { now: (): bigint => now });
+		for (const all of [
+			(): unknown => strict.list(),
+			(): unknown => strict.prune(),
+			(): unknown => strict.findByScid(1n)
+		])
+			expect(all).to.throw('ERR_LIGHTNING_STORAGE');
+
+		const told: string[] = [];
+		const open = new lightning.QuoteBook(store, {
+			now: (): bigint => now,
+			maxQuotes: 1,
+			onUnreadable: (key, error): void => {
+				expect((error as Error).message).to.contain('invalid stored quote');
+				told.push(key);
+			}
+		});
+		expect(open.list().map((quote) => quote.peer)).to.have.members([
+			peer.toString('hex'),
+			otherPeer.toString('hex')
+		]);
+		expect(told.splice(0)).to.deep.equal([bad]);
+		// It is asked for by itself: what it says, nobody can say.
+		expect(() => open.get(peer, second)).to.throw('ERR_LIGHTNING_STORAGE');
+		expect(() => open.findByScid(1n)).not.to.throw();
+		expect(told.splice(0)).to.deep.equal([bad]);
+		now = 1_000n;
+		expect(open.prune()).to.equal(2);
+		expect(open.list()).to.deep.equal([]);
+		expect(new Set(told.splice(0))).to.deep.equal(new Set([bad]));
+		// It takes no place of the one there is.
+		now = 100n;
+		open.put(quoted(), 'peer');
+		expect(open.list()).to.have.length(1);
+		expect(store.transaction((tx) => tx.get(bad))).to.equal('{');
+	});
+
 	it('reads a corrupt stored quote as a storage error', () => {
 		const good = book.get(peer, id)!;
 		const corrupt = (value: string): void =>

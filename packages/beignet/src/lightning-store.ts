@@ -1,4 +1,4 @@
-import { lightning, TapError } from 'doberge';
+import { isTapError, lightning, TapError } from 'doberge';
 
 /**
  * The rows a Beignet extension is given in the node's database: the shape of
@@ -24,6 +24,20 @@ const storageError = (message: string, cause?: unknown): TapError =>
 		message,
 		cause === undefined ? undefined : { cause }
 	);
+
+/**
+ * Whether an error says that a stored record does not read. Where it was the
+ * node's storage that refused a call, its own error is the cause.
+ */
+export const isUnreadable = (error: unknown): boolean => {
+	if (!isTapError(error, lightning.LightningErrorCode.Storage)) return false;
+	const { cause } = error as { cause?: unknown };
+	return (
+		cause === undefined ||
+		cause instanceof SyntaxError ||
+		cause instanceof TapError
+	);
+};
 
 /**
  * The library's Lightning store over an extension's rows, with every key

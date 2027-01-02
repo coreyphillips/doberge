@@ -3112,17 +3112,19 @@ export class AssetLightningService {
 				.then(() => this.conversionWatch?.moved());
 		}
 		this.seedRecovery();
+		// A record that does not parse throws here. Nothing of what follows waits
+		// for it, and the end of this resume says it.
+		let unread: { error: unknown } | undefined;
 		try {
 			this.payments.reconcileReservations();
-		} finally {
-			// The conversion's prune, right after the book's own prune of this
-			// resume, which its use rows follow: not chained after the passes,
-			// so a hung settle never holds it. A stored book quote that does
-			// not parse throws above, and the prune then keeps only the use
-			// rows. It is synchronous and never throws, so resume()'s own
-			// rejection is unchanged.
-			void conversions?.prunePass();
+		} catch (error) {
+			unread = { error };
 		}
+		// The conversion's prune, right after the book's own prune of this
+		// resume, which its use rows follow: not chained after the passes,
+		// so a hung settle never holds it. After a book quote that does not
+		// parse it keeps only the use rows. It is synchronous and never throws.
+		void conversions?.prunePass();
 		try {
 			this.settlePayments();
 		} catch (error) {
@@ -3181,6 +3183,7 @@ export class AssetLightningService {
 			}
 		}
 		this.recoveryChanged();
+		if (unread) throw unread.error;
 	}
 
 	/**

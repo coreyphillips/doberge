@@ -1,5 +1,4 @@
 import {
-	AssetRefusal,
 	isFenced,
 	SWITCH_CODES,
 	type AssetExtensionCode
@@ -123,21 +122,15 @@ const hex = (bytes: Buffer): string => bytes.toString('hex');
 
 export const switchesOf = ({ history }: ExtensionCore): Switch[] =>
 	history.of<'switch', SwitchOwn>('switch');
-/** The newest of each channel, by its ID. None where a row does not read, which the routes of a switch say. */
+/** The newest of each channel, by its ID. */
 export const switchesByChannel = (
 	core: ExtensionCore
-): ReadonlyMap<string, Switch> => {
-	try {
-		return new Map(
-			switchesOf(core)
-				.map((act): [string, Switch] => [act.own.channelId, act])
-				.reverse()
-		);
-	} catch (error) {
-		if (!(error instanceof AssetRefusal)) throw error;
-		return new Map();
-	}
-};
+): ReadonlyMap<string, Switch> =>
+	new Map(
+		switchesOf(core)
+			.map((act): [string, Switch] => [act.own.channelId, act])
+			.reverse()
+	);
 
 /** Null where it is over: what it traded the host says apart, as far as it is known. */
 const PHASES: Readonly<Record<IConversionStatus['state'], SwitchPhase | null>> =

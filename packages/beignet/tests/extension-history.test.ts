@@ -29,7 +29,6 @@ import {
 	WAITS,
 	type Wallet
 } from './extension-payments-fixture';
-import { single } from './extension-single';
 
 type Row = AssetExtensionHistory['rows'][number];
 
@@ -504,7 +503,7 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 	});
 
 	describe('rows that cannot be read', () => {
-		it('are never taken for none: every route that would go by them says so', async () => {
+		it('stop no other act, and are never taken for none: what is not found may be one of them', async () => {
 			for (const text of ['not json', '{}', '[]', 'null', '{"row":{"id":5}}']) {
 				const wallet = await up();
 				const asked = await receive(wallet);
@@ -512,28 +511,46 @@ describe("the wallet's history in units, in @doberge/beignet/extension", functio
 				const { bolt11, paymentHash } = invoiceFor(wallet, 1_499_900n, 0x41);
 				const next = await restarted(wallet);
 				for (const [route, body] of [
-					[`/history?unit=${HELD}`],
 					[`/send?paymentHash=${paymentHash}`],
-					[`/receive?paymentHash=${asked.paymentHash}`],
-					['/send/quote', { assetId: HELD, request: bolt11 }],
+					[`/receive?paymentHash=${paymentHash}`],
 					['/send', { quoteId: 'ab'.repeat(32), maxUnits: '1' }],
-					['/receive', { quoteId: asked.quoteId }]
+					['/receive', { quoteId: 'ab'.repeat(32) }]
 				] as [string, object?][])
 					expect(await next.refused(route, body), route).to.include({
 						code: 'RECORDS_UNREADABLE',
 						status: 500
 					});
-				// The rest of the module goes on, and /info names the step.
-				expect(await single(next)).to.include({ othersClosing: 0 });
-				await next.until(async () => {
-					const { failing } = await next.get<{
-						failing: { step: string; code: string }[];
-					}>('/info');
-					return failing.some(
-						({ step, code }) =>
-							step === 'payments' && code === 'RECORDS_UNREADABLE'
-					);
-				}, 'the word of it in /info');
+				// What was asked for before it is found as ever.
+				expect(
+					await next.get(`/receive?paymentHash=${asked.paymentHash}`)
+				).to.deep.equal(asked);
+				expect(
+					await next.post('/receive', { quoteId: asked.quoteId })
+				).to.deep.equal(asked);
+				// A new payment goes out, under a number that none has had.
+				const quote = await next.post<{ quoteId: string; totalUnits: string }>(
+					'/send/quote',
+					{ assetId: HELD, request: bolt11 }
+				);
+				expect(
+					await next.post('/send', {
+						quoteId: quote.quoteId,
+						maxUnits: quote.totalUnits
+					})
+				).to.include({ paymentHash, phase: 'sending' });
+				expect((await page(next)).rows.map(({ kind }) => kind)).to.deep.equal([
+					'send',
+					'receive'
+				]);
+				expect(kept(next.rows)).to.deep.equal([1, 2, 3]);
+				expect(allRows(next.rows)[keyOf(2)]).to.equal(text);
+				// /info says that there is one.
+				const { failing } = await next.get<{
+					failing: { step: string; code: string }[];
+				}>('/info');
+				expect(
+					failing.map(({ step, code }) => `${step} ${code}`)
+				).to.include.members(['records RECORDS_UNREADABLE']);
 			}
 		});
 

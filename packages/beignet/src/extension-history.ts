@@ -159,10 +159,17 @@ const PREFIX = `${ROWS.app}history/`;
 const keyOf = (number: number): string =>
 	PREFIX + String(number).padStart(16, '0');
 
-const read = ({ key, value }: { key: string; value: string }): KeptAct => {
-	const number = Number(key.slice(PREFIX.length));
+interface StoredRow {
+	key: string;
+	value: string;
+}
+const numberedBy = ({ key }: StoredRow): number =>
+	Number(key.slice(PREFIX.length)) || 0;
+/** Undefined for a row that does not read. */
+const read = (stored: StoredRow): KeptAct | undefined => {
+	const number = numberedBy(stored);
 	try {
-		const { row, own, open } = JSON.parse(value) as KeptAct;
+		const { row, own, open } = JSON.parse(stored.value) as KeptAct;
 		// What an earlier version kept has no word on it.
 		if (row.kind === 'switch') {
 			row.feeFromBalanceSats ??= null;
@@ -175,24 +182,45 @@ const read = ({ key, value }: { key: string; value: string }): KeptAct => {
 		if (number > 0 && typeof row.id === 'string' && row.kind && row.phase)
 			return { number, row, own, open };
 	} catch {
-		// Said below, with every other row that is none.
+		// As every other row that is none.
 	}
-	throw new AssetRefusal('RECORDS_UNREADABLE');
+	return undefined;
 };
 
 /**
  * One row for each act of the wallet, from its start, changed in place. A
- * row that cannot be read refuses every call: without it nobody could say
- * that an invoice was never paid, or that a switch never began.
+ * row that cannot be read stays as it is, and every other act goes on. But
+ * nobody can say then that an invoice was never paid, or that a switch never
+ * began: `lacks` says so, and what would claim it refuses.
  */
 export class ActHistory {
 	/** The newest first. What is in here is on disk. */
 	private acts?: KeptAct[];
+	/** The highest number of a row, and how many of them do not read. */
+	private last = 0;
+	private unread = 0;
 
 	constructor(
 		private readonly storage: LightningStoreBackend,
 		private readonly now: () => number
 	) {}
+
+	/** Whether a row does not read. */
+	get lacks(): boolean {
+		this.all();
+		return this.unread > 0;
+	}
+
+	/** Refuses while one does not: for what may be done only where an act never was. */
+	whole(): this {
+		if (this.lacks) throw new AssetRefusal('RECORDS_UNREADABLE');
+		return this;
+	}
+
+	/** What refuses an act that is not found. While a row does not read, it may be that one. */
+	none(code: AssetExtensionCode): AssetRefusal {
+		return new AssetRefusal(this.lacks ? 'RECORDS_UNREADABLE' : code);
+	}
 
 	/** Every act of one kind, the newest first. */
 	of<Kind extends AssetAct['kind'], Own>(
@@ -213,7 +241,7 @@ export class ActHistory {
 		const acts = this.all();
 		const at = this.now();
 		const act: KeptAct<Row, Own> = {
-			number: (acts[0]?.number ?? 0) + 1,
+			number: this.last + 1,
 			row: {
 				...given,
 				...('reason' in given && { since: given.reason ? at : null }),
@@ -236,6 +264,7 @@ export class ActHistory {
 			for (const { number } of old) this.storage.delete(keyOf(number));
 		});
 		this.acts = [act, ...acts.filter((each) => !old.has(each))];
+		this.last = act.number;
 		return act;
 	}
 
@@ -295,10 +324,14 @@ export class ActHistory {
 	}
 
 	private all(): KeptAct[] {
-		this.acts ??= this.storage
-			.list(PREFIX)
-			.map(read)
-			.sort((a, b) => b.number - a.number);
+		if (!this.acts) {
+			const rows = this.storage.list(PREFIX);
+			this.acts = rows
+				.flatMap((row) => read(row) ?? [])
+				.sort((a, b) => b.number - a.number);
+			this.unread = rows.length - this.acts.length;
+			this.last = Math.max(0, ...rows.map(numberedBy));
+		}
 		return this.acts;
 	}
 }

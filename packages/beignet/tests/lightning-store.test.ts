@@ -1,5 +1,7 @@
 import { expect } from 'chai';
+import { lightning } from 'doberge';
 import { lightningStore } from '../src/lightning';
+import { isUnreadable } from '../src/lightning-store';
 import { codeOf, fakeBackend } from './lightning-fakes';
 
 describe('lightningStore over an extension backend', () => {
@@ -111,6 +113,35 @@ describe('lightningStore over an extension backend', () => {
 		expect(codeOf(() => store.transaction(() => 1))).to.equal(
 			'ERR_LIGHTNING_STORAGE'
 		);
+	});
+
+	it('tells a record that does not read from a backend that failed', () => {
+		const thrown = (call: () => unknown): unknown => {
+			try {
+				return call();
+			} catch (error) {
+				return error;
+			}
+		};
+		const backend = fakeBackend();
+		const store = lightningStore(backend);
+		const id = Buffer.alloc(32, 7);
+		const invoice = `lightning/invoice/${id.toString('hex')}`;
+		const quotes = new lightning.QuoteBook(store);
+		for (const value of ['{', '{}', 'null']) {
+			backend.rows.set(`ln/${invoice}`, value);
+			backend.rows.set('ln/tap/quotes/a/b', value);
+			for (const read of [
+				(): unknown => new lightning.AssetInvoiceBook(store).get(id),
+				(): unknown => quotes.list()
+			])
+				expect(isUnreadable(thrown(read)), value).to.equal(true);
+		}
+		backend.broken = 'get';
+		const failed = thrown(() => store.transaction((tx) => tx.get('k')));
+		expect(failed).to.have.property('code', 'ERR_LIGHTNING_STORAGE');
+		for (const other of [failed, new Error('{'), undefined])
+			expect(isUnreadable(other)).to.equal(false);
 	});
 
 	it('refuses a prefix or a key the engine would refuse', () => {

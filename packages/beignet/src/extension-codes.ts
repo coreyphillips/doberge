@@ -2,6 +2,7 @@ import { lightning, tapgarden } from 'doberge';
 import { BeignetErrorCode } from './keys';
 import type { AssetConversionReason } from './lightning-conversion-reasons';
 import { BeignetLightningErrorCode } from './lightning-errors';
+import { isUnreadable } from './lightning-store';
 
 /**
  * Every code the module answers with, whether a route refuses with it or an
@@ -28,13 +29,12 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	WALLET_UNSUPPORTED: {
 		status: 503,
-		message:
-			'This wallet was not made for assets, and only a new one can hold them.'
+		message: 'This wallet is not set up for assets yet.'
 	},
 	OLDER_RECORDS: {
 		status: 503,
 		message:
-			'The database holds the records of an older asset host, which this module does not open.'
+			'The wallet still has asset channels of an older kind: close them first.'
 	},
 	INVALID_PARAMS: {
 		status: 400,
@@ -574,9 +574,11 @@ export const codeFor = (error: unknown): AssetExtensionCode =>
 		: // The daemon that comes back has the database again.
 			isFenced(error)
 			? 'ASSETS_STARTING'
-			: (detailed(error) ??
-				CODES.get(String(read(error).code)) ??
-				(tapgarden.isNoAnswer(error) ? 'CHAIN_NO_ANSWER' : 'WALLET_ERROR'));
+			: isUnreadable(error)
+				? 'RECORDS_UNREADABLE'
+				: (detailed(error) ??
+					CODES.get(String(read(error).code)) ??
+					(tapgarden.isNoAnswer(error) ? 'CHAIN_NO_ANSWER' : 'WALLET_ERROR'));
 /** Whether a code leaves open what went wrong, so that only the log can say it. */
 export const isOpenQuestion = (code: AssetExtensionCode): boolean =>
 	code === 'WALLET_ERROR' || code === 'CHAIN_NO_ANSWER';

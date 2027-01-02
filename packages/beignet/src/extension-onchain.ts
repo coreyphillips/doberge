@@ -253,7 +253,7 @@ export class OnChainSends {
 		private readonly core: ExtensionCore,
 		private readonly servers: ProofServers
 	) {
-		this.quotes = new Quotes(core.settings.now);
+		this.quotes = new Quotes(core.settings.now, core.history);
 	}
 
 	async quote({
@@ -438,9 +438,9 @@ export class OnChainSends {
 		this.servers.stop();
 	}
 
-	/** Every send, the newest first. */
+	/** Every send, the newest first. Refuses where a row does not read: an address that has none is taken for one never paid. */
 	private sends(): Send[] {
-		return this.core.history.of<'onchain', Own>('onchain');
+		return this.core.history.whole().of<'onchain', Own>('onchain');
 	}
 
 	/** Those that can still change. */

@@ -16,7 +16,7 @@ const LATE_MS = 60_000;
 
 /** What the peer said at its connect. Undefined while it is not connected. */
 export const connection = (
-	core: ExtensionCore,
+	core: Pick<ExtensionCore, 'node'>,
 	peer: string | undefined
 ): { features?: unknown } | undefined =>
 	core

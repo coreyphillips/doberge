@@ -94,7 +94,8 @@ export interface FakePrimary {
 }
 const PAGE = 54991;
 const HEADER = 17;
-const primaryOf = (node: FakeNode): FakePrimary => {
+/** Has a stand-in for the primary answer what `node` asks it. */
+export const primaryOf = (node: FakeNode): FakePrimary => {
 	const primary: FakePrimary = {
 		offers: [],
 		rate: TEN_SAT,

@@ -2,6 +2,7 @@ import { proof, tapgarden, type address } from 'doberge';
 import { AssetRefusal } from './extension-codes';
 import type { ExtensionContext, ExtensionFeePolicy } from './extension-types';
 import type { AssetConversionLimits } from './lightning-conversion-limits';
+import { isOrdinaryStorage } from './lightning-engine';
 
 export type AssetExtensionRole = 'wallet' | 'primary';
 
@@ -105,14 +106,15 @@ const WITH_RULES: Readonly<Record<string, Partial<AssetNetwork> | undefined>> =
 		}
 	};
 
-/** Refuses a wallet that was made without the rules it would need, as an ordinary one on mainnet was. */
-export const requireWallet = (
+/**
+ * Whether the wallet is an ordinary one, which can hold no asset in a channel.
+ * On mainnet one that can runs by mainnet's rules, and elsewhere its storage
+ * tells.
+ */
+export const isOrdinary = (
 	{ needsRules }: Pick<AssetNetwork, 'needsRules'>,
-	{ mainnetRules }: Pick<ExtensionContext, 'mainnetRules'>
-): void => {
-	if (needsRules && mainnetRules !== true)
-		throw new AssetRefusal('WALLET_UNSUPPORTED');
-};
+	{ mainnetRules, storage }: Pick<ExtensionContext, 'mainnetRules' | 'storage'>
+): boolean => (needsRules ? mainnetRules !== true : isOrdinaryStorage(storage));
 
 /** The numbers of a wallet's network, with the daemon's name of it. */
 export const networkOf = ({

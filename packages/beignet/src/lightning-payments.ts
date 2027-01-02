@@ -42,6 +42,7 @@ import { BeignetRfqTransport } from './lightning-transport';
 import { AssetChannelProvider, decodeAssetFunding } from './lightning-channel';
 import { carrierMsat } from './lightning-carrier';
 import { SentPayments } from './lightning-sent';
+import { isUnreadable } from './lightning-store';
 import {
 	readProfileChannel,
 	type AssetProfileChannelView,
@@ -368,6 +369,8 @@ export interface AssetPaymentsOptions {
 	now?: () => bigint;
 	randomBytes?: (length: number) => Uint8Array;
 	onError?: (error: unknown) => void;
+	/** Told of a stored quote or invoice that does not read, by its key. See `AssetLightningHostOptions`. */
+	onUnreadable?: (key: string, error: unknown) => void;
 	/**
 	 * Whether the wallet's service is running. While it is not, an HTLC for
 	 * an invoice made here, and any HTLC that carries assets, is refused.
@@ -991,6 +994,12 @@ interface MakingRow {
 	expiresAt: string;
 	rate: { coefficient: string; scale: number };
 }
+/** The short channel ID that an invoice made under a quote names as its hint. */
+const hintOf = (quoteId: Buffer): Buffer => {
+	const scid = Buffer.alloc(8);
+	scid.writeBigUInt64BE(rfq.quoteIdToScid(quoteId));
+	return scid;
+};
 /** What each HTLC brought an invoice made here, by payment hash. */
 const RECEIVED_PREFIX = 'tap/channel/v1/received/';
 /**
@@ -1025,8 +1034,17 @@ const offeredParts = (context: IAuxiliaryIncomingHtlc): boolean => {
 /** lnd's no-op record: lnd settles an HTLC that carries it without moving its bitcoin. */
 const LND_NO_OP_RECORD = 65544n;
 /** A row of units by HTLC (`<channel id>:<HTLC id>`), empty when absent. */
-const readUnitsRow = (raw: string | undefined): Record<string, string> =>
-	raw === undefined ? {} : (JSON.parse(raw) as Record<string, string>);
+const readUnitsRow = (raw: string | undefined): Record<string, string> => {
+	if (raw === undefined) return {};
+	try {
+		return JSON.parse(raw) as Record<string, string>;
+	} catch {
+		throw new TapError(
+			lightning.LightningErrorCode.Storage,
+			'invalid count of the units of an invoice'
+		);
+	}
+};
 const sumUnitsRow = (row: Record<string, string>): bigint =>
 	Object.values(row).reduce((total, units) => total + BigInt(units), 0n);
 /** How many unmatched outcomes are kept: the latest. */
@@ -1036,16 +1054,13 @@ export const MAX_UNMATCHED_OUTCOMES = 256;
  * Whether an error met while an outcome is taken will be the same the next
  * time: a judgement of this library's own, or a row that does not parse.
  * Anything else can pass: an error of the store's or the node's own, and
- * the store's word that the node's storage refused a call, which is the
- * one storage error that names its cause.
+ * the store's word that the node's storage refused a call.
  */
 const willNotPass = (error: unknown): boolean =>
 	error instanceof SyntaxError ||
+	isUnreadable(error) ||
 	(error instanceof TapError &&
-		!(
-			error.code === lightning.LightningErrorCode.Storage &&
-			(error as { cause?: unknown }).cause !== undefined
-		));
+		error.code !== lightning.LightningErrorCode.Storage);
 
 /**
  * Quotes, invoices and payments on asset channels: the hooks the engine
@@ -1124,9 +1139,14 @@ export class AssetPayments {
 			// A conversion quote is spent once a start used it (#251), and is
 			// read after that while it lasts: the book keeps it until it
 			// expires, as one not spent.
-			keepSpent: isConversionQuote
+			keepSpent: isConversionQuote,
+			onUnreadable: options.onUnreadable
 		});
-		this.invoices = new lightning.AssetInvoiceBook(options.store);
+		this.invoices = new lightning.AssetInvoiceBook(
+			options.store,
+			undefined,
+			options.onUnreadable
+		);
 		this.provider = new AssetChannelProvider(options.chainParamsHrp, {
 			onCloseRefused: (error): void => options.onError?.(error),
 			...(options.splitTree === V1 && {
@@ -1672,21 +1692,49 @@ export class AssetPayments {
 		);
 	}
 
-	private makings(): MakingRow[] {
-		return this.options.store.transaction((tx) =>
-			tx.keys(MAKING_PREFIX).map((key) => JSON.parse(tx.get(key)!) as MakingRow)
+	/** The rows of the invoices being made, and the hints of those whose row does not read. */
+	private makings(): { rows: MakingRow[]; unread: string[] } {
+		const unread: string[] = [];
+		const rows = this.options.store.transaction((tx) =>
+			tx.keys(MAKING_PREFIX).flatMap((key) => {
+				const row = this.passing(key, () => {
+					const read = JSON.parse(tx.get(key)!) as MakingRow | null;
+					if (!read?.scid) throw new SyntaxError('invalid making row');
+					return read;
+				});
+				if (row) return row;
+				const quoteId = Buffer.from(key.slice(MAKING_PREFIX.length), 'hex');
+				unread.push(hintOf(quoteId).toString('hex'));
+				return [];
+			})
 		);
+		return { rows, unread };
+	}
+
+	/** What `read` gives of a record, or undefined where it does not read and the host goes on without it. */
+	private passing<T>(key: string, read: () => T): T | undefined {
+		try {
+			return read();
+		} catch (error) {
+			if (!this.options.onUnreadable) throw error;
+			this.options.onUnreadable(key, error);
+			return undefined;
+		}
 	}
 
 	/** Whether `bolt11` is the invoice `row` was written for: it names the quote's own hint. */
-	private madeFor(row: MakingRow, bolt11: string | undefined): boolean {
+	private madeFor(
+		row: Pick<MakingRow, 'scid'> & Partial<Pick<MakingRow, 'peer'>>,
+		bolt11: string | undefined
+	): boolean {
 		if (typeof bolt11 !== 'string') return false;
 		const hints = native.invoice.decode(bolt11).routingHints ?? [];
 		return hints.some((path) =>
 			path.some(
 				(hop) =>
 					Buffer.from(hop.shortChannelId).toString('hex') === row.scid &&
-					Buffer.from(hop.pubkey).toString('hex') === row.peer
+					(row.peer === undefined ||
+						Buffer.from(hop.pubkey).toString('hex') === row.peer)
 			)
 		);
 	}
@@ -1730,12 +1778,19 @@ export class AssetPayments {
 	 * offer, with an empty bolt11 that names no hint.
 	 */
 	private adopt(paymentHash: Buffer): lightning.AssetInvoice | undefined {
-		const rows = this.makings();
-		if (!rows.length) return undefined;
+		const { rows, unread } = this.makings();
+		if (!rows.length && !unread.length) return undefined;
 		const kept = this.requireNode().getInvoice(paymentHash.toString('hex'));
 		if (!kept || kept.bolt12 === true) return undefined;
 		const row = rows.find((made) => this.madeFor(made, kept.bolt11));
-		return row ? this.keep(row, paymentHash) : undefined;
+		if (row) return this.keep(row, paymentHash);
+		// The quote's ID is in the key too, so only its own invoice waits for it.
+		if (unread.some((scid) => this.madeFor({ scid }, kept.bolt11)))
+			refuse(
+				BeignetLightningErrorCode.Payment,
+				'the record of this asset invoice does not read'
+			);
+		return undefined;
 	}
 
 	/** Reports an HTLC's end after the engine's own transition has returned. */
@@ -2949,14 +3004,18 @@ export class AssetPayments {
 				now: this.now,
 				onError: (error): void => this.options.onError?.(error)
 			});
-		this.reconcileReservations();
-		this.maintenanceTimer = setInterval(() => {
+		const reconcile = (): void => {
 			try {
 				this.reconcileReservations();
 			} catch (error) {
 				this.options.onError?.(error);
 			}
-		}, 60_000);
+		};
+		// Not all of it has to work before the node starts: a throw here keeps a
+		// node with an asset channel from starting, over one row that does not
+		// read. Each pass of the service tries the same again.
+		reconcile();
+		this.maintenanceTimer = setInterval(reconcile, 60_000);
 		this.maintenanceTimer.unref?.();
 	}
 
@@ -3223,23 +3282,30 @@ export class AssetPayments {
 			if (retired.size) {
 				// How each ended, read before the store transaction: the engine
 				// is not called from inside one.
-				const ends = [...retired].map((hash) => {
+				const ends = [...retired].flatMap((hash) => {
 					const paymentHash = Buffer.from(hash, 'hex');
-					const received = this.receivedUnits(paymentHash);
-					const lost = received === 0n && this.lostUnits(paymentHash) > 0n;
+					const counted = this.passing(RECEIVED_PREFIX + hash, () => ({
+						received: this.receivedUnits(paymentHash),
+						lost: this.lostUnits(paymentHash)
+					}));
+					if (!counted) return [];
+					const { received } = counted;
+					const lost = received === 0n && counted.lost > 0n;
 					const payment = node.getPayment(paymentHash);
 					const paid =
 						received > 0n ||
 						(payment?.direction === native.node.PaymentDirection.INCOMING &&
 							payment.status === native.node.PaymentStatus.COMPLETED);
-					return {
-						hash,
-						row: JSON.stringify({
-							status: lost ? 'lost' : paid ? 'paid' : 'expired',
-							received: received.toString(),
-							at: now.toString()
-						} satisfies GoneRow)
-					};
+					return [
+						{
+							hash,
+							row: JSON.stringify({
+								status: lost ? 'lost' : paid ? 'paid' : 'expired',
+								received: received.toString(),
+								at: now.toString()
+							} satisfies GoneRow)
+						}
+					];
 				});
 				// The record goes and its hash stays, in one write: no moment
 				// has neither.
@@ -3280,7 +3346,9 @@ export class AssetPayments {
 	 * it for each hash it is asked about.
 	 */
 	private settleMakings(node: IAssetNode): void {
-		const rows = this.makings().filter((row) => !this.making.has(row.quoteId));
+		const rows = this.makings().rows.filter(
+			(row) => !this.making.has(row.quoteId)
+		);
 		if (!rows.length || !node.listInvoices) return;
 		const invoices = node.listInvoices();
 		for (const row of rows) {
@@ -4245,8 +4313,7 @@ export class AssetPayments {
 				BeignetLightningErrorCode.QuoteExpired,
 				'the receive quote has expired: ask for a new one'
 			);
-		const scid = Buffer.alloc(8);
-		scid.writeBigUInt64BE(rfq.quoteIdToScid(quote.quoteId));
+		const scid = hintOf(quote.quoteId);
 		// Written before the engine is asked: from the moment the engine has
 		// the invoice, an HTLC for its hash finds either this row or the
 		// record, and Bitcoin never settles it. The engine gives the hash, so
@@ -4454,7 +4521,15 @@ export class AssetPayments {
 
 	/** Every asset invoice still on record, with where it stands. */
 	listInvoices(): AssetInvoiceStatus[] {
-		return this.invoices.list().map((invoice) => this.statusOf(invoice));
+		return this.invoices
+			.list()
+			.flatMap(
+				(invoice) =>
+					this.passing(
+						RECEIVED_PREFIX + invoice.paymentHash.toString('hex'),
+						() => this.statusOf(invoice)
+					) ?? []
+			);
 	}
 
 	/** Where the asset invoice of a payment hash stands, while it is on record. */

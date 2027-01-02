@@ -226,16 +226,21 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 
 		it('is looked for in a wallet whose own history does not read, and no other step asks for it there', async () => {
 			for (const [proves, steps] of [
-				[true, ['freighter', 'payments', 'switch', 'close']],
-				[false, ['blocks', 'freighter', 'payments', 'switch', 'close']],
-				[undefined, ['freighter', 'payments', 'switch', 'close']]
+				[true, ['records', 'freighter']],
+				[false, ['blocks', 'records', 'freighter']],
+				[undefined, ['records', 'freighter']]
 			] as const) {
 				const rows = newRows();
 				viewOf(rows).set(`app/1/history/${'1'.padStart(16, '0')}`, '{');
-				const booted = await up({ rows, chain: server({ proves }) });
+				const chain = server({ proves });
+				const booted = await up({ rows, chain });
 				expect((await failing(booted)).map(({ step }) => step)).to.deep.equal(
 					steps
 				);
+				// It may be an act that waits for blocks, so they are looked at on.
+				const before = chain.asked?.length ?? 0;
+				await block(booted);
+				if (proves) expect(chain.asked!.length).to.be.greaterThan(before);
 			}
 		});
 

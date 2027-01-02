@@ -20,7 +20,7 @@ import { ActHistory } from './extension-history';
 import { AssetNames, names, Offers } from './extension-names';
 import {
 	networkOf,
-	requireWallet,
+	isOrdinary,
 	type AssetExtensionRole,
 	type AssetNetwork
 } from './extension-networks';
@@ -30,11 +30,19 @@ import {
 	type AssetExtensionOptions,
 	type ExtensionSettings
 } from './extension-options';
-import { Pass, waits, within, type PassStep } from './extension-pass';
+import { attachOrdinary } from './extension-ordinary';
+import {
+	followed,
+	Pass,
+	waits,
+	within,
+	type PassReport,
+	type PassStep
+} from './extension-pass';
 import { payments } from './extension-payments';
 import { primarySide, QUOTE_SECONDS } from './extension-primary';
 import { reads } from './extension-reads';
-import { assetBackend, refuseOlderRows, ROWS } from './extension-rows';
+import { assetRows, refuseOlderRows, ROWS } from './extension-rows';
 import { switches } from './extension-switch';
 import { Trades } from './extension-trades';
 import type {
@@ -114,6 +122,7 @@ export type {
 	AssetExtensionSwitchCheck,
 	AssetExtensionSwitchQuote
 } from './extension-switch';
+export { assetRows } from './extension-rows';
 export type { AssetExtension } from './extension-types';
 
 /** The package's own. */
@@ -185,7 +194,7 @@ const createAdapter = (
 	{ lock }: ExtensionSettings,
 	servers: ProofServers
 ): BeignetAdapter => {
-	const { stores, keyIndexes } = store.keyValueStores(assetBackend(storage));
+	const { stores, keyIndexes } = store.keyValueStores(assetRows(storage));
 	return createBeignetAdapter(wallet, {
 		stores,
 		keyIndexes,
@@ -207,7 +216,8 @@ const createHost = (
 	network: ExtensionCore['network'],
 	settings: ExtensionSettings,
 	trades: Trades | undefined,
-	onError: (error: unknown) => void
+	onError: (error: unknown) => void,
+	onUnreadable: (key: string, error: unknown) => void
 ): ExtensionCore['host'] => {
 	const declined = async (): Promise<never> => {
 		throw new Error('This wallet takes no asset opening and no asset splice');
@@ -231,7 +241,8 @@ const createHost = (
 				selectSplice: declined
 			},
 			now: secondsOf(settings, trades),
-			onError
+			onError,
+			onUnreadable
 		});
 	} catch (error) {
 		// The engine has all the host asks for: it is the network it refuses.
@@ -262,7 +273,8 @@ const provenanceOf =
 /** What every pass looks after, before what the parts add. */
 const ownSteps = (
 	{ adapter, service, host, history, sends, lookAtBlocks }: ExtensionCore,
-	start: () => void
+	start: () => void,
+	records: () => void
 ): PassStep[] => [
 	{ name: 'start', once: true, run: start },
 	// Before all that rests on a block, and at the first start already: an app
@@ -272,6 +284,7 @@ const ownSteps = (
 		run: () =>
 			lookAtBlocks(() => {
 				try {
+					history.whole();
 					return [
 						...history.of('switch'),
 						...history.of('close'),
@@ -284,6 +297,8 @@ const ownSteps = (
 				}
 			})
 	},
+	// What does not read is passed over, and everything else goes on. This says so.
+	{ name: 'records', run: records },
 	// Units on their way from the chain, an app's own transfers too.
 	{ name: 'freighter', run: () => sends.pass() },
 	// What the wallet had under way when it stopped.
@@ -357,25 +372,43 @@ const attach = (
 		if (!isNotYet(error)) fault(error);
 	};
 
+	/** The keys of the host's records that do not read. */
+	const unread = new Set<string>();
+	const onUnreadable = (key: string, error: unknown): void => {
+		if (isFenced(error)) return;
+		const named = key.replace(/[0-9a-f]{16,}/g, '*');
+		if (!unread.has(key)) logger.warn(`A record does not read: ${named}`);
+		unread.add(key);
+	};
+
 	const servers = new ProofServers(settings, {
 		taken: (): void => pass.ask(),
 		failed: (): void => void sends.lookAll().catch(fault),
 		fault
 	});
-	const build = (): Pick<
-		ExtensionCore,
-		'network' | 'adapter' | 'trades' | 'host'
-	> => {
-		const network = networkOf(context);
+	const build = (
+		network: ExtensionCore['network']
+	): Pick<ExtensionCore, 'network' | 'adapter' | 'trades' | 'host'> => {
 		refuseOlderRows(storage);
-		requireEngine(settings.role, network, context.engineVersion);
-		requireWallet(network, context);
 		const trades =
 			settings.role === 'primary'
-				? new Trades(storage, settings.now, QUOTE_SECONDS, !!network.limits)
+				? new Trades(
+						storage,
+						settings.now,
+						QUOTE_SECONDS,
+						!!network.limits,
+						onUnreadable
+					)
 				: undefined;
 		// The host first: where it may not run, no key is made for it.
-		const host = createHost(context, network, settings, trades, reported);
+		const host = createHost(
+			context,
+			network,
+			settings,
+			trades,
+			reported,
+			onUnreadable
+		);
 		return {
 			network,
 			adapter: createAdapter(context, network, settings, servers),
@@ -397,9 +430,50 @@ const attach = (
 		const retryAt = dayEnds(settings.now());
 		return refusalOf(new AssetRefusal(code, undefined, { retryAt }));
 	};
+	const answered =
+		(handler: ExtensionHandler): ExtensionHandler =>
+		async (request) => {
+			try {
+				return await handler(request);
+			} catch (error) {
+				throw refusalOf(error);
+			}
+		};
+	let primary: string | undefined;
+	const primaryPeer = async (): Promise<string | undefined> => {
+		try {
+			const peer = await within(settings.primaryPeer?.(), PEER_MS, 'late');
+			if (peer && !NODE_ID.test(peer))
+				throw new Error('primaryPeer() did not answer a node ID');
+			primary = peer ? peer.toLowerCase() : undefined;
+		} catch (error) {
+			fault(error);
+		}
+		return primary;
+	};
+	const report: PassReport = {
+		now: settings.now,
+		failed({ step, code }, error): void {
+			logger.warn(`${step} failed: ${loggable(error)}`, { code });
+			context.emit('error', { step, code });
+		},
+		mended: (step): void => logger.info(`${step} works again`),
+		ended(): void {
+			toldBefore = told;
+			told = new Set();
+		}
+	};
+
 	let built: ReturnType<typeof build>;
 	try {
-		built = build();
+		const network = networkOf(context);
+		requireEngine(settings.role, network, context.engineVersion);
+		if (isOrdinary(network, context))
+			return attachOrdinary(
+				{ context, settings, network, primaryPeer, fault, report, answered },
+				partsOf(settings.role).flatMap(({ routes }) => routes)
+			);
+		built = build(network);
 	} catch (error) {
 		throw refusalOf(error);
 	}
@@ -410,7 +484,6 @@ const attach = (
 			? { assets: [], forwardingTerms: settings.forwardingTerms }
 			: undefined;
 	let begun = (): void => undefined;
-	let primary: string | undefined;
 	const core: ExtensionCore = {
 		...built,
 		settings,
@@ -431,17 +504,7 @@ const attach = (
 		started: new Promise((resolve) => {
 			begun = resolve;
 		}),
-		async primaryPeer(): Promise<string | undefined> {
-			try {
-				const peer = await within(settings.primaryPeer?.(), PEER_MS, 'late');
-				if (peer && !NODE_ID.test(peer))
-					throw new Error('primaryPeer() did not answer a node ID');
-				primary = peer ? peer.toLowerCase() : undefined;
-			} catch (error) {
-				fault(error);
-			}
-			return primary;
-		},
+		primaryPeer,
 		dial: (peer) => dial(peer),
 		lookAtBlocks: (again) => look(again),
 		failing: () => pass.failing(),
@@ -486,35 +549,17 @@ const attach = (
 
 	const parts = partsOf(settings.role).map((part) => part.attach(core));
 	const pass = new Pass(
-		[...ownSteps(core, start), ...parts.flatMap(({ steps }) => steps)],
-		{
-			now: settings.now,
-			failed({ step, code }, error): void {
-				logger.warn(`${step} failed: ${loggable(error)}`, { code });
-				core.emit('error', { step, code });
-			},
-			mended: (step): void => logger.info(`${step} works again`),
-			ended(): void {
-				toldBefore = told;
-				told = new Set();
-			}
-		}
+		[
+			...ownSteps(core, start, () => {
+				core.history.whole();
+				if (unread.size) throw new AssetRefusal('RECORDS_UNREADABLE');
+			}),
+			...parts.flatMap(({ steps }) => steps)
+		],
+		report
 	);
 
-	const onBlock = (): void => pass.ask();
-	const onPeer = async (peer: unknown): Promise<void> => {
-		if (peer === (await core.primaryPeer())) pass.ask();
-	};
-	const onLink = (peer: unknown): void => void onPeer(peer);
-	const answered =
-		(handler: ExtensionHandler): ExtensionHandler =>
-		async (request) => {
-			try {
-				return await handler(request);
-			} catch (error) {
-				throw refusalOf(error);
-			}
-		};
+	let unfollow: (() => void) | undefined;
 	return {
 		...host.attachment,
 		handlers: Object.fromEntries(
@@ -527,16 +572,12 @@ const attach = (
 			node = bound as IAssetNode;
 		},
 		start(): void {
-			node?.on('block:processed', onBlock);
-			node?.on('peer:connect', onLink);
-			node?.on('peer:disconnect', onLink);
+			unfollow = node && followed(node, core);
 			pass.ask();
 		},
 		async stop(): Promise<void> {
 			stopped = true;
-			node?.off('block:processed', onBlock);
-			node?.off('peer:connect', onLink);
-			node?.off('peer:disconnect', onLink);
+			unfollow?.();
 			await pass.stop();
 			for (const part of parts) part.stop?.();
 			host.close();

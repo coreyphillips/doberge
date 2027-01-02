@@ -30,6 +30,28 @@ together under one version.
     `walletsSats` and `mostWalletsSats` are `held.sats` and `held.mostSats`.
     `POST /primary/coins` counts `channels` in the place of `wallets`; what was
     asked for before stays.
+- **An app's own page for assets and the extension share their units.** What such
+  a page minted or received is what a primary sells. `assetRows(storage)`, exported
+  by `@doberge/beignet/extension`, is the store for both, and a long key of the
+  page's is moved once to where it looks for it
+  ([an app's own page](docs/beignet.md#an-apps-own-page-for-assets)). The
+  extension refused such a database before. It still does, with `OLDER_RECORDS`,
+  while the page has asset channels of its own, in rows under `l/`.
+- **A record that does not read stops what it is about, and nothing else.** One
+  stored quote or invoice that did not parse kept the daemon from starting while an
+  asset channel was open, and one act of the history stopped every payment and
+  every switch of the wallet. Now it is passed over, `/info` has the step `records`,
+  and the rest goes on ([what is left out](docs/beignet.md#the-extension-an-app-loads)).
+  - `createAssetLightningHost` takes `onUnreadable(key, error)` for the same, as do
+    `lightning.QuoteBook` and `lightning.AssetInvoiceBook`. Without it their calls
+    end as before. The `bind` of a host never throws over such a record any more.
+- **A wallet that can hold no asset yet shows what its primary offers.** The
+  extension did not run in an ordinary wallet on mainnet. Now it does, and
+  `GET /state` and `GET /assets` have the primary's assets, so that an app can
+  make the person a wallet for assets once they choose one. `GET /info` says
+  `WALLET_UNSUPPORTED`, and so does every other route. An ordinary wallet on
+  regtest is the same case, where before the whole extension ran in it
+  ([such a wallet](docs/beignet.md#a-wallet-that-can-hold-no-asset-yet)).
 - **On mainnet a primary sells any number of assets, and a switch has no least
   amount of its own.** The 100,000 sats are gone, and with them `leastSats` of
   `GET /info`, of `GET /switch` and of a quote. `SWITCH_BELOW_LIMIT` now says that

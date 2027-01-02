@@ -2,7 +2,11 @@ import type { rfq } from 'doberge';
 import { AssetRefusal, codeFor, isOpenQuestion } from './extension-codes';
 import { within } from './extension-pass';
 import { ROWS } from './extension-rows';
-import type { ExtensionCore, ExtensionPart } from './extension-types';
+import type {
+	AskingCore,
+	ExtensionCore,
+	ExtensionPart
+} from './extension-types';
 import { connection, converts } from './extension-wait';
 import type { PeerAssetOffer } from './lightning-discovery';
 import type { LightningStoreBackend } from './lightning-store';
@@ -160,7 +164,7 @@ export class Offers {
 	/** When a peer last answered a pass about an asset, by the two. */
 	private readonly answered = new Map<string, number>();
 
-	constructor(private readonly core: ExtensionCore) {}
+	constructor(private readonly core: AskingCore) {}
 
 	/** What a primary said last. Undefined before it ever did. */
 	of(peer: string): Listed | undefined {
