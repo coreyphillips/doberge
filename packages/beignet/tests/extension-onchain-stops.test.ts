@@ -606,12 +606,23 @@ describe('A send of units on chain that stops', function () {
 				});
 				const quote = await sender.quote(to, { satsPerVbyte: 5 });
 				await sender.begin(quote);
+				// So that the block has one pass, and not the end of another before it.
+				await quiet();
 				const [second] = sender.server.mempool;
 				const [won, by] =
 					winner === 'first'
 						? [sender.refused[0], first]
 						: [second, quote.quoteId];
 				await sender.block(won);
+				// The history looks at nothing itself: that pass has to have written it.
+				const [row] = await sender.rowsOf();
+				expect(row).to.include({
+					id: first,
+					quoteId: by,
+					txid: idOf(won),
+					phase: 'confirming',
+					reason: null
+				});
 				await sender.goes();
 				expect(await sender.row(first)).to.include({
 					id: first,

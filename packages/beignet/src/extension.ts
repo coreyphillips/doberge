@@ -319,7 +319,12 @@ const ownSteps = (
 	// is off the chain stay out.
 	{
 		name: 'reconcile',
-		run: async () => void (await adapter.freighter.reconcile())
+		async run(): Promise<void> {
+			await adapter.freighter.reconcile();
+			// It can put a try of a send back that came out after all. The next
+			// pass may be a minute away, and the row says so now.
+			await sends.lookAll();
+		}
 	}
 ];
 
