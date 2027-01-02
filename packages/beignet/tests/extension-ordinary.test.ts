@@ -283,7 +283,8 @@ describe('a wallet that can hold no asset yet, in @doberge/beignet/extension', f
 				'peer:disconnect',
 				'raw-custom-message'
 			].map((name) => wallet.node.listening(name));
-		expect(left()).to.deep.equal([1, 1, 1, 1]);
+		// The extension follows changes and discovery retires outstanding reads.
+		expect(left()).to.deep.equal([1, 1, 2, 1]);
 		await wallet.stop();
 		running.pop();
 		await new Promise((resolve) => setTimeout(resolve, 40));

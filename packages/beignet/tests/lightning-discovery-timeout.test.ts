@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { mock } from 'node:test';
 import { PeerAssetDiscovery } from '../src/lightning-discovery';
 import type { IAssetNode } from '../src/lightning-engine';
-import { fakeNode, rejection, type FakeNode } from './lightning-fakes';
+import { fakeNode, KEY, rejection, type FakeNode } from './lightning-fakes';
 import { OTHER } from './lightning-profile-fixture';
 
 const peerPubkey = OTHER.toString('hex');
@@ -81,6 +81,76 @@ describe('asset discovery when the event loop is busy', () => {
 			expect(requests.length).to.equal(5);
 			mock.timers.tick(2000);
 			expect(await next).to.equal('ERR_BEIGNET_LN_TIMEOUT');
+		} finally {
+			discovery.close();
+		}
+	});
+
+	for (const afterDeadline of [false, true]) {
+		it(`retires only a disconnected peer's reads ${afterDeadline ? 'during the extra turn' : 'before expiry'}`, async () => {
+			const { discovery, node, requests, reply } = setup();
+			const stop = mock.method(
+				globalThis,
+				afterDeadline ? 'clearImmediate' : 'clearTimeout'
+			);
+			try {
+				const old = discovery.terms(OTHER);
+				const reads = [
+					old,
+					discovery.list(OTHER),
+					discovery.hold(OTHER, { assetId: asset }),
+					discovery.offer(OTHER, asset, { skipDescription: true })
+				].map(rejection);
+				const other = discovery.terms(KEY);
+				if (afterDeadline) mock.timers.tick(5000);
+				node.emit('peer:disconnect', peerPubkey);
+				node.emit('peer:connect', peerPubkey);
+				const fresh = discovery.terms(OTHER);
+				void fresh.catch(() => undefined);
+				void other.catch(() => undefined);
+				expect(fresh).not.to.equal(old);
+				expect(requests).to.have.length(6);
+				expect(await Promise.all(reads)).to.deep.equal(
+					Array(4).fill('ERR_BEIGNET_LN_PEER_OFFLINE')
+				);
+				expect(stop.mock.callCount()).to.equal(4);
+				// An old token or finally must not complete or forget the new read.
+				reply(requests[0], Buffer.of(1));
+				expect(discovery.terms(OTHER)).to.equal(fresh);
+				expect(discovery.terms(KEY)).to.equal(other);
+				node.emit('raw-custom-message', {
+					peerPubkey: KEY.toString('hex'),
+					type: 54993,
+					payload: requests[4]
+				});
+				reply(requests[5]);
+				expect(await Promise.all([other, fresh])).to.deep.equal([
+					undefined,
+					undefined
+				]);
+			} finally {
+				stop.mock.restore();
+				discovery.close();
+			}
+			expect(node.listening('peer:disconnect')).to.equal(0);
+		});
+	}
+
+	it('lets a new read start if the send itself disconnects the peer', async () => {
+		const { discovery, node, requests, reply } = setup();
+		try {
+			const send = node.sendRawCustomMessage;
+			node.sendRawCustomMessage = (): void => {
+				node.emit('peer:disconnect', peerPubkey);
+			};
+			const first = rejection(discovery.terms(OTHER));
+			node.sendRawCustomMessage = send;
+			node.emit('peer:connect', peerPubkey);
+			const next = discovery.terms(OTHER);
+			expect(requests).to.have.length(1);
+			reply(requests[0]);
+			expect(await first).to.equal('ERR_BEIGNET_LN_PEER_OFFLINE');
+			expect(await next).to.equal(undefined);
 		} finally {
 			discovery.close();
 		}

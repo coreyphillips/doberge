@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { mock } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { BoundedCache } from '../../src/cache';
 import { sha256 } from '@noble/hashes/sha256';
 import { TapError } from '../../src/errors';
@@ -9,6 +10,7 @@ import {
 	BranchVersion,
 	CompactedLeafNode,
 	CompactedTree,
+	ComputedNode,
 	EMPTY_LEAF_NODE,
 	EMPTY_TREE,
 	FullTree,
@@ -202,6 +204,24 @@ describe('mssmt hash caches', () => {
 			seen.add(got.toString('hex'));
 		}
 		expect(seen.size).to.equal(variants.length);
+	});
+
+	it('accepts byte arrays from another JavaScript realm', () => {
+		const other: Uint8Array = runInNewContext('new Uint8Array(32).fill(21)');
+		expect(other).not.to.be.instanceOf(Uint8Array);
+		const local = Buffer.from(other);
+		const right = Buffer.alloc(32, 9);
+		const leaf = new LeafNode(right, 7n);
+		expect(branchHash(other, right, 7n)).to.deep.equal(
+			branchHash(local, right, 7n)
+		);
+		expect(branchHashV1(right, 0n, other, 7n)).to.deep.equal(
+			branchHashV1(right, 0n, local, 7n)
+		);
+		expect(new ComputedNode(other, 7n).nodeHash()).to.deep.equal(local);
+		expect(new CompactedLeafNode(50, other, leaf).nodeHash()).to.deep.equal(
+			new CompactedLeafNode(50, local, leaf).nodeHash()
+		);
 	});
 
 	it('handles plain Uint8Array and nonzero-offset subarray slices identically', () => {
