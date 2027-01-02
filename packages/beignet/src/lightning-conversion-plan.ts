@@ -1,7 +1,7 @@
-import * as ecc from '@bitcoinerlab/secp256k1';
 import {
 	asset,
 	encoding,
+	keys as tapKeys,
 	lightning,
 	proof,
 	tapchannel,
@@ -632,13 +632,15 @@ function checkedPair(
 				!Array.isArray(p.outputs) ||
 				p.inputs.length > 251 ||
 				p.outputs.length > 251 ||
-				!ecc.isXOnlyPoint(unhex(p.jointKey, 32)) ||
+				!tapKeys.ecc.isXOnlyPoint(unhex(p.jointKey, 32)) ||
 				(toAsset
 					? unhex(p.payoutKey!, 33)[0] !== 2 ||
-						!ecc.isPoint(unhex(p.payoutKey!, 33))
+						!tapKeys.ecc.isPoint(unhex(p.payoutKey!, 33))
 					: p.payoutKey !== undefined) ||
 				(p.group !== undefined &&
-					(!toAsset || p.role !== 'giver' || !ecc.isPoint(unhex(p.group, 33))))
+					(!toAsset ||
+						p.role !== 'giver' ||
+						!tapKeys.ecc.isPoint(unhex(p.group, 33))))
 			)
 				throw Error('out of form');
 			return p;

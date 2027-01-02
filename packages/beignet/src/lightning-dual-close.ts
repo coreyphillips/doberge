@@ -1,5 +1,5 @@
-import * as ecc from '@bitcoinerlab/secp256k1';
 import {
+	keys as tapKeys,
 	lightning,
 	proof,
 	tapchannel,
@@ -256,7 +256,7 @@ function readAuthorization(raw: Buffer): {
 		if (encodeAuthorization(a.signatures, a.plainKey).equals(raw)) {
 			const plainKey =
 				a.plainKey === undefined ? undefined : unhex(a.plainKey, 33);
-			if (!plainKey || ecc.isPoint(plainKey))
+			if (!plainKey || tapKeys.ecc.isPoint(plainKey))
 				return {
 					signatures: a.signatures.map((s) => unhex(s, 64)),
 					...(plainKey && { plainKey })

@@ -1,5 +1,7 @@
 import { sha256 as nobleSha256 } from '@noble/hashes/sha256';
+import { isBytes } from '@noble/hashes/utils';
 import { TapError } from '../errors';
+import { BoundedCache } from '../cache';
 import { MssmtErrorCode } from './errors';
 
 export const HASH_SIZE = 32;
@@ -19,19 +21,23 @@ export const checkedAdd = (a: bigint, b: bigint): bigint => {
 };
 
 const checkSum = (sum: bigint): bigint => {
-	if (sum < 0n || sum > U64_MAX) {
+	if (typeof sum !== 'bigint' || sum < 0n || sum > U64_MAX) {
 		throw new TapError(MssmtErrorCode.SumOverflow, `${sum} is not a uint64`);
 	}
 	return sum;
 };
 
-export const checkHash = (b: Uint8Array, what = 'hash'): Buffer => {
-	if (b.length !== HASH_SIZE) {
+const requireHashLength = (b: Uint8Array, what = 'hash'): void => {
+	if (!isBytes(b) || b.length !== HASH_SIZE) {
 		throw new TapError(
 			MssmtErrorCode.InvalidHashLength,
 			`${what}: expected ${HASH_SIZE} bytes, got ${b.length}`
 		);
 	}
+};
+
+export const checkHash = (b: Uint8Array, what = 'hash'): Buffer => {
+	requireHashLength(b, what);
 	return Buffer.from(b);
 };
 
@@ -46,10 +52,25 @@ export const BranchVersion = {
 export type BranchVersion = (typeof BranchVersion)[keyof typeof BranchVersion];
 
 // Reused input buffers for branch hashing, which dominates tree updates.
-const branchBuf = new Uint8Array(HASH_SIZE * 2 + 8);
-const branchView = new DataView(branchBuf.buffer);
-const branchBufV1 = new Uint8Array(HASH_SIZE * 2 + 16);
-const branchViewV1 = new DataView(branchBufV1.buffer);
+const branchBuf = Buffer.alloc(HASH_SIZE * 2 + 8);
+const branchView = new DataView(branchBuf.buffer, branchBuf.byteOffset);
+const branchBufV1 = Buffer.alloc(HASH_SIZE * 2 + 16);
+const branchViewV1 = new DataView(branchBufV1.buffer, branchBufV1.byteOffset);
+
+const branches = new BoundedCache<Uint8Array>(30_000);
+const compacted = new BoundedCache<Uint8Array>(8192);
+
+// The exact bytes to be hashed identify a branch, including its version
+// (72 bytes for V0, 80 for V1). Keep the digest private even on a miss.
+const digest = (bytes: Buffer): Buffer => {
+	const key = bytes.toString('hex');
+	let hash = branches.get(key);
+	if (!hash) {
+		hash = nobleSha256(bytes);
+		branches.set(key, hash);
+	}
+	return Buffer.from(hash);
+};
 
 /** The hash of a V0 branch. */
 export const branchHash = (
@@ -57,11 +78,13 @@ export const branchHash = (
 	right: Uint8Array,
 	sum: bigint
 ): Buffer => {
+	requireHashLength(left, 'left');
+	requireHashLength(right, 'right');
+	checkSum(sum);
 	branchBuf.set(left, 0);
 	branchBuf.set(right, HASH_SIZE);
 	branchView.setBigUint64(HASH_SIZE * 2, sum, false);
-	const d = nobleSha256(branchBuf);
-	return Buffer.from(d.buffer, d.byteOffset, d.byteLength);
+	return digest(branchBuf);
 };
 
 /**
@@ -74,16 +97,19 @@ export const branchHashV1 = (
 	right: Uint8Array,
 	rightSum: bigint
 ): Buffer => {
+	requireHashLength(left, 'left');
+	requireHashLength(right, 'right');
+	checkSum(leftSum);
+	checkSum(rightSum);
 	if (leftSum === 0n && rightSum === 0n) {
 		const above = emptyAbove(left, right);
-		if (above) return above;
+		if (above) return Buffer.from(above);
 	}
 	branchBufV1.set(left, 0);
 	branchViewV1.setBigUint64(HASH_SIZE, leftSum, false);
 	branchBufV1.set(right, HASH_SIZE + 8);
 	branchViewV1.setBigUint64(HASH_SIZE * 2 + 8, rightSum, false);
-	const d = nobleSha256(branchBufV1);
-	return Buffer.from(d.buffer, d.byteOffset, d.byteLength);
+	return digest(branchBufV1);
 };
 
 /** Any node of the tree: everything a parent needs is its hash and sum. */
@@ -258,6 +284,23 @@ export class CompactedLeafNode implements Node {
 		this.version = version;
 		let h = leaf.nodeHash();
 		const sum = leaf.nodeSum();
+		requireHashLength(h, 'leaf');
+		checkSum(sum);
+		const cacheable =
+			Number.isInteger(height) &&
+			height >= 0 &&
+			height <= MAX_TREE_LEVELS &&
+			(version === BranchVersion.V0 || version === BranchVersion.V1);
+		const cacheKey = cacheable
+			? `${height}/${version}/${sum}/${h.toString('hex')}/${this.key.toString('hex')}`
+			: undefined;
+		if (cacheKey !== undefined) {
+			const cached = compacted.get(cacheKey);
+			if (cached) {
+				this.hash = Buffer.from(cached);
+				return;
+			}
+		}
 		for (let i = LAST_BIT_INDEX; i >= height; i--) {
 			const empty = EMPTY_TREE[i + 1].nodeHash();
 			const isLeft = bitIndex(i, this.key) === 0;
@@ -267,11 +310,12 @@ export class CompactedLeafNode implements Node {
 					: branchHashV1(empty, 0n, h, sum);
 			else h = isLeft ? branchHash(h, empty, sum) : branchHash(empty, h, sum);
 		}
-		this.hash = h;
+		if (cacheKey !== undefined) compacted.set(cacheKey, new Uint8Array(h));
+		this.hash = Buffer.from(h);
 	}
 
 	nodeHash(): Buffer {
-		return this.hash;
+		return Buffer.from(this.hash);
 	}
 
 	nodeSum(): bigint {
