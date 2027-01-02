@@ -117,7 +117,6 @@ const paymentsOf = (
 		};
 	const sends = history.of('send');
 	const receives = history.of('receive');
-	const swaps = history.of('swap');
 	const taken = takenPayments(
 		lightningStore(storage, ROWS.lightning),
 		hex(channelId)
@@ -135,7 +134,7 @@ const paymentsOf = (
 	let came = 0n;
 	for (const { id, isOut, hash, units } of payments) {
 		const hashHex = hex(hash);
-		const swap = swaps.find(({ row }) => row.paymentHash === hashHex)?.row;
+		const swap = core.lookSwap?.(hashHex);
 		const lost = swap?.reason === 'SWAP_LOST';
 		const paid =
 			swap?.status === 'done' ||

@@ -411,7 +411,7 @@ export class ActHistory {
 		const shown = acts.slice(0, limit);
 		// A completed swap may later lose its incoming payment on chain.
 		for (const act of shown)
-			if (act.row.kind === 'swap') lookSwap?.(act as KeptAct<SwapAct>);
+			if (act.row.kind === 'swap') lookSwap?.(act.row.paymentHash);
 		return {
 			rows: shown.map(({ row }) => row),
 			next: acts.length > limit ? String(shown[shown.length - 1].number) : null

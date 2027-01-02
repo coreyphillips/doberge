@@ -8,7 +8,7 @@ import {
 import type { KeptAct, SwapAct } from './extension-history';
 import { idOf, satsOf, unitOf, unitsOf } from './extension-params';
 import { within } from './extension-pass';
-import { begunBy, Quotes, serviceOf } from './extension-quotes';
+import { Quotes, serviceOf } from './extension-quotes';
 import {
 	assetIn,
 	everyChannel,
@@ -146,11 +146,15 @@ const formatCrossRate = (
 	fromRate: rfq.FixedPoint,
 	toRate: rfq.FixedPoint
 ): string => {
-	// toUnits / fromUnits = (toRate / fromRate), scaled to 6 decimals.
-	const num = toRate.coefficient * 10n ** BigInt(fromRate.scale) * 1_000_000n;
+	// Keep at least six significant digits when six places would show zero.
+	const num = toRate.coefficient * 10n ** BigInt(fromRate.scale);
 	const den = fromRate.coefficient * 10n ** BigInt(toRate.scale);
-	if (den <= 0n) return '0';
-	return formatRate({ coefficient: num / den, scale: 6 });
+	if (den <= 0n || num <= 0n) throw new AssetRefusal('RATE_TOO_COARSE');
+	const scale =
+		num * 1_000_000n < den
+			? 6 + den.toString().length - num.toString().length
+			: 6;
+	return formatRate({ coefficient: (num * 10n ** BigInt(scale)) / den, scale });
 };
 
 /** Short channel ID that the peer recognizes for an inbound ordinary hop (BOLT 2). */
@@ -293,21 +297,39 @@ class Swaps {
 		this.over = true;
 	}
 
-	acts(): Swap[] {
-		return this.core.history.of<'swap', SwapOwn>('swap');
-	}
+	// Completed swaps remain in history. Index the records once and keep
+	// only pending swaps in the work list for each pass.
+	private indexed = false;
+	private readonly byHash = new Map<string, Swap>();
+	private readonly byId = new Map<string, Swap>();
+	private readonly byKey = new Map<string, Swap>();
+	private readonly pending = new Set<Swap>();
 
-	/** Reconciles all open swaps against the node's payment records (handles restarts and silent completions). */
+	private remember(act: Swap): void {
+		this.byHash.set(act.row.paymentHash, act);
+		this.byId.set(act.row.id, act);
+		if (act.own?.key !== undefined) this.byKey.set(act.own.key, act);
+		if (act.open) this.pending.add(act);
+	}
+	private index(): void {
+		if (this.indexed) return;
+		for (const act of this.core.history.of<'swap', SwapOwn>('swap').reverse())
+			this.remember(act);
+		this.indexed = true;
+	}
+	lookSwap(hash: string): SwapAct | undefined {
+		this.index();
+		const act = this.byHash.get(hash);
+		const node = this.core.node();
+		if (act && node) this.reconcile(node, act);
+		return act?.row;
+	}
 	lookAll(): boolean {
 		const node = this.core.node();
 		if (!node) return false;
-		let open = false;
-		for (const act of this.acts()) {
-			if (!act.open) continue;
-			this.reconcile(node, act);
-			if (act.open) open = true;
-		}
-		return open;
+		this.index();
+		for (const act of this.pending) this.reconcile(node, act);
+		return this.pending.size > 0;
 	}
 
 	/** `POST /swap/quote` */
@@ -357,7 +379,12 @@ class Swaps {
 	}: ExtensionRequest): Promise<AssetExtensionSwap> {
 		this.requireSurface();
 		const quoteId = idOf('quoteId', body.quoteId);
-		const known = begunBy(this.acts(), quoteId, idempotencyKey);
+		this.index();
+		const known =
+			this.byId.get(quoteId) ??
+			(idempotencyKey === undefined
+				? undefined
+				: this.byKey.get(idempotencyKey));
 		if (known) {
 			const node = this.core.node();
 			if (node) this.reconcile(node, known);
@@ -417,6 +444,7 @@ class Swaps {
 			{ key: idempotencyKey },
 			true
 		);
+		this.remember(act);
 		this.leaving.add(act);
 		this.emitSwap(act);
 
@@ -494,7 +522,8 @@ class Swaps {
 	/** `GET /swap?id=` */
 	find({ query }: ExtensionRequest): AssetExtensionSwap {
 		const id = idOf('id', query.get('id'));
-		const act = this.acts().find(({ row }) => row.id === id);
+		this.index();
+		const act = this.byId.get(id);
 		if (!act) throw this.core.history.none('NOT_FOUND');
 		const node = this.core.node();
 		if (node) this.reconcile(node, act);
@@ -584,7 +613,7 @@ class Swaps {
 		if (!this.over && act.open) this.reconcile(node, act);
 	}
 
-	reconcile(node: IAssetNode, act: Swap): void {
+	private reconcile(node: IAssetNode, act: Swap): void {
 		if (this.leaving.has(act) || act.row.status === 'failed') return;
 		const hash = unhex(act.row.paymentHash);
 		const record = node.getPayment(hash);
@@ -631,6 +660,7 @@ class Swaps {
 			},
 			open: false
 		});
+		this.pending.delete(act);
 		if (changed) {
 			this.emitSwap(act);
 			this.core.emit('state', {});
@@ -676,7 +706,7 @@ class Swaps {
 		peerHex: string,
 		assetId: string,
 		side: 'send' | 'receive'
-	): { channelId: Buffer; scid: Buffer; carrier: bigint } {
+	): { channelId: Buffer; scid: Buffer; carrier: bigint; units: bigint } {
 		const target = unhex(assetId);
 		const matching = service
 			.channels()
@@ -686,31 +716,44 @@ class Swaps {
 					ch.state === native.channel.ChannelState.NORMAL &&
 					ch.channelId !== undefined &&
 					ch.assets.some((a) => a.assetId.equals(target))
-			)
-			.sort((a, b) => {
-				const aBal =
-					side === 'send'
-						? a.localAssetBalance - a.reserved
-						: a.remoteAssetBalance;
-				const bBal =
-					side === 'send'
-						? b.localAssetBalance - b.reserved
-						: b.remoteAssetBalance;
-				return aBal > bBal ? -1 : aBal < bBal ? 1 : 0;
-			});
-		const best = matching[0];
-		if (!best?.channelId) throw new AssetRefusal('NO_CHANNEL');
-		const info = node.getAuxiliaryChannelInfo(best.channelId);
-		const scid =
-			info?.kind === 'profile' && info.shortChannelId
-				? Buffer.from(info.shortChannelId)
-				: undefined;
-		if (!scid) throw new AssetRefusal('CHANNEL_SETTLING');
+			);
+		let units = 0n;
+		let best:
+			| { channelId: Buffer; scid: Buffer; dustLimitSatoshis: bigint }
+			| undefined;
+		for (const ch of matching) {
+			if (!ch.channelId) continue;
+			const info = node.getAuxiliaryChannelInfo(ch.channelId);
+			if (info?.kind !== 'profile' || !info.shortChannelId) continue;
+			const available =
+				side === 'send'
+					? service.sendableUnits(ch.channelId)
+					: ch.receivablePayments === 0
+						? 0n
+						: ch.remoteAssetBalance;
+			if (!best || available > units) {
+				best = {
+					channelId: ch.channelId,
+					scid: info.shortChannelId,
+					dustLimitSatoshis: info.dustLimitSatoshis
+				};
+				units = available;
+			}
+		}
+		if (!best)
+			throw new AssetRefusal(
+				matching.length ? 'CHANNEL_SETTLING' : 'NO_CHANNEL'
+			);
 		const carrier = matching.reduce((most, ch) => {
 			const amount = (ch.carrierSatoshis ?? 0n) * 1000n;
 			return amount > most ? amount : most;
-		}, carrierMsat(info!.dustLimitSatoshis));
-		return { channelId: Buffer.from(best.channelId), scid, carrier };
+		}, carrierMsat(best.dustLimitSatoshis));
+		return {
+			channelId: Buffer.from(best.channelId),
+			scid: Buffer.from(best.scid),
+			carrier,
+			units
+		};
 	}
 
 	private async forwardingPolicy(
@@ -805,8 +848,8 @@ class Swaps {
 			to === 'bitcoin'
 				? undefined
 				: this.assetChannel(node, service, peerHex, to, 'receive');
-		const maxOutUnits = fromRow ? BigInt(fromRow.send.maxUnits!) : 0n;
-		const maxInUnits = toRow ? BigInt(toRow.receive.maxUnits!) : 0n;
+		const maxOutUnits = fromAssetCh?.units ?? 0n;
+		const maxInUnits = toAssetCh?.units ?? 0n;
 
 		if (from !== 'bitcoin' && mode === 'gives' && amount > maxOutUnits)
 			throw new AssetRefusal('INSUFFICIENT_OUTBOUND', undefined, {
@@ -974,12 +1017,12 @@ export const swaps: ExtensionPart = {
 	events: ['swap'],
 	attach(core) {
 		const all = new Swaps(core);
-		core.lookSwap = (act): void => {
+		core.lookSwap = (paymentHash): SwapAct | undefined => {
 			try {
-				const node = core.node();
-				if (node) all.reconcile(node, act as Swap);
+				return all.lookSwap(paymentHash);
 			} catch (error) {
 				core.fault(error);
+				return undefined;
 			}
 		};
 		return {

@@ -689,8 +689,10 @@ export interface AssetPaymentQuoteView extends AssetInvoiceQuoteView {
 	/** The channel of each HTLC, in the order they are sent. */
 	channelIds: Buffer[];
 	/**
-	 * The quote each HTLC goes under, in the order they are sent: `quoteId`
-	 * for every one of a payment in one quote. Through a peer that prices no
+	 * The negotiated quote for each HTLC, in send order. On a direct
+	 * payment, pass the separate per-attempt `quoteId` to `payInvoice`.
+	 * On other payments, one quote uses `quoteId` for every HTLC.
+	 * Through a peer that prices no
 	 * more than one channel holds, as a tapd peer does, a payment in parts
 	 * goes under a quote a channel: `quoteId` is then the first part's,
 	 * `assetRate` its rate, `expiresAt` the end of the first quote to end,
@@ -876,6 +878,8 @@ interface InvoiceQuoteRow {
 }
 
 interface PayQuoteRow {
+	/** The negotiated quote, when the same one can back several direct payment attempts. */
+	directQuoteId?: string;
 	invoice: string;
 	asset: { assetId?: string; groupKey?: string };
 	channelId: string;
@@ -4082,6 +4086,15 @@ export class AssetLightningService {
 		return [...limits.values()];
 	}
 
+	/** How many units a single payment can send over this channel now. */
+	sendableUnits(channelId: Buffer): bigint {
+		this.active();
+		const info = this.payments.paymentInfo(channelId);
+		return info && info.state === NORMAL
+			? this.payments.sendableUnits(info)
+			: 0n;
+	}
+
 	/** Notes what a channel looks like now, for the list once the engine drops it. */
 	private remember(info: IAuxiliaryChannelInfo): void {
 		const pending = info.temporaryChannelId;
@@ -5292,7 +5305,10 @@ export class AssetLightningService {
 		// An invoice paid during the wait is refused.
 		this.refusePaid(invoice.paymentHash);
 		const payee = hex(destination);
-		const pinnedPeer = this.payments.directPeerForInvoice(invoice);
+		const pinnedPeer = this.payments.directPeerForInvoice(
+			invoice,
+			params.asset
+		);
 		const matchesChannel = (info: {
 			channelId: Buffer;
 			peerPubkey: string;
@@ -5342,7 +5358,13 @@ export class AssetLightningService {
 				: { maxFeeMsat: params.maxFeeMsat })
 		});
 		const split = quote.parts.length > 1;
-		this.write('pay-quote/' + hex(quote.quoteId), {
+		// The same negotiated quote can back a new direct attempt, but an old
+		// attempt must never become payable by asking for another one.
+		const quoteId = pinnedPeer
+			? Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32)))
+			: quote.quoteId;
+		this.write('pay-quote/' + hex(quoteId), {
+			...(pinnedPeer ? { directQuoteId: hex(quote.quoteId) } : {}),
 			invoice: params.invoice,
 			asset: specifierRow(params.asset),
 			channelId: hex(quote.channelId),
@@ -5368,7 +5390,7 @@ export class AssetLightningService {
 				: {})
 		} satisfies PayQuoteRow);
 		return {
-			quoteId: quote.quoteId,
+			quoteId,
 			paymentHash: quote.paymentHash,
 			peer: quote.peer,
 			channelId: quote.channelId,
@@ -5581,7 +5603,7 @@ export class AssetLightningService {
 							}))
 						}
 					: {}),
-				quoteId: params.quoteId,
+				quoteId: row.directQuoteId ? unhex(row.directQuoteId) : params.quoteId,
 				maxAssetAmount: params.maxAssetAmount,
 				// The one write that precedes the engine call: the try, the
 				// circuit it leaves on, and that it was handed over. A payment

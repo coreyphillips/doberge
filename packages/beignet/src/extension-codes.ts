@@ -75,7 +75,7 @@ export const ASSET_EXTENSION_CODES = {
 	},
 	QUOTE_CHANGED: {
 		status: 409,
-		message: 'More would leave than was agreed to, so nothing was done.'
+		message: 'The amount changed, so ask for a new invoice or quote.'
 	},
 	RATE_TOO_COARSE: {
 		status: 409,

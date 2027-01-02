@@ -1736,6 +1736,7 @@ export interface IAssetRoutingHint {
 /** The invoice the adapter asks the engine to make for an asset payment. */
 export interface IAssetInvoiceRequest {
 	amountMsat: bigint;
+	paymentMetadata?: Buffer;
 	description: string;
 	expiry: number;
 	minFinalCltvExpiry: number;
@@ -1755,6 +1756,7 @@ export interface IAssetPaymentRequest {
 	paymentHash: Buffer;
 	finalCltvExpiry: number;
 	paymentSecret?: Buffer;
+	paymentMetadata?: Buffer;
 	totalMsat?: bigint;
 	assetPayment: IAuxiliaryPayment;
 	/** Pay an invoice of this node itself (`sendPaymentToRoute:toItself`). */
@@ -2320,6 +2322,9 @@ export const createAssetInvoice = (
 			expiry: request.expiry,
 			minFinalCltvExpiry: request.minFinalCltvExpiry,
 			extraRoutingHints: request.routingHints,
+			...(request.paymentMetadata
+				? { paymentMetadata: request.paymentMetadata }
+				: {}),
 			assetInvoice: request.inParts === false ? { inParts: false } : {}
 		});
 	} catch (error) {
@@ -2468,7 +2473,7 @@ export const sendAssetPayment = (
 			request.totalMsat,
 			undefined,
 			undefined,
-			undefined,
+			request.paymentMetadata,
 			{
 				assetPayment: request.assetPayment,
 				...(request.toItself ? { toItself: true } : {})

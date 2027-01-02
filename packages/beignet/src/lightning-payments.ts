@@ -961,6 +961,30 @@ const fail = (message: string): never => {
 	throw new TapError(BeignetLightningErrorCode.Payment, message);
 };
 const peerKey = (peer: string): Buffer => Buffer.from(peer, 'hex');
+// A primary does not know which wallet will pay. Bind the asset and whole
+// units in the signed invoice, independently of the later payment quote.
+// BOLT 11 metadata is returned unchanged in the final hop.
+const DIRECT = Buffer.from('asset-direct-v1');
+const directTerms = (asset: rfq.AssetSpecifier, amount: bigint): Buffer => {
+	const units = Buffer.alloc(8);
+	units.writeBigUInt64BE(amount);
+	return Buffer.concat([DIRECT, asset.assetId ?? asset.groupKey!, units]);
+};
+const directAmount = (
+	invoice: IInvoice,
+	asset: rfq.AssetSpecifier
+): bigint | undefined => {
+	const metadata = invoice.metadata;
+	if (!metadata?.subarray(0, DIRECT.length).equals(DIRECT)) return undefined;
+	const amount = metadata.readBigUInt64BE(metadata.length - 8);
+	if (!amount || !metadata.equals(directTerms(asset, amount)))
+		return refuse(
+			BeignetLightningErrorCode.BadInvoice,
+			'the direct invoice names another asset or amount'
+		);
+	return amount;
+};
+
 /** The platform's own generator, so that no Node built-in is imported. */
 const randomBytes = (length: number): Uint8Array =>
 	globalThis.crypto.getRandomValues(new Uint8Array(length));
@@ -4424,6 +4448,9 @@ export class AssetPayments {
 	): AssetInvoiceResult {
 		const invoice = createAssetInvoice(node, {
 			amountMsat: quote.milliSatoshi,
+			...(row.directPeer
+				? { paymentMetadata: directTerms(params.asset, params.amount) }
+				: {}),
 			description: params.description ?? `Asset payment of ${params.amount}`,
 			expiry,
 			minFinalCltvExpiry: Math.max(
@@ -4642,15 +4669,19 @@ export class AssetPayments {
 	}
 
 	/**
-	 * Returns the payee's pubkey hex when `invoice` names a locally issued
-	 * ReceivePayment quote belonging to that payee, so payment channel selection
-	 * stays pinned to the payee's shared channel(s).
+	 * Pin direct invoices to the payee's shared channels. The primary marks
+	 * its invoices in payment metadata. A wallet names its ReceivePayment
+	 * quote from this primary in its route hint.
 	 */
-	directPeerForInvoice(invoice: IInvoice): string | undefined {
+	directPeerForInvoice(
+		invoice: IInvoice,
+		asset: rfq.AssetSpecifier
+	): string | undefined {
 		const node = this.requireNode();
 		const destination = invoice.payeeNodeKey ?? invoice.recoveredPubkey;
 		if (!destination) return undefined;
 		const payee = destination.toString('hex');
+		if (directAmount(invoice, asset) !== undefined) return payee;
 		for (const path of invoice.routingHints ?? []) {
 			if (
 				path.length !== 1 ||
@@ -4838,7 +4869,23 @@ export class AssetPayments {
 		if (directQuotes.size > 1)
 			fail('Invoice contains ambiguous direct asset quotes');
 		const direct = [...directQuotes.values()][0];
-		if (direct && (route.hops.length !== 1 || routed !== amountMsat))
+		if (
+			direct &&
+			!sameAsset(
+				lightning.quoteAssetSpecifier(
+					rfq.decodeRequest(Buffer.from(direct.request, 'hex'))
+				),
+				params.asset
+			)
+		)
+			return refuse(
+				BeignetLightningErrorCode.BadInvoice,
+				'the direct invoice names another asset'
+			);
+		if (
+			(direct || directAmount(invoice, params.asset) !== undefined) &&
+			(route.hops.length !== 1 || routed !== amountMsat)
+		)
 			fail('Direct asset invoice requires a direct peer route');
 		// The quote this wallet gave for an invoice is spent by the payment
 		// that settled under it, and by nothing else on this side.
@@ -5368,7 +5415,7 @@ export class AssetPayments {
 		};
 		// One HTLC, over each channel in turn, priced by the channel's peer.
 		let failure: unknown;
-		let direct = false;
+		let direct = directAmount(invoice, params.asset) !== undefined;
 		/** A channel lacked the units or a route for the whole payment. */
 		let short = false;
 		/** The route of the whole payment over each channel tried: null for none. */
@@ -5401,6 +5448,12 @@ export class AssetPayments {
 					stored = plan.direct;
 				} else stored = await quoteOf(plan.selected.peerPubkey, plan.routed);
 				const one = this.payQuoteOf(plan, stored);
+				const units = directAmount(plan.invoice, params.asset);
+				if (units !== undefined && one.assetAmount !== units)
+					refuse(
+						BeignetLightningErrorCode.PriceBound,
+						'the price changed, ask for a new direct invoice'
+					);
 				if (one.assetAmount > plan.selected.localAssetBalance) {
 					short = true;
 					refuse(
@@ -5835,7 +5888,7 @@ export class AssetPayments {
 		plan: {
 			invoice: Pick<
 				IInvoice,
-				'paymentHash' | 'minFinalCltvExpiry' | 'paymentSecret'
+				'paymentHash' | 'minFinalCltvExpiry' | 'paymentSecret' | 'metadata'
 			>;
 			amountMsat: bigint;
 			route: IAssetRoute;
@@ -5924,6 +5977,7 @@ export class AssetPayments {
 				paymentHash: plan.invoice.paymentHash,
 				finalCltvExpiry: plan.invoice.minFinalCltvExpiry ?? 18,
 				paymentSecret: plan.invoice.paymentSecret,
+				paymentMetadata: plan.invoice.metadata,
 				totalMsat: plan.amountMsat,
 				assetPayment: prepared.payment,
 				...(toItself ? { toItself: true } : {})

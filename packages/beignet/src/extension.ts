@@ -405,9 +405,13 @@ const attach = (
 	});
 	const claimCoins = (): IClaimCoins | undefined => {
 		if (!node) return undefined;
-		const open = node
-			.listChannels()
-			.filter((row) => row.auxiliary === true && row.state !== 'CLOSED').length;
+		const open = node.listChannels().filter((row) => {
+			if (!row.auxiliary || row.state === 'CLOSED') return false;
+			if (row.state !== 'FORCE_CLOSED') return true;
+			// The node keeps a force-closed row even after recovering its last output.
+			const channel = node!.getAuxiliaryChannelInfo(row.channelId);
+			return channel?.kind !== 'profile' || channel.closeRecovered !== true;
+		}).length;
 		const wished =
 			settings.role === 'primary' ? (readKeepWish(storage)?.channels ?? 0) : 0;
 		const channels = Math.max(wished, open);

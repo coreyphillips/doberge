@@ -365,8 +365,11 @@ export const valueIncomingAssetPayment = (
 		fail(E.InvalidAmount, 'asset payment has no creditable value');
 	// A direct invoice is for a single payment in whole units. Its payer
 	// can have a different, later quote from the one used for the invoice.
-	if (invoice?.directPeer && units < invoice.amount)
-		fail(E.InvalidAmount, 'direct payment carries fewer units than invoiced');
+	if (invoice?.directPeer && units !== invoice.amount)
+		fail(
+			E.InvalidAmount,
+			'direct payment must carry exactly the invoiced units'
+		);
 	if (invoice && params.valueAtDeclared) {
 		const declared = params.declaredMilliSatoshi;
 		if (typeof declared !== 'bigint' || declared <= 0n)
