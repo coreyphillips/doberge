@@ -4,8 +4,7 @@ import { TapError } from 'doberge';
 import type {
 	AssetExtensionHistory,
 	AssetExtensionSend,
-	AssetExtensionSendQuote,
-	AssetExtensionState
+	AssetExtensionSendQuote
 } from '../src/extension';
 import { BeignetLightningErrorCode as E } from '../src/lightning';
 import { engineFits, plain } from './extension-harness';
@@ -28,6 +27,7 @@ import {
 	type Wallet
 } from './extension-payments-fixture';
 import { PAYEE, PEER_PAYEE, TEN_SAT } from './lightning-profile-fixture';
+import { single } from './extension-single';
 
 const HEX = /^[0-9a-f]{64}$/;
 
@@ -65,7 +65,7 @@ describe('sending units, in @doberge/beignet/extension', function () {
 		request: string,
 		more: object = {}
 	): Promise<AssetExtensionSendQuote> =>
-		wallet.post('/send/quote', { request, ...more });
+		wallet.post('/send/quote', { assetId: HELD, request, ...more });
 	const send = (
 		wallet: Wallet,
 		{ quoteId, totalUnits }: { quoteId: string; totalUnits: string },
@@ -80,7 +80,7 @@ describe('sending units, in @doberge/beignet/extension', function () {
 		{ paymentHash }: { paymentHash: string }
 	): Promise<AssetExtensionSend> => wallet.get(lookup(paymentHash));
 	const history = (wallet: Wallet): Promise<AssetExtensionHistory> =>
-		wallet.get('/history');
+		wallet.get(`/history?unit=${HELD}`);
 	/** Ends each payment as soon as it is out. */
 	const endsAtOnce = (wallet: Wallet, preimage?: Buffer): void => {
 		// The answer waits for that end, however busy the machine is.
@@ -208,7 +208,7 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			expect(await quote(wallet, bolt11)).to.include({ expiresAt: ends });
 			wallet.clock.ms = ends;
 			expect(
-				await wallet.refused('/send/quote', { request: bolt11 })
+				await wallet.refused('/send/quote', { assetId: HELD, request: bolt11 })
 			).to.include({ code: 'INVOICE_EXPIRED', status: 400 });
 		});
 
@@ -242,7 +242,7 @@ describe('sending units, in @doberge/beignet/extension', function () {
 				'anything'
 			])
 				expect(
-					await wallet.refused('/send/quote', { request }),
+					await wallet.refused('/send/quote', { assetId: HELD, request }),
 					request
 				).to.deep.equal({
 					code: 'PAYMENT_UNSUPPORTED',
@@ -255,11 +255,13 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			}).bolt11;
 			for (const request of [damaged(bolt11), 'lnbcrt1', mainnet])
 				expect(
-					await wallet.refused('/send/quote', { request }),
+					await wallet.refused('/send/quote', { assetId: HELD, request }),
 					request
 				).to.include({ code: 'BAD_INVOICE', status: 400 });
 			for (const request of [undefined, null, 5, '', '  '])
-				expect(await wallet.refused('/send/quote', { request })).to.include({
+				expect(
+					await wallet.refused('/send/quote', { assetId: HELD, request })
+				).to.include({
 					code: 'INVALID_PARAMS'
 				});
 			expect(askedFor(wallet)).to.deep.equal([]);
@@ -270,7 +272,10 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			const { bolt11 } = invoiceFor(wallet, FACE, 0x41);
 			// The node is the payee.
 			wallet.node.getNodeId = (): string => PAYEE.toString('hex');
-			const refused = await wallet.refused('/send/quote', { request: bolt11 });
+			const refused = await wallet.refused('/send/quote', {
+				assetId: HELD,
+				request: bolt11
+			});
 			expect(refused).to.include({ code: 'OWN_INVOICE', status: 409 });
 			expect(askedFor(wallet)).to.deep.equal([]);
 		});
@@ -290,13 +295,14 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			][]) {
 				const wallet = await up(given);
 				change?.(wallet);
-				const { send: now } = await wallet.get<{ send: { reason: string } }>(
-					'/state'
-				);
+				const { send: now } = await single(wallet);
 				expect(now.reason).to.be.a('string');
 				const { bolt11 } = invoiceFor(wallet, FACE, 0x41);
 				expect(
-					await wallet.refused('/send/quote', { request: bolt11 })
+					await wallet.refused('/send/quote', {
+						assetId: HELD,
+						request: bolt11
+					})
 				).to.include({ code: now.reason });
 				expect(askedFor(wallet)).to.deep.equal([]);
 			}
@@ -318,14 +324,13 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			const { info } = wallet.channel;
 			info.localBalanceMsat -= BigInt(last.carrierSats) * 1000n;
 			info.remoteBalanceMsat += BigInt(last.carrierSats) * 1000n;
-			const { send: now, assetBalance } =
-				await wallet.get<AssetExtensionState>('/state');
+			const { send: now, assetBalance } = await single(wallet);
 			expect(now).to.deep.equal({
 				maxUnits: '0',
 				reason: 'CHANNEL_BITCOIN_SHORT'
 			});
 			expect(assetBalance).to.include({ sendablePayments: 0 });
-			expect(Number(assetBalance!.availableUnits)).to.be.greaterThan(0);
+			expect(Number(assetBalance!.totalUnits)).to.be.greaterThan(0);
 			const before = askedFor(wallet).length;
 			for (const [amount, more] of [
 				[FACE, {}],
@@ -333,6 +338,7 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			] as const)
 				expect(
 					await wallet.refused('/send/quote', {
+						assetId: HELD,
 						request: invoiceFor(wallet, amount, 0x42).bolt11,
 						...more
 					})
@@ -367,6 +373,7 @@ describe('sending units, in @doberge/beignet/extension', function () {
 					const refused = { code: 'NO_ROUTE', status: 409 };
 					expect(
 						await wallet.refused('/send/quote', {
+							assetId: HELD,
 							request: request.bolt11
 						})
 					).to.include(refused);
@@ -389,7 +396,10 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			const { bolt11 } = invoiceFor(wallet, FACE, 0x41, {
 				terms: { cltvExpiryDelta: 2_000 }
 			});
-			const refused = await wallet.refused('/send/quote', { request: bolt11 });
+			const refused = await wallet.refused('/send/quote', {
+				assetId: HELD,
+				request: bolt11
+			});
 			expect(refused).to.include({ code: 'NO_ROUTE', status: 409 });
 			expect(askedFor(wallet)).to.deep.equal([]);
 			expect((await history(wallet)).rows).to.deep.equal([]);
@@ -399,6 +409,7 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			const wallet = await up();
 			const refused = (msat: bigint): ReturnType<Wallet['refused']> =>
 				wallet.refused('/send/quote', {
+					assetId: HELD,
 					request: invoiceFor(wallet, msat, 0x41).bolt11
 				});
 			// A unit for ten sats, and two sats for the way.
@@ -423,6 +434,7 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			const wallet = await up();
 			const refused = (msat: bigint): ReturnType<Wallet['refused']> =>
 				wallet.refused('/send/quote', {
+					assetId: HELD,
 					request: invoiceFor(wallet, msat, 0x41).bolt11
 				});
 			expect(await refused(9_000_000n)).to.include({
@@ -448,6 +460,7 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			const wallet = await up();
 			const refused = (): ReturnType<Wallet['refused']> =>
 				wallet.refused('/send/quote', {
+					assetId: HELD,
 					request: invoiceFor(wallet, FACE, 0x41).bolt11
 				});
 			wallet.primary.refuses = 'primary-short';
@@ -508,15 +521,20 @@ describe('sending units, in @doberge/beignet/extension', function () {
 				ask(wallet, 10_000_000n);
 				const open = invoiceFor(wallet, undefined, 0x41).bolt11;
 				expect(
-					await wallet.refused('/send/quote', { request: open })
+					await wallet.refused('/send/quote', { assetId: HELD, request: open })
 				).to.include({ code: 'AMOUNT_REQUIRED', status: 400 });
 				for (const amountUnits of ['0', '2.5', 25, null])
 					expect(
-						await wallet.refused('/send/quote', { request: open, amountUnits })
+						await wallet.refused('/send/quote', {
+							assetId: HELD,
+							request: open,
+							amountUnits
+						})
 					).to.include({ code: 'INVALID_PARAMS' });
 				const named = invoiceFor(wallet, FACE, 0x42).bolt11;
 				expect(
 					await wallet.refused('/send/quote', {
+						assetId: HELD,
 						request: named,
 						amountUnits: '149'
 					})
@@ -528,7 +546,11 @@ describe('sending units, in @doberge/beignet/extension', function () {
 				const wallet = await up();
 				const { bolt11 } = invoiceFor(wallet, undefined, 0x41);
 				const refused = (): ReturnType<Wallet['refused']> =>
-					wallet.refused('/send/quote', { request: bolt11, amountUnits: '25' });
+					wallet.refused('/send/quote', {
+						assetId: HELD,
+						request: bolt11,
+						amountUnits: '25'
+					});
 				expect(await refused()).to.include({ code: 'PEER_GAVE_NO_PRICE' });
 				ask(wallet, 26n * 100_000_000n);
 				expect(await refused()).to.include({ code: 'RATE_TOO_COARSE' });
@@ -563,8 +585,8 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			});
 			expect(wallet.node.sends).to.have.length(1);
 			expect(told(wallet, 'payment')).to.deep.equal([
-				{ paymentHash, phase: 'sending' },
-				{ paymentHash, phase: 'paid' }
+				{ assetId: HELD, paymentHash, phase: 'sending' },
+				{ assetId: HELD, paymentHash, phase: 'paid' }
 			]);
 			// The figures and the proof stay when the host has dropped its record.
 			wallet.clock.ms += 30 * DAY;
@@ -613,8 +635,8 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			// Nobody asks for it.
 			await wallet.until(() => told(wallet, 'payment').length > 1, 'the word');
 			expect(told(wallet, 'payment')).to.deep.equal([
-				{ paymentHash, phase: 'sending' },
-				{ paymentHash, phase: 'paid' }
+				{ assetId: HELD, paymentHash, phase: 'sending' },
+				{ assetId: HELD, paymentHash, phase: 'paid' }
 			]);
 			expect(await found(wallet, answer)).to.include({ phase: 'paid' });
 		});
@@ -633,8 +655,8 @@ describe('sending units, in @doberge/beignet/extension', function () {
 				(await Promise.all(asked)).map(({ phase }) => phase)
 			).to.deep.equal(['sending', 'paid']);
 			expect(told(wallet, 'payment')).to.deep.equal([
-				{ paymentHash, phase: 'sending' },
-				{ paymentHash, phase: 'paid' }
+				{ assetId: HELD, paymentHash, phase: 'sending' },
+				{ assetId: HELD, paymentHash, phase: 'paid' }
 			]);
 		});
 
@@ -810,7 +832,7 @@ describe('sending units, in @doberge/beignet/extension', function () {
 		): Promise<void> => {
 			const already = { code: 'ALREADY_PAID', status: 409, details: { phase } };
 			expect(
-				await wallet.refused('/send/quote', { request: bolt11 })
+				await wallet.refused('/send/quote', { assetId: HELD, request: bolt11 })
 			).to.deep.include(already);
 			expect(
 				await wallet.refused('/send', {
@@ -872,8 +894,8 @@ describe('sending units, in @doberge/beignet/extension', function () {
 					...told(wallet, 'payment'),
 					...told(next, 'payment')
 				]).to.deep.equal([
-					{ paymentHash, phase: 'sending' },
-					{ paymentHash, phase }
+					{ assetId: HELD, paymentHash, phase: 'sending' },
+					{ assetId: HELD, paymentHash, phase }
 				]);
 				expect(next.node.sends).to.have.length(1);
 				// What came back can be tried again.
@@ -922,16 +944,17 @@ describe('sending units, in @doberge/beignet/extension', function () {
 			await inTheWay(wallet, bolt11, other, 'paid');
 			const next = await restarted(wallet);
 			expect(await found(next, quoted)).to.include(failed);
-			expect(await next.refused('/send/quote', { request: bolt11 })).to.include(
-				{
-					code: 'ALREADY_PAID'
-				}
-			);
+			expect(
+				await next.refused('/send/quote', { assetId: HELD, request: bolt11 })
+			).to.include({
+				code: 'ALREADY_PAID'
+			});
 			expect([
 				...told(wallet, 'payment'),
 				...told(next, 'payment')
 			]).to.deep.equal(
 				['sending', 'uncertain', 'failed'].map((phase) => ({
+					assetId: HELD,
 					paymentHash,
 					phase
 				}))
@@ -947,7 +970,7 @@ describe('sending units, in @doberge/beignet/extension', function () {
 				throw new TapError(E.AlreadyPaid, 'this wallet is paying it');
 			});
 			expect(
-				await wallet.refused('/send/quote', { request: bolt11 })
+				await wallet.refused('/send/quote', { assetId: HELD, request: bolt11 })
 			).to.deep.include({
 				code: 'ALREADY_PAID',
 				details: { phase: 'sending' }

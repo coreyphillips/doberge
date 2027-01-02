@@ -11,9 +11,12 @@ import { BeignetLightningErrorCode } from './lightning-errors';
  * whichever asset.
  */
 export interface AssetConversionLimits {
-	/** The least that a wallet gives for units at once, the fee included, in sats. */
+	/**
+	 * The least that a wallet gives for units at once, the fee included, in
+	 * sats. With 0 it is what the channel itself needs for a trade.
+	 */
 	leastSats: number;
-	/** The most. With 0 here and in `leastSats` no conversion to an asset is made any more. */
+	/** The most. With 0 no conversion to an asset is made any more. */
 	mostSats: number;
 	/**
 	 * The first block in which an asset may have been issued: its height, and

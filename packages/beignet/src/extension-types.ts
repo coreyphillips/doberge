@@ -9,7 +9,7 @@ import type {
 } from './lightning-service';
 import type { LightningStoreBackend } from './lightning-store';
 import type { ActHistory } from './extension-history';
-import type { AssetNames } from './extension-names';
+import type { AssetNames, Offers } from './extension-names';
 import type { AssetExtensionRole, AssetNetwork } from './extension-networks';
 import type { OnChainSends } from './extension-onchain';
 import type { ExtensionSettings } from './extension-options';
@@ -93,6 +93,8 @@ export interface ExtensionCore {
 	host: Host;
 	/** What assets are called. */
 	names: AssetNames;
+	/** Of a wallet: what its primary offers. */
+	offers?: Offers;
 	/** The wallet's acts: each part writes its own through it. */
 	history: ActHistory;
 	/** The switches that begin, by their quote's ID: the host may have none of them yet. */

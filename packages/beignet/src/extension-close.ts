@@ -17,6 +17,7 @@ import {
 } from './extension-codes';
 import { idOf } from './extension-params';
 import { everyChannel, stoppedBy, type Channel } from './extension-reads';
+import { unpaidOf } from './extension-unpaid';
 import type {
 	ExtensionCore,
 	ExtensionHandler,
@@ -196,23 +197,24 @@ class Closes {
 			feeSats: figures?.feeSats ?? null,
 			warnings: reason
 				? []
-				: this.warnings(live, local, figures?.short !== false, count)
+				: this.warnings(live, channel, figures?.short !== false, count)
 		};
 	}
 
 	private warnings(
-		{ service }: Live,
-		local: bigint,
+		{ node, service }: Live,
+		{ row, view }: Channel,
 		short: boolean,
 		payments: number
 	): Warning[] {
-		// A wallet has no other channel for its units and its invoices.
+		const [units] = view?.assets ?? [];
 		const wallet = this.core.settings.role === 'wallet';
-		const unpaid = !wallet
-			? 0
-			: service.invoices().filter(({ status }) => status === 'open').length;
+		const unpaid =
+			wallet && units
+				? unpaidOf(this.core, node, service, hex(units.assetId), row.channelId)
+				: 0;
 		const all: (Warning | false)[] = [
-			wallet && local > 0n && { code: 'UNITS_ON_CHAIN' },
+			wallet && !!units?.local && { code: 'UNITS_ON_CHAIN' },
 			short && { code: 'CLOSE_FEE_SHORT' },
 			unpaid > 0 && { code: 'UNPAID_INVOICES', count: unpaid },
 			payments > 0 && { code: 'PAYMENTS_UNDER_WAY', count: payments }

@@ -30,7 +30,7 @@ import { lifeOf, type Life } from './extension-switch-fixture';
 
 export type Keep = NonNullable<AssetExtensionPrimary['coins']['keep']>;
 export interface Wish {
-	wallets: number;
+	channels: number;
 	sats: number;
 }
 

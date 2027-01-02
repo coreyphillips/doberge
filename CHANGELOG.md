@@ -5,6 +5,41 @@ together under one version.
 
 ## Unreleased
 
+- **One wallet holds several assets, and one primary sells several.** Each asset
+  has a channel of its own with the same primary, beside the wallet's bitcoin, and
+  each is paid, switched and closed while the others go on. An app that uses the
+  extension has to be changed for it
+  ([what the wallet holds](docs/beignet.md#what-the-wallet-holds)):
+  - **`GET /state` has a row for each asset** that the primary offers or the
+    wallet holds: how far it is (`stage`, `progress`), its `balance`, what one
+    payment can carry, and its channels. Beside them are the channels with bitcoin
+    that can switch. `unit`, `channel`, `assetBalance`, `countedElsewhere`,
+    `othersClosing` and `conversion` of the one channel are gone. An ordinary
+    channel is never taken for one of these.
+  - **Every route that acts names its asset.** `POST /send/quote` and
+    `POST /onchain/send/quote` take an `assetId`, `GET /switch` and
+    `POST /switch/quote` take `from` beside `to`, and `GET /history` takes `unit`.
+    One that is missing or not known is refused with the new code `ASSET_UNKNOWN`.
+    The events about a payment, a switch and a send have the `assetId` too.
+  - **A wallet knows its primary's list also while that is away,** and after a
+    restart. `offers` of `/state` says how old it is. A primary that has no assets
+    at all is told from one that is away by the new code `PRIMARY_UNSUPPORTED`.
+  - **`GET /primary` has one line for each asset with nothing to add up:** `can`,
+    the most that it sells and buys in one go now and why not more, and
+    `units.total` and `units.inUse`. `wallets` of an asset is now `channels`, and
+    `walletsSats` and `mostWalletsSats` are `held.sats` and `held.mostSats`.
+    `POST /primary/coins` counts `channels` in the place of `wallets`; what was
+    asked for before stays.
+- **On mainnet a primary sells any number of assets, and a switch has no least
+  amount of its own.** The 100,000 sats are gone, and with them `leastSats` of
+  `GET /info`, of `GET /switch` and of a quote. `SWITCH_BELOW_LIMIT` now says that
+  the wallet has less than the channel must keep and the fee take, and `needs` how
+  much is missing. The most of 1,000,000 sats for one switch stays, and so do the
+  5,000,000 that all wallets hold together, now of all assets. An asset without a
+  price counts there with its whole channels, so that it stops no other.
+- **A fee above a tenth of the amount needs no word of the person's any more.**
+  `SWITCH_FEE_HIGH`, `SEVERAL_CHANNELS` and `ONE_ASSET_ONLY` are gone. The quote
+  says the fee, and an app shows it.
 - **Units that lie on chain can be sent out of the wallet by the extension.**
   After the close of a channel they stayed where they were, unless an app used
   the library itself. `POST /onchain/send/quote` says what it takes to send them

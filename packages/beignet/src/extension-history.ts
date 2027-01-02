@@ -1,7 +1,8 @@
 import type { ClosePhase } from './extension-closing';
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
 import type { AssetExtensionUnit } from './extension-names';
-import { numberOf } from './extension-params';
+import { numberOf, unitOf } from './extension-params';
+import { assetIn, stateOf } from './extension-reads';
 import { ROWS } from './extension-rows';
 import type { SwitchPhase } from './extension-standing';
 import type { ExtensionCore, ExtensionRequest } from './extension-types';
@@ -54,7 +55,8 @@ export interface SwitchAct extends Act {
 	feeSats: number | null;
 	/** What of the fee the units did not cover, on the way back to bitcoin: the wallet's bitcoin in the channel paid it. */
 	feeFromBalanceSats: number | null;
-	/** An asset's ID, or `'bitcoin'`. */
+	/** What the channel held before, and what it holds after it: an asset's ID, or `'bitcoin'`. */
+	from: string | null;
 	to: string;
 	/** What the wallet can be paid right after a switch to an asset. */
 	receiveUnits: string | null;
@@ -126,7 +128,7 @@ export interface ChainSendAct extends Act {
 export type AssetAct =
 	SendAct | ReceiveAct | SwitchAct | CloseAct | ChainSendAct;
 
-/** `GET /history`: the wallet's acts, the one that began last first. */
+/** `GET /history`: the wallet's acts in one unit, the one that began last first. */
 export interface AssetExtensionHistory {
 	rows: (AssetAct & {
 		/** What the asset is called. */
@@ -165,6 +167,9 @@ const read = ({ key, value }: { key: string; value: string }): KeptAct => {
 		if (row.kind === 'switch') {
 			row.feeFromBalanceSats ??= null;
 			row.satPerVbyte ??= null;
+			// It named no asset for one that came to nothing.
+			if (row.to !== 'bitcoin') row.assetId ??= row.to;
+			row.from ??= row.to === 'bitcoin' ? row.assetId : 'bitcoin';
 		}
 		if (row.kind === 'switch' || row.kind === 'close') row.since ??= null;
 		if (number > 0 && typeof row.id === 'string' && row.kind && row.phase)
@@ -262,11 +267,22 @@ export class ActHistory {
 		return true;
 	}
 
+	/** Whether an asset was ever in an act. */
+	knows(assetId: string): boolean {
+		return this.all().some(({ row }) => row.assetId === assetId);
+	}
+
+	/** The acts of one unit: those of an asset, or what moved bitcoin through the module. */
 	page(
+		unit: string,
 		before: number,
 		limit: number
 	): { rows: AssetAct[]; next: string | null } {
-		const acts = this.all().filter(({ number }) => number < before);
+		const acts = this.all().filter(
+			({ number, row }) =>
+				number < before &&
+				(unit === 'bitcoin' ? row.kind === 'switch' : row.assetId === unit)
+		);
 		const shown = acts.slice(0, limit);
 		return {
 			rows: shown.map(({ row }) => row),
@@ -287,15 +303,19 @@ export class ActHistory {
 	}
 }
 
-/** `GET /history?before=&limit=` */
-export const historyOf = (
-	{ history, names, settings }: ExtensionCore,
+/** `GET /history?unit=&before=&limit=` */
+export const historyOf = async (
+	core: ExtensionCore,
 	{ query }: ExtensionRequest
-): AssetExtensionHistory => {
-	const { rows, next } = history.page(
-		numberOf(query, 'before', Number.MAX_SAFE_INTEGER) ?? Infinity,
-		numberOf(query, 'limit', PAGE) ?? PAGE
-	);
+): Promise<AssetExtensionHistory> => {
+	const { history, names, settings } = core;
+	const unit = unitOf(query.get('unit'));
+	const before = numberOf(query, 'before', Number.MAX_SAFE_INTEGER);
+	const limit = numberOf(query, 'limit', PAGE) ?? PAGE;
+	// Before the host has started nobody can say what the wallet holds.
+	if (unit !== 'bitcoin' && !history.knows(unit) && core.service())
+		assetIn(await stateOf(core), unit);
+	const { rows, next } = history.page(unit, before ?? Infinity, limit);
 	return {
 		rows: rows.map((row) => ({
 			...row,

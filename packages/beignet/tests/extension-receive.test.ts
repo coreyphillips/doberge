@@ -29,6 +29,7 @@ import {
 	type Wallet
 } from './extension-payments-fixture';
 import { GROUP } from './lightning-fakes';
+import { single } from './extension-single';
 
 const MINUTES = 60_000;
 const HOURS = 60 * MINUTES;
@@ -78,7 +79,7 @@ describe('receiving units, in @doberge/beignet/extension', function () {
 	): Promise<AssetExtensionReceive> =>
 		wallet.get(`/receive?paymentHash=${paymentHash}`);
 	const history = (wallet: Wallet): Promise<AssetExtensionHistory> =>
-		wallet.get('/history');
+		wallet.get(`/history?unit=${HELD}`);
 	const phases = (wallet: Wallet): string[] =>
 		told(wallet, 'receive').map((data) => (data as { phase: string }).phase);
 	/** The daemon stops before the module has written what just happened. */
@@ -151,9 +152,7 @@ describe('receiving units, in @doberge/beignet/extension', function () {
 				['NO_CHANNEL', {}, { assetId: 'c3'.repeat(32) }]
 			] as [string, Parameters<typeof openWallet>[0], object?][]) {
 				const wallet = await up(given);
-				const { receive: now } = await wallet.get<{
-					receive: { reason: string | null };
-				}>('/state');
+				const { receive: now } = await single(wallet);
 				// What stops every receive, /state says too.
 				if (!body) expect(now.reason).to.equal(code);
 				expect(
@@ -289,13 +288,15 @@ describe('receiving units, in @doberge/beignet/extension', function () {
 
 		it('takes an asset ID and units of 64 bits, as text, and says which of them is wrong', async () => {
 			const wallet = await up();
-			for (const [name, values] of [
+			for (const [name, code, values] of [
 				[
 					'assetId',
+					'ASSET_UNKNOWN',
 					[undefined, null, 5, '', 'c3', `${HELD}00`, 'zz'.repeat(32)]
 				],
 				[
 					'amountUnits',
+					'INVALID_PARAMS',
 					[
 						undefined,
 						null,
@@ -319,10 +320,11 @@ describe('receiving units, in @doberge/beignet/extension', function () {
 						[name]: value
 					});
 					expect(refused, `${name} ${String(value)}`).to.include({
-						code: 'INVALID_PARAMS',
+						code,
 						status: 400
 					});
-					expect(refused.message).to.include(name);
+					if (code === 'INVALID_PARAMS')
+						expect(refused.message).to.include(name);
 				}
 			// What does fit in 64 bits is only more than the channel can take.
 			expect(
@@ -363,7 +365,7 @@ describe('receiving units, in @doberge/beignet/extension', function () {
 				now: START + 3_000
 			});
 			expect(told(wallet, 'receive')).to.deep.equal([
-				{ paymentHash, phase: 'waiting' }
+				{ assetId: HELD, paymentHash, phase: 'waiting' }
 			]);
 		});
 
@@ -507,8 +509,8 @@ describe('receiving units, in @doberge/beignet/extension', function () {
 			wallet.node.emit('block:processed', 121);
 			await new Promise((resolve) => setTimeout(resolve, 40));
 			expect(told(wallet, 'receive')).to.deep.equal([
-				{ paymentHash: asked.paymentHash, phase: 'waiting' },
-				{ paymentHash: asked.paymentHash, phase: 'paid' }
+				{ assetId: HELD, paymentHash: asked.paymentHash, phase: 'waiting' },
+				{ assetId: HELD, paymentHash: asked.paymentHash, phase: 'paid' }
 			]);
 			const [row] = (await history(wallet)).rows;
 			expect(row).to.include({ phase: 'paid', units: '25' });

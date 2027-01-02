@@ -5,7 +5,6 @@ import type {
 	AssetExtensionHistory,
 	AssetExtensionInfo,
 	AssetExtensionOptions,
-	AssetExtensionState,
 	AssetExtensionSwitch,
 	AssetExtensionSwitchCheck
 } from '../src/extension';
@@ -15,14 +14,16 @@ import {
 	allRows,
 	asset,
 	boot,
+	type Booted,
 	engineFits,
+	type FakeChain,
 	hostStore,
 	knownTx,
 	newRows,
 	PRIMARY,
+	switchPath,
 	viewOf,
-	type Booted,
-	type FakeChain
+	wayTo
 } from './extension-harness';
 import {
 	again,
@@ -39,6 +40,7 @@ import {
 	type Wallet
 } from './extension-switch-fixture';
 import { closing, keptClose } from './lightning-close-service-fixture';
+import { single } from './extension-single';
 
 /*
  * What the module says while its chain server does not give what the wallet
@@ -98,10 +100,8 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 	const failing = async (
 		booted: Booted
 	): Promise<AssetExtensionInfo['failing']> => (await info(booted)).failing;
-	const state = (booted: Booted): Promise<AssetExtensionState> =>
-		booted.get<AssetExtensionState>('/state');
 	const newest = async (booted: Booted): Promise<Row> =>
-		(await booted.get<AssetExtensionHistory>('/history')).rows[0];
+		(await booted.get<AssetExtensionHistory>(`/history?unit=${ASSET}`)).rows[0];
 	const block = async (booted: Booted): Promise<void> => {
 		booted.chain.height++;
 		booted.node.emit('block:processed', booted.chain.height);
@@ -272,7 +272,7 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 				await settle();
 				const of = async (): Promise<object[]> => {
 					const { phase, reason, since } = await status(opened, { quoteId });
-					const { conversion } = await state(opened);
+					const { conversion } = await single(opened);
 					const row = (await newest(opened)) as AssetExtensionSwitch & Row;
 					expect(conversion).to.include({ phase, reason, since });
 					expect(row).to.include({ phase, reason, since });
@@ -345,7 +345,7 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 			await settle();
 			// One and a half times the fast estimate.
 			expect(await status(opened, { quoteId })).to.include({ satPerVbyte: 6 });
-			expect((await state(opened)).conversion).to.include({ satPerVbyte: 6 });
+			expect((await single(opened)).conversion).to.include({ satPerVbyte: 6 });
 			expect(await newest(opened)).to.include({ satPerVbyte: 6 });
 			const rows = viewOf(opened.rows);
 			const [[key, value]] = Object.entries(allRows(opened.rows)).filter(
@@ -371,7 +371,7 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 		const check = (
 			opened: Wallet,
 			to: string
-		): Promise<AssetExtensionSwitchCheck> => opened.get(`/switch?to=${to}`);
+		): Promise<AssetExtensionSwitchCheck> => opened.get(switchPath(to));
 
 		it('to an asset does not begin while it could not end, and the primary is not asked', async () => {
 			for (const [on, code] of [
@@ -391,9 +391,10 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 					reason: code,
 					warnings: []
 				});
-				expect(await opened.refused('/switch/quote', { to: ASSET })).to.include(
-					{ code, status: 502 }
-				);
+				expect(await opened.refused('/switch/quote', wayTo(ASSET))).to.include({
+					code,
+					status: 502
+				});
 				expect(opened.standIn.asks).to.deep.equal([]);
 			}
 		});
@@ -406,7 +407,7 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 			chain.proves = false;
 			await block(opened);
 			expect(await check(opened, ASSET)).to.include({ can: true });
-			expect(await opened.refused('/switch/quote', { to: ASSET })).to.include({
+			expect(await opened.refused('/switch/quote', wayTo(ASSET))).to.include({
 				code: 'CHAIN_NO_ANSWER'
 			});
 			expect(opened.standIn.asks).to.deep.equal([]);
@@ -442,7 +443,7 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 			)!.info.state = word;
 		};
 		const closeOf = async (booted: Booted): Promise<AssetExtensionClose> =>
-			(await state(booted)).close!;
+			(await single(booted)).close!;
 		const both = async (
 			booted: Booted,
 			expected: Partial<AssetExtensionClose>
@@ -593,7 +594,7 @@ describe('a chain server that does not do, by @doberge/beignet/extension', funct
 			// Of a channel that is open the engine says no such thing.
 			says(booted, channelId, 'NORMAL');
 			await block(booted);
-			expect(await state(booted)).to.include({ close: null });
+			expect(await single(booted)).to.include({ close: null });
 		});
 	});
 });

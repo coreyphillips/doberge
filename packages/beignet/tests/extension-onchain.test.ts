@@ -5,6 +5,7 @@ import { unwrap } from '../src';
 import type { AssetExtensionHistory } from '../src/extension';
 import {
 	allRows,
+	asset as channelOf,
 	boot,
 	engineFits,
 	newSqliteRows,
@@ -286,6 +287,15 @@ describe('Units on chain are sent to an address', function () {
 				).to.include({ code: 'ADDRESS_ASSET' });
 			});
 
+			it('for another asset of the wallet than the one that is named', async () => {
+				await open();
+				const other = 'c3'.repeat(32);
+				channelOf(sender.app, 2, { assetId: Buffer.from(other, 'hex') });
+				expect(
+					await sender.noQuote(await sender.to(40n), { assetId: other })
+				).to.include({ code: 'ADDRESS_ASSET', status: 409 });
+			});
+
 			it('for more units than can be sent now', async () => {
 				await open();
 				expect(await sender.noQuote(await sender.to(101n))).to.deep.include({
@@ -378,7 +388,10 @@ describe('Units on chain are sent to an address', function () {
 				);
 				try {
 					expect(
-						await starting.refused('/onchain/send/quote', { address: to })
+						await starting.refused('/onchain/send/quote', {
+							assetId: sender.assetId,
+							address: to
+						})
 					).to.include({ code: 'ASSETS_STARTING' });
 				} finally {
 					await starting.stop();
@@ -547,7 +560,12 @@ describe('Units on chain are sent to an address', function () {
 					sender.app.events
 						.filter(({ name }) => name === 'assets:onchain')
 						.map(({ data }) => data)[0]
-				).to.deep.equal({ id: quoteId, quoteId, phase: 'sending' });
+				).to.deep.equal({
+					id: quoteId,
+					quoteId,
+					phase: 'sending',
+					assetId: sender.assetId
+				});
 				expect(
 					sender.app.log.filter(({ level }) => level !== 'info')
 				).to.deep.equal([]);
@@ -891,7 +909,9 @@ describe('Units on chain are sent to an address', function () {
 			const to = await sender.to(40n);
 			const { quoteId } = await sender.sends(to);
 			await sender.finish(quoteId);
-			const { rows } = await sender.app.get<AssetExtensionHistory>('/history');
+			const { rows } = await sender.app.get<AssetExtensionHistory>(
+				`/history?unit=${sender.assetId}`
+			);
 			const [row] = rows as unknown as Record<string, unknown>[];
 			expect(row).to.include({
 				kind: 'onchain',

@@ -25,7 +25,7 @@ import type { AssetLightningService } from './lightning-service';
 import { lightningStore } from './lightning-store';
 
 /*
- * How a switch of the channel stands, by the host's word on it. `/state` and
+ * How a switch of a channel stands, by the host's word on it. `/state` and
  * the routes of a switch both read it here, so they say the same.
  */
 
@@ -44,14 +44,18 @@ export type SwitchPhase =
 	| 'uncertain';
 
 /**
- * `POST /switch/start`, `GET /switch/status` and the `conversion` of
+ * `POST /switch/start`, `GET /switch/status` and the `switch` of a channel in
  * `/state`: a switch, and how it stands. What is not known is null.
  */
 export interface AssetExtensionSwitch {
 	/** The ID of the quote it was begun under. */
 	id: string | null;
+	channelId: string;
 	phase: SwitchPhase;
-	/** An asset's ID, or `'bitcoin'`. */
+	/** The asset it trades. */
+	assetId: string | null;
+	/** What the channel held before, and what it holds after it: an asset's ID, or `'bitcoin'`. */
+	from: string | null;
 	to: string | null;
 	/** What leaves the wallet, the fee included, exactly as agreed. */
 	gives: SwitchAct['gives'];
@@ -119,6 +123,21 @@ const hex = (bytes: Buffer): string => bytes.toString('hex');
 
 export const switchesOf = ({ history }: ExtensionCore): Switch[] =>
 	history.of<'switch', SwitchOwn>('switch');
+/** The newest of each channel, by its ID. None where a row does not read, which the routes of a switch say. */
+export const switchesByChannel = (
+	core: ExtensionCore
+): ReadonlyMap<string, Switch> => {
+	try {
+		return new Map(
+			switchesOf(core)
+				.map((act): [string, Switch] => [act.own.channelId, act])
+				.reverse()
+		);
+	} catch (error) {
+		if (!(error instanceof AssetRefusal)) throw error;
+		return new Map();
+	}
+};
 
 /** Null where it is over: what it traded the host says apart, as far as it is known. */
 const PHASES: Readonly<Record<IConversionStatus['state'], SwitchPhase | null>> =
@@ -345,9 +364,12 @@ export const changeOf = (
 
 export const answerOf = (
 	{ settings }: ExtensionCore,
+	channelId: string,
 	{
 		id,
 		phase,
+		assetId,
+		from,
 		to,
 		gives,
 		gets,
@@ -362,10 +384,13 @@ export const answerOf = (
 		reason,
 		since,
 		at
-	}: Omit<AssetExtensionSwitch, 'now'>
+	}: Omit<AssetExtensionSwitch, 'channelId' | 'now'>
 ): AssetExtensionSwitch => ({
 	id,
+	channelId,
 	phase,
+	assetId,
+	from,
 	to,
 	gives,
 	gets,
@@ -389,13 +414,8 @@ const newestOf = (
 	service: AssetLightningService,
 	channelId: string
 ): Pick<Switch, 'row' | 'open'> | undefined => {
-	let act: Switch | undefined;
-	try {
-		act = switchesOf(core).find(({ own }) => own.channelId === channelId);
-	} catch (error) {
-		// The routes of a switch say so. The engine has its own word on it.
-		if (!(error instanceof AssetRefusal)) throw error;
-	}
+	// Where a row does not read, the engine has its own word on the channel.
+	const act = switchesByChannel(core).get(channelId);
 	if (!act) return undefined;
 	const { row, open = act.open } = changeOf(core, service, act);
 	return { row: { ...act.row, ...row }, open };
@@ -411,14 +431,19 @@ export interface ChannelSwitch {
 export const switchOf = (
 	core: ExtensionCore,
 	service: AssetLightningService,
-	row: Listed
+	row: Listed,
+	/** The asset that the host lists the channel with. */
+	listed?: string
 ): ChannelSwitch => {
-	const { channelId, conversion } = row;
+	const { conversion } = row;
+	const channelId = hex(row.channelId);
 	// It closed as it was before, and shows what it held.
 	if (conversion?.state === 'parent-closed') return {};
-	const own = newestOf(core, service, hex(channelId));
+	const own = newestOf(core, service, channelId);
 	if (own?.open)
-		return own.row.phase === 'done' ? {} : { shown: answerOf(core, own.row) };
+		return own.row.phase === 'done'
+			? {}
+			: { shown: answerOf(core, channelId, own.row) };
 	// The module has none that is open. The engine may.
 	if (!conversion || (PHASES[conversion.state] === null && !conversion.held))
 		return {};
@@ -427,22 +452,24 @@ export const switchOf = (
 	if (status.close && status.close !== 'open') return { decided: true };
 	const phase = phaseOf(status);
 	if (phase === 'done' || phase === 'returned') return {};
-	const to =
-		status.direction === 'to-bitcoin'
-			? 'bitcoin'
-			: status.host?.trade
-				? hex(status.host.trade.assetId)
-				: null;
+	const trade = status.host?.trade;
+	const assetId = trade ? hex(trade.assetId) : (listed ?? null);
+	const back = status.direction === 'to-bitcoin';
+	// Without a direction nobody knows which of the two it held before.
+	const from = status.direction ? (back ? assetId : 'bitcoin') : null;
+	const to = back ? 'bitcoin' : from && assetId;
 	return {
-		shown: answerOf(core, {
+		shown: answerOf(core, channelId, {
 			...NEW_SWITCH,
 			id: status.host ? hex(status.host.quoteId) : null,
 			phase,
+			assetId,
+			from,
 			to,
 			feeSats: null,
 			// A trade is told as the side that asked for it makes it.
-			...(to && status.host?.role === 'taker' && status.host.trade
-				? tradeOf(to, status.host.trade)
+			...(to && trade && status.host?.role === 'taker'
+				? tradeOf(to, trade)
 				: {}),
 			txid: status.candidateTxid ?? null,
 			held: status.held === true,

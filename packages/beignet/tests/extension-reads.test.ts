@@ -5,6 +5,7 @@ import type {
 	AssetExtensionAssets,
 	AssetExtensionInfo,
 	AssetExtensionOptions,
+	AssetExtensionRow,
 	AssetExtensionState,
 	AssetExtensionSwitch
 } from '../src/extension';
@@ -17,6 +18,7 @@ import {
 	engineFits,
 	features,
 	hostStore,
+	ordinary,
 	plain,
 	PRIMARY,
 	unnamed,
@@ -36,7 +38,6 @@ const OTHER = Buffer.alloc(32, 0xc3);
 const STRANGER = '02' + 'ab'.repeat(32);
 const TXID = '7d'.repeat(32);
 const NOW = 1_900_000_000_000;
-const NOTHING = { maxUnits: '0', reason: 'NO_CHANNEL' };
 const none = (reason: string): object => ({ maxUnits: '0', reason });
 const both = (limit: object): object => ({ send: limit, receive: limit });
 
@@ -70,14 +71,76 @@ describe('the reads of @doberge/beignet/extension', function () {
 		running = [];
 	});
 
-	const state = (booted: Booted): Promise<AssetExtensionState> =>
-		booted.get<AssetExtensionState>('/state');
-	/** One that this module has not begun: only the host's word is known. */
+	/** Without what the primary offers: it gives no answer here, which takes the module a while to know. */
+	const state = async (
+		booted: Booted
+	): Promise<Omit<AssetExtensionState, 'offers'>> => {
+		const { offers: _, ...answer } =
+			await booted.get<AssetExtensionState>('/state');
+		return answer;
+	};
+	const EMPTY = { assets: [], bitcoinChannels: [], unknown: [], now: NOW };
+	/** The one row there is. */
+	const row = async (booted: Booted): Promise<AssetExtensionRow> => {
+		const { assets: rows, unknown } = await state(booted);
+		expect(unknown).to.deep.equal([]);
+		expect(rows.map(({ assetId }) => assetId)).to.deep.equal([ASSET]);
+		return rows[0];
+	};
+	/** An open channel with 600 units of this side's and 400 of the other's, as it is shown. */
+	const channelOf = (channelId: string, more: object = {}): object => ({
+		channelId,
+		peer: PRIMARY,
+		state: 'open',
+		held: false,
+		closing: false,
+		sats: null,
+		units: '600',
+		receivableUnits: '400',
+		sendablePayments: null,
+		arriving: null,
+		switch: null,
+		close: null,
+		...more
+	});
+	const balance = (units: string | null): object => ({
+		units,
+		inChannels: units,
+		arriving: '0',
+		onChain: '0',
+		sending: '0',
+		reason: null
+	});
+	/** The row of an asset that is ready, with its channels. */
+	const rowOf = (channels: object[], more: object = {}): object => ({
+		assetId: ASSET,
+		unit: UNIT,
+		offered: null,
+		stage: 'ready',
+		reason: null,
+		progress: null,
+		balance: balance('600'),
+		send: { maxUnits: '600', reason: null },
+		receive: { maxUnits: '400', reason: null },
+		onChain: null,
+		channels,
+		...more
+	});
+	/** This side's bitcoin in a channel of 300,000 sats. */
+	const sats = (own: number): Partial<ChannelRow> => ({
+		localBalanceMsat: 1_000n * BigInt(own),
+		remoteBalanceMsat: 300_000_000n - 1_000n * BigInt(own)
+	});
+	/** A switch that this module has not begun: only the host's word is known. */
 	const known = (
+		channelId: string,
 		more: Partial<AssetExtensionSwitch>
 	): AssetExtensionSwitch => ({
 		id: null,
+		channelId,
 		phase: 'confirming',
+		assetId: null,
+		from: null,
 		to: null,
 		gives: null,
 		gets: null,
@@ -94,26 +157,6 @@ describe('the reads of @doberge/beignet/extension', function () {
 		at: null,
 		now: NOW,
 		...more
-	});
-	const balance = (total: string | null, more: object = {}): object => ({
-		totalUnits: total,
-		availableUnits: total,
-		receivableUnits: total === null ? null : '400',
-		sendablePayments: null,
-		onChainUnits: total === null ? null : '0',
-		countedElsewhere: false,
-		reason: null,
-		...more
-	});
-	/** What `/state` says of units on chain that the wallet has no proof of. */
-	const unproved = (units: string): object => ({
-		assetId: ASSET,
-		unit: UNIT,
-		units,
-		sendableUnits: null,
-		sats: null,
-		confirmations: null,
-		reason: 'RECORDS_UNREADABLE'
 	});
 	/** Units of an asset in the wallet's records on chain, without their proof. */
 	const onChain = async (
@@ -134,108 +177,115 @@ describe('the reads of @doberge/beignet/extension', function () {
 	};
 
 	describe('GET /state', () => {
-		it('says there is no channel, and what lies on chain apart', async () => {
+		it('has no row without a channel, and one for what lies on chain', async () => {
 			const booted = await up();
-			expect(await state(booted)).to.deep.equal({
-				unit: null,
-				channel: null,
-				assetBalance: null,
-				sending: [],
-				arriving: [],
-				onChain: { assets: [], reason: null },
-				...both(NOTHING),
-				othersClosing: 0,
-				conversion: null,
-				close: null,
-				now: NOW
-			});
+			expect(await state(booted)).to.deep.equal(EMPTY);
 			await onChain(booted, ASSET, 70n);
-			expect((await state(booted)).onChain).to.deep.equal({
-				assets: [unproved('70')],
-				reason: null
+			expect(await row(booted)).to.deep.equal({
+				assetId: ASSET,
+				unit: UNIT,
+				offered: null,
+				stage: 'none',
+				reason: null,
+				progress: null,
+				balance: { ...balance('70'), inChannels: '0', onChain: '70' },
+				...both(none('NO_CHANNEL')),
+				// The wallet has no proof of it.
+				onChain: {
+					sendableUnits: null,
+					sats: null,
+					confirmations: null,
+					reason: 'RECORDS_UNREADABLE'
+				},
+				channels: []
 			});
 		});
 
-		it('says bitcoin of the bitcoin channel with the primary, and of no other', async () => {
+		it('has the bitcoin channels with the primary that can switch, the one with the most first, and no other', async () => {
 			const booted = await up();
 			plain(booted, 1, { peerPubkey: STRANGER });
-			expect(await state(booted)).to.deep.include({
-				unit: null,
-				channel: null,
-				...both(NOTHING)
+			ordinary(booted, 2);
+			expect(await state(booted)).to.deep.equal(EMPTY);
+			const few = plain(booted, 3, sats(10_000));
+			const most = plain(booted, 4, sats(20_000));
+			const bitcoin = (channelId: string, own: number): object =>
+				channelOf(channelId, {
+					sats: own,
+					units: null,
+					receivableUnits: null
+				});
+			expect(await state(booted)).to.deep.equal({
+				...EMPTY,
+				bitcoinChannels: [bitcoin(most, 20_000), bitcoin(few, 10_000)]
 			});
-			const channelId = plain(booted, 2);
-			const single = {
-				unit: 'bitcoin',
-				channel: { channelId, state: 'open', held: false, closing: false },
-				assetBalance: null,
-				sending: [],
-				arriving: [],
-				onChain: { assets: [], reason: null },
-				...both(NOTHING),
-				othersClosing: 0,
-				conversion: null,
-				close: null,
-				now: NOW
-			};
-			expect(await state(booted)).to.deep.equal(single);
-			// One of two is not picked by a guess, unless the other closes.
-			plain(booted, 3);
-			expect(await state(booted)).to.deep.equal({ ...single, channel: null });
-			booted.channels[2].state = 'NEGOTIATING_CLOSING';
-			expect(await state(booted)).to.deep.equal(single);
-			booted.channels[1].state = 'CLOSED';
-			expect((await state(booted)).channel).to.include({ state: 'closing' });
-			booted.channels[2].state = 'CLOSED';
-			expect(await state(booted)).to.include({ unit: null, channel: null });
+			// One that closes can switch no more, and is gone once it has closed:
+			// the wallet shows by itself what it gave back.
+			booted.channels[3].state = 'NEGOTIATING_CLOSING';
+			expect((await state(booted)).bitcoinChannels).to.deep.equal([
+				bitcoin(few, 10_000),
+				{ ...bitcoin(most, 20_000), state: 'closing', closing: true }
+			]);
+			booted.channels[3].state = 'CLOSED';
+			booted.channels[2].state = 'FORCE_CLOSED';
+			expect(await state(booted)).to.deep.equal(EMPTY);
 		});
 
-		it('has the units of the asset channel, and what one payment can carry', async () => {
+		it("has the units of an asset's channel, and what one payment can carry", async () => {
 			const booted = await up();
-			// The bitcoin channel beside it does not count.
-			plain(booted, 1);
-			const channelId = asset(booted, 2);
+			// The bitcoin channel beside it is none of its own.
+			const beside = plain(booted, 1);
+			const channelId = asset(booted, 2, { row: sats(6_550) });
 			await onChain(booted, ASSET, 70n);
-			expect(await state(booted)).to.deep.equal({
-				unit: UNIT,
-				channel: { channelId, state: 'open', held: false, closing: false },
-				// How many payments its bitcoin carries, the engine does not say.
-				assetBalance: balance('600', { onChainUnits: '70' }),
-				sending: [],
-				arriving: [],
-				onChain: { assets: [unproved('70')], reason: null },
-				send: { maxUnits: '600', reason: null },
-				receive: { maxUnits: '400', reason: null },
-				othersClosing: 0,
-				conversion: null,
-				close: null,
-				now: NOW
-			});
+			const { assets: rows, bitcoinChannels } = await state(booted);
+			expect(rows).to.deep.equal([
+				{
+					assetId: ASSET,
+					unit: UNIT,
+					offered: null,
+					stage: 'ready',
+					reason: null,
+					progress: null,
+					balance: { ...balance('670'), inChannels: '600', onChain: '70' },
+					send: { maxUnits: '600', reason: null },
+					receive: { maxUnits: '400', reason: null },
+					onChain: {
+						sendableUnits: null,
+						sats: null,
+						confirmations: null,
+						reason: 'RECORDS_UNREADABLE'
+					},
+					// How many payments its bitcoin carries, the engine does not say.
+					channels: [channelOf(channelId, { sats: 6_550 })]
+				}
+			]);
+			expect(bitcoinChannels.map((each) => each.channelId)).to.deep.equal([
+				beside
+			]);
 		});
 
 		it('has them for an asset of a group too', async () => {
 			const booted = await up();
 			asset(booted, 2, { group: GROUP });
-			expect(await state(booted)).to.deep.include({
+			expect(await row(booted)).to.deep.include({
 				unit: UNIT,
 				send: { maxUnits: '600', reason: null },
 				receive: { maxUnits: '400', reason: null }
 			});
 		});
 
-		it('takes off what payments have set aside', async () => {
+		it('sends nothing of what payments have set aside', async () => {
 			const booted = await up();
 			asset(booted, 2);
 			const real = AssetLightningService.prototype.channels;
 			AssetLightningService.prototype.channels = function (
 				this: never
 			): ReturnType<typeof real> {
-				return real.call(this).map((view) => ({ ...view, reserved: 250n }));
+				return real.call(this).map((view) => ({ ...view, reserved: 600n }));
 			};
 			try {
-				expect((await state(booted)).assetBalance).to.include({
-					totalUnits: '600',
-					availableUnits: '350'
+				expect(await row(booted)).to.deep.include({
+					balance: balance('600'),
+					send: none('INSUFFICIENT_OUTBOUND')
 				});
 			} finally {
 				AssetLightningService.prototype.channels = real;
@@ -271,11 +321,11 @@ describe('the reads of @doberge/beignet/extension', function () {
 			it(`says why nothing can move when ${name}`, async () => {
 				const booted = await up();
 				asset(booted, 2, given as never);
-				const answer = await state(booted);
-				expect(answer).to.deep.include({ unit: UNIT });
+				const answer = await row(booted);
+				expect(answer).to.include({ stage: 'ready', reason: null });
 				expect(answer.send.reason).to.equal(send);
 				expect(answer.receive.reason).to.equal(receive);
-				expect(answer.assetBalance?.sendablePayments).to.equal(
+				expect(answer.channels[0].sendablePayments).to.equal(
 					send === 'CHANNEL_BITCOIN_SHORT' ? 0 : null
 				);
 				expect(answer.send.maxUnits === '0').to.equal(send !== null);
@@ -302,10 +352,10 @@ describe('the reads of @doberge/beignet/extension', function () {
 				});
 				const all = { maxUnits: '600', reason: null };
 				for (let left = count; left >= 0; left--) {
-					const { assetBalance, send, receive } = await state(booted);
-					expect(assetBalance).to.include({
+					const { channels, send, receive } = await row(booted);
+					expect(channels[0]).to.include({
 						sendablePayments: left,
-						availableUnits: '600'
+						units: '600'
 					});
 					expect(send).to.deep.equal(
 						left ? all : none('CHANNEL_BITCOIN_SHORT')
@@ -314,8 +364,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 					if (left) carried(booted, true);
 				}
 				carried(booted, false);
-				const { assetBalance, send } = await state(booted);
-				expect(assetBalance).to.include({ sendablePayments: 1 });
+				const { channels, send } = await row(booted);
+				expect(channels[0]).to.include({ sendablePayments: 1 });
 				expect(send).to.deep.equal(all);
 			});
 
@@ -332,7 +382,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 						row: { feeratePerKw: 253 },
 						...theirs
 					});
-					expect((await state(booted)).receive, String(has)).to.deep.equal(
+					expect((await row(booted)).receive, String(has)).to.deep.equal(
 						short
 							? none('PEER_CHANNEL_BITCOIN_SHORT')
 							: { maxUnits: '400', reason: null }
@@ -353,7 +403,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 				});
 				const one = theirs.theirs ? 3 : 1;
 				const count = async (): Promise<unknown> =>
-					(await state(booted)).assetBalance?.sendablePayments;
+					(await row(booted)).channels[0].sendablePayments;
 				expect(await count()).to.equal(one);
 				const { htlcs } = booted.node.channels[0].state as {
 					htlcs: Map<string, object>;
@@ -379,12 +429,12 @@ describe('the reads of @doberge/beignet/extension', function () {
 				return real.call(this).map((view) => ({ ...view, ...says }));
 			};
 			try {
-				const open = await state(booted);
-				expect(open.assetBalance).to.include({ sendablePayments: 3 });
+				const open = await row(booted);
+				expect(open.channels[0]).to.include({ sendablePayments: 3 });
 				expect(open.send.reason).to.equal(null);
 				expect(open.receive.reason).to.equal(null);
 				Object.assign(says, { sendablePayments: 0, receivablePayments: 0 });
-				expect(await state(booted)).to.deep.include({
+				expect(await row(booted)).to.deep.include({
 					send: none('CHANNEL_BITCOIN_SHORT'),
 					receive: none('PEER_CHANNEL_BITCOIN_SHORT')
 				});
@@ -403,7 +453,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 				return real.call(this).map((limit) => ({ ...limit, maxSend: 0n }));
 			};
 			try {
-				expect((await state(booted)).send).to.deep.equal(
+				expect((await row(booted)).send).to.deep.equal(
 					none('CHANNEL_PAYMENTS_FULL')
 				);
 			} finally {
@@ -411,16 +461,14 @@ describe('the reads of @doberge/beignet/extension', function () {
 			}
 		});
 
-		it('keeps the units in sight while the primary is away or the channel gets ready', async () => {
+		it('keeps an asset ready, with its units, while the primary is away or the channel gets ready', async () => {
 			const booted = await up({}, { online: false });
 			const channelId = asset(booted, 2);
-			expect(await state(booted)).to.deep.include({
-				unit: UNIT,
-				...both(none('PEER_UNREACHABLE'))
-			});
-			expect((await state(booted)).assetBalance).to.include({
-				totalUnits: '600',
-				availableUnits: '600'
+			const ready = { stage: 'ready', reason: null, balance: balance('600') };
+			expect(await row(booted)).to.deep.include({
+				...ready,
+				...both(none('PEER_UNREACHABLE')),
+				channels: [channelOf(channelId)]
 			});
 			booted.node.peers.push({ pubkey: PRIMARY, remoteInit: {} } as never);
 			for (const word of [
@@ -429,10 +477,10 @@ describe('the reads of @doberge/beignet/extension', function () {
 				'SPLICING'
 			]) {
 				Object.assign(booted.node.channels[0].info, { state: word });
-				expect(await state(booted)).to.deep.include({
-					channel: { channelId, state: 'waiting', held: false, closing: false },
-					assetBalance: balance('600'),
-					...both(none('CHANNEL_SETTLING'))
+				expect(await row(booted)).to.deep.include({
+					...ready,
+					...both(none('CHANNEL_SETTLING')),
+					channels: [channelOf(channelId, { state: 'waiting' })]
 				});
 			}
 			// Open by its state, and not one the host makes a payment over.
@@ -440,16 +488,17 @@ describe('the reads of @doberge/beignet/extension', function () {
 			const { paymentLimits } = AssetLightningService.prototype;
 			AssetLightningService.prototype.paymentLimits = (): never[] => [];
 			try {
-				expect(await state(booted)).to.deep.include({
-					channel: { channelId, state: 'open', held: false, closing: false },
-					...both(none('CHANNEL_SETTLING'))
+				expect(await row(booted)).to.deep.include({
+					...ready,
+					...both(none('CHANNEL_SETTLING')),
+					channels: [channelOf(channelId)]
 				});
 			} finally {
 				AssetLightningService.prototype.paymentLimits = paymentLimits;
 			}
 		});
 
-		it('does not say there is no channel when it cannot tell which one is meant', async () => {
+		it('takes no channel for one with the primary while nobody says who that is, and shows those of an asset', async () => {
 			for (const primaryPeer of [
 				undefined,
 				(): never => {
@@ -457,23 +506,33 @@ describe('the reads of @doberge/beignet/extension', function () {
 				}
 			]) {
 				const booted = await up({ primaryPeer });
-				expect(await state(booted)).to.deep.include(both(NOTHING));
 				plain(booted, 1);
-				expect(await state(booted)).to.deep.include({
-					unit: null,
-					channel: null,
-					...both({ maxUnits: null, reason: 'NO_PRIMARY' })
+				expect(await booted.get('/state')).to.deep.equal({
+					...EMPTY,
+					offers: { at: null, reason: 'NO_PRIMARY' }
 				});
-				booted.channels[0].state = 'SHUTTING_DOWN';
-				expect(await state(booted)).to.deep.include(both(NOTHING));
+				asset(booted, 2);
+				expect(await row(booted)).to.include({ stage: 'ready' });
 			}
-			// A primary has many, and none of them is its one channel.
+		});
+
+		it('has the channels of all the wallets of a primary', async () => {
 			const booted = await up({ role: 'primary', primaryPeer: undefined });
-			plain(booted, 1);
-			expect(await state(booted)).to.deep.include({
-				unit: null,
-				...both(NOTHING)
-			});
+			const ids = [
+				plain(booted, 1, { ...sats(20_000), peerPubkey: STRANGER }),
+				plain(booted, 2, sats(10_000))
+			];
+			asset(booted, 3, { info: { peerPubkey: STRANGER } });
+			asset(booted, 4, { units: [1n, 2n] });
+			const answer = await booted.get<AssetExtensionState>('/state');
+			expect(answer.offers).to.equal(null);
+			expect(
+				answer.bitcoinChannels.map(({ channelId }) => channelId)
+			).to.deep.equal(ids);
+			const [{ balance: sum, channels }, ...more] = answer.assets;
+			expect(more).to.deep.equal([]);
+			expect(sum).to.deep.equal(balance('601'));
+			expect(channels).to.have.length(2);
 		});
 
 		it("has a word for each of the engine's channel states", async () => {
@@ -488,7 +547,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 				])
 			].sort()) {
 				booted.channels[0].state = word as ChannelRow['state'];
-				const { channel } = await state(booted);
+				const [channel] = (await state(booted)).bitcoinChannels;
 				(said[channel?.state ?? 'none'] ??= []).push(word);
 			}
 			expect(said).to.deep.equal({
@@ -524,52 +583,73 @@ describe('the reads of @doberge/beignet/extension', function () {
 					info: { state: word },
 					row: { state: word, conversion: { state: 'adopted', held: true } }
 				});
-				expect(await state(booted)).to.deep.equal({
-					unit: UNIT,
-					channel: { channelId, state: 'waiting', held: true, closing: false },
-					assetBalance: balance('600', {
-						availableUnits: '0',
-						receivableUnits: '0'
-					}),
-					sending: [],
-					arriving: [],
-					onChain: { assets: [], reason: null },
-					...both(none('CHANNEL_HELD')),
-					othersClosing: 0,
-					// Its block has left the chain. The hold stays, also when it is back.
-					conversion: known({ phase: 'uncertain', held: true }),
-					close: null,
-					now: NOW
-				});
+				expect(await row(booted)).to.deep.equal(
+					rowOf(
+						[
+							channelOf(channelId, {
+								state: 'waiting',
+								held: true,
+								receivableUnits: '0',
+								// Its block has left the chain. The hold stays, also when it is
+								// back. Without a direction nobody knows what it held before.
+								switch: known(channelId, {
+									phase: 'uncertain',
+									assetId: ASSET,
+									held: true
+								})
+							})
+						],
+						{
+							stage: 'wrong',
+							reason: 'CHANNEL_HELD',
+							...both(none('CHANNEL_HELD'))
+						}
+					)
+				);
 			}
-			// A bitcoin channel can be held as well: its row alone says so.
+			// One that holds bitcoin can be held as well: its row alone says so.
 			const booted = await up();
 			plain(booted, 1, {
 				state: 'ERRORED',
 				conversion: { state: 'adopted', held: true }
 			});
-			expect(await state(booted)).to.deep.include({
-				unit: 'bitcoin',
-				...both(none('CHANNEL_HELD'))
+			const { unknown, ...others } = await state(booted);
+			expect(others).to.deep.equal({
+				assets: [],
+				bitcoinChannels: [],
+				now: NOW
 			});
+			expect(unknown).to.have.nested.property('0.held', true);
 		});
 
 		it('says a channel has failed, and not that it has no bitcoin', async () => {
 			const booted = await up();
 			// The engine lists no bitcoin of a channel whose data it lost.
-			asset(booted, 2, { info: { state: 'ERRORED', localBalanceMsat: 0n } });
-			const answer = await state(booted);
-			expect(answer.channel).to.include({ state: 'failed', held: false });
-			expect(answer.assetBalance).to.deep.equal(
-				balance('600', { availableUnits: '0', receivableUnits: '0' })
+			const channelId = asset(booted, 2, {
+				info: { state: 'ERRORED', localBalanceMsat: 0n },
+				row: { localBalanceMsat: 0n, remoteBalanceMsat: 0n }
+			});
+			expect(await row(booted)).to.deep.equal(
+				rowOf(
+					[channelOf(channelId, { state: 'failed', receivableUnits: '0' })],
+					{
+						stage: 'wrong',
+						reason: 'CHANNEL_FAILED',
+						...both(none('CHANNEL_FAILED'))
+					}
+				)
 			);
-			expect(answer).to.deep.include(both(none('CHANNEL_FAILED')));
 		});
 
-		it('says a channel closes, until its units are all back on chain', async () => {
+		it('says that an asset closes, until its units are all back on chain', async () => {
 			const booted = await up();
 			const channelId = asset(booted, 2);
 			const { info } = booted.node.channels[0];
+			const closing = {
+				stage: 'closing',
+				reason: null,
+				...both(none('CHANNEL_CLOSING'))
+			};
 			for (const word of [
 				'SHUTTING_DOWN',
 				'NEGOTIATING_CLOSING',
@@ -577,74 +657,54 @@ describe('the reads of @doberge/beignet/extension', function () {
 			] as const) {
 				Object.assign(info, { state: word });
 				booted.channels[0].state = word;
-				expect(await state(booted)).to.deep.include({
-					unit: UNIT,
-					channel: { channelId, state: 'closing', held: false, closing: true },
-					assetBalance: balance('600', {
-						availableUnits: '0',
-						receivableUnits: '0',
-						countedElsewhere: true
-					}),
-					...both(none('CHANNEL_CLOSING')),
-					othersClosing: 0
+				const answer = await row(booted);
+				expect(answer, word).to.deep.include(closing);
+				expect(answer.progress).to.include({ step: 'closing' });
+				expect(answer.balance).to.include({ units: '600', arriving: '600' });
+				expect(answer.channels).to.have.length(1);
+				expect(answer.channels[0]).to.include({
+					channelId,
+					state: 'closing',
+					closing: true,
+					// What it had.
+					units: '600',
+					receivableUnits: '0'
 				});
 			}
-			// A bitcoin channel beside it is not what holds the wallet's units.
-			plain(booted, 1);
-			expect((await state(booted)).channel).to.include({ channelId });
-			booted.channels.pop();
 			// The engine keeps the row of a closed channel for good.
 			Object.assign(info, { closeRecovered: true });
 			await onChain(booted, ASSET, 600n);
-			expect(await state(booted)).to.deep.include({
-				unit: null,
-				channel: null,
-				assetBalance: null,
-				sending: [],
-				arriving: [],
-				onChain: { assets: [unproved('600')], reason: null },
-				...both(NOTHING)
+			expect(await row(booted)).to.deep.include({
+				stage: 'none',
+				progress: null,
+				balance: { ...balance('600'), inChannels: '0', onChain: '600' },
+				...both(none('NO_CHANNEL')),
+				channels: []
 			});
 		});
 
 		describe('of a channel without units', () => {
 			/** The wallet has spent them all, and then the channel ended as `state`. */
-			const ended = (
-				booted: Booted,
-				word: 'CLOSED' | 'FORCE_CLOSED'
-			): { channelId: string; closing: object } => {
-				const channelId = asset(booted, 2, {
+			const ended = (booted: Booted, word: 'CLOSED' | 'FORCE_CLOSED'): string =>
+				asset(booted, 2, {
 					units: [0n, 1000n],
 					info: { state: word },
 					row: { state: word }
 				});
-				return {
-					channelId,
-					closing: {
-						unit: UNIT,
-						channel: {
-							channelId,
-							state: 'closing',
-							held: false,
-							closing: true
-						},
-						assetBalance: balance('0', {
-							receivableUnits: '0',
-							countedElsewhere: true
-						}),
-						sending: [],
-						arriving: [],
-						...both(none('CHANNEL_CLOSING')),
-						othersClosing: 0
-					}
-				};
+			const closes = async (booted: Booted): Promise<void> => {
+				const answer = await row(booted);
+				expect(answer).to.deep.include({
+					stage: 'closing',
+					...both(none('CHANNEL_CLOSING'))
+				});
+				expect(answer.balance).to.include({ units: '0', arriving: '0' });
+				expect(answer.channels[0]).to.include({ units: '0', arriving: null });
 			};
-			const over = { unit: null, channel: null, othersClosing: 0 };
 
 			it('says it closes, until its bitcoin is out of it', async () => {
 				const booted = await up();
-				const { channelId, closing } = ended(booted, 'FORCE_CLOSED');
-				expect(await state(booted)).to.deep.include(closing);
+				const channelId = ended(booted, 'FORCE_CLOSED');
+				await closes(booted);
 				// The engine's word on the wallet's output of the commitment. It has
 				// none after a restart, until it has read the chain again.
 				let payoutSpent: boolean | undefined;
@@ -654,73 +714,87 @@ describe('the reads of @doberge/beignet/extension', function () {
 							? { funded: true, payoutSpent }
 							: undefined
 				});
-				expect(await state(booted)).to.deep.include(closing);
+				await closes(booted);
 				payoutSpent = false;
-				expect(await state(booted)).to.deep.include(closing);
+				await closes(booted);
 				payoutSpent = true;
-				expect(await state(booted)).to.deep.include(over);
+				expect(await state(booted)).to.deep.equal(EMPTY);
 				payoutSpent = undefined;
 				// What it has on record, six blocks deep.
 				Object.assign(booted.node.channels[0].info, { closeRecovered: true });
-				expect(await state(booted)).to.deep.include(over);
+				expect(await state(booted)).to.deep.equal(EMPTY);
 			});
 
 			it('says one that both sides closed does, until the host has taken the close in', async () => {
 				const booted = await up();
-				const { channelId, closing } = ended(booted, 'CLOSED');
-				expect(await state(booted)).to.deep.include(closing);
+				const channelId = ended(booted, 'CLOSED');
+				await closes(booted);
 				takenIn(hostStore(booted.rows), channelId, '01'.repeat(32), TXID);
-				expect(await state(booted)).to.deep.include(over);
-			});
-
-			it('is about the open channel beside it, and counts it', async () => {
-				const booted = await up();
-				ended(booted, 'FORCE_CLOSED');
-				const channelId = plain(booted, 3);
-				const answer = await state(booted);
-				expect(answer.channel).to.include({ channelId, state: 'open' });
-				expect(answer).to.include({ unit: 'bitcoin', othersClosing: 1 });
+				expect(await state(booted)).to.deep.equal(EMPTY);
 			});
 		});
 
-		it('is about the live channel while another one closes', async () => {
+		it('goes by the live channel of an asset while another one closes, and has both', async () => {
 			const booted = await up();
-			asset(booted, 2, { info: { state: 'FORCE_CLOSED' } });
-			const channelId = asset(booted, 3, { units: [10n, 20n] });
-			const answer = await state(booted);
-			expect(answer.channel).to.include({ channelId, state: 'open' });
-			expect(answer.assetBalance).to.include({ totalUnits: '10' });
-			// The units of the other one are not in it, so that there is one is said.
-			expect(answer.othersClosing).to.equal(1);
+			const old = asset(booted, 2, { info: { state: 'FORCE_CLOSED' } });
+			const live = asset(booted, 3, { units: [10n, 20n] });
+			const answer = await row(booted);
+			expect(answer).to.deep.include({
+				stage: 'ready',
+				progress: null,
+				send: { maxUnits: '10', reason: null },
+				receive: { maxUnits: '20', reason: null }
+			});
+			expect(answer.balance).to.include({
+				units: '610',
+				inChannels: '10',
+				arriving: '600'
+			});
+			expect(answer.channels.map(({ channelId }) => channelId)).to.deep.equal([
+				live,
+				old
+			]);
 		});
 
-		it('gives no sum of several asset channels', async () => {
+		it('adds up two channels of one asset', async () => {
 			const booted = await up();
-			asset(booted, 2);
-			asset(booted, 3);
-			expect(await state(booted)).to.deep.equal({
-				unit: null,
-				channel: null,
-				assetBalance: null,
-				sending: [],
-				arriving: [],
-				onChain: { assets: [], reason: null },
-				...both({ maxUnits: null, reason: 'SEVERAL_CHANNELS' }),
-				othersClosing: 0,
-				conversion: null,
-				close: null,
-				now: NOW
+			asset(booted, 2, { row: sats(1_000) });
+			asset(booted, 3, { units: [10n, 20n], row: sats(2_000) });
+			const answer = await row(booted);
+			expect(answer).to.deep.include({
+				stage: 'ready',
+				balance: balance('610'),
+				// One payment goes out over both, and comes in over one of them.
+				send: { maxUnits: '610', reason: null },
+				receive: { maxUnits: '400', reason: null }
 			});
+			expect(answer.channels.map(({ sats: own }) => own)).to.deep.equal([
+				2_000, 1_000
+			]);
 			for (const { info } of booted.node.channels)
 				Object.assign(info, { state: 'FORCE_CLOSED' });
-			expect(await state(booted)).to.deep.include({
-				channel: null,
-				...both({ maxUnits: null, reason: 'SEVERAL_CHANNELS' }),
-				othersClosing: 2
-			});
+			const closed = await row(booted);
+			expect(closed).to.include({ stage: 'closing' });
+			expect(closed.balance).to.include({ units: '610', arriving: '610' });
 		});
 
-		it('says so when it cannot read what the channel holds, and never bitcoin or 0', async () => {
+		it('goes by whichever of two channels has something to send, or room', async () => {
+			const booted = await up();
+			asset(booted, 2, { units: [0n, 400n], row: sats(2_000) });
+			asset(booted, 3, { units: [600n, 0n], row: sats(1_000) });
+			const answer = await row(booted);
+			expect(answer).to.deep.include({
+				balance: balance('600'),
+				send: { maxUnits: '600', reason: null },
+				receive: { maxUnits: '400', reason: null }
+			});
+			expect(answer.channels.map(({ units }) => units)).to.deep.equal([
+				'0',
+				'600'
+			]);
+		});
+
+		it('says so when it cannot read what a channel holds, and never bitcoin or 0', async () => {
 			for (const make of [
 				(booted: Booted): string => asset(booted, 2, { units: null }),
 				(booted: Booted): string =>
@@ -733,17 +807,10 @@ describe('the reads of @doberge/beignet/extension', function () {
 				const booted = await up();
 				const channelId = make(booted);
 				expect(await state(booted)).to.deep.equal({
-					unit: null,
-					channel: { channelId, state: 'open', held: false, closing: false },
-					assetBalance: balance(null, { reason: 'RECORDS_UNREADABLE' }),
-					sending: [],
-					arriving: [],
-					onChain: { assets: [], reason: null },
-					...both({ maxUnits: null, reason: 'RECORDS_UNREADABLE' }),
-					othersClosing: 0,
-					conversion: null,
-					close: null,
-					now: NOW
+					...EMPTY,
+					unknown: [
+						channelOf(channelId, { units: null, receivableUnits: null })
+					]
 				});
 			}
 		});
@@ -754,17 +821,23 @@ describe('the reads of @doberge/beignet/extension', function () {
 			await onChain(booted, ASSET, 70n);
 			const rows = viewOf(booted.rows);
 			for (const { key } of rows.list('t/asset/')) rows.set(key, '{');
-			const answer = await state(booted);
-			expect(answer.onChain).to.deep.equal({
-				assets: null,
-				reason: 'RECORDS_UNREADABLE'
+			const reason = 'RECORDS_UNREADABLE';
+			expect(await row(booted)).to.deep.include({
+				stage: 'ready',
+				balance: {
+					...balance('600'),
+					units: null,
+					onChain: null,
+					reason
+				},
+				onChain: {
+					sendableUnits: null,
+					sats: null,
+					confirmations: null,
+					reason
+				},
+				send: { maxUnits: '600', reason: null }
 			});
-			expect(answer.assetBalance).to.include({
-				totalUnits: '600',
-				onChainUnits: null,
-				reason: 'RECORDS_UNREADABLE'
-			});
-			expect(answer.send).to.deep.equal({ maxUnits: '600', reason: null });
 		});
 
 		describe('in the middle of a switch', () => {
@@ -787,17 +860,35 @@ describe('the reads of @doberge/beignet/extension', function () {
 					AssetLightningService.prototype.conversionStatus = real;
 				}
 			};
-			const open = [
-				['pending', 'agreeing'],
-				['released', 'confirming'],
-				['funded', 'confirming'],
-				['cancelled', 'cancelling'],
-				['stuck', 'stuck'],
-				['unreadable', 'uncertain'],
-				['a later one' as 'pending', 'uncertain']
-			] as const;
-			it('says the unit it holds now, its phase, and that no payment runs', async () => {
-				for (const [word, phase] of open) {
+			const progress = (step: string, more: object = {}): object => ({
+				step,
+				confirmations: null,
+				needed: 3,
+				reason: null,
+				since: null,
+				...more
+			});
+			const wrong = (reason: string): object => ({
+				stage: 'wrong',
+				reason,
+				progress: null
+			});
+			const back = {
+				stage: 'closing',
+				reason: null,
+				progress: progress('switching-back')
+			};
+
+			it('back to bitcoin has the units still, says how far it is, and that no payment runs', async () => {
+				for (const [word, phase, stage] of [
+					['pending', 'agreeing', back],
+					['released', 'confirming', back],
+					['funded', 'confirming', back],
+					['cancelled', 'cancelling', back],
+					['stuck', 'stuck', wrong('SWITCH_FAILED')],
+					['unreadable', 'uncertain', wrong('RECORDS_UNREADABLE')],
+					['a later one' as 'pending', 'uncertain', wrong('RECORDS_UNREADABLE')]
+				] as const) {
 					const booted = await up();
 					const channelId = asset(booted, 2, {
 						row: {
@@ -810,40 +901,50 @@ describe('the reads of @doberge/beignet/extension', function () {
 							}
 						}
 					});
-					const answer = await state(booted);
-					expect(answer).to.deep.include({
-						unit: UNIT,
-						channel: { channelId, state: 'open', held: false, closing: false },
-						...both(none('SWITCH_IN_PROGRESS')),
-						conversion: known({ phase, to: 'bitcoin', txid: TXID })
-					});
-					expect(answer.assetBalance).to.include({
-						totalUnits: '600',
-						availableUnits: '0',
-						receivableUnits: '0'
-					});
+					const answer = await row(booted);
+					expect(answer, word).to.deep.equal(
+						rowOf(
+							[
+								channelOf(channelId, {
+									receivableUnits: '0',
+									switch: known(channelId, {
+										phase,
+										assetId: ASSET,
+										from: ASSET,
+										to: 'bitcoin',
+										txid: TXID
+									})
+								})
+							],
+							{ ...stage, ...both(none('SWITCH_IN_PROGRESS')) }
+						)
+					);
 					expect(JSON.stringify(answer)).to.not.include('the peer wrote');
 				}
 			});
 
-			it('is about the bitcoin channel that is switched, whoever the primary is', async () => {
+			it('to an asset stands in the row of that asset, and not among the bitcoin channels', async () => {
 				const booted = await up({ primaryPeer: undefined });
 				const quoteId = Buffer.alloc(32, 0x4e);
 				const channelId = plain(booted, 1, {
 					state: 'ERRORED',
+					...sats(10_000),
 					conversion: {
 						state: 'released',
 						attempt: ATTEMPT,
 						direction: 'to-asset'
 					}
 				});
-				plain(booted, 2);
-				expect(await state(booted)).to.deep.include({
-					unit: 'bitcoin',
-					channel: { channelId, state: 'waiting', held: false, closing: false },
-					...both(none('SWITCH_IN_PROGRESS')),
-					conversion: known({})
-				});
+				// Nobody says of which one: there is bitcoin in it all the same.
+				expect((await state(booted)).unknown).to.deep.equal([
+					channelOf(channelId, {
+						state: 'waiting',
+						sats: 10_000,
+						units: '0',
+						receivableUnits: '0',
+						switch: known(channelId, { from: 'bitcoin' })
+					})
+				]);
 				const trade = {
 					assetId: FUNDED_ASSET,
 					units: 5_000n,
@@ -851,7 +952,12 @@ describe('the reads of @doberge/beignet/extension', function () {
 					feeSats: 900n,
 					receiveUnits: 200n
 				};
-				const told = { id: quoteId.toString('hex'), to: ASSET };
+				const told = {
+					id: quoteId.toString('hex'),
+					assetId: ASSET,
+					from: 'bitcoin',
+					to: ASSET
+				};
 				for (const [role, sides] of [
 					[
 						'taker',
@@ -878,9 +984,29 @@ describe('the reads of @doberge/beignet/extension', function () {
 						},
 						async () => {
 							const answer = await state(booted);
-							expect(answer.conversion).to.deep.equal(
-								known({ ...told, ...sides })
-							);
+							expect(answer).to.deep.include({
+								bitcoinChannels: [],
+								unknown: []
+							});
+							expect(answer.assets).to.deep.equal([
+								rowOf(
+									[
+										channelOf(channelId, {
+											state: 'waiting',
+											sats: 10_000,
+											units: '0',
+											receivableUnits: '0',
+											switch: known(channelId, { ...told, ...sides })
+										})
+									],
+									{
+										stage: 'setting-up',
+										progress: progress('switching'),
+										balance: balance('0'),
+										...both(none('SWITCH_IN_PROGRESS'))
+									}
+								)
+							]);
 							expect(JSON.stringify(answer)).to.not.include('the peer wrote');
 						}
 					);
@@ -890,7 +1016,7 @@ describe('the reads of @doberge/beignet/extension', function () {
 				for (const direction of ['to-asset', 'to-plain'] as const)
 					for (const word of ['released', 'funded'] as const)
 						for (const closed of ['FORCE_CLOSED', 'CLOSED'] as const) {
-							const row: Partial<ChannelRow> = {
+							const made: Partial<ChannelRow> = {
 								state: closed,
 								conversion: {
 									state: word,
@@ -899,81 +1025,76 @@ describe('the reads of @doberge/beignet/extension', function () {
 									candidateTxid: TXID
 								}
 							};
+							const isBack = direction === 'to-plain';
 							const closes = (wallet: Booted, seed: number): string =>
-								direction === 'to-asset'
-									? plain(wallet, seed, row)
-									: asset(wallet, seed, { info: { state: closed }, row });
+								isBack
+									? asset(wallet, seed, { info: { state: closed }, row: made })
+									: plain(wallet, seed, made);
 							// Until the host says which side of the switch came back. It does so for good.
 							for (const close of ['asset', 'bitcoin']) {
 								const told = await up();
 								closes(told, 1);
 								await saying({ close }, async () => {
-									expect(await state(told)).to.deep.include({
-										unit: null,
-										channel: null,
-										...both(NOTHING),
-										othersClosing: 0,
-										conversion: null
-									});
+									expect(await state(told)).to.deep.equal(EMPTY);
 								});
 							}
 							const booted = await up();
 							const channelId = closes(booted, 1);
-							expect(await state(booted)).to.deep.equal({
-								unit: null,
-								channel: {
-									channelId,
-									state: 'closing',
-									held: false,
-									closing: true
+							const shown = channelOf(channelId, {
+								state: 'closing',
+								closing: true,
+								// What it had, of one that held the asset.
+								units: isBack ? '600' : null,
+								receivableUnits: isBack ? '0' : null,
+								arriving: {
+									units: null,
+									since: null,
+									reason: 'CHANNEL_CLOSING'
 								},
-								assetBalance: null,
-								sending: [],
-								arriving: [
-									{
-										channelId,
-										...(direction === 'to-asset'
-											? { assetId: null, unit: null }
-											: { assetId: ASSET, unit: UNIT }),
-										units: null,
-										since: null,
-										reason: 'CHANNEL_CLOSING'
-									}
-								],
-								onChain: { assets: [], reason: null },
-								...both({ maxUnits: null, reason: 'CHANNEL_CLOSING' }),
-								othersClosing: 0,
-								conversion: known({
+								switch: known(channelId, {
 									phase: 'closed',
-									to: direction === 'to-asset' ? null : 'bitcoin',
+									...(isBack
+										? { assetId: ASSET, from: ASSET, to: 'bitcoin' }
+										: { from: 'bitcoin' }),
 									txid: TXID
-								}),
-								close: null,
-								now: NOW
+								})
 							});
-							// There can be two until the host says what came back.
-							closes(booted, 2);
-							expect(await state(booted)).to.deep.include({
-								unit: null,
-								channel: null,
-								...both({ maxUnits: null, reason: 'SEVERAL_CHANNELS' })
-							});
-							// And a new channel is the one to show.
-							const next = plain(booted, 3);
 							const answer = await state(booted);
-							expect(answer.channel).to.include({
-								channelId: next,
-								state: 'open'
-							});
-							// What comes back from the others is in no amount.
-							expect(answer.othersClosing).to.equal(2);
+							if (isBack) {
+								expect(answer.assets).to.deep.equal([
+									rowOf([shown], {
+										stage: 'closing',
+										progress: progress('closing', { needed: 7 }),
+										balance: {
+											...balance(null),
+											inChannels: '0',
+											arriving: null,
+											reason: 'CHANNEL_CLOSING'
+										},
+										...both(none('CHANNEL_CLOSING'))
+									})
+								]);
+								expect(answer.unknown).to.deep.equal([]);
+							} else {
+								// Nor of which asset.
+								expect(answer.assets).to.deep.equal([]);
+								expect(answer.unknown).to.deep.equal([shown]);
+							}
+							// A new one beside it is the one that a switch takes.
+							const next = plain(booted, 3);
+							expect(
+								(await state(booted)).bitcoinChannels.map(
+									(each) => each.channelId
+								)
+							).to.deep.equal([next]);
 							await saying({ close: 'bitcoin' }, async () => {
-								expect((await state(booted)).othersClosing).to.equal(0);
+								const last = await state(booted);
+								expect([...last.assets, ...last.unknown]).to.deep.equal([]);
 							});
 						}
 			});
 
-			it('says a channel is held no more once it has closed, and shows the next one in its place', async () => {
+			it('says a channel is held no more once it has closed', async () => {
 				const closed = (
 					word: 'adopted' | 'stuck' | 'reverted',
 					direction: 'to-asset' | 'to-plain'
@@ -987,62 +1108,49 @@ describe('the reads of @doberge/beignet/extension', function () {
 						held: true
 					}
 				});
-				for (const [holds, word, direction, counted] of [
-					['bitcoin', 'adopted', 'to-plain', 1],
+				for (const [holds, word, direction] of [
+					['bitcoin', 'adopted', 'to-plain'],
 					// Held for an earlier switch: nobody ever says that it is over.
-					['bitcoin', 'reverted', 'to-asset', 0],
-					['asset', 'adopted', 'to-asset', 1],
-					['asset', 'stuck', 'to-plain', 1]
+					['bitcoin', 'reverted', 'to-asset'],
+					['asset', 'adopted', 'to-asset'],
+					['asset', 'stuck', 'to-plain']
 				] as const) {
 					const booted = await up();
-					const row = closed(word, direction);
+					const made = closed(word, direction);
 					const channelId =
 						holds === 'bitcoin'
-							? plain(booted, 1, row)
-							: asset(booted, 1, { info: { state: 'FORCE_CLOSED' }, row });
-					expect(await state(booted), word).to.deep.include({
-						unit: null,
-						channel: {
-							channelId,
-							state: 'closing',
-							held: false,
-							closing: true
-						},
-						...both({ maxUnits: null, reason: 'CHANNEL_CLOSING' }),
-						conversion: known({
-							phase: 'closed',
-							to: direction === 'to-plain' ? 'bitcoin' : null,
-							txid: TXID
-						})
+							? plain(booted, 1, made)
+							: asset(booted, 1, {
+									info: { state: 'FORCE_CLOSED' },
+									row: made
+								});
+					const answer = await state(booted);
+					const [channel, ...more] = [
+						...answer.assets.flatMap(({ channels }) => channels),
+						...answer.unknown,
+						...answer.bitcoinChannels
+					];
+					expect(more).to.deep.equal([]);
+					expect(channel, word).to.include({
+						channelId,
+						state: 'closing',
+						held: false,
+						closing: true
 					});
-					const next = plain(booted, 2);
-					expect(await state(booted), word).to.deep.include({
-						unit: 'bitcoin',
-						channel: {
-							channelId: next,
-							state: 'open',
-							held: false,
-							closing: false
-						},
-						conversion: null,
-						othersClosing: counted
+					expect(channel.switch, word).to.include({
+						phase: 'closed',
+						txid: TXID
 					});
 				}
 				// One that can never confirm leaves the bitcoin where it was.
 				const booted = await up();
 				plain(booted, 1, closed('stuck', 'to-asset'));
-				expect(await state(booted)).to.deep.include({
-					unit: null,
-					channel: null,
-					...both(NOTHING),
-					conversion: null,
-					othersClosing: 0
-				});
+				expect(await state(booted)).to.deep.equal(EMPTY);
 			});
 
 			it('says so when it cannot read what a channel that switches back to bitcoin holds', async () => {
 				const booted = await up();
-				asset(booted, 2, {
+				const channelId = asset(booted, 2, {
 					units: null,
 					row: {
 						conversion: {
@@ -1053,15 +1161,19 @@ describe('the reads of @doberge/beignet/extension', function () {
 						}
 					}
 				});
-				expect(await state(booted)).to.deep.include({
-					unit: null,
-					assetBalance: balance(null, { reason: 'RECORDS_UNREADABLE' }),
-					...both({ maxUnits: null, reason: 'RECORDS_UNREADABLE' }),
-					conversion: known({
-						phase: 'confirming',
-						to: 'bitcoin',
-						txid: TXID
-					})
+				expect(await state(booted)).to.deep.equal({
+					...EMPTY,
+					unknown: [
+						channelOf(channelId, {
+							units: null,
+							receivableUnits: null,
+							switch: known(channelId, {
+								phase: 'confirming',
+								to: 'bitcoin',
+								txid: TXID
+							})
+						})
+					]
 				});
 			});
 
@@ -1075,18 +1187,17 @@ describe('the reads of @doberge/beignet/extension', function () {
 					'parent-closed'
 				] as const) {
 					booted.channels[0].conversion = { state: word };
-					expect(await state(booted)).to.deep.include({
-						send: { maxUnits: '600', reason: null },
-						conversion: null
-					});
+					const { stage, send, channels } = await row(booted);
+					expect(stage).to.equal('ready');
+					expect(send).to.deep.equal({ maxUnits: '600', reason: null });
+					expect(channels[0].switch).to.equal(null);
 				}
 				// It confirmed after all, and the wallet has settled its part.
 				booted.channels[0].conversion = { state: 'reverted', held: true };
 				await saying({ traded: 'everything' }, async () => {
-					expect(await state(booted)).to.deep.include({
-						...both(none('CHANNEL_HELD')),
-						conversion: null
-					});
+					const { send, channels } = await row(booted);
+					expect(send).to.deep.equal(none('CHANNEL_HELD'));
+					expect(channels[0].switch).to.equal(null);
 				});
 			});
 		});
@@ -1125,7 +1236,8 @@ describe('the reads of @doberge/beignet/extension', function () {
 				ms += 60_000;
 				await pass(126);
 				expect(cues()).to.have.length(4);
-				expect((await state(booted)).conversion).to.include({ now: ms });
+				const [channel] = (await row(booted)).channels;
+				expect(channel.switch).to.include({ now: ms });
 			} finally {
 				flows.undo();
 			}

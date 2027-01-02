@@ -65,6 +65,7 @@ import {
 } from './extension-units-fixture';
 import { keptClose, takenIn } from './lightning-close-service-fixture';
 import { FUNDED_ASSET } from './lightning-fakes';
+import { single, type Single } from './extension-single';
 
 const UNIT = unnamed(HELD);
 const ATTEMPT = 'a1'.repeat(32);
@@ -243,9 +244,9 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			await at(c, 'all home', { onChain: 640 });
 			// All of it can be sent, whatever the rows of the payments say.
 			const row = async (): Promise<AssetExtensionOnChain> => {
-				const { onChain } = await c.wallet.get<AssetExtensionState>('/state');
-				expect(onChain.assets).to.have.length(1);
-				return onChain.assets![0];
+				const { onChain } = await single(c.wallet);
+				expect(onChain).to.have.length(1);
+				return onChain![0];
 			};
 			expect(await row()).to.include({
 				units: '640',
@@ -454,7 +455,9 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			await fails(c, htlc);
 			c.wallet.node.emit('block:processed', c.tip);
 			await c.wallet.until(async () => {
-				const { rows } = await c.wallet.get<AssetExtensionHistory>('/history');
+				const { rows } = await c.wallet.get<AssetExtensionHistory>(
+					`/history?unit=${HELD}`
+				);
 				return rows.some(({ kind }) => kind === 'close');
 			}, 'the row of the close');
 			c.wallet.clock.ms += 60_000;
@@ -471,6 +474,7 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			);
 			const { quoteId, totalUnits } =
 				await c.wallet.post<AssetExtensionSendQuote>('/send/quote', {
+					assetId: HELD,
 					request: bolt11
 				});
 			await c.wallet.post('/send', { quoteId, maxUnits: totalUnits });
@@ -603,8 +607,7 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 	describe('what payments out carry', () => {
 		it('has a row for each asset, over every channel, beside what the channel has', async () => {
 			const c = await open();
-			const state = (): Promise<AssetExtensionState> =>
-				c.wallet.get<AssetExtensionState>('/state');
+			const state = (): Promise<Single> => single(c.wallet);
 			expect((await state()).sending).to.deep.equal([]);
 			round(c, 450n, await pays(c));
 			const row = { assetId: HELD, unit: UNIT };
@@ -635,9 +638,8 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			await put(c.wallet, await coinOf(1, 5n));
 			const view = viewOf(c.wallet.rows);
 			for (const { key } of view.list('t/asset/')) view.set(key, '{');
-			const { sending, arriving, onChain } =
-				await c.wallet.get<AssetExtensionState>('/state');
-			expect(onChain.assets).to.equal(null);
+			const { sending, arriving, onChain } = await single(c.wallet);
+			expect(onChain).to.equal(null);
 			// The row of the one that closes stands for all of it, its payment too.
 			expect(arriving.map(({ units }) => units)).to.deep.equal([null]);
 			expect(sending).to.deep.equal([
@@ -668,8 +670,6 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 		);
 		return booted;
 	};
-	const state = (booted: Booted): Promise<AssetExtensionState> =>
-		booted.get<AssetExtensionState>('/state');
 	const FORCED = {
 		info: { state: 'FORCE_CLOSED' },
 		row: { state: 'FORCE_CLOSED' }
@@ -693,17 +693,25 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 				reason: null
 			};
 			for (const restarted of [false, true]) {
-				const { arriving, now: told, assetBalance } = await state(booted);
+				const { assets } = await booted.get<AssetExtensionState>('/state');
+				const { arriving, now: told, assetBalance } = await single(booted);
 				expect(told).to.equal(now);
 				expect(arriving).to.deep.equal([
 					{ channelId: one, ...row, units: '600' },
 					{ channelId: two, ...row, units: '7' }
 				]);
-				// The channel that is shown is the open one.
-				expect(assetBalance).to.include({
-					totalUnits: '10',
-					countedElsewhere: false
-				});
+				// The channel that is shown is the open one, and none counts twice.
+				expect(assetBalance).to.include({ totalUnits: '10' });
+				expect(assets.map(({ balance }) => balance)).to.deep.equal([
+					{
+						units: '617',
+						inChannels: '10',
+						arriving: '607',
+						onChain: '0',
+						sending: '0',
+						reason: null
+					}
+				]);
 				if (restarted) break;
 				now += 60_000;
 				await booted.rebuild();
@@ -712,13 +720,15 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 
 		it('is empty without a close, and leaves the row of the channel as it was', async () => {
 			const booted = await up();
-			expect((await state(booted)).arriving).to.deep.equal([]);
+			expect((await single(booted)).arriving).to.deep.equal([]);
 			asset(booted, 1, FORCED);
-			const { assetBalance, close } = await state(booted);
-			expect(assetBalance).to.deep.include({
-				totalUnits: '600',
-				availableUnits: '0',
-				countedElsewhere: true
+			const { assets } = await booted.get<AssetExtensionState>('/state');
+			const { assetBalance, close } = await single(booted);
+			expect(assetBalance).to.include({ totalUnits: '600' });
+			expect(assets[0].balance).to.include({
+				units: '600',
+				inChannels: '0',
+				arriving: '600'
 			});
 			expect(close).to.include({ phase: 'forced', units: '600' });
 		});
@@ -736,22 +746,24 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 				});
 				const row = {
 					channelId,
-					assetId: null,
-					unit: null,
+					// A ledger that does not read does not name its asset either.
+					...(units === null
+						? { assetId: null, unit: null }
+						: { assetId: HELD, unit: UNIT }),
 					units: null,
 					since: START,
 					reason: 'RECORDS_UNREADABLE'
 				};
-				expect((await state(booted)).arriving).to.deep.equal([row]);
+				expect((await single(booted)).arriving).to.deep.equal([row]);
 				// Once it is over only a claim can come that has lost its block.
 				const coin = await put(booted, await coinOf(1, 600n));
 				claim(booted, channelId, 0, coin, 1);
 				Object.assign(booted.node.channels[0].info, { closeRecovered: true });
-				expect((await state(booted)).arriving).to.deep.equal([]);
+				expect((await single(booted)).arriving).to.deep.equal([]);
 				claim(booted, channelId, 0, coin);
-				const { arriving, onChain } = await state(booted);
+				const { arriving, onChain } = await single(booted);
 				expect(arriving).to.deep.equal([row]);
-				expect(onChain.assets).to.deep.equal([]);
+				expect(onChain).to.deep.equal([]);
 			}
 			// Nobody can say what is home either.
 			const booted = await up();
@@ -760,15 +772,26 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 			await put(booted, await coinOf(1, 600n));
 			const view = viewOf(booted.rows);
 			for (const { key } of view.list('t/asset/')) view.set(key, '{');
-			const { arriving, onChain } = await state(booted);
+			const { arriving, onChain } = await single(booted);
 			expect(arriving).to.have.length(1);
 			expect(arriving[0]).to.include({
 				assetId: HELD,
 				units: null,
 				reason: 'RECORDS_UNREADABLE'
 			});
-			expect(onChain).to.deep.equal({
-				assets: null,
+			expect(onChain).to.equal(null);
+			const { assets } = await booted.get<AssetExtensionState>('/state');
+			expect(assets).to.have.length(1);
+			expect(assets[0].onChain).to.deep.equal({
+				sendableUnits: null,
+				sats: null,
+				confirmations: null,
+				reason: 'RECORDS_UNREADABLE'
+			});
+			expect(assets[0].balance).to.include({
+				units: null,
+				arriving: null,
+				onChain: null,
 				reason: 'RECORDS_UNREADABLE'
 			});
 		});
@@ -826,7 +849,7 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 					const booted = await up();
 					const channelId = cut(booted, direction);
 					saying({ ...host('taker'), close });
-					expect((await state(booted)).arriving).to.deep.equal([
+					expect((await single(booted)).arriving).to.deep.equal([
 						{
 							channelId,
 							assetId: HELD,
@@ -858,7 +881,7 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 					const channelId = cut(booted, direction, done);
 					saying({ traded, ...host(role) });
 					const coming = async (): Promise<(string | null)[]> =>
-						(await state(booted)).arriving.map((row) => row.units);
+						(await single(booted)).arriving.map((row) => row.units);
 					expect(await coming(), name).to.deep.equal(
 						units ? [String(units)] : []
 					);
@@ -923,14 +946,14 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 					};
 					const look = async (step: string, isSure: boolean): Promise<void> => {
 						if (chance(0.1)) await booted.rebuild();
-						const { arriving, onChain } = await state(booted);
+						const { arriving, onChain } = await single(booted);
 						const name = `${step}, seed ${seed}: ${direction}, ${role}, ${side}`;
 						if (!isSure) {
 							expect(arriving, name).to.have.length(1);
 							expect(arriving[0].reason, name).to.equal('CHANNEL_CLOSING');
 							return;
 						}
-						const all = [...arriving, ...onChain.assets!];
+						const all = [...arriving, ...onChain!];
 						expect(
 							all.reduce((sum, { units }) => sum + BigInt(units!), 0n),
 							name
@@ -1000,7 +1023,7 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 				const channelId = cut(booted, 'to-asset');
 				saying({ traded: 'everything', ...host('taker') });
 				calls.put('profileChannel', () => ({ unreadable: true }));
-				expect((await state(booted)).arriving).to.deep.equal([
+				expect((await single(booted)).arriving).to.deep.equal([
 					{
 						channelId,
 						assetId: HELD,
@@ -1016,7 +1039,7 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 				const booted = await up();
 				cut(booted, 'to-asset');
 				saying({ close: 'asset', traded: 'everything', ...host('taker') });
-				expect((await state(booted)).arriving).to.deep.equal([]);
+				expect((await single(booted)).arriving).to.deep.equal([]);
 				calls.undo();
 				// It was held for an earlier switch than its newest.
 				booted.channels[0].conversion = {
@@ -1025,16 +1048,14 @@ describe('the units that a close brings home, in @doberge/beignet/extension', fu
 					direction: 'to-asset',
 					held: true
 				};
-				expect((await state(booted)).arriving).to.deep.equal([]);
+				expect((await single(booted)).arriving).to.deep.equal([]);
 			});
 		});
 	});
 
 	describe('what is on chain', () => {
-		const rows = async (
-			booted: Booted
-		): Promise<AssetExtensionState['onChain']['assets']> =>
-			(await state(booted)).onChain.assets;
+		const rows = async (booted: Booted): Promise<Single['onChain']> =>
+			(await single(booted)).onChain;
 
 		it('says of each asset what can be sent, its bitcoin, and the confirmations of its youngest output that is not final', async () => {
 			// By the rules of mainnet units are final with six confirmations.

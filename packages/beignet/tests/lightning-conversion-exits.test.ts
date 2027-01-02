@@ -1674,7 +1674,7 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 			).to.equal(NOTHING);
 		});
 
-		it("at the keep-plus-fee boundary the builder and quoteConversion's pre-ask both pass, and one msat below both refuse before any rate decides", async () => {
+		it("at the keep-plus-fee boundary the builder passes, and one msat below it refuses. quoteConversion's pre-ask takes one msat more, as there is nothing to trade else, and both refuse before any rate decides", async () => {
 			// 40,000 sats at 253 sat/kw: the plain reserve is 546 sats, the
 			// carrier 636, the room for ten payments 3,550 and the opener's fee
 			// with one HTLC 948, so it keeps 5,134,000 msat (TF2); the fee at
@@ -1759,9 +1759,9 @@ describe('signConversionExits and verifyConversionExits of the wallet host (#215
 					);
 					return { result, asked: asked.length };
 				};
-				// At the boundary the ask is made; what a unit is worth decides after it.
-				expect((await preAsk(boundary)).asked).to.equal(1);
-				expect(await preAsk(boundary - 1n)).to.deep.equal({
+				// One above the boundary the ask is made; what a unit is worth decides after it.
+				expect((await preAsk(boundary + 1n)).asked).to.equal(1);
+				expect(await preAsk(boundary)).to.deep.equal({
 					result: refused(NOTHING),
 					asked: 0
 				});

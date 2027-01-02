@@ -550,7 +550,10 @@ const tradeable = (
 				listingFacts(row),
 				feeratePerKw,
 				limits && BigInt(limits.leastSats)
-			) - BigInt(row.localBalanceMsat);
+			) +
+			// To hold no more than that leaves nothing to trade.
+			(limits?.leastSats ? 0n : 1n) -
+			BigInt(row.localBalanceMsat);
 	if (bitcoin && !under) {
 		const short = 1000n * conversionFeeSats(feeratePerKw) - spareMsat(row);
 		if (!ownUnits(bitcoin) && short > 0n)

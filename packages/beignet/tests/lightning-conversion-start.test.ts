@@ -428,16 +428,17 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 						feeRate: 4
 					})
 				);
-			Object.assign(poor.rows[0], {
-				localBalanceMsat: 17_497_999n,
-				remoteBalanceMsat: 982_502_001n
-			});
-			expect(await quote()).to.equal(NOTHING);
-			expect(poor.asked).to.deep.equal([]);
-			// At the keep and the fee the rate decides, after the ask.
+			// With these two alone it has nothing to trade.
 			Object.assign(poor.rows[0], {
 				localBalanceMsat: 17_498_000n,
 				remoteBalanceMsat: 982_502_000n
+			});
+			expect(await quote()).to.equal(NOTHING);
+			expect(poor.asked).to.deep.equal([]);
+			// Above the keep and the fee the rate decides, after the ask.
+			Object.assign(poor.rows[0], {
+				localBalanceMsat: 17_498_001n,
+				remoteBalanceMsat: 982_501_999n
 			});
 			expect(await quote()).to.equal(NOTHING);
 			expect(poor.asked).to.have.length(1);
@@ -1693,18 +1694,18 @@ describe('the conversion start API (#2151 T1b-app)', () => {
 						feeRate: 4
 					})
 				);
-			// Short of the keep and the fee: refused before the ask.
+			// Nothing above the keep and the fee: refused before the ask.
 			Object.assign(c.rows[0], {
-				localBalanceMsat: 17_497_999n,
-				remoteBalanceMsat: 982_502_001n
+				localBalanceMsat: 17_498_000n,
+				remoteBalanceMsat: 982_502_000n
 			});
 			expect(await quote()).to.equal(NOTHING);
 			expect(c.asked).to.deep.equal([]);
 			expect(c.payments.quotes.list()).to.deep.equal([]);
-			// At the keep and the fee the rate decides, after the ask.
+			// Above them the rate decides, after the ask.
 			Object.assign(c.rows[0], {
-				localBalanceMsat: 17_498_000n,
-				remoteBalanceMsat: 982_502_000n
+				localBalanceMsat: 17_498_001n,
+				remoteBalanceMsat: 982_501_999n
 			});
 			expect(await quote()).to.equal(NOTHING);
 			expect(c.asked).to.have.length(1);

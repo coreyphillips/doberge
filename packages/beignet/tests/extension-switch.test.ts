@@ -2,7 +2,6 @@ import * as native from 'beignet/lightning';
 import { expect } from 'chai';
 import {
 	ASSET_EXTENSION_CODES,
-	type AssetExtensionState,
 	type AssetExtensionSwitch,
 	type AssetExtensionSwitchCheck
 } from '../src/extension';
@@ -18,8 +17,10 @@ import {
 	engineFits,
 	plain,
 	PRIMARY,
+	switchPath,
 	unnamed,
-	viewOf
+	viewOf,
+	wayTo
 } from './extension-harness';
 import {
 	again,
@@ -47,6 +48,7 @@ import {
 	type Attempt,
 	type Wallet
 } from './extension-switch-fixture';
+import { single } from './extension-single';
 
 const NO_QUOTE = { quoteId: 'f'.repeat(64) };
 const STRANGER = '02' + 'ab'.repeat(32);
@@ -81,12 +83,15 @@ describe('the switch of @doberge/beignet/extension', function () {
 		for (const back of undo.splice(0).reverse()) back();
 	});
 
-	const check = (
+	/** Without the channel that it names: in most tests there is only the one. */
+	const check = async (
 		wallet: Wallet,
 		to: string
-	): Promise<AssetExtensionSwitchCheck> => wallet.get(`/switch?to=${to}`);
-	const state = (wallet: Wallet): Promise<AssetExtensionState> =>
-		wallet.get('/state');
+	): Promise<Omit<AssetExtensionSwitchCheck, 'channelId'>> => {
+		const { channelId: _, ...answer } =
+			await wallet.get<AssetExtensionSwitchCheck>(switchPath(to));
+		return answer;
+	};
 	/** A switch whose start the host has taken up. */
 	const begun = async (
 		wallet: Wallet,
@@ -105,7 +110,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 		Object.assign(node.channels[0]?.info ?? {}, { state: 'FORCE_CLOSED' });
 	};
 	const NO = {
-		limits: null,
+		mostSats: null,
 		givesAbout: null,
 		needs: null,
 		retryAt: null,
@@ -161,14 +166,14 @@ describe('the switch of @doberge/beignet/extension', function () {
 			}
 		});
 
-		it('says why there is no one channel to switch', async () => {
+		it('says why there is no channel to switch', async () => {
 			const why = async (wallet: Wallet): Promise<unknown> => {
 				const { reason } = await check(wallet, ASSET);
 				expect(wallet.standIn.checks).to.deep.equal([]);
 				// A quote needs the same channel.
-				expect(await wallet.refused('/switch/quote', { to: ASSET })).to.include(
-					{ code: reason }
-				);
+				expect(await wallet.refused('/switch/quote', wayTo(ASSET))).to.include({
+					code: reason
+				});
 				return reason;
 			};
 			const wallet = await up();
@@ -176,24 +181,40 @@ describe('the switch of @doberge/beignet/extension', function () {
 			expect(await why(wallet)).to.equal('CHANNEL_CLOSING');
 			wallet.channel.state = 'CLOSED';
 			expect(await why(wallet)).to.equal('NO_CHANNEL');
-			plain(wallet, 3);
-			plain(wallet, 4);
-			expect(await why(wallet)).to.equal('SEVERAL_CHANNELS');
 			const alone = await up({ options: { primaryPeer: undefined } });
 			expect(await why(alone)).to.equal('NO_PRIMARY');
 		});
 
-		it('takes no word for a target that is none, and names it', async () => {
+		it('takes no word for what is neither an asset nor bitcoin, nor for a way that is none', async () => {
 			const wallet = await up();
-			for (const query of ['', '?to=', '?to=Bitcoin', `?to=${ASSET}00`]) {
-				const refused = await wallet.refused(`/switch${query}`);
-				expect(refused).to.include({ code: 'INVALID_PARAMS', status: 400 });
-				expect(refused.message).to.include('to must be');
-			}
-			for (const to of [undefined, 1, { to: ASSET }])
-				expect(await wallet.refused('/switch/quote', { to })).to.include({
-					code: 'INVALID_PARAMS'
+			for (const query of [
+				'',
+				'?from=bitcoin',
+				'?from=bitcoin&to=',
+				'?from=bitcoin&to=Bitcoin',
+				`?from=bitcoin&to=${ASSET}00`,
+				`?to=${ASSET}`
+			])
+				expect(await wallet.refused(`/switch${query}`), query).to.include({
+					code: 'ASSET_UNKNOWN',
+					status: 400
 				});
+			for (const to of [undefined, 1, { to: ASSET }])
+				expect(
+					await wallet.refused('/switch/quote', { from: 'bitcoin', to })
+				).to.include({ code: 'ASSET_UNKNOWN' });
+			for (const [from, to] of [
+				['bitcoin', 'bitcoin'],
+				[ASSET, OTHER]
+			]) {
+				const none = { code: 'INVALID_PARAMS', status: 400 };
+				expect(
+					await wallet.refused(`/switch?from=${from}&to=${to}`)
+				).to.include(none);
+				expect(await wallet.refused('/switch/quote', { from, to })).to.include(
+					none
+				);
+			}
 			// In whatever case it is written.
 			expect(await check(wallet, ASSET.toUpperCase())).to.include({
 				can: true
@@ -258,7 +279,13 @@ describe('the switch of @doberge/beignet/extension', function () {
 				AssetLightningService.prototype.invoices = units;
 			});
 			AssetLightningService.prototype.invoices = (): never[] =>
-				[{ paymentHash: Buffer.alloc(32, 2), status: 'open' }] as never[];
+				[
+					{
+						paymentHash: Buffer.alloc(32, 2),
+						status: 'open',
+						assetId: Buffer.from(ASSET, 'hex')
+					}
+				] as never[];
 			const warnings = [{ code: 'UNPAID_INVOICES', count: 1 }];
 			expect(await check(wallet, ASSET)).to.deep.equal({
 				can: true,
@@ -280,7 +307,8 @@ describe('the switch of @doberge/beignet/extension', function () {
 			AssetLightningService.prototype.invoices = (): never[] =>
 				['open', 'paid', 'open', 'lost', 'expired'].map((word, index) => ({
 					paymentHash: Buffer.alloc(32, index),
-					status: word
+					status: word,
+					assetId: Buffer.from(ASSET, 'hex')
 				})) as never[];
 			const warnings = [{ code: 'UNPAID_INVOICES', count: 2 }];
 			expect((await check(wallet, 'bitcoin')).warnings).to.deep.equal(warnings);
@@ -382,8 +410,13 @@ describe('the switch of @doberge/beignet/extension', function () {
 	describe('POST /switch/quote', () => {
 		it('says what leaves, about what comes in, and what stays', async () => {
 			const wallet = await up();
+			const idIn = ({ channel }: Wallet): string =>
+				channel.channelId.toString('hex');
 			expect(await quote(wallet, ASSET)).to.deep.equal({
 				quoteId: '1'.padStart(64, 'e'),
+				channelId: idIn(wallet),
+				from: 'bitcoin',
+				to: ASSET,
 				// What leaves is rounded up to a sat, and has the fee in it.
 				gives: { sats: 589_501 },
 				getsAbout: { assetId: ASSET, units: '5890000' },
@@ -391,7 +424,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 				feeFromBalanceSats: 0,
 				keepsSats: 10_499,
 				receiveUnits: '2000000',
-				limits: null,
+				mostSats: null,
 				expiresAt: START + 120_000,
 				now: START,
 				warnings: []
@@ -399,6 +432,9 @@ describe('the switch of @doberge/beignet/extension', function () {
 			const back = await up({ holds: 'asset' });
 			expect(await quote(back, 'bitcoin')).to.deep.equal({
 				quoteId: '1'.padStart(64, 'e'),
+				channelId: idIn(back),
+				from: ASSET,
+				to: 'bitcoin',
 				gives: { assetId: ASSET, units: '5000000' },
 				// What comes in is rounded down, and is without the fee.
 				getsAbout: { sats: 495_500 },
@@ -406,7 +442,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 				feeFromBalanceSats: 0,
 				keepsSats: 600_000,
 				receiveUnits: null,
-				limits: null,
+				mostSats: null,
 				expiresAt: START + 120_000,
 				now: START,
 				warnings: []
@@ -419,7 +455,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 			const wallet = await up();
 			const { standIn } = wallet;
 			const code = async (): Promise<string> => {
-				const refused = await wallet.refused('/switch/quote', { to: ASSET });
+				const refused = await wallet.refused('/switch/quote', wayTo(ASSET));
 				expect(JSON.stringify(refused)).to.not.include(PEER_TEXT);
 				return refused.code;
 			};
@@ -441,9 +477,9 @@ describe('the switch of @doberge/beignet/extension', function () {
 				needs: { side: 'local', satoshis: 77n }
 			};
 			expect(
-				await wallet.refused('/switch/quote', { to: ASSET })
+				await wallet.refused('/switch/quote', wayTo(ASSET))
 			).to.deep.include({
-				code: 'SWITCH_NOTHING',
+				code: 'SWITCH_BELOW_LIMIT',
 				details: { needs: { side: 'wallet', sats: 77 } }
 			});
 		});
@@ -451,10 +487,10 @@ describe('the switch of @doberge/beignet/extension', function () {
 		it('leaves in the log what failed, which its code does not say', async () => {
 			const wallet = await up();
 			wallet.standIn.declines = { reason: 'failed' };
-			await wallet.refused('/switch/quote', { to: ASSET });
+			await wallet.refused('/switch/quote', wayTo(ASSET));
 			expect(warned(wallet)).to.have.length(1);
 			wallet.standIn.declines = { reason: 'primary-short' };
-			await wallet.refused('/switch/quote', { to: ASSET });
+			await wallet.refused('/switch/quote', wayTo(ASSET));
 			expect(warned(wallet)).to.have.length(1);
 		});
 
@@ -501,10 +537,13 @@ describe('the switch of @doberge/beignet/extension', function () {
 			const wait = { retryAt: expiresAt, now: START + 5_000 };
 			const busy = { code: 'SWITCH_BUSY', details: wait };
 			expect(
-				await wallet.refused('/switch/quote', { to: OTHER })
+				await wallet.refused('/switch/quote', wayTo(OTHER))
 			).to.deep.include(busy);
 			expect(
-				await wallet.refused('/switch/quote', { to: ASSET, satPerVbyte: 7 })
+				await wallet.refused('/switch/quote', {
+					...wayTo(ASSET),
+					satPerVbyte: 7
+				})
 			).to.deep.include(busy);
 			expect(await check(wallet, OTHER)).to.deep.equal({
 				can: false,
@@ -545,7 +584,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 			]) {
 				wallet.clock.ms = now;
 				expect(
-					await wallet.refused('/switch/quote', { to: ASSET })
+					await wallet.refused('/switch/quote', wayTo(ASSET))
 				).to.deep.equal({
 					code: 'PRIMARY_DAILY_LIMIT',
 					status: 409,
@@ -567,9 +606,12 @@ describe('the switch of @doberge/beignet/extension', function () {
 				holdsNow(wallet, amount);
 				for (let i = 0; i < 2; i++) {
 					// The primary gives no other one before it has ended.
-					expect(await wallet.refused('/switch/quote', { to })).to.deep.include(
-						{ code: 'SWITCH_BUSY', details: { retryAt, now: START } }
-					);
+					expect(
+						await wallet.refused('/switch/quote', wayTo(to))
+					).to.deep.include({
+						code: 'SWITCH_BUSY',
+						details: { retryAt, now: START }
+					});
 					expect(await check(wallet, to)).to.include({
 						can: false,
 						reason: 'SWITCH_BUSY',
@@ -602,7 +644,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 			const { waits, open } = gate();
 			wallet.standIn.waits.quote = waits;
 			const asks = [quote(wallet, ASSET), quote(wallet, ASSET)];
-			const other = wallet.refused('/switch/quote', { to: OTHER });
+			const other = wallet.refused('/switch/quote', wayTo(OTHER));
 			await wallet.until(() => wallet.standIn.asks.length === 1);
 			open();
 			const [first, second] = await Promise.all(asks);
@@ -617,9 +659,10 @@ describe('the switch of @doberge/beignet/extension', function () {
 			const { waits, open } = gate();
 			wallet.standIn.waits.quote = waits;
 			for (let i = 0; i < 2; i++)
-				expect(await wallet.refused('/switch/quote', { to: ASSET })).to.include(
-					{ code: 'PEER_GAVE_NO_PRICE', status: 502 }
-				);
+				expect(await wallet.refused('/switch/quote', wayTo(ASSET))).to.include({
+					code: 'PEER_GAVE_NO_PRICE',
+					status: 502
+				});
 			// Nobody asks the primary for one who has given up.
 			expect(wallet.standIn.asks).to.have.length(1);
 			open();
@@ -632,9 +675,13 @@ describe('the switch of @doberge/beignet/extension', function () {
 		it('is not given for one that is kept in a form nobody can read', async () => {
 			const wallet = await up();
 			const { expiresAt } = await quote(wallet, ASSET);
-			viewOf(wallet.rows).set('app/1/switch/quote', '{');
+			const { channelId } = wallet.channel;
+			viewOf(wallet.rows).set(
+				`app/1/switch/quote/${channelId.toString('hex')}`,
+				'{'
+			);
 			// The primary still counts it.
-			expect(await wallet.refused('/switch/quote', { to: ASSET })).to.include({
+			expect(await wallet.refused('/switch/quote', wayTo(ASSET))).to.include({
 				code: 'SWITCH_BUSY'
 			});
 			wallet.clock.ms = expiresAt;
@@ -667,7 +714,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 			const wallet = await up();
 			for (const satPerVbyte of [0, -1, 250.1, '6', null, NaN]) {
 				const refused = await wallet.refused('/switch/quote', {
-					to: ASSET,
+					...wayTo(ASSET),
 					satPerVbyte
 				});
 				expect(refused).to.include({ code: 'INVALID_PARAMS', status: 400 });
@@ -685,7 +732,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 			const fresh = bitcoin.feeEstimates;
 			const refused = async (more: object = {}): Promise<void> => {
 				expect(
-					await wallet.refused('/switch/quote', { to: ASSET, ...more })
+					await wallet.refused('/switch/quote', { ...wayTo(ASSET), ...more })
 				).to.include({ code: 'SWITCH_FEERATE', status: 409 });
 			};
 			await refused({ satPerVbyte: fresh.normal - 0.1 });
@@ -746,7 +793,10 @@ describe('the switch of @doberge/beignet/extension', function () {
 				const answer = await start(wallet, given);
 				expect(answer).to.deep.equal({
 					id: given.quoteId,
+					channelId: wallet.channel.channelId.toString('hex'),
+					assetId: ASSET,
 					phase: 'agreeing',
+					from: holds === 'bitcoin' ? 'bitcoin' : ASSET,
 					to,
 					...trade,
 					feeSats: FEE_SATS,
@@ -767,7 +817,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 				expect(wallet.standIn.amounts).to.deep.equal([amount]);
 				// The one form, wherever it is read.
 				expect(await status(wallet, given)).to.deep.equal(answer);
-				expect(await state(wallet)).to.deep.include({
+				expect(await single(wallet)).to.deep.include({
 					conversion: answer,
 					send: { maxUnits: '0', reason: 'SWITCH_IN_PROGRESS' },
 					receive: { maxUnits: '0', reason: 'SWITCH_IN_PROGRESS' }
@@ -777,7 +827,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 					reason: 'SWITCH_IN_PROGRESS',
 					...NO
 				});
-				expect(await wallet.refused('/switch/quote', { to })).to.include({
+				expect(await wallet.refused('/switch/quote', wayTo(to))).to.include({
 					code: 'SWITCH_IN_PROGRESS'
 				});
 			}
@@ -850,7 +900,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 				// It is under way: no pass takes it for one that never was.
 				await pass(wallet);
 				expect(await status(wallet, given)).to.deep.equal(answer);
-				expect((await state(wallet)).conversion).to.deep.equal(answer);
+				expect((await single(wallet)).conversion).to.deep.equal(answer);
 				open();
 				await wallet.until(() => phases(wallet).length === 2);
 				expect(phases(wallet)).to.deep.equal([
@@ -976,11 +1026,11 @@ describe('the switch of @doberge/beignet/extension', function () {
 					reason: 'SWITCH_FAILED',
 					gives: null
 				});
-				expect((await state(wallet)).conversion).to.equal(null);
+				expect((await single(wallet)).conversion).to.equal(null);
 				// Its ID is used up here, and the primary holds to it all the same.
 				expect(await start(wallet, given)).to.include({ phase: 'returned' });
 				expect(
-					await wallet.refused('/switch/quote', { to: ASSET })
+					await wallet.refused('/switch/quote', wayTo(ASSET))
 				).to.deep.include({
 					code: 'SWITCH_BUSY',
 					details: { retryAt: given.expiresAt, now: START }
@@ -1018,13 +1068,13 @@ describe('the switch of @doberge/beignet/extension', function () {
 			expect(await status(wallet, given)).to.include({ phase: 'returned' });
 			wallet.standIn.declines = { reason: 'busy' };
 			expect(
-				await wallet.refused('/switch/quote', { to: ASSET })
+				await wallet.refused('/switch/quote', wayTo(ASSET))
 			).to.deep.include({
 				code: 'SWITCH_BUSY',
 				details: { retryAt: expiresAt, now: START }
 			});
 			wallet.clock.ms = expiresAt;
-			const refused = await wallet.refused('/switch/quote', { to: ASSET });
+			const refused = await wallet.refused('/switch/quote', wayTo(ASSET));
 			expect(refused).to.include({ code: 'SWITCH_BUSY' });
 			expect(refused.details ?? {}).to.not.have.any.keys('retryAt', 'now');
 		});
@@ -1084,7 +1134,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 				);
 				expect(await status(wallet, first)).to.include({ phase: 'closed' });
 				const channelId = plain(wallet, 3, LISTED);
-				const { channel, conversion, othersClosing } = await state(wallet);
+				const { channel, conversion, othersClosing } = await single(wallet);
 				expect(channel).to.include({ channelId });
 				expect(conversion).to.equal(null);
 				// What comes back from it is in no amount, so that there is one is said.
@@ -1171,7 +1221,9 @@ describe('the switch of @doberge/beignet/extension', function () {
 				expect(wallet.standIn.newest).to.equal(undefined);
 				// The primary gives no other one before that, and it is for what
 				// there is then.
-				expect(await wallet.refused('/switch/quote', { to })).to.deep.include({
+				expect(
+					await wallet.refused('/switch/quote', wayTo(to))
+				).to.deep.include({
 					code: 'SWITCH_BUSY',
 					details: { retryAt: given.expiresAt, now: START }
 				});
@@ -1212,9 +1264,13 @@ describe('the switch of @doberge/beignet/extension', function () {
 			for (const later of [0, 130_000]) {
 				clock.ms += later;
 				wallet = await restarted(wallet);
-				for (const to of [ASSET, OTHER])
-					expect(await wallet.refused('/switch/quote', { to })).to.include({
-						code: 'SWITCH_IN_PROGRESS'
+				// The bitcoin of its one channel is on its way into the first.
+				for (const [to, code] of [
+					[ASSET, 'SWITCH_IN_PROGRESS'],
+					[OTHER, 'NO_CHANNEL']
+				])
+					expect(await wallet.refused('/switch/quote', wayTo(to))).to.include({
+						code
 					});
 				expect(await start(wallet, first)).to.include({ phase: 'confirming' });
 			}
@@ -1289,8 +1345,8 @@ describe('the switch of @doberge/beignet/extension', function () {
 			for (const answer of [status(next, given), start(next, given)])
 				expect(await answer).to.include({ phase: 'agreeing' });
 			const starting = { code: 'ASSETS_STARTING', status: 503 };
-			expect(await next.refused(`/switch?to=${ASSET}`)).to.include(starting);
-			expect(await next.refused('/switch/quote', { to: ASSET })).to.include(
+			expect(await next.refused(switchPath(ASSET))).to.include(starting);
+			expect(await next.refused('/switch/quote', wayTo(ASSET))).to.include(
 				starting
 			);
 			expect(next.standIn.starts).to.have.length(1);
@@ -1307,13 +1363,13 @@ describe('the switch of @doberge/beignet/extension', function () {
 				await wallet.refused(pathOf(given)),
 				await wallet.refused(pathOf(NO_QUOTE)),
 				await wallet.refused('/switch/start', given),
-				await wallet.refused(`/switch?to=${ASSET}`)
+				await wallet.refused(switchPath(ASSET))
 			]) {
 				expect(refused).to.include({ code: 'RECORDS_UNREADABLE', status: 500 });
 				expect(refused.details ?? {}).to.not.have.property('started');
 			}
 			// The engine has its own word on it.
-			expect((await state(wallet)).conversion).to.deep.include({
+			expect((await single(wallet)).conversion).to.deep.include({
 				id: given.quoteId,
 				phase: 'confirming',
 				to: ASSET,
@@ -1334,7 +1390,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 			wallet.chain.down = true;
 			wallet.standIn.moves(change, false);
 			const row = await status(wallet, given);
-			const { conversion } = await state(wallet);
+			const { conversion } = await single(wallet);
 			expect(JSON.stringify({ row, conversion })).to.not.include(PEER_TEXT);
 			return { row, shown: conversion };
 		};
@@ -1470,15 +1526,18 @@ describe('the switch of @doberge/beignet/extension', function () {
 					);
 					const row = await status(wallet, given);
 					expect(row).to.include({ phase: 'closed', reason: null });
-					const unknown = { maxUnits: null, reason: 'CHANNEL_CLOSING' };
-					expect(await wallet.get('/state')).to.deep.include({
-						unit: null,
-						assetBalance: null,
-						send: unknown,
-						receive: unknown,
+					const nothing = { maxUnits: '0', reason: 'CHANNEL_CLOSING' };
+					expect(await single(wallet)).to.deep.include({
+						unit: unnamed(ASSET),
+						send: nothing,
+						receive: nothing,
 						conversion: row
 					});
-					const { arriving, channel } = await state(wallet);
+					const { arriving, channel, assetBalance } = await single(wallet);
+					// Nobody can say yet how many come back, or whether any do.
+					expect(assetBalance).to.include({
+						totalUnits: holds === 'asset' ? '5000000' : null
+					});
 					expect(arriving).to.deep.equal([
 						{
 							channelId: channel!.channelId,
@@ -1492,7 +1551,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 					wallet.standIn.moves({ close: back }, false);
 					expect(await status(wallet, given)).to.include({ phase: 'closed' });
 					// Bitcoin can still be locked then, as after any other close.
-					expect(await wallet.get('/state')).to.deep.include({
+					expect(await single(wallet)).to.deep.include({
 						unit: null,
 						channel: null,
 						arriving: [],
@@ -1513,7 +1572,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 					false
 				);
 				expect(await status(wallet, given)).to.include({ phase: 'closed' });
-				const answer = await state(wallet);
+				const answer = await single(wallet);
 				expect(answer).to.deep.include({
 					unit: unnamed(ASSET),
 					conversion: null
@@ -1540,7 +1599,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 					const given = await begun(wallet, to);
 					wallet.standIn.moves({ txid: TXID, held: true, ...change }, false);
 					expect(await status(wallet, given)).to.include({ held: true });
-					expect((await state(wallet)).channel).to.include({ held: true });
+					expect((await single(wallet)).channel).to.include({ held: true });
 					expect(await check(wallet, to)).to.include({
 						reason: 'CHANNEL_HELD'
 					});
@@ -1556,15 +1615,18 @@ describe('the switch of @doberge/beignet/extension', function () {
 					const row = await status(wallet, given);
 					expect(row, change.state).to.include(over);
 					expect(told(wallet).at(-1)).to.include(over);
-					const { channel, conversion } = await state(wallet);
+					const { channel, conversion } = await single(wallet);
 					expect(channel).to.include({ state: 'closing', held: false });
 					expect(conversion).to.deep.equal(row);
-					expect((await check(wallet, to)).reason).to.equal('CHANNEL_CLOSING');
+					// It is the asset's, whichever way it went: no bitcoin could switch.
+					expect((await check(wallet, to)).reason).to.equal(
+						to === ASSET ? 'NO_CHANNEL' : 'CHANNEL_CLOSING'
+					);
 					if (!close) continue;
 					for (const back of ['asset', 'bitcoin'] as const) {
 						wallet.standIn.moves({ close: back }, false);
 						expect(await status(wallet, given)).to.include(over);
-						expect(await state(wallet)).to.deep.include({
+						expect(await single(wallet)).to.deep.include({
 							unit: null,
 							channel: null,
 							conversion: null,
@@ -1589,7 +1651,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 						txid: TXID,
 						reason: null
 					});
-				expect((await state(wallet)).conversion).to.include({
+				expect((await single(wallet)).conversion).to.include({
 					phase: 'uncertain'
 				});
 				delete wallet.standIn.unread;
@@ -1754,7 +1816,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 				);
 				const waiting = { phase: 'confirming', confirmations: 3, held: false };
 				expect(await status(wallet, given)).to.include(waiting);
-				expect((await state(wallet)).conversion).to.include(waiting);
+				expect((await single(wallet)).conversion).to.include(waiting);
 				viewOf(wallet.rows).set(
 					wallet.standIn.digestKey(),
 					takenOver('staged')
@@ -1763,7 +1825,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 				expect(phases(wallet)).to.not.include('done');
 				wallet.standIn.moves({ behind: undefined }, false);
 				await wallet.until(() => phases(wallet).includes('done'));
-				expect((await state(wallet)).conversion).to.equal(null);
+				expect((await single(wallet)).conversion).to.equal(null);
 			}
 		});
 
@@ -1877,18 +1939,18 @@ describe('the switch of @doberge/beignet/extension', function () {
 				async () => (await status(wallet, given)).phase === 'done'
 			);
 			await pass(wallet);
-			const id = given.quoteId;
+			const of = { id: given.quoteId, assetId: ASSET };
 			expect(told(wallet)).to.deep.equal([
-				{ id, phase: 'starting', confirmations: null, held: false },
-				{ id, phase: 'agreeing', confirmations: null, held: false },
-				{ id, phase: 'confirming', confirmations: null, held: false },
+				{ ...of, phase: 'starting', confirmations: null, held: false },
+				{ ...of, phase: 'agreeing', confirmations: null, held: false },
+				{ ...of, phase: 'confirming', confirmations: null, held: false },
 				...[0, 1, 2, 3].map((confirmations) => ({
-					id,
+					...of,
 					phase: 'confirming',
 					confirmations,
 					held: false
 				})),
-				{ id, phase: 'done', confirmations: 3, held: false }
+				{ ...of, phase: 'done', confirmations: 3, held: false }
 			]);
 			expect(warned(wallet)).to.deep.equal([]);
 		});
@@ -1986,14 +2048,10 @@ describe('the switch of @doberge/beignet/extension', function () {
 			open();
 			await pass(wallet);
 			// The next look mends the row, but not what an app was told.
+			const of = { id: given.quoteId, assetId: ASSET, held: false };
 			expect(told(wallet).slice(-2)).to.deep.equal([
-				{
-					id: given.quoteId,
-					phase: 'confirming',
-					confirmations: 0,
-					held: false
-				},
-				{ id: given.quoteId, phase: 'done', confirmations: 3, held: false }
+				{ ...of, phase: 'confirming', confirmations: 0 },
+				{ ...of, phase: 'done', confirmations: 3 }
 			]);
 		});
 
@@ -2047,6 +2105,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 				at: START + 1_000,
 				updatedAt: START + 1_000 + DAY,
 				// What the rows of a payment have not.
+				from: 'bitcoin',
 				to: ASSET,
 				receiveUnits: '2000000',
 				confirmations: 3,
@@ -2139,7 +2198,7 @@ describe('the switch of @doberge/beignet/extension', function () {
 			await next.until(() => told(next).length > 0);
 			await pass(next);
 			expect(told(next)).to.deep.equal([
-				{ id, phase: 'done', confirmations: 3, held: false }
+				{ id, assetId: ASSET, phase: 'done', confirmations: 3, held: false }
 			]);
 			const last = await restarted(next);
 			await pass(last);
@@ -2175,15 +2234,17 @@ describe('the switch of @doberge/beignet/extension', function () {
 			await wallet.until(() => phases(wallet).includes('uncertain'));
 			expect(told(wallet)[3]).to.deep.equal({
 				id,
+				assetId: ASSET,
 				phase: 'uncertain',
 				confirmations: null,
 				held: true
 			});
 			expect(await check(wallet, ASSET)).to.include({ reason: 'CHANNEL_HELD' });
 			wallet.clock.ms += 120_000;
-			expect(
-				(await wallet.refused('/switch/quote', { to: OTHER })).code
-			).to.equal('CHANNEL_HELD');
+			for (const to of [ASSET, 'bitcoin'])
+				expect(
+					(await wallet.refused('/switch/quote', wayTo(to))).code
+				).to.equal('CHANNEL_HELD');
 		});
 	});
 

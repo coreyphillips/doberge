@@ -2,7 +2,6 @@ import { tapgarden } from 'doberge';
 import { provenAnchor, type ProvenAnchor } from './anchor-proof';
 import { closesByChannel } from './extension-closing';
 import { AssetRefusal, type AssetExtensionCode } from './extension-codes';
-import type { AssetExtensionUnit } from './extension-names';
 import type { Channel } from './extension-reads';
 import { ROWS } from './extension-rows';
 import { switchesOf } from './extension-standing';
@@ -26,22 +25,9 @@ import { lightningStore } from './lightning-store';
  * answer. `/state` and `GET /primary` both read it here.
  */
 
-/**
- * The wallet's units of one asset in payments out that are neither decided nor
- * home, and in sends from the chain that have not got their confirmations.
- */
-export interface AssetExtensionSending {
-	assetId: string;
-	unit: AssetExtensionUnit;
-	units: string;
-}
-
 /** Units of a channel that closes, until the wallet has them on chain. */
 export interface AssetExtensionArriving {
-	channelId: string;
-	/** Null where it is not known which asset comes back, or whether one does. */
-	assetId: string | null;
-	unit: AssetExtensionUnit | null;
+	/** Null where it is not known how many come back, or whether any do. */
 	units: string | null;
 	/** When this wallet first saw the close, in milliseconds. */
 	since: number | null;
@@ -49,12 +35,9 @@ export interface AssetExtensionArriving {
 	reason: AssetExtensionCode | null;
 }
 
-/** The wallet's units of one asset on chain. */
+/** What can be done with the wallet's units of one asset on chain. */
 export interface AssetExtensionOnChain {
-	assetId: string;
-	unit: AssetExtensionUnit;
-	units: string;
-	/** Of them, those that can be sent: in a final block, and in no send, switch or claim. */
+	/** Those that can be sent: in a final block, and in no send, switch or claim. */
 	sendableUnits: string | null;
 	/** The bitcoin on the outputs that hold them. What holds several assets counts in one of their rows. */
 	sats: number | null;
@@ -517,12 +500,13 @@ export class Moving {
 	}
 }
 
-/** What the wallet has on chain, by asset. */
+/** What the wallet has of one asset on chain. */
+type OnChain = AssetExtensionOnChain & { units: bigint };
+/** The same of each asset. */
 const onChainRows = (
-	{ names }: ExtensionCore,
 	outputs: readonly Counted[],
 	tip: number
-): AssetExtensionOnChain[] => {
+): Map<string, OnChain> => {
 	const rows = new Map<
 		string,
 		{
@@ -554,37 +538,45 @@ const onChainRows = (
 			row.unread ||= sats === null;
 		}
 	}
-	return [...rows].map(
-		([assetId, { units, sendable, sats, youngest, unread }]) => ({
+	return new Map(
+		[...rows].map(([assetId, { units, sendable, sats, youngest, unread }]) => [
 			assetId,
-			unit: names.of(assetId),
-			units: String(units),
-			sendableUnits: unread || !tip ? null : String(sendable),
-			sats: unread ? null : Number(sats),
-			confirmations: unread ? null : youngest,
-			reason: unread ? 'RECORDS_UNREADABLE' : tip ? null : 'CHAIN_NO_ANSWER'
-		})
+			{
+				units,
+				sendableUnits: unread || !tip ? null : String(sendable),
+				sats: unread ? null : Number(sats),
+				confirmations: unread ? null : youngest,
+				reason: unread ? 'RECORDS_UNREADABLE' : tip ? null : 'CHAIN_NO_ANSWER'
+			}
+		])
 	);
 };
 
-/** Where the units are that are in the balance of no channel, as `/state` says it. */
+/** Where the units are that are in the balance of no channel. */
+export interface Elsewhere {
+	/**
+	 * By asset, those in payments out that are neither decided nor home, and in
+	 * sends from the chain that have not got their confirmations.
+	 */
+	sending: ReadonlyMap<string, bigint>;
+	/** By channel, of each that closes and of which units have still to come back, or may have. */
+	arriving: ReadonlyMap<
+		string,
+		AssetExtensionArriving & Pick<Arriving, 'assetId'>
+	>;
+	/** By asset. Undefined where the wallet's records of them do not read. */
+	onChain?: ReadonlyMap<string, OnChain>;
+}
 export const unitsOf = async (
 	core: ExtensionCore,
 	owed: readonly Owed[],
 	tip: number
-): Promise<{
-	sending: AssetExtensionSending[];
-	arriving: AssetExtensionArriving[];
-	onChain: {
-		assets: AssetExtensionOnChain[] | null;
-		reason: AssetExtensionCode | null;
-	};
-}> => {
+): Promise<Elsewhere> => {
 	const all: Arriving[] = [];
 	const sending = new Map<string, bigint>();
 	const send = (assetId: string, units: bigint): void =>
 		void sending.set(assetId, (sending.get(assetId) ?? 0n) + units);
-	let assets: AssetExtensionOnChain[] | null = null;
+	let onChain: Elsewhere['onChain'];
 	try {
 		// The sends first: what one of them changes in between is counted as it was.
 		const moving = await core.sends.moving();
@@ -598,7 +590,7 @@ export const unitsOf = async (
 				isSendable: isSendable && moving.isFree(coin.outPoint)
 			})
 		);
-		assets = onChainRows(core, [...outputs, ...moving.made], tip);
+		onChain = onChainRows([...outputs, ...moving.made], tip);
 		all.push(...arriving);
 	} catch (error) {
 		core.fault(error);
@@ -619,21 +611,15 @@ export const unitsOf = async (
 	for (const { assetId, sending: units } of all)
 		if (assetId !== null && units) send(assetId, units);
 	return {
-		sending: [...sending].map(([assetId, units]) => ({
-			assetId,
-			unit: core.names.of(assetId),
-			units: String(units)
-		})),
-		arriving: all
-			.filter(({ units, reason }) => units || reason)
-			.map(({ channelId, assetId, units, since, reason }) => ({
-				channelId,
-				assetId,
-				unit: assetId === null ? null : core.names.of(assetId),
-				units: reason ? null : String(units),
-				since,
-				reason
-			})),
-		onChain: { assets, reason: assets ? null : 'RECORDS_UNREADABLE' }
+		sending,
+		arriving: new Map(
+			all
+				.filter(({ units, reason }) => units || reason)
+				.map(({ channelId, assetId, units, since, reason }) => [
+					channelId,
+					{ assetId, units: reason ? null : String(units), since, reason }
+				])
+		),
+		onChain
 	};
 };

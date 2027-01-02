@@ -627,6 +627,9 @@ export interface AssetInvoiceView {
 
 export interface AssetInvoiceStatusView {
 	paymentHash: Buffer;
+	/** The issuance it is made out in. Absent where that is a group. */
+	assetId?: Buffer;
+	groupKey?: Buffer;
 	/** The amount invoiced. */
 	assetAmount: bigint;
 	/**
@@ -5138,6 +5141,7 @@ export class AssetLightningService {
 			const kept = this.node.getInvoice(hex(invoice.paymentHash));
 			return {
 				paymentHash: invoice.paymentHash,
+				...invoice.asset,
 				assetAmount: invoice.amount,
 				receivedAssetAmount: invoice.received,
 				milliSatoshi: invoice.milliSatoshi,

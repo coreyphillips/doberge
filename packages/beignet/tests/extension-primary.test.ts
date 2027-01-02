@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { lightning, rfq } from 'doberge';
+import { inFormat } from '../../../tests/unit/joint_format';
 import type { AssetExtensionOffer, AssetPrice } from '../src/extension';
 import { Trades } from '../src/extension-trades';
 import {
@@ -841,6 +842,82 @@ describe('the primary of @doberge/beignet/extension', function () {
 			for (const request of [p.toPay(1_000), p.toBitcoin(channel)])
 				expect(await p.ask(request, another)).not.to.equal(undefined);
 			expect(await held()).to.deep.equal({ out: '0', in: '1801000' });
+		});
+
+		it('is one for each asset: with that of one used up, two wallets still trade the other', async () => {
+			const trades = async (mainnetRules: boolean): Promise<void> => {
+				const p = await up({ mainnetRules });
+				const another = OTHER.toString('hex');
+				// Its init says which proofs it makes.
+				p.node.peers.push({ pubkey: another, remoteInit: {} });
+				if (mainnetRules)
+					await p.post('/primary/wallets', { wallets: [WALLET, another] });
+				for (const n of [0x21, 0x22, 0x23, 0x24])
+					await put(p, await coinOf(n, 9_000_000n), { assetId: B });
+				p.prices.set(B, { rate: RATE, time: p.clock.now });
+				await p.offer(capped(10_000), offerOf({ assetId: B }));
+				/** A channel with that wallet, which holds units of an asset or none. */
+				const of = (peerPubkey: string, assetId?: string): string => {
+					const row = { ...MILLION, peerPubkey };
+					return assetId
+						? asset(p, ++seed, {
+								assetId: Buffer.from(assetId, 'hex'),
+								units: [60_000n, 40_000n],
+								info: { peerPubkey },
+								row
+							})
+						: plain(p, ++seed, row);
+				};
+				const paying = of(WALLET, ASSET);
+				const day = async (): Promise<unknown[]> =>
+					(await p.view()).assets.map(({ today, can }) => [
+						today.out,
+						today.in,
+						can.out.reason,
+						can.in.reason
+					]);
+				// One wallet is paid all that the day has of the first, and the
+				// other one is refused it.
+				p.paid((await p.ask(p.toBePaid(10_000)))!, 10_000, paying).fulfil();
+				const whole = { used: '0', left: '10000000' };
+				expect(await day()).to.deep.equal([
+					[
+						{ used: '10000', left: '0' },
+						{ used: '0', left: '10000' },
+						'PRIMARY_DAILY_LIMIT',
+						null
+					],
+					[whole, whole, null, null]
+				]);
+				for (const wallet of [WALLET, another]) {
+					of(wallet, ASSET);
+					expect(await p.word(p.toBePaid(1_000), wallet)).to.equal(
+						'daily-limit'
+					);
+					expect(await p.word(p.toPay(1_000), wallet)).to.equal(undefined);
+					const held = of(wallet, B);
+					for (const request of [
+						p.toBePaid(1_000, B),
+						p.toPay(1_000, B),
+						p.toBitcoin(held, B),
+						p.toAsset(of(wallet), B)
+					])
+						expect(await p.word(request, wallet), wallet).to.equal(undefined);
+				}
+				// A payment in one counts to no other.
+				const quote = await p.ask(p.toPay(500, B));
+				p.pays(quote!, 500, of(WALLET, B), B).fulfil();
+				const [first, second] = await day();
+				expect(first).to.deep.include.members([{ used: '10000', left: '0' }]);
+				expect(second).to.deep.equal([
+					whole,
+					{ used: '500', left: '9999500' },
+					null,
+					null
+				]);
+			};
+			await inFormat('older', () => trades(false));
+			await inFormat('newer', () => trades(true));
 		});
 
 		it('is not passed by a quote that was over and the one that got its room, when the clock is set back', async () => {

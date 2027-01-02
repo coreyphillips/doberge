@@ -2,7 +2,6 @@ import { expect } from 'chai';
 import { rfq } from 'doberge';
 import type {
 	AssetExtensionOptions,
-	AssetExtensionState,
 	AssetExtensionSwitch,
 	AssetExtensionSwitchQuote
 } from '../src/extension';
@@ -17,13 +16,15 @@ import type {
 import {
 	asset,
 	boot,
+	type Booted,
 	plain,
 	PRIMARY,
 	SOME_TXID,
-	type Booted
+	wayTo
 } from './extension-harness';
 import {
 	ASSET,
+	ASSET_HEX,
 	facts,
 	NOMINAL,
 	roomRecord,
@@ -31,6 +32,7 @@ import {
 	TXID
 } from './lightning-conversion-fixture';
 import { quotingPeer, type Started } from './lightning-fakes';
+import { single, type Single } from './extension-single';
 
 /*
  * A wallet of the module over the real host. Its peer answers the quote
@@ -73,7 +75,7 @@ export interface World {
 	quote(to: string): Promise<AssetExtensionSwitchQuote>;
 	start(quoteId: string): Promise<AssetExtensionSwitch>;
 	status(quoteId: string): Promise<AssetExtensionSwitch>;
-	state(): Promise<AssetExtensionState>;
+	state(): Promise<Single>;
 	/** Puts the engine's word on the switch in the listing, as a block does. */
 	block(height: number, conversion?: Partial<IConversionStatus>): Promise<void>;
 }
@@ -208,10 +210,10 @@ export const world = async (
 		asked,
 		starts,
 		engine,
-		quote: (to) => booted.post('/switch/quote', { to }),
+		quote: (to) => booted.post('/switch/quote', wayTo(to, ASSET_HEX)),
 		start: (quoteId) => booted.post('/switch/start', { quoteId }),
 		status: (quoteId) => booted.get(`/switch/status?id=${quoteId}`),
-		state: () => booted.get('/state'),
+		state: () => single(booted),
 		block: async (height, conversion): Promise<void> => {
 			const row = channels[0];
 			row.conversion = { ...row.conversion!, ...conversion };

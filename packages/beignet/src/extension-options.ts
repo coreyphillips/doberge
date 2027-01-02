@@ -35,7 +35,7 @@ interface SharedOptions {
 	backup?: 'app';
 }
 
-/** The options of an app's wallet, which holds its units in one channel with its primary. */
+/** The options of an app's wallet, which holds each of its assets in a channel of its own with its primary. */
 export interface AssetWalletOptions extends SharedOptions {
 	role: 'wallet';
 	/**

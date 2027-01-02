@@ -39,6 +39,7 @@ import {
 	RATE,
 	showing,
 	storesOf,
+	WALLET,
 	type Coin,
 	type Listed,
 	type Primary
@@ -624,6 +625,8 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 						inChannels: null,
 						coming: null,
 						onChain: '0',
+						total: null,
+						inUse: null,
 						free: '0',
 						pieces: [],
 						histories: [],
@@ -631,12 +634,17 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 						switchable: '0',
 						reason: 'ASSETS_STARTING'
 					},
-					wallets: null,
+					channels: null,
 					today: { out: zero, in: zero, reason: null },
 					quoted: { out: '0', in: '0' },
-					underWay: null
+					underWay: null,
+					can: {
+						out: { units: '0', reason: 'PRICE_MISSING' },
+						in: { units: '0', reason: 'PRICE_MISSING' }
+					}
 				}
 			]);
+			expect(view.held).to.deep.equal({ sats: null, mostSats: null });
 			expect(view.terms).to.deep.equal({
 				stated: TERMS,
 				charged: null,
@@ -667,6 +675,8 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 				inChannels: '670',
 				coming: '0',
 				onChain: '2860',
+				total: '3530',
+				inUse: '430',
 				free: '2300',
 				pieces: ['2000', '300'],
 				histories: [2, 2],
@@ -681,6 +691,7 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 			await put(p, both, { assetId: B, amount: '4' });
 			expect((await assetOf(p)).units).to.deep.include({
 				onChain: '2900',
+				total: '3570',
 				free: '2300',
 				pieces: units.pieces
 			});
@@ -696,10 +707,10 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 			});
 		});
 
-		it('is what the channel of each wallet holds, and what of that is its own', async () => {
+		it('is what each channel holds, and what of that is its own', async () => {
 			const p = await up();
 			await p.offer(offerOf());
-			expect((await assetOf(p)).wallets).to.deep.equal([]);
+			expect((await assetOf(p)).channels).to.deep.equal([]);
 			const nodeId = (n: number): string => '02' + `${n}`.repeat(64);
 			const of = (
 				n: number,
@@ -732,19 +743,20 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 				row: of(6)
 			});
 			const shown = await assetOf(p);
-			expect(shown.wallets).to.deep.equal([
+			expect(shown.channels).to.deep.equal([
 				{ channelId: quiet, peer: nodeId(2), units: '1000', own: '600' },
 				{ channelId: paying, peer: nodeId(3), units: '100', own: '0' },
 				{ channelId: leaving, peer: nodeId(4), units: '100', own: '70' }
 			]);
-			expect(shown.units.inChannels).to.equal('670');
-			expect((await assetOf(p, B)).wallets).to.deep.equal([
+			// What payments carry is the wallets' still.
+			expect(shown.units).to.include({ inChannels: '670', inUse: '530' });
+			expect((await assetOf(p, B)).channels).to.deep.equal([
 				{ channelId: other, peer: nodeId(6), units: '1000', own: '600' }
 			]);
 			// One whose units do not read is in no list, and is told of.
 			asset(p, 7, { units: null, row: of(7) });
 			const { assets, warnings } = await p.view();
-			expect(assets.map(({ wallets }) => wallets!.length)).to.deep.equal([
+			expect(assets.map(({ channels }) => channels!.length)).to.deep.equal([
 				3, 1
 			]);
 			expect(warnings.map(({ code }) => code)).to.include('RECORDS_UNREADABLE');
@@ -939,6 +951,180 @@ describe('GET /primary of @doberge/beignet/extension', function () {
 			expect((await q.view()).warnings.map(({ code }) => code)).to.include(
 				'RECORDS_UNREADABLE'
 			);
+		});
+	});
+
+	describe('what it trades of an asset in one go', () => {
+		const RULES = { mainnetRules: true };
+		/** One with four million free units of each of two assets, and a wallet that it sells them to. */
+		const selling = async (
+			given: Parameters<typeof primaryUp>[0] = {}
+		): Promise<Primary> => {
+			const p = await up(given);
+			for (const [n, assetId] of [ASSET, ASSET, B, B].entries())
+				await put(p, await coinOf(n + 1, 2_000_000n), { assetId });
+			await coins(p, [5_000_000]);
+			if (given.mainnetRules)
+				await p.post('/primary/wallets', { wallets: [WALLET] });
+			p.prices.set(B, { rate: RATE, time: p.clock.now });
+			await p.offer(offerOf(), offerOf({ assetId: B }));
+			return p;
+		};
+		const can = async (p: Primary, assetId = ASSET): Promise<Asset['can']> =>
+			(await assetOf(p, assetId)).can;
+		const nothing = (reason: string): object => ({ units: '0', reason });
+		/** As it is where nothing is in the way. */
+		const FREE = {
+			out: { units: '4000000', reason: null },
+			in: { units: '5000000', reason: null }
+		};
+
+		it('is the least of the offer, of the day, of the quotes that are out and of the free units, for each asset', async () => {
+			const p = await selling();
+			expect([await can(p), await can(p, B)]).to.deep.equal([FREE, FREE]);
+			await p.offer(
+				offerOf({ maxUnitsOut: '300000', maxUnitsIn: '200000' }),
+				offerOf({ assetId: B, dailyUnits: { out: '90000', in: '80000' } })
+			);
+			expect([await can(p), await can(p, B)]).to.deep.equal([
+				{
+					out: { units: '300000', reason: null },
+					in: { units: '200000', reason: null }
+				},
+				{
+					out: { units: '90000', reason: null },
+					in: { units: '80000', reason: null }
+				}
+			]);
+			// A quote that is out holds the coin that it counts on.
+			await p.offer(offerOf(), offerOf({ assetId: B }));
+			const channel = plain(p, 9, { ...MILLION });
+			expect(await p.word(p.toAsset(channel))).to.equal(undefined);
+			expect((await assetOf(p)).units.quotedPieces).to.equal(1);
+			expect([await can(p), await can(p, B)]).to.deep.equal([
+				{ out: { units: '2000000', reason: null }, in: FREE.in },
+				FREE
+			]);
+		});
+
+		it('is nothing with the first reason there is, and the other asset goes on', async () => {
+			const p = await selling();
+			const other = async (): Promise<void> => {
+				expect(await can(p, B)).to.deep.equal(FREE);
+			};
+
+			p.prices.set(ASSET, null);
+			await p.look();
+			expect(await can(p)).to.deep.equal({
+				out: nothing('PRICE_MISSING'),
+				in: nothing('PRICE_MISSING')
+			});
+			await other();
+			await p.price();
+
+			await p.offer(offerOf({ maxUnitsOut: '0' }), offerOf({ assetId: B }));
+			expect(await can(p)).to.deep.equal({
+				out: nothing('OFFER_MISSING'),
+				in: FREE.in
+			});
+			await other();
+
+			viewOf(p.rows).set(
+				DAY_KEY,
+				JSON.stringify({
+					version: 1,
+					paid: { [ASSET]: { out: '0', in: '10000000' } },
+					switched: {}
+				})
+			);
+			await p.offer(offerOf(), offerOf({ assetId: B }));
+			expect(await can(p)).to.deep.equal({
+				out: FREE.out,
+				in: nothing('PRIMARY_DAILY_LIMIT')
+			});
+			await other();
+
+			// The quote for a switch counts all that its channel buys.
+			await p.offer(
+				offerOf({ maxUnitsOut: '1000000' }),
+				offerOf({ assetId: B })
+			);
+			const channel = plain(p, 9, { ...MILLION });
+			expect(await p.word(p.toAsset(channel))).to.equal(undefined);
+			expect((await can(p)).out).to.deep.equal(nothing('QUOTES_OUT'));
+			await other();
+			p.clock.now += 600_000;
+			p.prices.set(B, { rate: RATE, time: p.clock.now });
+			await p.price();
+			expect((await can(p)).out).to.deep.equal({
+				units: '1000000',
+				reason: null
+			});
+
+			const { assets } = storesOf(p.rows);
+			for (const coin of await assets.listAssets())
+				if (coin.assetId === ASSET)
+					await assets.putAsset({ ...coin, spent: true });
+			expect((await can(p)).out).to.deep.equal(nothing('UNITS_SHORT'));
+			await other();
+
+			await p.post('/primary/stop', {});
+			for (const assetId of [ASSET, B])
+				expect(await can(p, assetId)).to.deep.equal({
+					out: nothing('PRIMARY_STOPPED'),
+					in: nothing('PRIMARY_STOPPED')
+				});
+		});
+
+		it('is within the limits of a network too, and nothing where no wallet is named', async () => {
+			const p = await selling(RULES);
+			// One switch moves a million sats at the most.
+			expect(await can(p)).to.deep.equal({
+				out: { units: '1000000', reason: null },
+				in: FREE.in
+			});
+			asset(p, 2, {
+				assetId: Buffer.from(B, 'hex'),
+				units: [0n, 4_400_000n],
+				row: { ...MILLION }
+			});
+			expect((await p.view()).held).to.deep.equal({
+				sats: 4_400_000,
+				mostSats: 5_000_000
+			});
+			for (const assetId of [ASSET, B])
+				expect((await can(p, assetId)).out).to.deep.equal({
+					units: '600000',
+					reason: null
+				});
+			asset(p, 3, { units: [0n, 600_000n], row: { ...MILLION } });
+			for (const assetId of [ASSET, B])
+				expect(await can(p, assetId)).to.deep.equal({
+					out: nothing('PRIMARY_FULL'),
+					in: FREE.in
+				});
+			for (const wallets of [null, []]) {
+				await p.post('/primary/wallets', { wallets });
+				expect((await can(p)).out).to.deep.equal(nothing('WALLET_NOT_NAMED'));
+			}
+		});
+
+		it('is not known where a record that it goes by does not read, and says all the same what stops it', async () => {
+			const p = await selling();
+			viewOf(p.rows).set(DAY_KEY, '{');
+			const unknown = { units: null, reason: 'RECORDS_UNREADABLE' };
+			expect(await can(p)).to.deep.equal({ out: unknown, in: unknown });
+			await p.post('/primary/stop', {});
+			expect((await can(p)).in).to.deep.equal(nothing('PRIMARY_STOPPED'));
+		});
+
+		it('is nothing of an asset that it holds and does not offer', async () => {
+			const p = await up();
+			await put(p, await coinOf(1, 500n));
+			expect(await can(p)).to.deep.equal({
+				out: nothing('OFFER_MISSING'),
+				in: nothing('OFFER_MISSING')
+			});
 		});
 	});
 

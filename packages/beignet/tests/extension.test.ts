@@ -488,7 +488,7 @@ describe('@doberge/beignet/extension', function () {
 					network: 'regtest',
 					converts: false
 				});
-				expect(await get(node, '/state')).to.include({ unit: null });
+				expect(await get(node, '/state')).to.deep.include({ assets: [] });
 			});
 
 		it('serves a wallet and its primary, two nodes with a wallet that converts', async function () {
@@ -1022,7 +1022,7 @@ describe('@doberge/beignet/extension', function () {
 				booted.events.some(({ name }) => name === 'assets:state')
 			);
 			expect(await failing(booted)).to.deep.equal(['proofs']);
-			expect(await booted.get('/state')).to.include({ unit: null });
+			expect(await booted.get('/state')).to.deep.include({ assets: [] });
 			chain.down = false;
 			booted.node.emit('block:processed', 121);
 			await until(async () => !(await failing(booted)).length);
@@ -1183,7 +1183,7 @@ describe('@doberge/beignet/extension', function () {
 				reason: null,
 				failing: []
 			});
-			expect(await booted.get('/state')).to.include({ unit: null });
+			expect(await booted.get('/state')).to.deep.include({ assets: [] });
 			flows.instead.clear();
 			open();
 		});

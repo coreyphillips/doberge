@@ -34,7 +34,7 @@ export interface AssetExtensionKeep extends CoinsWish {
 	 * too, since change of that comes back.
 	 */
 	missingSats: number | null;
-	/** For how many of the wallets there is enough. */
+	/** For how many of the channels there is enough. */
 	enoughFor: number | null;
 	/** The split that is under way. It is over with `needed` blocks. */
 	split: {
@@ -245,13 +245,14 @@ export class CoinKeeper {
 
 	/** Undefined while the operator wants none. */
 	wish(): CoinsWish | undefined {
-		const row = this.read<CoinsWish>(KEEP);
+		const row = this.read<CoinsWish & { wallets?: number }>(KEEP);
 		if (!row) return undefined;
-		const { wallets, sats } = row;
+		// The release before counted wallets, which had one channel each.
+		const { wallets, channels = wallets, sats } = row;
 		// With other numbers the search for what is missing would have no end.
-		if (!isWhole(wallets, WISHES.wallets) || !isWhole(sats, WISHES.sats))
+		if (!isWhole(channels, WISHES.channels) || !isWhole(sats, WISHES.sats))
 			throw new AssetRefusal('RECORDS_UNREADABLE');
-		return { wallets, sats };
+		return { channels, sats };
 	}
 	set(wish: CoinsWish | null): void {
 		const { storage } = this.core;
@@ -346,7 +347,7 @@ export class CoinKeeper {
 
 	/** The split to make now, or why there is none although something is missing. */
 	private next(
-		{ wallets }: CoinsWish,
+		{ channels }: CoinsWish,
 		sponsor: SponsorStatus,
 		table: CoinsTable,
 		{
@@ -360,7 +361,7 @@ export class CoinKeeper {
 			Pick<CoinRecords, 'day'>
 	): { split?: Split<BitcoinCoin>; reason: AssetExtensionCode | null } {
 		const enough = table.enoughFor(held);
-		if (enough === wallets) return { reason: null };
+		if (enough === channels) return { reason: null };
 		if (!isDue(table, held))
 			return {
 				reason: switching

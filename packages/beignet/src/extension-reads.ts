@@ -13,8 +13,10 @@ import type { AssetExtensionRole, AssetNetwork } from './extension-networks';
 import type { FailingStep } from './extension-pass';
 import {
 	OVER,
+	switchesByChannel,
 	switchOf,
-	type AssetExtensionSwitch
+	type AssetExtensionSwitch,
+	type SwitchPhase
 } from './extension-standing';
 import type { ExtensionCore, ExtensionPart } from './extension-types';
 import {
@@ -22,10 +24,11 @@ import {
 	unitsOf,
 	type AssetExtensionArriving,
 	type AssetExtensionOnChain,
-	type AssetExtensionSending
+	type Elsewhere
 } from './extension-units';
-import { connection, states } from './extension-wait';
+import { connection, converts } from './extension-wait';
 import { carrierMsat } from './lightning-carrier';
+import { CLOSE_BLOCKS } from './lightning-close-import';
 import { paymentsLeft } from './lightning-conversion-terms';
 import type { IAssetNode, IConversionStatus } from './lightning-engine';
 import type {
@@ -57,13 +60,10 @@ export interface AssetExtensionInfo {
 	converts: boolean | null;
 	/** How much may be at stake on this network, in sats. Null where nothing limits it. */
 	limits: {
-		/** What one switch to an asset takes, the fee included. No limit is on the way back. */
-		leastSats: number;
-		mostSats: number;
-		/** What all the wallets of one primary may hold of its asset together. */
-		walletsSats: number;
-		/** How many assets a primary sells. */
-		assets: 1;
+		/** The most that one switch to an asset takes, the fee included. No limit is on the way back. */
+		switchSats: number;
+		/** What all the asset channels of one primary may hold for its wallets together. */
+		heldSats: number;
 		/**
 		 * The first block in which an asset may have been issued: its height, and
 		 * the time in its header, in milliseconds. One with a group is not taken.
@@ -91,68 +91,120 @@ export interface AssetExtensionLimit {
 	reason: Reason;
 }
 
+/** How far an asset is in a wallet. */
+export type AssetExtensionStage =
+	/** It has no channel. */
+	| 'none'
+	/** A channel is being switched to it. */
+	| 'setting-up'
+	| 'ready'
+	/** Its last channel is being switched back to bitcoin, or closes. */
+	| 'closing'
+	/** Something that does not pass by itself: the `reason` of the row says what. */
+	| 'wrong';
+
+/** What is under way while an asset is set up, or closes. */
+export interface AssetExtensionProgress {
+	step: 'switching' | 'switching-back' | 'closing';
+	/** The blocks that its transaction has, up to `needed`. Null where there is none yet, and of a channel that one side closed alone. */
+	confirmations: number | null;
+	needed: number;
+	/** What it waits for beside its blocks, and since when in milliseconds. */
+	reason: Reason;
+	since: number | null;
+}
+
+/** One asset: what the wallet has of it, and what it can do with it now. */
+export interface AssetExtensionRow {
+	assetId: string;
+	unit: AssetExtensionUnit;
+	/** Whether the primary offers it. Null while it has never said what it offers. */
+	offered: boolean | null;
+	stage: AssetExtensionStage;
+	/** Of `wrong`, why. What passes by itself is the reason of `send` and `receive`. */
+	reason: Reason;
+	/** With `setting-up` and `closing`. */
+	progress: AssetExtensionProgress | null;
+	/** Each unit is in one of `inChannels`, `arriving` and `onChain`. */
+	balance: {
+		/** All three together. */
+		units: string | null;
+		/** In channels that do not close, without those that payments under way carry. */
+		inChannels: string | null;
+		/** On their way back from channels that close. */
+		arriving: string | null;
+		/** On chain, without those that a send takes away. */
+		onChain: string | null;
+		/**
+		 * What payments out carry that nobody has decided, also once their channel
+		 * closes, until the wallet has it on chain. And what a send from the chain
+		 * takes to its address, until it has its confirmations. It is not in `units`.
+		 */
+		sending: string;
+		/** Why one of these is not known. */
+		reason: Reason;
+	};
+	/** The most that one payment carries now. */
+	send: AssetExtensionLimit;
+	receive: AssetExtensionLimit;
+	/** Of its units on chain. Null where there are none. */
+	onChain: AssetExtensionOnChain | null;
+	/** The one that `send`, `receive` and `stage` go by first, and those that close last. */
+	channels: AssetExtensionChannel[];
+}
+
+/** A channel, as far as it has to do with assets. */
+export interface AssetExtensionChannel {
+	channelId: string;
+	/** The node ID of the other side. */
+	peer: string;
+	state: ChannelWord;
+	/** It carries no payment because of a switch. Most such holds last until it is closed by force. */
+	held: boolean;
+	closing: boolean;
+	/** This side's bitcoin in it. Of one that closes, what it had. */
+	sats: number | null;
+	/** This side's units in it, without those that payments under way carry. Of one that closes, what it had. Null for one that holds bitcoin. */
+	units: string | null;
+	/** The other side's, by the same rule. None while the channel carries no payment for a reason that does not pass. */
+	receivableUnits: string | null;
+	/**
+	 * How many more payments this side's bitcoin in it carries, one after the
+	 * other. Null where that is not known, and while it carries none for a
+	 * reason that does not pass.
+	 */
+	sendablePayments: number | null;
+	/** Of one that closes, what has still to come back of its units, or may have. */
+	arriving: AssetExtensionArriving | null;
+	/** The switch that is under way in it. */
+	switch: AssetExtensionSwitch | null;
+	/** How it closes. Null for one that is open, that never held an asset, or that closed during its switch. */
+	close: AssetExtensionClose | null;
+}
+
 /** `GET /state`: what the wallet holds, and what it can do with it now. */
 export interface AssetExtensionState {
 	/**
-	 * What the wallet's channel holds: an asset, or `'bitcoin'`. Null without
-	 * a channel, and where it cannot be told: the wallet may then well hold an
-	 * asset, and `send.maxUnits` is null too, with the `reason`.
+	 * One for each asset that the primary offers, in the order it names them, and
+	 * then one for each other asset that the wallet has a channel or units of.
 	 */
-	unit: AssetExtensionUnit | 'bitcoin' | null;
-	/** Null too where it cannot be told which channel is the wallet's one. */
-	channel: {
-		channelId: string;
-		state: ChannelWord;
-		/** It carries no payment because of a switch. Most such holds last until it is closed by force. */
-		held: boolean;
-		closing: boolean;
-	} | null;
-	/** What a channel that holds an asset has. Null for any other, and for one that closed during its switch. */
-	assetBalance: {
-		/** This side's units, without those that payments under way carry. */
-		totalUnits: string | null;
-		/** Of them, what no payment has set aside. None while the channel is held, switched or closing, or has failed. */
-		availableUnits: string | null;
-		/** The other side's units, by the same rule. */
-		receivableUnits: string | null;
-		/**
-		 * How many more payments this side's bitcoin in the channel carries, one
-		 * after the other. Null where that is not known, and while
-		 * `availableUnits` says none for the channel's sake.
-		 */
-		sendablePayments: number | null;
-		/** The wallet's units of this asset on chain, which are not in the channel. */
-		onChainUnits: string | null;
-		/**
-		 * The channel closes: `totalUnits` still says what it had, and each of
-		 * these units is in `arriving` or `onChain`. Else they are in the
-		 * channel, and in neither of the two. What payments out carry is in
-		 * `sending` either way.
-		 */
-		countedElsewhere: boolean;
-		reason: Reason;
-	} | null;
+	assets: AssetExtensionRow[];
 	/**
-	 * What payments out carry that nobody has decided, also once their channel
-	 * closes, until the wallet has it on chain. And what a send from the chain
-	 * takes to its address, until it has its confirmations.
+	 * The channels with the primary that hold bitcoin and can switch, and in
+	 * which no switch is under way: the first is the one that the next switch
+	 * takes, unless a live quote for another asset keeps it. An ordinary channel
+	 * can never switch, and is in no answer.
 	 */
-	sending: AssetExtensionSending[];
-	/** A row for each channel that closes and of which units have still to come back, or may have. */
-	arriving: AssetExtensionArriving[];
-	/** Every asset the wallet has units of on chain, without those that a send takes away. */
-	onChain: {
-		assets: AssetExtensionOnChain[] | null;
+	bitcoinChannels: AssetExtensionChannel[];
+	/** Channels that hold or held an asset which no record names. */
+	unknown: AssetExtensionChannel[];
+	/** What the rows know of the primary's offers. Null for a primary. */
+	offers: {
+		/** When it last said what it offers, in milliseconds. Null before it ever did. */
+		at: number | null;
+		/** Why it has not since. `PRIMARY_UNSUPPORTED`: it is connected, and has no assets at all. */
 		reason: Reason;
-	};
-	send: AssetExtensionLimit;
-	receive: AssetExtensionLimit;
-	/** How many other channels that held an asset close, with units or bitcoin that has still to come back, or may have. */
-	othersClosing: number;
-	/** The switch of the channel, while one is under way. */
-	conversion: AssetExtensionSwitch | null;
-	/** How the channel closes. Null for one that is open, that never held an asset, or that closed during its switch. */
-	close: AssetExtensionClose | null;
+	} | null;
 	/** The wallet's own time when it answered: the clock of an app may be off. */
 	now: number;
 }
@@ -180,13 +232,7 @@ const WORDS = new Map<string, ChannelWord>([
 	['ERRORED', 'failed']
 ]);
 
-/** The engine sets it, required or optional, only for a wallet that can switch. */
-const CONVERSION_FEATURE = 462;
-
 const hex = (bytes: Buffer): string => bytes.toString('hex');
-
-const converts = (features: unknown): boolean | null =>
-	states(features, CONVERSION_FEATURE);
 
 const primaryOf = async (
 	core: ExtensionCore
@@ -203,13 +249,11 @@ const primaryOf = async (
 
 const limitsOf = ({ limits }: AssetNetwork): AssetExtensionInfo['limits'] => {
 	if (!limits) return null;
-	const { leastSats, mostSats, walletsSats, issuedFrom } = limits;
+	const { mostSats, heldSats, issuedFrom } = limits;
 	const { height, time } = issuedFrom;
 	return {
-		leastSats,
-		mostSats,
-		walletsSats,
-		assets: 1,
+		switchSats: mostSats,
+		heldSats,
 		mintedSince: { height, time: 1000 * time }
 	};
 };
@@ -244,6 +288,10 @@ export interface ChannelRow {
 	/** It holds an asset. */
 	auxiliary?: boolean;
 	conversion?: IConversionStatus;
+	fundingSatoshis?: bigint;
+	/** What each side has in it, before any fee. Both are 0 where the engine lost the last state. */
+	localBalanceMsat?: bigint;
+	remoteBalanceMsat?: bigint;
 	/** Of its commitments. Absent where the engine lost the last state. */
 	feeratePerKw?: number;
 	/**
@@ -281,9 +329,15 @@ export const everyChannel = (
 			.map((view) => [view.channelId && hex(view.channelId), view])
 	);
 	return rows.map((row): Channel => {
-		const { shown: conversion = null, decided } = switchOf(core, service, row);
 		const id = hex(row.channelId);
 		const view = row.auxiliary ? views.get(id) : undefined;
+		const asset = view?.assets[0]?.assetId;
+		const { shown: conversion = null, decided } = switchOf(
+			core,
+			service,
+			row,
+			asset && hex(asset)
+		);
 		const close = closes.get(id);
 		const back =
 			decided === true ||
@@ -318,41 +372,6 @@ export const everyChannel = (
 export const channelsOf = (
 	...given: Parameters<typeof everyChannel>
 ): Channel[] => everyChannel(...given).filter(({ over }) => !over);
-
-const live = ({ word }: Channel): boolean => word !== 'closing';
-/**
- * It closed before its switch was done. Which side of the switch the chain
- * takes decides what comes back, and nothing here says which.
- */
-const undecided = (each: Channel): boolean => !live(each) && !!each.conversion;
-/** Whether units may still come back of a channel that closes. */
-const unitsLeft = ({ view }: Channel): boolean => view?.assets[0]?.local !== 0n;
-/**
- * The channels `/state` could be about: those that hold an asset, else the
- * bitcoin channel that is being switched, else the bitcoin channels with the
- * primary. One that closes counts only where no other of its kind is left.
- * One that closed during its switch, whatever it holds, comes after an open
- * bitcoin channel too, since the engine may never say that it is over. So does
- * one that closes without units: it is in the way of no switch.
- */
-const candidates = (
-	channels: readonly Channel[],
-	primary: string | undefined
-): Channel[] => {
-	const asset = channels.filter(({ row }) => row.auxiliary);
-	const plain = channels.filter(({ row }) => !row.auxiliary);
-	const home = plain.filter(({ row }) => row.peerPubkey === primary);
-	const kinds = [
-		asset.filter(live),
-		asset.filter((each) => !undecided(each) && unitsLeft(each)),
-		plain.filter((each) => each.conversion && live(each)),
-		home.filter(live),
-		asset,
-		plain.filter(({ conversion }) => conversion),
-		home
-	];
-	return kinds.find((kind) => kind.length) ?? [];
-};
 
 /** What ends by itself, and leaves the units of a channel as good as usable. */
 const PASSING: Reason[] = ['PEER_UNREACHABLE', 'CHANNEL_SETTLING'];
@@ -416,59 +435,137 @@ export const carriedBy = (
 	};
 };
 
-/** The units of a channel that holds an asset, and what a payment can carry. */
-const assetSideOf = (
+/** Whether that is over only once somebody does something, or the channel is no more. */
+const isLasting = (stopped: Reason): boolean =>
+	stopped !== null && !PASSING.includes(stopped);
+
+/** A channel as the rows add it up. */
+interface Part {
+	shown: AssetExtensionChannel;
+	/** Its place among those that hold the same: 0 where it works, and 3 where it closes. */
+	rank: number;
+	/** What it holds, gets or held: null for bitcoin, undefined where no record names it. */
+	assetId: string | null | undefined;
+	send: AssetExtensionLimit;
+	receive: AssetExtensionLimit;
+	stage: Pick<AssetExtensionRow, 'stage' | 'reason' | 'progress'>;
+}
+
+/** What an asset is like whose channel is this one. `isRead`: its units are known. */
+const stageOf = (
+	{ word, held, conversion }: Channel,
+	close: AssetExtensionClose | null,
+	isRead: boolean
+): Part['stage'] => {
+	const wrong = (reason: Reason): Part['stage'] => ({
+		stage: 'wrong',
+		reason,
+		progress: null
+	});
+	const going = (
+		stage: 'setting-up' | 'closing',
+		step: AssetExtensionProgress['step'],
+		act: Omit<AssetExtensionProgress, 'step'> | null
+	): Part['stage'] => ({
+		stage,
+		reason: null,
+		progress: {
+			step,
+			confirmations: act?.confirmations ?? null,
+			needed: act?.needed ?? CLOSE_BLOCKS,
+			reason: act?.reason ?? null,
+			since: act?.since ?? null
+		}
+	});
+	if (word === 'closing') return going('closing', 'closing', close);
+	if (held) return wrong('CHANNEL_HELD');
+	if (conversion?.phase === 'stuck') return wrong('SWITCH_FAILED');
+	if (conversion?.phase === 'uncertain') return wrong('RECORDS_UNREADABLE');
+	if (conversion)
+		return conversion.to === 'bitcoin'
+			? going('closing', 'switching-back', conversion)
+			: going('setting-up', 'switching', conversion);
+	if (word === 'failed') return wrong('CHANNEL_FAILED');
+	return isRead
+		? { stage: 'ready', reason: null, progress: null }
+		: wrong('RECORDS_UNREADABLE');
+};
+
+/** The phases of a switch in which the channel is as it was before. */
+const BEFORE: readonly SwitchPhase[] = [
+	'starting',
+	'agreeing',
+	'confirming',
+	'cancelling'
+];
+/** What a channel holds, and what a payment of it can carry. `named`: the asset, where its ledger does not say it. */
+const partOf = (
 	core: ExtensionCore,
-	channel: Channel,
-	service: AssetLightningService,
 	node: IAssetNode,
-	connected: boolean
-): Pick<AssetExtensionState, 'unit' | 'assetBalance' | 'send' | 'receive'> => {
-	const { row, view } = channel;
+	service: AssetLightningService,
+	channel: Channel,
+	named: (channelId: string) => string | null | undefined
+): Part => {
+	const { row, view, word, held, conversion } = channel;
+	const { localBalanceMsat: own, remoteBalanceMsat: others } = row;
+	const channelId = hex(row.channelId);
+	const stopped = stoppedBy(channel, !!connection(core, row.peerPubkey));
+	const close = closeOf(core, node, service, channel);
+	const shown: AssetExtensionChannel = {
+		channelId,
+		peer: row.peerPubkey,
+		state: word,
+		held,
+		closing: word === 'closing',
+		sats: own === undefined || !(own || others) ? null : Number(own / 1000n),
+		units: null,
+		receivableUnits: null,
+		sendablePayments: null,
+		arriving: null,
+		switch: conversion,
+		close
+	};
+	const lasting = isLasting(stopped);
+	const rank = (waits: number): number =>
+		word === 'closing' ? 3 : lasting ? 2 : waits;
+	if (!row.auxiliary && !conversion) {
+		const nothing = none(stopped ?? 'NO_CHANNEL');
+		return {
+			shown,
+			rank: rank(0),
+			assetId: null,
+			send: nothing,
+			receive: nothing,
+			stage: stageOf(channel, close, true)
+		};
+	}
 	const [units, ...more] = view?.assets ?? [];
 	const { local, remote } = units ?? {};
-	const stopped = stoppedBy(channel, connected);
-	const countedElsewhere = channel.word === 'closing';
 	// The host gives no units of a ledger it cannot read, and this module
 	// makes no channel that holds units of several issuances.
 	if (!view || more.length || local === undefined || remote === undefined) {
-		// Until the host has taken a switch to an asset over, no record has them.
-		const { conversion } = channel;
-		const reason =
-			conversion && conversion.to !== 'bitcoin'
-				? stopped
-				: 'RECORDS_UNREADABLE';
+		// Until a switch to an asset is over, the channel has none of it.
+		const count =
+			conversion &&
+			conversion.to !== 'bitcoin' &&
+			BEFORE.includes(conversion.phase)
+				? '0'
+				: null;
+		const limit = lasting ? none(stopped) : unknown('RECORDS_UNREADABLE');
 		return {
-			unit: null,
-			assetBalance: {
-				totalUnits: null,
-				availableUnits: null,
-				receivableUnits: null,
-				sendablePayments: null,
-				onChainUnits: null,
-				countedElsewhere,
-				reason
-			},
-			send: unknown(reason),
-			receive: unknown(reason)
+			shown: { ...shown, units: count, receivableUnits: count },
+			rank: rank(2),
+			assetId: conversion?.assetId ?? named(channelId) ?? undefined,
+			send: limit,
+			receive: limit,
+			stage: stageOf(channel, close, false)
 		};
 	}
-	const unit = core.names.of(hex(units.assetId));
-	const usable = !stopped || PASSING.includes(stopped);
 	const available = local > view.reserved ? local - view.reserved : 0n;
 	// Of a channel that has failed, the engine may list no bitcoin at all.
-	const carried = usable
-		? carriedBy(core, row, view, node)
-		: { here: null, there: null };
-	const assetBalance = {
-		totalUnits: String(local),
-		availableUnits: usable ? String(available) : '0',
-		receivableUnits: usable ? String(remote) : '0',
-		sendablePayments: carried.here,
-		onChainUnits: null,
-		countedElsewhere,
-		reason: null
-	};
+	const carried = lasting
+		? { here: null, there: null }
+		: carriedBy(core, row, view, node);
 	// The host counts no channel a payment cannot take now.
 	const limit = stopped
 		? undefined
@@ -479,121 +576,124 @@ const assetSideOf = (
 						? view.groupKey?.equals(groupKey)
 						: assetId?.equals(units.assetId)
 				);
-	if (!limit) {
-		const nothing = none(stopped ?? 'CHANNEL_SETTLING');
-		return { unit, assetBalance, send: nothing, receive: nothing };
-	}
-	const { maxSend, maxReceive } = limit;
-	const noSend = !available
-		? 'INSUFFICIENT_OUTBOUND'
-		: carried.here === 0
-			? 'CHANNEL_BITCOIN_SHORT'
-			: maxSend
-				? null
-				: 'CHANNEL_PAYMENTS_FULL';
-	const noReceive = !remote
-		? 'INSUFFICIENT_INBOUND'
-		: carried.there === 0
-			? 'PEER_CHANNEL_BITCOIN_SHORT'
-			: null;
+	const noSend = !limit
+		? (stopped ?? 'CHANNEL_SETTLING')
+		: !available
+			? 'INSUFFICIENT_OUTBOUND'
+			: carried.here === 0
+				? 'CHANNEL_BITCOIN_SHORT'
+				: limit.maxSend
+					? null
+					: 'CHANNEL_PAYMENTS_FULL';
+	const noReceive = !limit
+		? (stopped ?? 'CHANNEL_SETTLING')
+		: !remote
+			? 'INSUFFICIENT_INBOUND'
+			: carried.there === 0
+				? 'PEER_CHANNEL_BITCOIN_SHORT'
+				: null;
 	return {
-		unit,
-		assetBalance,
-		send: noSend ? none(noSend) : { maxUnits: String(maxSend), reason: null },
+		shown: {
+			...shown,
+			units: String(local),
+			receivableUnits: lasting ? '0' : String(remote),
+			sendablePayments: carried.here
+		},
+		rank: rank(stopped ? 1 : 0),
+		assetId: hex(units.assetId),
+		send: noSend
+			? none(noSend)
+			: { maxUnits: String(limit!.maxSend), reason: null },
 		receive: noReceive
 			? none(noReceive)
-			: { maxUnits: String(maxReceive), reason: null }
+			: { maxUnits: String(limit!.maxReceive), reason: null },
+		stage: stageOf(channel, close, true)
 	};
 };
 
-/** What the wallet's channel holds, and what it can do now. */
-const channelSideOf = (
-	core: ExtensionCore,
-	channels: readonly Channel[],
-	service: AssetLightningService,
-	node: IAssetNode,
-	primary: string | undefined
-): Omit<AssetExtensionState, 'sending' | 'arriving' | 'onChain' | 'now'> => {
-	const [channel, ...more] = candidates(channels, primary);
-	const shown = more.length ? undefined : channel;
-	const othersClosing = channels.filter(
-		(each) =>
-			!live(each) &&
-			each !== shown &&
-			// The host says when the switch of a closed channel is over, but for
-			// a channel that was held for an earlier one.
-			(each.row.auxiliary ||
-				service.conversionStatus(each.row.channelId)?.close === 'open')
-	).length;
-	if (!channel || more.length) {
-		// Which of a wallet's bitcoin channels is the one, only its primary says.
-		const unnamed =
-			core.settings.role === 'wallet' &&
-			!channel &&
-			!primary &&
-			channels.some(live);
-		const units = !!channel && (channel.row.auxiliary || undecided(channel));
-		// No sum of several: each has its own bitcoin to pay with.
-		const limit = units
-			? unknown('SEVERAL_CHANNELS')
-			: unnamed
-				? unknown('NO_PRIMARY')
-				: none('NO_CHANNEL');
-		return {
-			unit: channel && !units ? 'bitcoin' : null,
-			channel: null,
-			assetBalance: null,
-			send: limit,
-			receive: limit,
-			othersClosing,
-			conversion: null,
-			close: null
-		};
-	}
-	const { row, word, held, conversion } = channel;
-	const plain = none(
-		held ? 'CHANNEL_HELD' : conversion ? 'SWITCH_IN_PROGRESS' : 'NO_CHANNEL'
+/** Null where one of them is not known. */
+const sumOf = (all: readonly (string | null)[]): string | null =>
+	all.includes(null)
+		? null
+		: String(all.reduce((sum, each) => sum + BigInt(each!), 0n));
+
+/** The row of an asset, by its channels and by what there is of it elsewhere. */
+const rowOf = (
+	{ names }: ExtensionCore,
+	assetId: string,
+	offered: boolean | null,
+	parts: readonly Part[],
+	{ sending, onChain }: Elsewhere
+): AssetExtensionRow => {
+	const channels = parts.map(({ shown }) => shown);
+	const comes = channels.flatMap(({ arriving }) => arriving ?? []);
+	const inChannels = sumOf(
+		channels.filter(({ closing }) => !closing).map(({ units }) => units)
 	);
+	const arriving = sumOf(comes.map(({ units }) => units));
+	const home = onChain?.get(assetId);
+	const landed = onChain ? String(home?.units ?? 0n) : null;
+	/** Several channels carry one payment together, and a single one of them will do. */
+	const limitOf = (way: 'send' | 'receive'): AssetExtensionLimit =>
+		(parts.find((part) => !part[way].reason) ?? parts[0])?.[way] ??
+		none('NO_CHANNEL');
 	return {
-		...(undecided(channel)
-			? {
-					unit: null,
-					assetBalance: null,
-					send: unknown('CHANNEL_CLOSING'),
-					receive: unknown('CHANNEL_CLOSING')
-				}
-			: row.auxiliary
-				? assetSideOf(
-						core,
-						channel,
-						service,
-						node,
-						!!connection(core, row.peerPubkey)
-					)
-				: {
-						unit: 'bitcoin',
-						assetBalance: null,
-						send: plain,
-						receive: plain
-					}),
-		channel: {
-			channelId: hex(row.channelId),
-			state: word,
-			held,
-			closing: word === 'closing'
+		assetId,
+		unit: names.of(assetId),
+		offered,
+		...(parts[0]?.stage ?? { stage: 'none', reason: null, progress: null }),
+		balance: {
+			units: sumOf([inChannels, arriving, landed]),
+			inChannels,
+			arriving,
+			onChain: landed,
+			sending: String(sending.get(assetId) ?? 0n),
+			reason:
+				inChannels === null || landed === null
+					? 'RECORDS_UNREADABLE'
+					: (comes.find(({ reason }) => reason)?.reason ?? null)
 		},
-		othersClosing,
-		conversion,
-		close: closeOf(core, node, service, channel)
+		send: limitOf('send'),
+		receive: limitOf('receive'),
+		onChain:
+			onChain && !home
+				? null
+				: {
+						sendableUnits: home?.sendableUnits ?? null,
+						sats: home?.sats ?? null,
+						confirmations: home?.confirmations ?? null,
+						reason: home ? home.reason : 'RECORDS_UNREADABLE'
+					},
+		channels
 	};
 };
 
-export const stateOf = async (
+/** The assets that are offered, where that is known: to a wallet by its primary's word, and by a primary itself. */
+const offersOf = (
+	{ offers, policy }: ExtensionCore,
+	primary: string | undefined,
+	init: ReturnType<typeof connection>
+): { ids?: readonly string[]; said: AssetExtensionState['offers'] } => {
+	if (!offers)
+		return {
+			ids: policy?.assets.flatMap(({ asset: { assetId } }) =>
+				assetId ? hex(assetId) : []
+			),
+			said: null
+		};
+	if (!primary) return { said: { at: null, reason: 'NO_PRIMARY' } };
+	if (init && converts(init.features) === false)
+		return { ids: [], said: { at: null, reason: 'PRIMARY_UNSUPPORTED' } };
+	const { at = null, ids } = offers.of(primary) ?? {};
+	const isAway = !init || offers.isSilent;
+	return { ids, said: { at, reason: isAway ? 'PEER_UNREACHABLE' : null } };
+};
+
+const readState = async (
 	core: ExtensionCore,
-	/** An app waits for the answer. A pass, which asks too, writes the closes down in a step of its own. */
-	isAsked = false
+	primary: string | undefined,
+	isAsked: boolean
 ): Promise<AssetExtensionState> => {
-	const primary = await core.primaryPeer();
 	const service = core.service();
 	const node = core.node();
 	if (!service || !node) throw new AssetRefusal('ASSETS_STARTING');
@@ -608,25 +708,89 @@ export const stateOf = async (
 			core.fault(error);
 		}
 	const owed = owedOf(core, node, service, channels);
-	const side = channelSideOf(
-		core,
-		channels.filter(({ over }) => !over),
-		service,
-		node,
-		primary
-	);
-	const { sending, arriving, onChain } = await unitsOf(
-		core,
-		owed,
-		node.getCurrentBlockHeight()
-	);
-	const { unit, assetBalance } = side;
-	if (assetBalance && unit && unit !== 'bitcoin') {
-		const home = onChain.assets?.find((row) => row.assetId === unit.assetId);
-		assetBalance.onChainUnits = onChain.assets && (home?.units ?? '0');
-		assetBalance.reason = onChain.reason;
+	const closes = closesByChannel(core);
+	const switches = switchesByChannel(core);
+	const parts = channels
+		.filter(
+			(channel) =>
+				(!channel.over || owed.some((each) => each.channel === channel)) &&
+				// The engine gives a raw channel for an ordinary one, which never switches.
+				(channel.row.auxiliary || !node.getRawChannel(channel.row.channelId))
+		)
+		.map((channel) => ({
+			...partOf(
+				core,
+				node,
+				service,
+				channel,
+				(id) => closes.get(id)?.row.assetId ?? switches.get(id)?.row.assetId
+			),
+			over: channel.over
+		}))
+		.sort(
+			(a, b) => a.rank - b.rank || Number(b.shown.sats) - Number(a.shown.sats)
+		);
+	const { ids, said } = offersOf(core, primary, connection(core, primary));
+	const elsewhere = await unitsOf(core, owed, node.getCurrentBlockHeight());
+
+	const byAsset = new Map<string, Part[]>(ids?.map((id) => [id, []]));
+	const partsOf = (assetId: string): Part[] => {
+		const all = byAsset.get(assetId) ?? [];
+		byAsset.set(assetId, all);
+		return all;
+	};
+	const bitcoinChannels: AssetExtensionChannel[] = [];
+	const unnamed: AssetExtensionChannel[] = [];
+	for (const part of parts) {
+		const { shown } = part;
+		const coming = elsewhere.arriving.get(shown.channelId);
+		if (part.over && !coming) continue;
+		if (coming) {
+			const { units, since, reason } = coming;
+			shown.arriving = { units, since, reason };
+		}
+		const assetId = part.assetId ?? coming?.assetId;
+		if (assetId) partsOf(assetId).push(part);
+		else if (part.assetId === undefined || coming) unnamed.push(shown);
+		// Which of a wallet's channels are with its primary, only the app says.
+		else if (core.policy || shown.peer === primary) bitcoinChannels.push(shown);
 	}
-	return { ...side, sending, arriving, onChain, now: core.settings.now() };
+	for (const assetId of [
+		...elsewhere.sending.keys(),
+		...(elsewhere.onChain?.keys() ?? [])
+	])
+		partsOf(assetId);
+	return {
+		assets: [...byAsset].map(([assetId, all]) =>
+			rowOf(core, assetId, ids?.includes(assetId) ?? null, all, elsewhere)
+		),
+		bitcoinChannels,
+		unknown: unnamed,
+		offers: said,
+		now: core.settings.now()
+	};
+};
+
+/** What the wallet holds, for a caller of a route, who waits for the answer. */
+export const stateOf = async (
+	core: ExtensionCore,
+	/** A close that nobody has seen yet is written down. A route that only looks leaves that to the next pass. */
+	isAsked = false
+): Promise<AssetExtensionState> =>
+	readState(core, await core.primaryPeer(), isAsked);
+
+/** What an act goes by of the asset that it names. Refuses one that is neither offered nor held. */
+export const assetIn = (
+	{ assets, offers }: AssetExtensionState,
+	assetId: string
+): Pick<AssetExtensionRow, 'channels' | 'send' | 'receive'> => {
+	const row = assets.find((each) => each.assetId === assetId);
+	if (row) return row;
+	// Before its primary has ever said what it offers, a wallet cannot tell.
+	if (offers?.at !== null || offers.reason === 'PRIMARY_UNSUPPORTED')
+		throw new AssetRefusal('ASSET_UNKNOWN');
+	const nothing = none('NO_CHANNEL');
+	return { channels: [], send: nothing, receive: nothing };
 };
 
 /** The two reads, and the cue that `/state` answers something else now. */
@@ -656,15 +820,19 @@ export const reads: ExtensionPart = {
 			steps: [
 				{
 					name: 'state',
-					async run(): Promise<void> {
-						if (!core.service()) return;
-						// The wallet's own time beside a switch is no change of it.
-						const state = JSON.stringify(
-							await stateOf(core),
+					async run(): Promise<boolean> {
+						if (!core.service()) return false;
+						const primary = await core.primaryPeer();
+						const { offers, ...state } = await readState(core, primary, false);
+						// The wallet's own time beside a switch is no change of it, nor is
+						// it one that the primary has said the same again.
+						const shown = JSON.stringify(
+							[state, offers?.reason],
 							(name, value: unknown) => (name === 'now' ? undefined : value)
 						);
-						if (state !== last) core.emit('state', {});
-						last = state;
+						if (shown !== last) core.emit('state', {});
+						last = shown;
+						return core.offers?.look(primary) ?? false;
 					}
 				}
 			]

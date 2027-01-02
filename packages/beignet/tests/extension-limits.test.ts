@@ -13,17 +13,18 @@ import { Trades } from '../src/extension-trades';
 import { conversionTermsKey } from '../src/lightning-dual-conversion-store';
 import { AssetLightningService } from '../src/lightning-service';
 import {
-	allRows,
 	asset,
 	boot,
+	type Booted,
+	type ChannelRow,
 	engineFits,
 	hostStore,
 	knownTx,
 	plain,
 	PRIMARY,
+	switchPath,
 	viewOf,
-	type Booted,
-	type ChannelRow
+	wayTo
 } from './extension-harness';
 import {
 	ASSET,
@@ -51,18 +52,17 @@ import { profileStore } from './lightning-profile-fixture';
  * them alone: the other side knows none in any test here.
  */
 const MAINNET = {
-	leastSats: 100_000,
 	mostSats: 1_000_000,
-	walletsSats: 5_000_000
+	heldSats: 5_000_000
 };
 /*
  * Most tests have smaller ones of their own (`smaller`), for the channels of
  * 1,000,000 sats that they are in.
  */
-const LEAST = 100_000;
 const MOST = 200_000;
 const ALL = 1_000_000;
-const BOUNDS = { leastSats: LEAST, mostSats: MOST };
+/** What a small switch gives: no number is the least. */
+const LITTLE = 100_000;
 const RULES = { mainnetRules: true };
 const HOUR = 3_600_000;
 /** Without mainnet's rules a wallet makes the older format. */
@@ -74,12 +74,9 @@ const setLimits = (other: Partial<typeof MAINNET>): (() => void) => {
 	Object.assign(limits!, other);
 	return (): void => void Object.assign(limits!, former);
 };
-/** As a later version of this module would have the two numbers of one switch. */
-const withBounds = async (
-	bounds: typeof BOUNDS,
-	run: () => Promise<void>
-): Promise<void> => {
-	const undo = setLimits(bounds);
+/** As a later version of this module would end all new switches to an asset. */
+const withoutSwitches = async (run: () => Promise<void>): Promise<void> => {
+	const undo = setLimits({ mostSats: 0 });
 	try {
 		await run();
 	} finally {
@@ -90,11 +87,10 @@ const withBounds = async (
 const smaller = (): void => {
 	let undo: () => void;
 	before(() => {
-		undo = setLimits({ ...BOUNDS, walletsSats: ALL });
+		undo = setLimits({ mostSats: MOST, heldSats: ALL });
 	});
 	after(() => undo());
 };
-const NO_SWITCH = { leastSats: 0, mostSats: 0 };
 
 describe('the limits of @doberge/beignet/extension', function () {
 	this.timeout(60000);
@@ -133,7 +129,8 @@ describe('the limits of @doberge/beignet/extension', function () {
 				{ role: 'wallet', primaryPeer: (): string => PRIMARY },
 				{ role: 'primary', price: (): null => null }
 			] as const) {
-				const all = { ...MAINNET, assets: 1 };
+				const { mostSats: switchSats, heldSats } = MAINNET;
+				const all = { switchSats, heldSats };
 				expect(await limitsOf(options, RULES)).to.deep.equal({
 					...all,
 					mintedSince: { height: 1, time: 0 }
@@ -164,10 +161,10 @@ describe('the limits of @doberge/beignet/extension', function () {
 			});
 			running.push(booted);
 			expect(
-				await booted.get<AssetExtensionSwitchCheck>(`/switch?to=${ASSET_HEX}`)
+				await booted.get<AssetExtensionSwitchCheck>(switchPath(ASSET_HEX))
 			).to.deep.include({
 				reason,
-				limits: { leastSats: LEAST, mostSats: MAINNET.mostSats },
+				mostSats: MAINNET.mostSats,
 				givesAbout: { sats: gives }
 			});
 			if (!reason)
@@ -192,27 +189,19 @@ describe('the limits of @doberge/beignet/extension', function () {
 			{ booted }: World,
 			to = ASSET_HEX
 		): Promise<AssetExtensionSwitchCheck> =>
-			booted.get<AssetExtensionSwitchCheck>(`/switch?to=${to}`);
-		const fastest = ({ booted: { wallet } }: World, fast: number): void => {
-			wallet.feeEstimates = {
-				...wallet.feeEstimates,
-				fast,
-				timestamp: Date.now()
-			};
-		};
-
+			booted.get<AssetExtensionSwitchCheck>(switchPath(to, ASSET_HEX));
 		// It keeps 14,498 sats and the 4,500 of a way back, and one unit is a sat.
-		it('takes no less than the least of a switch, and says what is missing before it asks', async () => {
-			const short = await holding(118_997_000n);
+		it('takes as little as pays the fee and one unit, and says what is missing before it asks', async () => {
+			const short = await holding(18_998_000n);
 			expect(await check(short)).to.deep.include({
 				can: false,
 				reason: 'SWITCH_BELOW_LIMIT',
-				limits: BOUNDS,
-				givesAbout: { sats: LEAST - 1 },
+				mostSats: MOST,
+				givesAbout: { sats: 0 },
 				needs: { side: 'wallet', sats: 1 }
 			});
 			expect(
-				await short.booted.refused('/switch/quote', { to: ASSET_HEX })
+				await short.booted.refused('/switch/quote', wayTo(ASSET_HEX))
 			).to.deep.include({
 				code: 'SWITCH_BELOW_LIMIT',
 				status: 409,
@@ -220,30 +209,21 @@ describe('the limits of @doberge/beignet/extension', function () {
 			});
 			expect(short.asked).to.deep.equal([]);
 
-			// Without the price it can look like enough by up to one unit. The
-			// quote knows, and is not given.
-			const near = await holding(118_997_001n);
-			expect(await check(near)).to.deep.include({
-				can: true,
-				givesAbout: { sats: LEAST }
-			});
-			expect(
-				await near.booted.refused('/switch/quote', { to: ASSET_HEX })
-			).to.include({ code: 'SWITCH_BELOW_LIMIT' });
-			expect(near.asked.length).to.equal(1);
-
-			const enough = await holding(118_998_000n);
+			const enough = await holding(18_999_000n);
 			expect(await check(enough)).to.deep.include({
 				can: true,
 				reason: null,
-				limits: BOUNDS,
-				givesAbout: { sats: LEAST }
+				mostSats: MOST,
+				givesAbout: { sats: 4_501 }
 			});
-			const { quoteId, gives, feeSats, limits } = await enough.quote(ASSET_HEX);
-			expect({ gives, feeSats, limits }).to.deep.equal({
-				gives: { sats: LEAST },
+			// The fee is nearly all of it. The quote says so, and no more is asked.
+			const { quoteId, gives, getsAbout, feeSats, mostSats } =
+				await enough.quote(ASSET_HEX);
+			expect({ gives, getsAbout, feeSats, mostSats }).to.deep.equal({
+				gives: { sats: 4_501 },
+				getsAbout: { assetId: ASSET_HEX, units: '1' },
 				feeSats: FEE,
-				limits: BOUNDS
+				mostSats: MOST
 			});
 			expect(await enough.start(quoteId)).to.include({ phase: 'agreeing' });
 		});
@@ -264,19 +244,20 @@ describe('the limits of @doberge/beignet/extension', function () {
 			expect(await check(over)).to.deep.include({
 				can: false,
 				reason: 'SWITCH_ABOVE_LIMIT',
-				limits: BOUNDS,
+				mostSats: MOST,
 				givesAbout: { sats: MOST + 1 },
 				needs: null
 			});
 			expect(
-				await over.booted.refused('/switch/quote', { to: ASSET_HEX })
+				await over.booted.refused('/switch/quote', wayTo(ASSET_HEX))
 			).to.include({ code: 'SWITCH_ABOVE_LIMIT', status: 409 });
 			await older(async () => {
 				const free = await holding(218_999_000n, {});
-				expect(await check(free)).to.deep.include({ can: true, limits: null });
+				const any = { mostSats: null };
+				expect(await check(free)).to.deep.include({ can: true, ...any });
 				expect(await free.quote(ASSET_HEX)).to.deep.include({
 					gives: { sats: MOST + 1 },
-					limits: null
+					...any
 				});
 			});
 		});
@@ -289,109 +270,34 @@ describe('the limits of @doberge/beignet/extension', function () {
 				});
 				expect(await check(wallet, 'bitcoin')).to.deep.include({
 					can: true,
-					limits: null,
+					mostSats: null,
 					givesAbout: null
 				});
 				// At a rate that is named, whatever its fee is to the amount.
-				const { quoteId, gives, limits } = await wallet.booted.post<
+				const { quoteId, gives, mostSats } = await wallet.booted.post<
 					Awaited<ReturnType<World['quote']>>
-				>('/switch/quote', { to: 'bitcoin', satPerVbyte: 6 });
-				expect({ gives, limits }).to.deep.equal({
+				>('/switch/quote', { ...wayTo('bitcoin', ASSET_HEX), satPerVbyte: 6 });
+				expect({ gives, mostSats }).to.deep.equal({
 					gives: { assetId: ASSET_HEX, units: String(units) },
-					limits: null
+					mostSats: null
 				});
 				expect(await wallet.start(quoteId)).to.include({ phase: 'agreeing' });
 			}
 		});
 
-		it('switches back alone with both numbers at 0, and does not even start with the most alone at 0', async () => {
-			await withBounds(NO_SWITCH, async () => {
+		it('switches back alone with the most at 0', () =>
+			withoutSwitches(async () => {
 				expect(await check(await holding(218_998_000n))).to.deep.include({
 					can: false,
 					reason: 'SWITCH_ABOVE_LIMIT',
-					limits: NO_SWITCH
+					mostSats: 0
 				});
 				const units = await up('asset', {
 					units: [20_000n, 1_000n],
 					given: RULES
 				});
 				expect(await check(units, 'bitcoin')).to.include({ can: true });
-			});
-			await withBounds({ ...BOUNDS, mostSats: 0 }, async () => {
-				const failed = await boot(
-					{ role: 'wallet', primaryPeer: () => PRIMARY },
-					{ ...RULES, attachOnly: true }
-				);
-				running.push(failed);
-				expect(failed.host.describe()[0]).to.include({ state: 'failed' });
-			});
-		});
-
-		it('gives a quote whose fee is above a tenth of the amount only at a rate that was named', async () => {
-			// At 13.5 sats a vbyte the fee is 10,125.
-			const tenth = await holding(125_873_000n);
-			fastest(tenth, 9);
-			expect(await tenth.quote(ASSET_HEX)).to.deep.include({
-				gives: { sats: 101_250 },
-				feeSats: 10_125
-			});
-			const more = await holding(125_872_000n);
-			fastest(more, 9);
-			for (const _ of [1, 2])
-				expect(
-					await more.booted.refused('/switch/quote', { to: ASSET_HEX })
-				).to.deep.include({
-					code: 'SWITCH_FEE_HIGH',
-					status: 409,
-					details: {
-						feeSats: 10_125,
-						satPerVbyte: 13.5,
-						retryAt: (Math.floor(more.clock.ms / 1000) + 120) * 1000,
-						now: more.clock.ms
-					}
-				});
-			// The same quote waits for the word: the primary is asked once.
-			expect(more.asked.length).to.equal(1);
-			const [{ id }] = more.asked;
-			const quote = await more.booted.post('/switch/quote', {
-				to: ASSET_HEX,
-				satPerVbyte: 13.5
-			});
-			expect(quote).to.deep.include({
-				quoteId: id.toString('hex'),
-				gives: { sats: 101_249 }
-			});
-			expect(await more.start(id.toString('hex'))).to.include({
-				phase: 'agreeing'
-			});
-			await older(async () => {
-				const free = await holding(125_872_000n, {});
-				fastest(free, 9);
-				expect(await free.quote(ASSET_HEX)).to.include({ feeSats: 10_125 });
-			});
-		});
-
-		it('counts that fee against what the units are worth, on the way back', async () => {
-			const tenth = await up('asset', { given: RULES });
-			fastest(tenth, 44.4);
-			expect(await tenth.quote('bitcoin')).to.deep.include({
-				gives: { assetId: ASSET_HEX, units: '500000' },
-				feeSats: 49_950
-			});
-			const more = await up('asset', { given: RULES });
-			fastest(more, 44.5);
-			expect(await more.booted.refused('/switch/quote', { to: 'bitcoin' }))
-				.to.include({ code: 'SWITCH_FEE_HIGH' })
-				.with.property('details')
-				.that.includes({ feeSats: 50_064, satPerVbyte: 66.75 });
-			expect(
-				await more.booted.post('/switch/quote', {
-					to: 'bitcoin',
-					satPerVbyte: 66.75
-				})
-			).to.include({ feeSats: 50_064 });
-			expect(more.asked.length).to.equal(1);
-		});
+			}));
 	});
 
 	describe('of a primary', () => {
@@ -483,6 +389,9 @@ describe('the limits of @doberge/beignet/extension', function () {
 			])
 				expect(await p.word(request)).to.equal(undefined);
 		};
+		/** What the wallets hold together, in sats. */
+		const held = async (p: Primary): Promise<number | null> =>
+			(await p.view()).held.sats;
 		const codes = ({ warnings }: AssetExtensionPrimary): string[] =>
 			warnings.map(({ code }) => code);
 		const warned = (
@@ -491,11 +400,10 @@ describe('the limits of @doberge/beignet/extension', function () {
 		): AssetExtensionWarning | undefined =>
 			warnings.find((each) => each.code === code);
 
-		it('are the least and the most of a switch, the fee in it, whatever the wallet knows of them', async () => {
+		it('are the most of a switch, the fee in it, whatever the wallet knows of it, and no least', async () => {
 			const p = await up();
 			for (const [gives, said] of [
-				[LEAST - 1, 'below-limit'],
-				[LEAST, undefined],
+				[3_001, undefined],
 				[MOST, undefined],
 				[MOST + 1, 'above-limit']
 			] as const)
@@ -506,18 +414,17 @@ describe('the limits of @doberge/beignet/extension', function () {
 				expect(await p.word(p.toAsset(channel))).to.equal('above-limit');
 			await goesOn(p, 900_000);
 			await free(async (q) => {
-				for (const gives of [LEAST - 1, MOST + 1])
-					expect(await word(q, gives)).to.equal(undefined);
+				expect(await word(q, MOST + 1)).to.equal(undefined);
 			});
 		});
 
 		it('leave it with units enough where the largest switch finds them, however large the channel is', async () => {
-			for (const [held, short] of [
+			for (const [has, short] of [
 				[200_000n, undefined],
 				[199_999n, { has: '199999', needs: '200000' }]
 			] as const) {
 				const p = await made(RULES);
-				await put(p, await coinOf(1, held));
+				await put(p, await coinOf(1, has));
 				await p.offer(offerOf());
 				bitcoin(p, MOST);
 				const said = warned(await p.view(), 'UNITS_SHORT');
@@ -553,50 +460,56 @@ describe('the limits of @doberge/beignet/extension', function () {
 				});
 				// 197,000 units, one a sat.
 				expect(await word(p)).to.equal(undefined);
-				expect(await p.view()).to.include({
-					walletsSats: ALL,
-					mostWalletsSats: ALL
+				expect((await p.view()).held).to.deep.equal({
+					sats: ALL,
+					mostSats: ALL
 				});
-				// Nor is there room for the least beside it.
-				expect(await word(p, LEAST)).to.equal('primary-full');
+				// Nor is there room for a little beside it.
+				expect(await word(p, LITTLE)).to.equal('primary-full');
 
 				const q = await up();
 				units(q, 803_001);
 				expect(await word(q)).to.equal('primary-full');
-				expect(await q.view()).to.include({ walletsSats: 803_001 });
+				expect(await held(q)).to.equal(803_001);
 				await goesOn(q, 900_000);
 			});
 
-			it('are counted at the last price without the spread, however old it is, and no switch goes where one is missing', async () => {
+			it('are counted at the last price without the spread, however old it is, and a channel whose asset has none counts whole', async () => {
 				const p = await up();
 				await p.offer(offerOf({ spreadPpm: 50_000 }));
 				units(p, 300_000);
-				expect(await p.view()).to.include({ walletsSats: 300_000 });
+				expect(await held(p)).to.equal(300_000);
 				await p.price(2 * RATE);
-				expect(await p.view()).to.include({ walletsSats: 150_000 });
+				expect(await held(p)).to.equal(150_000);
 				p.clock.now += 48 * HOUR;
-				expect(await p.view()).to.include({ walletsSats: 150_000 });
-				// One of another asset, of which nobody says a price.
-				units(p, 5, { assetId: Buffer.alloc(32, 0xb2) });
+				expect(await held(p)).to.equal(150_000);
+				// One of another asset, of which nobody says a price: it stops no switch to the first.
+				units(p, 5, {
+					assetId: Buffer.alloc(32, 0xb2),
+					row: { ...row(MOST), fundingSatoshis: 40_000n }
+				});
 				await p.price(2 * RATE);
 				const view = await p.view();
-				expect(view).to.include({ walletsSats: null, mostWalletsSats: ALL });
-				expect(warned(view, 'PRICE_MISSING')).to.include({
-					assetId: 'b2'.repeat(32)
-				});
-				expect(await word(p)).to.equal('no-price');
+				expect(view.held).to.deep.equal({ sats: 190_000, mostSats: ALL });
+				expect(codes(view)).not.to.include('RECORDS_UNREADABLE');
+				expect(await word(p)).to.equal(undefined);
+				units(p, 0, { assetId: Buffer.alloc(32, 0xb2) });
+				// The quote buys at the price less the spread.
+				expect(await held(p)).to.equal(190_000 + 0.95 * 197_000);
+				units(p, 1, { assetId: Buffer.alloc(32, 0xb2) });
+				expect(await word(p)).to.equal('primary-full');
 				await goesOn(p);
 			});
 
 			it('are full with the quotes that are out until these have ended, a channel counted once', async () => {
 				const p = await up();
 				units(p, ALL - 2 * 197_000);
-				const [one, two, three] = [MOST, MOST, LEAST].map((gives) =>
+				const [one, two, three] = [MOST, MOST, LITTLE].map((gives) =>
 					bitcoin(p, gives)
 				);
 				for (const channel of [one, two])
 					expect(await p.word(p.toAsset(channel))).to.equal(undefined);
-				expect(await p.view()).to.include({ walletsSats: ALL });
+				expect(await held(p)).to.equal(ALL);
 				expect(await p.word(p.toAsset(three))).to.equal('primary-full');
 				// The first was switched with its quote, and holds the units.
 				p.channels.splice(
@@ -609,11 +522,11 @@ describe('the limits of @doberge/beignet/extension', function () {
 					units: [0n, 197_000n],
 					row: row(MOST)
 				});
-				expect(await p.view()).to.include({ walletsSats: ALL });
+				expect(await held(p)).to.equal(ALL);
 				// A quote is good for ten minutes.
 				p.clock.now += 600_000;
 				await p.price();
-				expect(await p.view()).to.include({ walletsSats: ALL - 197_000 });
+				expect(await held(p)).to.equal(ALL - 197_000);
 				// Nor is one that has asked before in its own way.
 				expect(await p.word(p.toAsset(two))).to.equal(undefined);
 				expect(await p.word(p.toAsset(three))).to.equal('primary-full');
@@ -633,7 +546,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 					});
 				await p.until(() => answers.length === 3, 'every answer');
 				expect(answers.filter((given) => given).length).to.equal(1);
-				expect(await p.view()).to.include({ walletsSats: ALL });
+				expect(await held(p)).to.equal(ALL);
 			});
 
 			/** A primary that signed the switch of a wallet weeks ago, of 579 units that are worth 1,000 sats each. */
@@ -662,7 +575,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 				clock.now += 40 * 24 * HOUR;
 				p.prices.set(assetId, { rate: RATE / 1000, time: clock.now });
 				await p.offer(offerOf({ assetId }));
-				expect(await p.view()).to.include({ walletsSats: 0 });
+				expect(await held(p)).to.equal(0);
 				const channelId = Buffer.from(ctxOf(x.w.giver).channelId, 'hex');
 				const attempt = x.w.attempt.toString('hex');
 				return {
@@ -686,9 +599,9 @@ describe('the limits of @doberge/beignet/extension', function () {
 			/** Nobody can tell what the wallets hold, and nobody gets more. The rest goes on. */
 			const untold = async (p: Primary, assetId?: string): Promise<void> => {
 				const view = await p.view();
-				expect(view).to.include({ walletsSats: null, mostWalletsSats: ALL });
+				expect(view.held).to.deep.equal({ sats: null, mostSats: ALL });
 				expect(codes(view)).to.include('RECORDS_UNREADABLE');
-				for (const gives of [LEAST, MOST])
+				for (const gives of [LITTLE, MOST])
 					expect(await word(p, gives, assetId)).to.equal('no-price');
 			};
 
@@ -696,16 +609,16 @@ describe('the limits of @doberge/beignet/extension', function () {
 				const { p, assetId, stands } = await signed();
 				for (const state of ['pending', 'released', 'funded']) {
 					stands(state);
-					expect(await p.view(), state).to.include({ walletsSats: 579_000 });
+					expect(await held(p), state).to.equal(579_000);
 				}
 				// Nor when its channel closes meanwhile.
 				stands('funded', { state: 'FORCE_CLOSED' });
-				expect(await p.view()).to.include({ walletsSats: 579_000 });
+				expect(await held(p)).to.equal(579_000);
 				// With 224 in another channel there is room for these 197 and no more.
 				units(p, 224, { assetId: Buffer.from(assetId, 'hex') });
 				expect(await word(p, MOST, assetId)).to.equal(undefined);
-				expect(await p.view()).to.include({ walletsSats: ALL });
-				expect(await word(p, LEAST, assetId)).to.equal('primary-full');
+				expect(await held(p)).to.equal(ALL);
+				expect(await word(p, LITTLE, assetId)).to.equal('primary-full');
 			});
 
 			it('are not told between a switch and its units on record, and nobody gets more in that time', async () => {
@@ -729,7 +642,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 							{ assetId: Buffer.from(assetId, 'hex'), local: 0n, peer: 579n }
 						]
 					});
-					expect(await p.view(), state).to.include({ walletsSats: 579_000 });
+					expect(await held(p), state).to.equal(579_000);
 					expect(await word(p, MOST, assetId)).to.equal(undefined);
 				}
 			});
@@ -761,7 +674,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 				} finally {
 					AssetLightningService.prototype.channels = channels;
 				}
-				expect(await p.view()).to.include({ walletsSats: 5 });
+				expect(await held(p)).to.equal(5);
 			});
 
 			it('are not told while a switch, or what was agreed for it, does not read, and only switches to the asset wait', async () => {
@@ -771,7 +684,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 				});
 				await untold(p, assetId);
 				stands('funded');
-				expect(await p.view()).to.include({ walletsSats: 579_000 });
+				expect(await held(p)).to.equal(579_000);
 				hostStore(p.rows).transaction((tx) =>
 					tx.put(conversionTermsKey(attempt), '{}')
 				);
@@ -785,7 +698,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 					expect(await p.word(request)).to.equal(undefined);
 				// It is over without a trade.
 				stands('withdrawn');
-				expect(await p.view()).to.include({ walletsSats: 0 });
+				expect(await held(p)).to.equal(0);
 			});
 
 			it('are told where a switch was given up, also while the engine holds its channel for an earlier one', async () => {
@@ -799,7 +712,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 					held: true
 				} as ChannelRow['conversion'];
 				stands('withdrawn', { conversion });
-				expect(await p.view()).to.include({ walletsSats: 0 });
+				expect(await held(p)).to.equal(0);
 				expect(await word(p, MOST, assetId)).to.equal(undefined);
 			});
 
@@ -845,9 +758,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 								info.channelId.equals(id)
 							)!.info.state = state;
 							for (const _ of [1, 2]) {
-								expect(await p.view(), state).to.include({
-									walletsSats: 803_001
-								});
+								expect(await held(p), state).to.equal(803_001);
 								expect(await word(p), state).to.equal('primary-full');
 								expect(await phase(), state).to.equal(said);
 								await block();
@@ -856,7 +767,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 						over: async (): Promise<void> => {
 							await block();
 							expect(await phase()).to.equal('done');
-							expect(await p.view()).to.include({ walletsSats: 0 });
+							expect(await held(p)).to.equal(0);
 							expect(await word(p)).to.equal(undefined);
 						}
 					};
@@ -923,10 +834,7 @@ describe('the limits of @doberge/beignet/extension', function () {
 				free(async (p) => {
 					units(p, 3_000_000);
 					const view = await p.view();
-					expect(view).to.include({
-						walletsSats: 3_000_000,
-						mostWalletsSats: null
-					});
+					expect(view.held).to.deep.equal({ sats: 3_000_000, mostSats: null });
 					expect(codes(view)).not.to.include('PRIMARY_FULL');
 					expect(await word(p)).to.equal(undefined);
 				}));
@@ -1000,77 +908,70 @@ describe('the limits of @doberge/beignet/extension', function () {
 			});
 		});
 
-		it('end new switches to the asset where the primary names no wallet, or both numbers of one switch are 0, and nothing else', async () => {
+		it('end new switches to an asset where the primary names no wallet, or the most of one switch is 0, and nothing else', async () => {
 			const p = await up();
 			await p.post('/primary/wallets', { wallets: [] });
 			expect(await word(p)).to.equal('not-named');
 			await goesOn(p);
-			await withBounds(NO_SWITCH, async () => {
+			await withoutSwitches(async () => {
 				const q = await up();
-				for (const gives of [LEAST, MOST])
+				for (const gives of [LITTLE, MOST])
 					expect(await word(q, gives)).to.equal('above-limit');
 				await goesOn(q);
 			});
 		});
-
-		describe('one asset', () => {
+		describe('several assets', () => {
 			const B = 'b2'.repeat(32);
-			const both = (more: object = {}): Parameters<Primary['offer']> => [
-				offerOf(),
-				offerOf({ assetId: B, ...more })
-			];
-
-			it('is all that a primary sells, beside any number that it only takes back', async () => {
+			const ofB = { assetId: Buffer.from(B, 'hex') };
+			/** One that sells two, and has the price of both. */
+			const both = async (): Promise<Primary> => {
 				const p = await up();
-				const before = allRows(p.rows);
-				expect(
-					await p.refused('/primary/offers', { offers: both() })
-				).to.include({ code: 'ONE_ASSET_ONLY', status: 409 });
-				expect(allRows(p.rows)).to.deep.equal(before);
-				for (const more of [
-					{ maxUnitsOut: '0' },
-					{ dailyUnits: { out: '0', in: '10000000' } }
-				]) {
-					const view = await p.offer(...both(more));
-					expect(view.assets.map(({ offer }) => !!offer)).to.deep.equal([
-						true,
-						true
-					]);
-					expect(codes(view)).not.to.include('ONE_ASSET_ONLY');
-					expect(await word(p)).to.equal(undefined);
-				}
-				await free(async (q) => {
-					const view = await q.offer(...both());
-					expect(view.assets.length).to.equal(2);
-					expect(codes(view)).not.to.include('ONE_ASSET_ONLY');
-				});
+				for (const n of [0x21, 0x22, 0x23])
+					await put(p, await coinOf(n, 9_000_000n), { assetId: B });
+				p.prices.set(B, { rate: RATE, time: p.clock.now });
+				await p.offer(offerOf(), offerOf({ assetId: B }));
+				return p;
+			};
+
+			it('are sold side by side, and what the wallets hold counts once for all of them', async () => {
+				const p = await both();
+				units(p, 400_000);
+				units(p, 403_000, ofB);
+				const view = await p.view();
+				expect(view.held).to.deep.equal({ sats: 803_000, mostSats: ALL });
+				expect(view.assets.map(({ can }) => can.out)).to.deep.equal([
+					{ units: '197000', reason: null },
+					{ units: '197000', reason: null }
+				]);
+				expect(await word(p, MOST, B)).to.equal(undefined);
+				expect(await held(p)).to.equal(ALL);
+				for (const assetId of [ASSET, B])
+					expect(await word(p, LITTLE, assetId)).to.equal('primary-full');
+				await goesOn(p);
 			});
 
-			it('is none of two that were offered before there were limits, which it still takes back', () =>
-				free(async (before) => {
-					await before.offer(...both());
-					before.prices.set(B, { rate: RATE, time: before.clock.now });
-					await inFormat('newer', async () => {
-						const p = await ruled(before);
-						const view = await p.view();
-						expect(warned(view, 'ONE_ASSET_ONLY')).to.include({
-							assetId: null,
-							direction: 'out'
-						});
-						expect(view.assets.map(({ offer }) => !!offer)).to.deep.equal([
-							true,
-							true
-						]);
-						const holds = units(p, 5_000);
-						// What it says of an asset that it does not sell.
-						expect(await word(p)).to.equal('no-price');
-						expect(await p.word(p.toBePaid(1_000))).not.to.equal(undefined);
-						expect(await p.word(p.toPay(1_000))).to.equal(undefined);
-						expect(await p.word(p.toBitcoin(holds))).to.equal(undefined);
-						await p.offer(offerOf());
-						expect(await word(p)).to.equal(undefined);
-					});
-				}));
+			it('do not wait for each other where the price of one is away', async () => {
+				const p = await both();
+				units(p, 300_000, {
+					...ofB,
+					row: { ...row(0), fundingSatoshis: 400_000n }
+				});
+				expect(await held(p)).to.equal(300_000);
+				const reasons = async (): Promise<unknown> =>
+					(await p.view()).assets.map(({ can }) => can.out.reason);
+				p.clock.now += HOUR;
+				await p.price();
+				// The last one still says what its units are worth.
+				expect(await held(p)).to.equal(300_000);
+				expect(await reasons()).to.deep.equal([null, 'PRICE_STALE']);
+				p.prices.set(B, null);
+				await p.look();
+				// Without any the whole channel counts.
+				expect(await held(p)).to.equal(400_000);
+				expect(await reasons()).to.deep.equal([null, 'PRICE_MISSING']);
+				expect(await word(p, LITTLE, B)).to.equal('no-price');
+				expect(await word(p)).to.equal(undefined);
+			});
 		});
 
 		describe('the asset', () => {

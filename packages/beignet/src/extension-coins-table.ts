@@ -3,18 +3,18 @@ import type { SponsorStatus } from './lightning-engine';
 
 /*
  * Which coins a primary wants, by nothing but numbers. A switch takes a coin of
- * its own, and so do each wallet's way back and the claim of each payment. What
+ * its own, and so do each channel's way back and the claim of each payment. What
  * an operator pays in is one coin, which can do one of these at a time.
  */
 
-/** What the operator wants coins for: so many wallets, each with a channel of so many sats. */
+/** What the operator wants coins for: so many asset channels of its wallets, each of so many sats. */
 export interface CoinsWish {
-	wallets: number;
+	channels: number;
 	sats: number;
 }
-/** The least and the most of each. Ten wallets keep a split at 33 coins. */
+/** The least and the most of each. Ten channels keep a split at 33 coins. */
 export const WISHES = {
-	wallets: [1, 10],
+	channels: [1, 10],
 	sats: [100_000, 1_000_000_000]
 } as const;
 export const isWhole = (
@@ -46,7 +46,7 @@ export interface CoinsTable {
 	enoughFor(held: Holding): number;
 	/** What one more coin has to have for there to be enough for all, after the splits that follow. */
 	missing(held: Holding): number;
-	/** The split of the largest coin that makes enough for the most wallets, as far as today's fees let it. */
+	/** The split of the largest coin that makes enough for the most channels, as far as today's fees let it. */
 	now<C extends Coin>(held: Holding<C>): Split<C> | undefined;
 	/** The same at any fees. */
 	later<C extends Coin>(held: Holding<C>): Split<C> | undefined;
@@ -97,8 +97,8 @@ export const tableOf = (
 	// At twice the rate it is still two flat fees of a switch, so it can do its work.
 	const large = Math.min(2 * flat, back);
 
-	const goals: Needs[] = Array.from({ length: wish.wallets }, (_, i) => {
-		const backs = wish.wallets - i;
+	const goals: Needs[] = Array.from({ length: wish.channels }, (_, i) => {
+		const backs = wish.channels - i;
 		return { small: 2 * backs + 2, backs, large: backs + 1 };
 	});
 	const least = { small: FEWEST_SMALL, backs: 0, large: 2 };
@@ -180,7 +180,8 @@ export const tableOf = (
 		const does = (sats: number): boolean =>
 			stages.every((stage) => {
 				const coins = [...stage.coins, { sats, claims: true }];
-				return enoughFor(stagesOf({ ...stage, coins }).pop()!) === wish.wallets;
+				const last = stagesOf({ ...stage, coins }).pop()!;
+				return enoughFor(last) === wish.channels;
 			});
 		if (does(0)) return 0;
 		let low = 0;
