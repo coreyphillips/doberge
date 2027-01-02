@@ -3358,7 +3358,9 @@ last ID appended as an exclusive cursor. A shorter page ends the read.
 The wallet accepts each reply only from the requested peer with the
 matching token. It allows five seconds for a read, up to eight concurrent
 reads and up to 65,536 IDs per read (the terms page: two seconds, one read in
-flight per peer). A failed read returns an error. With
+flight per peer). When that timer expires, the read yields one turn of the
+event loop before timing out so a reply that arrived while synchronous work
+held the thread is still delivered. A failed read returns an error. With
 `dualFunding.assetSplicePayments` on, a request of kind `2` (17 bytes) asks
 for the primary's forwarding terms, and the reply carries its base fee and
 proportional fee (u32 each) and CLTV delta (u16, at least 40), or nothing
