@@ -23,7 +23,32 @@ export type CustomRecords = ReadonlyMap<bigint, Buffer>;
 export type HtlcDirection = native.channel.HtlcDirection;
 export type ICommitmentKeys = native.channel.ICommitmentKeys;
 export type IChannelConfig = native.channel.IChannelConfig;
-export type IPaymentInfo = native.node.IPaymentInfo;
+/** One way of a payment of this node to itself (`toItself`). */
+export interface IPaymentLeg {
+	channelId: string;
+	msat: bigint;
+	units?: { assetId: string; units: bigint }[];
+	lost?: true;
+}
+
+/** Both ways of a payment of this node to itself (`sendPaymentToRoute` with `toItself: true`). */
+export interface IPaymentItself {
+	out: IPaymentLeg;
+	in?: IPaymentLeg;
+	due?: { preimage: Buffer; units: boolean };
+	feeMsat: bigint;
+	failed?: 'out' | 'in';
+}
+
+/** How many small claim coins the engine should reserve for asset spends, and their cap. */
+export interface IClaimCoins {
+	count: number;
+	mostSatoshis: bigint;
+}
+
+export type IPaymentInfo = native.node.IPaymentInfo & {
+	itself?: IPaymentItself;
+};
 export type ICreateInvoiceResult = native.node.ICreateInvoiceResult;
 export type IInvoice = native.invoice.IInvoice;
 
@@ -1623,6 +1648,12 @@ export interface IAuxiliaryChannelConfig {
 	 * channel. A decided HTLC is never refused.
 	 */
 	requireFeeCoinsToSettle?: boolean;
+	/**
+	 * How many small P2WPKH coins the engine should keep for asset channel
+	 * claims, and the size cap for each. Undefined when no coins need to be
+	 * held for asset claims.
+	 */
+	claimCoins?(): IClaimCoins | undefined;
 	openingCsvPolicy?(peerPubkey: string): IAuxiliaryOpeningCsvPolicy | undefined;
 	allowLegacyHtlcSignatures?(peerPubkey: string): boolean;
 	provider: IChannelAuxiliaryProvider;
@@ -1726,6 +1757,8 @@ export interface IAssetPaymentRequest {
 	paymentSecret?: Buffer;
 	totalMsat?: bigint;
 	assetPayment: IAuxiliaryPayment;
+	/** Pay an invoice of this node itself (`sendPaymentToRoute:toItself`). */
+	toItself?: boolean;
 }
 
 /**
@@ -1834,6 +1867,11 @@ export interface IAssetNode extends Partial<BlockProver> {
 	 */
 	getAuxiliaryPaymentHtlcs?(paymentHash: Buffer): IAuxiliaryPaymentHtlc[];
 	getPayment(paymentHash: Buffer): IPaymentInfo | undefined;
+	/** Resolves once the payment settles or fails, or rejects on timeout. Absent on older engines. */
+	waitForPayment?(
+		paymentHash: Buffer,
+		timeoutMs?: number
+	): Promise<IPaymentInfo>;
 	/**
 	 * Starts converting a channel under the host's agreement `reference`:
 	 * resolves once the terms are sent, and a refusal throws its text.
@@ -1888,6 +1926,7 @@ export interface IAssetNode extends Partial<BlockProver> {
 			fundingSatoshis: bigint;
 			finalTaproot: true;
 			fundingFeeratePerkw: number;
+			announce?: boolean;
 		}
 	): {
 		/** What the engine lists it by until then. */
@@ -2411,6 +2450,14 @@ export const sendAssetPayment = (
 			BeignetLightningErrorCode.Unsupported,
 			'this Beignet does not state how it takes the asset side of a payment'
 		);
+	if (
+		request.toItself &&
+		!engineApi()?.surfaces.includes('sendPaymentToRoute:toItself')
+	)
+		throw new TapError(
+			BeignetLightningErrorCode.Unsupported,
+			'this Beignet does not support sendPaymentToRoute with toItself'
+		);
 	let payment: IPaymentInfo;
 	try {
 		payment = node.sendPaymentToRoute(
@@ -2422,7 +2469,10 @@ export const sendAssetPayment = (
 			undefined,
 			undefined,
 			undefined,
-			{ assetPayment: request.assetPayment }
+			{
+				assetPayment: request.assetPayment,
+				...(request.toItself ? { toItself: true } : {})
+			}
 		);
 	} catch (error) {
 		if (engineCode(error) === 'ASSET_PAYMENT_REFUSED') {

@@ -120,10 +120,14 @@ export class Receives {
 	}
 
 	/** Takes in what the host knows of an invoice now. */
-	look(service: AssetLightningService, act: Receive): void {
+	look(
+		service: AssetLightningService,
+		act: Receive,
+		batch: { direct?: Set<string> }
+	): void {
 		const { row, own } = act;
 		if (own.over) return;
-		const said = service.invoice(Buffer.from(row.paymentHash, 'hex'));
+		const said = service.invoice(Buffer.from(row.paymentHash, 'hex'), batch);
 		if (!said) return;
 		const { status, receivedAssetAmount, held, dropped } = said;
 		// Units have come once they are counted. Before that the engine may have

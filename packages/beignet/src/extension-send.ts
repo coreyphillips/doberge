@@ -6,6 +6,7 @@ import { begunBy, Quotes, serviceOf } from './extension-quotes';
 import { assetIn, stateOf } from './extension-reads';
 import type { ExtensionCore, ExtensionRequest } from './extension-types';
 import { native } from './lightning-engine';
+import { primaryRates } from './lightning-payments';
 import type {
 	AssetLightningService,
 	AssetPaymentView
@@ -296,11 +297,24 @@ export class Sends {
 		assetId: Buffer,
 		units: bigint
 	): Promise<bigint> {
-		const { ask } = await service.peerAssetOffer(
-			Buffer.from(peer, 'hex'),
-			assetId,
-			{ skipDescription: true }
-		);
+		let ask;
+		if (this.core.policy) {
+			const entry = this.core.policy.assets.find((candidate) =>
+				candidate.asset.assetId?.equals(assetId)
+			);
+			if (!entry) throw new AssetRefusal('PEER_GAVE_NO_PRICE');
+			try {
+				ask = primaryRates(entry).ask;
+			} catch {
+				throw new AssetRefusal('PEER_GAVE_NO_PRICE');
+			}
+		} else {
+			({ ask } = await service.peerAssetOffer(
+				Buffer.from(peer, 'hex'),
+				assetId,
+				{ skipDescription: true }
+			));
+		}
 		if (!ask) throw new AssetRefusal('PEER_GAVE_NO_PRICE');
 		const msat =
 			(units * MSAT_PER_BTC * 10n ** BigInt(ask.scale)) / ask.coefficient;

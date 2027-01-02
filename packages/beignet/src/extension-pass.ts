@@ -58,7 +58,11 @@ export interface FailingStep {
 	since: number;
 }
 
-/** Asks for a pass at each block, when a channel has opened, and when the primary comes or goes. Answers what ends that. */
+/**
+ * Asks for a pass at each block, when an ordinary channel emits `channel:ready`,
+ * and when the primary comes or goes. Channels that can switch do not emit
+ * `channel:ready` and advance on `block:processed` instead. Answers what ends that.
+ */
 export const followed = (
 	node: IAssetNode,
 	core: Pick<ExtensionCore, 'ask' | 'primaryPeer'>
@@ -70,11 +74,15 @@ export const followed = (
 	const onLink = (peer: unknown): void => void onPeer(peer);
 	node.on('block:processed', onNews);
 	node.on('channel:ready', onNews);
+	node.on('payment:itself', onNews);
+	node.on('payment:failed', onNews);
 	node.on('peer:connect', onLink);
 	node.on('peer:disconnect', onLink);
 	return (): void => {
 		node.off('block:processed', onNews);
 		node.off('channel:ready', onNews);
+		node.off('payment:itself', onNews);
+		node.off('payment:failed', onNews);
 		node.off('peer:connect', onLink);
 		node.off('peer:disconnect', onLink);
 	};

@@ -5,6 +5,7 @@
  */
 import { address, asset, isTapError, proof, store } from 'doberge';
 import { BLOCKS, blocksLook } from './extension-blocks';
+import { readClaimCoinsCap, readKeepWish } from './extension-coins';
 import { closes } from './extension-close';
 import {
 	AssetRefusal,
@@ -44,6 +45,7 @@ import { payments } from './extension-payments';
 import { primarySide, QUOTE_SECONDS } from './extension-primary';
 import { reads } from './extension-reads';
 import { assetRows, refuseOlderRows, ROWS } from './extension-rows';
+import { swaps } from './extension-swap';
 import { switches } from './extension-switch';
 import { Trades } from './extension-trades';
 import type {
@@ -60,7 +62,8 @@ import {
 	assetLightningSupport,
 	declares,
 	engineApi,
-	type IAssetNode
+	type IAssetNode,
+	type IClaimCoins
 } from './lightning-engine';
 import { BeignetLightningErrorCode } from './lightning-errors';
 import { createAssetLightningHost } from './lightning-host';
@@ -118,6 +121,10 @@ export type {
 	AssetExtensionStage,
 	AssetExtensionState
 } from './extension-reads';
+export type {
+	AssetExtensionSwap,
+	AssetExtensionSwapQuote
+} from './extension-swap';
 export type { AssetExtensionSwitch } from './extension-standing';
 export type {
 	AssetExtensionArriving,
@@ -136,6 +143,7 @@ const VERSION = '0.2.0';
 /** The reads come last: their step tells the app what the steps before it changed. */
 const PARTS: readonly ExtensionPart[] = [
 	payments,
+	swaps,
 	switches,
 	closes,
 	holds,
@@ -222,6 +230,7 @@ const createHost = (
 	network: ExtensionCore['network'],
 	settings: ExtensionSettings,
 	trades: Trades | undefined,
+	claimCoins: () => IClaimCoins | undefined,
 	onError: (error: unknown) => void,
 	onUnreadable: (key: string, error: unknown) => void
 ): ExtensionCore['host'] => {
@@ -236,6 +245,7 @@ const createHost = (
 			requireProvenBlocks: network.provesBlocks,
 			fixedOutputFees: network.feeCoins,
 			forwards: trades !== undefined,
+			claimCoins,
 			// A channel gets its units by a switch alone.
 			dualFunding: {
 				assetSpliceRecovery: true,
@@ -393,6 +403,32 @@ const attach = (
 		failed: (): void => void sends.lookAll().catch(fault),
 		fault
 	});
+	const claimCoins = (): IClaimCoins | undefined => {
+		if (!node) return undefined;
+		const open = node
+			.listChannels()
+			.filter((row) => row.auxiliary === true && row.state !== 'CLOSED').length;
+		const wished =
+			settings.role === 'primary' ? (readKeepWish(storage)?.channels ?? 0) : 0;
+		const channels = Math.max(wished, open);
+		if (
+			!channels &&
+			!core.policy?.assets.length &&
+			!core.history.of('hold').some((act) => act.open) &&
+			!core.history
+				.of('switch')
+				.some((act) => act.open && act.row.to !== 'bitcoin') &&
+			!storage.list(`${ROWS.assets}asset.unspent/`).length &&
+			!storage.list(`${ROWS.assets}~/asset.unspent/`).length
+		)
+			return undefined;
+		const made = readClaimCoinsCap(storage);
+		return {
+			count: Math.max(4, 2 * channels + 2),
+			mostSatoshis:
+				made || 3n * (node.getFinalSponsorStatus?.().coinSatoshis ?? 4_030n)
+		};
+	};
 	const build = (
 		network: ExtensionCore['network']
 	): Pick<ExtensionCore, 'network' | 'adapter' | 'trades' | 'host'> => {
@@ -413,6 +449,7 @@ const attach = (
 			network,
 			settings,
 			trades,
+			claimCoins,
 			reported,
 			onUnreadable
 		);
@@ -519,6 +556,7 @@ const attach = (
 		emit: (event, data) => context.emit(event, data),
 		fault
 	};
+
 	const dial = dialer(core);
 	const look = blocksLook(core);
 	const sends = new OnChainSends(core, servers);

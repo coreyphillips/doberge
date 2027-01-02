@@ -25,11 +25,13 @@ import {
 	type ConversionChannelInfo,
 	type IAssetChannel,
 	type IAssetNode,
+	type IAssetRoute,
 	type IAuxiliaryChannelConfig,
 	type IAuxiliaryChannelInfo,
 	type IAuxiliaryFundingDescriptor,
 	type IChannelConfig,
 	type IChannelState,
+	type IPaymentInfo,
 	type IProfileChannelInfo
 } from './lightning-engine';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
@@ -868,6 +870,9 @@ interface InvoiceQuoteRow {
 	asset: { assetId?: string; groupKey?: string };
 	amount: string;
 	expiresAt: string;
+	directPeer?: true;
+	milliSatoshi?: string;
+	rate?: { coefficient: string; scale: number };
 }
 
 interface PayQuoteRow {
@@ -5040,17 +5045,32 @@ export class AssetLightningService {
 			);
 		}
 		const peer = unhex(reachable[0].peerPubkey);
-		const quote = await this.payments.quoteInvoice({
+		const isDirectPrimary =
+			this.options.forwarding === true && this.options.primary !== undefined;
+		const request = {
 			peer,
 			asset: params.asset,
 			amount: params.amount,
 			quoteLifetimeSeconds: params.expirySeconds ?? 3600
-		});
+		};
+		const quote = isDirectPrimary
+			? this.payments.quoteDirectInvoice(request)
+			: await this.payments.quoteInvoice(request);
 		this.write('invoice-quote/' + hex(quote.quoteId), {
 			peer: hex(peer),
 			asset: specifierRow(params.asset),
 			amount: params.amount.toString(),
-			expiresAt: quote.expiresAt.toString()
+			expiresAt: quote.expiresAt.toString(),
+			...(isDirectPrimary
+				? {
+						directPeer: true as const,
+						milliSatoshi: quote.milliSatoshi.toString(),
+						rate: {
+							coefficient: quote.rate.coefficient.toString(),
+							scale: quote.rate.scale
+						}
+					}
+				: {})
 		} satisfies InvoiceQuoteRow);
 		return {
 			quoteId: quote.quoteId,
@@ -5094,23 +5114,47 @@ export class AssetLightningService {
 				'the invoice quote is used up or too old: ask for a new one',
 				BeignetLightningErrorCode.QuoteExpired
 			);
-		// The quote is the peer's price, and stays for when it is back.
-		if (!this.connected(unhex(row.peer)))
+		const asset = specifierOf(row.asset);
+		const amount = BigInt(row.amount);
+		// A primary can use another wallet's hint if the first wallet left.
+		const direct =
+			row.directPeer && row.milliSatoshi && row.rate
+				? {
+						quoteId: params.quoteId,
+						milliSatoshi: BigInt(row.milliSatoshi),
+						rate: {
+							coefficient: BigInt(row.rate.coefficient),
+							scale: row.rate.scale
+						},
+						expiresAt: BigInt(row.expiresAt)
+					}
+				: undefined;
+		const peer = direct
+			? this.open(asset).find(
+					(info) =>
+						info.remoteAssetBalance >= amount &&
+						this.connected(unhex(info.peerPubkey))
+				)?.peerPubkey
+			: row.peer;
+		if (!peer || !this.connected(unhex(peer)))
 			return fail(
 				"the channel's peer is not connected",
 				BeignetLightningErrorCode.PeerOffline
 			);
-		const invoice = await this.payments.createInvoice({
-			peer: unhex(row.peer),
-			asset: specifierOf(row.asset),
-			amount: BigInt(row.amount),
-			quoteId: params.quoteId,
-			...(params.description === undefined
-				? {}
-				: { description: params.description }),
-			expirySeconds: params.expirySeconds ?? 3600,
-			...(params.inParts === undefined ? {} : { inParts: params.inParts })
-		});
+		const invoice = await this.payments.createInvoice(
+			{
+				peer: unhex(peer),
+				asset,
+				amount,
+				quoteId: params.quoteId,
+				...(params.description === undefined
+					? {}
+					: { description: params.description }),
+				expirySeconds: params.expirySeconds ?? 3600,
+				...(params.inParts === undefined ? {} : { inParts: params.inParts })
+			},
+			direct
+		);
 		this.store.transaction((tx) => tx.remove(prefix + key));
 		return {
 			bolt11: invoice.bolt11,
@@ -5128,8 +5172,13 @@ export class AssetLightningService {
 	 * Where one asset invoice of this wallet stands, or how it ended once its
 	 * record has gone with its time (`dropped`): nothing is taken for its hash
 	 * any more. Undefined for a hash no asset invoice was made under.
+	 * Pass one empty batch for a synchronous read of several invoices to
+	 * share the lookup of direct reservations. Discard it after that read.
 	 */
-	invoice(paymentHash: Buffer): AssetInvoiceEndView | undefined {
+	invoice(
+		paymentHash: Buffer,
+		batch: { direct?: Set<string> } = {}
+	): AssetInvoiceEndView | undefined {
 		this.active();
 		const kept = this.payments.invoiceStatus(paymentHash);
 		if (kept)
@@ -5137,7 +5186,7 @@ export class AssetLightningService {
 				paymentHash: kept.paymentHash,
 				status: invoiceWord(kept.status),
 				receivedAssetAmount: kept.received,
-				...(this.payments.holdsFor(kept) ? { held: true as const } : {})
+				...(this.payments.holdsFor(kept, batch) ? { held: true as const } : {})
 			};
 		const gone = this.payments.prunedInvoice(paymentHash);
 		return (
@@ -5243,10 +5292,15 @@ export class AssetLightningService {
 		// An invoice paid during the wait is refused.
 		this.refusePaid(invoice.paymentHash);
 		const payee = hex(destination);
+		const pinnedPeer = this.payments.directPeerForInvoice(invoice);
+		const matchesChannel = (info: {
+			channelId: Buffer;
+			peerPubkey: string;
+		}): boolean =>
+			(!pinnedPeer || info.peerPubkey === pinnedPeer) &&
+			(!params.channelId || info.channelId.equals(params.channelId));
 		const candidates = this.open(params.asset)
-			.filter(
-				(info) => !params.channelId || info.channelId.equals(params.channelId)
-			)
+			.filter(matchesChannel)
 			.sort((a, b) =>
 				(a.peerPubkey === payee) !== (b.peerPubkey === payee)
 					? a.peerPubkey === payee
@@ -5263,20 +5317,14 @@ export class AssetLightningService {
 		// that, and not as an amount that cannot be sent.
 		if (
 			!reachable.length &&
-			(candidates.length ||
-				this.away(params.asset).some(
-					(info) => !params.channelId || info.channelId.equals(params.channelId)
-				))
+			(candidates.length || this.away(params.asset).some(matchesChannel))
 		)
 			fail(
 				"the channel's peer is not connected",
 				BeignetLightningErrorCode.PeerOffline
 			);
 		if (!reachable.length) {
-			this.payments.refuseOldFormat(
-				params.asset,
-				(info) => !params.channelId || info.channelId.equals(params.channelId)
-			);
+			this.payments.refuseOldFormat(params.asset, matchesChannel);
 			fail(
 				'no open asset channel carries this asset',
 				BeignetLightningErrorCode.InsufficientOutbound
@@ -5335,6 +5383,44 @@ export class AssetLightningService {
 			quoteIds: quote.parts.map((part) => Buffer.from(part.quoteId)),
 			carrierMsat: quote.carrierMsat
 		};
+	}
+
+	/**
+	 * Requests a PayInvoice RFQ from `peer` to sell `asset` for `milliSatoshi`
+	 * (used for the outbound leg of a swap over `toItself`).
+	 */
+	async quotePayForAmount(params: {
+		peer: Buffer;
+		asset: rfq.AssetSpecifier;
+		milliSatoshi: bigint;
+		quoteLifetimeSeconds?: number;
+	}): Promise<{
+		quoteId: Buffer;
+		rate: rfq.FixedPoint;
+		assetAmount: bigint;
+		milliSatoshi: bigint;
+		expiresAt: bigint;
+	}> {
+		this.active();
+		return this.payments.quotePayForAmount(params);
+	}
+
+	/**
+	 * Sends an outbound asset HTLC on a circular route to this node's own
+	 * invoice (`toItself: true`).
+	 */
+	sendToItself(params: {
+		channelId: Buffer;
+		quoteId: Buffer;
+		route: IAssetRoute;
+		paymentHash: Buffer;
+		finalCltvExpiry: number;
+		paymentSecret?: Buffer;
+		totalMsat: bigint;
+		maxAssetAmount?: bigint;
+	}): { payment: IPaymentInfo; assetAmount: bigint; quoteId: Buffer } {
+		this.active();
+		return this.payments.sendToItself(params);
 	}
 
 	/**

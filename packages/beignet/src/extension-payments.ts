@@ -10,7 +10,6 @@ import type { ExtensionHandler, ExtensionPart } from './extension-types';
 
 /** Being paid in units, paying in them, and what became of both. */
 export const payments: ExtensionPart = {
-	role: 'wallet',
 	routes: [
 		{
 			method: 'POST',
@@ -66,11 +65,12 @@ export const payments: ExtensionPart = {
 		): boolean => {
 			const service = core.service();
 			if (!service) return false;
+			const batch = {};
 			const received = receives.acts().filter(some);
 			const sent = sends.acts().filter(some);
 			const faults: unknown[] = [];
 			for (const run of [
-				...received.map((act) => () => receives.look(service, act)),
+				...received.map((act) => () => receives.look(service, act, batch)),
 				...sent.map((act) => () => sends.look(service, act))
 			])
 				try {

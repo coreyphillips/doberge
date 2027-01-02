@@ -846,7 +846,7 @@ export const assetIn = (
 	const row = assets.find((each) => each.assetId === assetId);
 	if (row) return row;
 	// Before its primary has ever said what it offers, a wallet cannot tell.
-	if (offers?.at !== null || offers.reason === 'PRIMARY_UNSUPPORTED')
+	if (!offers || offers.at !== null || offers.reason === 'PRIMARY_UNSUPPORTED')
 		throw new AssetRefusal('ASSET_UNKNOWN');
 	const nothing = none('NO_CHANNEL');
 	return { channels: [], send: nothing, receive: nothing };

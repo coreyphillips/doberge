@@ -32,6 +32,7 @@ import {
 	type IAuxiliaryForwardRequest,
 	type IAuxiliaryForwardTerms,
 	type IAuxiliaryOpeningCsvPolicy,
+	type IClaimCoins,
 	type SponsorStatus
 } from './lightning-engine';
 import { BeignetLightningErrorCode, refuse } from './lightning-errors';
@@ -148,6 +149,11 @@ export interface AssetLightningHostOptions<F = unknown> {
 	 * and refuses every forward with an asset leg.
 	 */
 	forwards?: boolean;
+	/**
+	 * How many small P2WPKH coins the engine should reserve for asset claims
+	 * and their satoshi cap, or undefined once no asset claims need coins.
+	 */
+	claimCoins?: () => IClaimCoins | undefined;
 	now?: () => bigint;
 	onError?: (error: unknown) => void;
 	/**
@@ -240,6 +246,9 @@ export const createAssetLightningHost = <F = unknown>(
 			BeignetLightningErrorCode.Invalid,
 			'allowLegacyHtlcSignatures must be a function'
 		);
+	const claimCoins = options.claimCoins;
+	if (claimCoins !== undefined && typeof claimCoins !== 'function')
+		refuse(BeignetLightningErrorCode.Invalid, 'claimCoins must be a function');
 	const assume = options.assumeNegotiatedChannelConfig;
 	if (assume !== undefined && typeof assume !== 'function')
 		refuse(
@@ -747,6 +756,8 @@ export const createAssetLightningHost = <F = unknown>(
 			// as the engine reads it: a wallet, which does not forward, is
 			// made without it.
 			...(forwards && declared ? { requireFeeCoinsToSettle: true } : {}),
+			// The engine keeps the last usable rule if the host cannot read it.
+			...(claimCoins ? { claimCoins } : {}),
 			resolveIncoming: (peer, id) => service?.hooks.resolveIncoming(peer, id),
 			beforeAccept: async (channel, peer) =>
 				(service ?? waiting()).hooks.beforeAccept!(channel, peer),

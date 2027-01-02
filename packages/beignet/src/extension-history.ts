@@ -132,7 +132,14 @@ export interface ChainSendAct extends Act {
  */
 export interface HoldAct extends Act {
 	kind: 'hold';
-	phase: 'asking' | 'opening' | 'filling' | 'switching' | 'done' | 'failed';
+	phase:
+		| 'asking'
+		| 'opening'
+		| 'filling'
+		| 'switching'
+		| 'done'
+		| 'failed'
+		| 'cancelled';
 	assetId: string;
 	/** What goes over from the bitcoin channel, by the quote. */
 	movesSats: number;
@@ -140,6 +147,8 @@ export interface HoldAct extends Act {
 	feeSats: number;
 	/** What of it stays the wallet's bitcoin in the new channel. */
 	keepsSats: number;
+	/** What buys the first units in the switch: max(0, inside + movesSats - keepsSats - switchFee). */
+	buysSats: number;
 	/** About how many units it can receive in it at once. */
 	receiveUnits: string;
 	/** The few that its switch buys. Null before that is agreed. */
@@ -154,8 +163,42 @@ export interface HoldAct extends Act {
 	/** When that began to be the reason. */
 	since: number | null;
 }
+/** A swap between bitcoin and an asset, or between two assets, paid to this wallet itself through its primary. */
+export interface SwapAct extends Act {
+	kind: 'swap';
+	/** Unit leaving this wallet: `'bitcoin'` or a 64-hex asset ID. */
+	from: string;
+	/** Unit arriving in this wallet: `'bitcoin'` or a 64-hex asset ID. */
+	to: string;
+	/** Primary asset ID for unit metadata (`from` when not bitcoin, else `to`). */
+	assetId: string;
+	/** Amount leaving: satoshis as a number for bitcoin, base units as text for an asset. */
+	gives: number | string;
+	/** Amount arriving: satoshis as a number for bitcoin, base units as text for an asset. */
+	gets: number | string;
+	/** Routing fee paid to the primary, rounded up to whole satoshis. */
+	feeSats: number;
+	/** Effective swap rate as a decimal string. */
+	rate: string;
+	/** Payment hash of this wallet's circular invoice. */
+	paymentHash: string;
+	/** Current swap status. */
+	status: 'pending' | 'done' | 'failed';
+	/** Failure code when failed, null otherwise. */
+	reason: AssetExtensionCode | null;
+	/** Plain-language explanation when failed, null otherwise. */
+	message: string | null;
+	/** When `reason` was set, in milliseconds. */
+	since: number | null;
+}
 export type AssetAct =
-	SendAct | ReceiveAct | SwitchAct | CloseAct | ChainSendAct | HoldAct;
+	| SendAct
+	| ReceiveAct
+	| SwitchAct
+	| CloseAct
+	| ChainSendAct
+	| HoldAct
+	| SwapAct;
 
 /** `GET /history`: the wallet's acts in one unit, the one that began last first. */
 export interface AssetExtensionHistory {
@@ -185,7 +228,8 @@ const STAYS: readonly AssetAct['kind'][] = [
 	'switch',
 	'close',
 	'onchain',
-	'hold'
+	'hold',
+	'swap'
 ];
 const PAGE = 100;
 const PREFIX = `${ROWS.app}history/`;
@@ -213,7 +257,10 @@ const read = (stored: StoredRow): KeptAct | undefined => {
 			row.from ??= row.to === 'bitcoin' ? row.assetId : 'bitcoin';
 		}
 		if (row.kind === 'switch' || row.kind === 'close') row.since ??= null;
-		if (number > 0 && typeof row.id === 'string' && row.kind && row.phase)
+		if (row.kind === 'hold') row.buysSats ??= 0;
+		const validState =
+			row.kind === 'swap' ? Boolean(row.status) : Boolean(row.phase);
+		if (number > 0 && typeof row.id === 'string' && row.kind && validState)
 			return { number, row, own, open };
 	} catch {
 		// As every other row that is none.
@@ -288,6 +335,7 @@ export class ActHistory {
 		// A switch stays: that there is none of an ID says that none began. So
 		// does a close, whose channel the engine lists for good, and a send on
 		// chain: that there is none to an address says that it was never paid.
+		// A swap keeps its quote ID and request key to answer repeats.
 		const old = new Set(
 			acts
 				.slice(KEPT - 1)
@@ -332,25 +380,38 @@ export class ActHistory {
 
 	/** Whether an asset was ever in an act. */
 	knows(assetId: string): boolean {
-		return this.all().some(({ row }) => row.assetId === assetId);
+		return this.all().some(({ row }) =>
+			row.kind === 'swap'
+				? row.from === assetId || row.to === assetId
+				: row.assetId === assetId
+		);
 	}
 
 	/** The acts of one unit: those of an asset, or what moved bitcoin through the module. */
 	page(
 		unit: string,
 		before: number,
-		limit: number
+		limit: number,
+		lookSwap?: ExtensionCore['lookSwap']
 	): { rows: AssetAct[]; next: string | null } {
 		const acts = this.all().filter(
 			({ number, row, own }) =>
 				number < before &&
 				(unit === 'bitcoin'
-					? row.kind === 'switch' || row.kind === 'hold'
-					: row.assetId === unit) &&
+					? row.kind === 'switch' ||
+						row.kind === 'hold' ||
+						(row.kind === 'swap' &&
+							(row.from === 'bitcoin' || row.to === 'bitcoin'))
+					: row.kind === 'swap'
+						? row.from === unit || row.to === unit
+						: row.assetId === unit) &&
 				// The switch of a hold is told by the row of that.
 				!(own as { hold?: string } | undefined)?.hold
 		);
 		const shown = acts.slice(0, limit);
+		// A completed swap may later lose its incoming payment on chain.
+		for (const act of shown)
+			if (act.row.kind === 'swap') lookSwap?.(act as KeptAct<SwapAct>);
 		return {
 			rows: shown.map(({ row }) => row),
 			next: acts.length > limit ? String(shown[shown.length - 1].number) : null
@@ -386,11 +447,21 @@ export const historyOf = async (
 	// Before the host has started nobody can say what the wallet holds.
 	if (unit !== 'bitcoin' && !history.knows(unit) && core.service())
 		assetIn(await stateOf(core), unit);
-	const { rows, next } = history.page(unit, before ?? Infinity, limit);
+	const { rows, next } = history.page(
+		unit,
+		before ?? Infinity,
+		limit,
+		core.lookSwap
+	);
 	return {
 		rows: rows.map((row) => ({
 			...row,
-			unit: row.assetId === null ? null : names.of(row.assetId)
+			unit:
+				row.kind === 'swap'
+					? names.of(unit === 'bitcoin' ? row.assetId : unit)
+					: row.assetId === null
+						? null
+						: names.of(row.assetId)
 		})),
 		next,
 		now: settings.now()

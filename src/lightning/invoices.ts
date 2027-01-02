@@ -42,6 +42,12 @@ export interface AssetInvoice {
 	expiresAt: bigint;
 	/** Minimum accepted parts before the invoice may complete, for compulsory MPP. */
 	minimumParts?: number;
+	/**
+	 * When true, this invoice was priced directly by the node itself (e.g. a
+	 * primary invoicing its own wallets) and accepts any live locally issued
+	 * PayInvoice quote from the sending peer for the matching asset.
+	 */
+	directPeer?: true;
 	quotes: readonly AssetInvoiceQuote[];
 }
 const prefix = 'lightning/invoice/';
@@ -74,6 +80,8 @@ const serialize = (invoice: AssetInvoice): string => {
 			E.InvalidInvoice,
 			'invalid compulsory asset invoice part count'
 		);
+	if (invoice.directPeer !== undefined && invoice.directPeer !== true)
+		throw new TapError(E.InvalidInvoice, 'invalid directPeer flag');
 	if (invoice.asset.assetId?.length !== 32 && !invoice.asset.groupKey)
 		throw new TapError(E.InvalidInvoice, 'invalid invoice asset');
 	if (invoice.asset.groupKey) parseCompressedPubKey(invoice.asset.groupKey);
@@ -95,6 +103,7 @@ const serialize = (invoice: AssetInvoice): string => {
 		...(invoice.minimumParts === undefined
 			? {}
 			: { minimumParts: invoice.minimumParts }),
+		...(invoice.directPeer ? { directPeer: true } : {}),
 		quotes: invoice.quotes.map((quote) => ({
 			peer: quote.peer.toString('hex'),
 			id: quote.id.toString('hex'),
@@ -114,6 +123,8 @@ const parse = (raw: string): AssetInvoice => {
 			!Array.isArray(data.quotes)
 		)
 			throw new TapError(E.Storage, 'asset invoice has an unknown schema');
+		if (data.directPeer !== undefined && data.directPeer !== true)
+			throw new TapError(E.Storage, 'asset invoice has an invalid directPeer');
 		const result: AssetInvoice = {
 			paymentHash: Buffer.from(data.paymentHash, 'hex'),
 			asset: data.asset.assetId
@@ -123,6 +134,7 @@ const parse = (raw: string): AssetInvoice => {
 			milliSatoshi: BigInt(data.milliSatoshi),
 			expiresAt: BigInt(data.expiresAt),
 			minimumParts: data.minimumParts,
+			...(data.directPeer === true ? { directPeer: true as const } : {}),
 			quotes: data.quotes.map(
 				(quote: {
 					peer: string;
@@ -315,13 +327,27 @@ export const valueIncomingAssetPayment = (
 				E.InvalidInvoice,
 				'asset invoice expired or its asset does not match'
 			);
-		const hint = invoice.quotes.find(
-			(allowed) =>
-				allowed.peer.equals(params.peer) && allowed.id.equals(htlc.rfqId!)
-		);
-		if (!hint)
-			fail(E.InvalidInvoice, 'invoice does not authorize this peer and quote');
-		if (compareFixedPoint(hint!.rate, rate) > 0) rate = hint!.rate;
+		if (invoice.directPeer) {
+			if (
+				quote.origin !== 'local' ||
+				request.transferType !== TransferType.PayInvoice
+			)
+				fail(
+					E.InvalidInvoice,
+					'direct peer invoice requires a locally issued quote to pay an invoice'
+				);
+		} else {
+			const hint = invoice.quotes.find(
+				(allowed) =>
+					allowed.peer.equals(params.peer) && allowed.id.equals(htlc.rfqId!)
+			);
+			if (!hint)
+				fail(
+					E.InvalidInvoice,
+					'invoice does not authorize this peer and quote'
+				);
+			if (compareFixedPoint(hint!.rate, rate) > 0) rate = hint!.rate;
+		}
 	} else if (
 		quote.origin !== 'local' ||
 		request.transferType !== TransferType.PayInvoice
@@ -337,6 +363,10 @@ export const valueIncomingAssetPayment = (
 	const credit = unitsToMilliSatoshi({ coefficient: units, scale: 0 }, rate);
 	if (!units || !credit)
 		fail(E.InvalidAmount, 'asset payment has no creditable value');
+	// A direct invoice is for a single payment in whole units. Its payer
+	// can have a different, later quote from the one used for the invoice.
+	if (invoice?.directPeer && units < invoice.amount)
+		fail(E.InvalidAmount, 'direct payment carries fewer units than invoiced');
 	if (invoice && params.valueAtDeclared) {
 		const declared = params.declaredMilliSatoshi;
 		if (typeof declared !== 'bigint' || declared <= 0n)

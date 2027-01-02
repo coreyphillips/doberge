@@ -519,6 +519,37 @@ export const ASSET_EXTENSION_CODES = {
 		status: 409,
 		message:
 			'The wallet has no proof of the send: it is made once the send has its confirmations.'
+	},
+	// Swaps over toItself, and hold cancellation.
+	SWAP_NOT_SENT: {
+		status: 502,
+		message: 'Nothing was sent, so the swap did not start.'
+	},
+	SWAP_DECLINED: {
+		status: 409,
+		message: 'The primary declined this swap, so ask for a new quote.'
+	},
+	SWAP_REJECTED: {
+		status: 409,
+		message: 'This wallet refused the units on the way back, so nothing moved.'
+	},
+	SWAP_FAILED: {
+		status: 502,
+		message: 'The swap failed before it finished, so nothing moved.'
+	},
+	SWAP_LOST: {
+		status: 502,
+		message:
+			'The peer took the units back on the chain and kept the outgoing payment.'
+	},
+	SWAP_TAKEN_UNPAID: {
+		status: 502,
+		message: 'The other side took it and sent nothing back.'
+	},
+	HOLD_CANNOT_CANCEL: {
+		status: 409,
+		message:
+			'This hold can only be cancelled while asking for or opening a channel.'
 	}
 } satisfies Record<string, { status: number; message: string }>;
 
