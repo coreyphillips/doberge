@@ -107,12 +107,17 @@ const key = (peer: Buffer, id: Buffer): string =>
 		'quote ID'
 	).toString('hex')}`;
 const parse = (raw: string): StoredQuote => {
-	let value: StoredQuote;
 	try {
-		value = JSON.parse(raw) as StoredQuote;
-	} catch {
-		return fail(E.Storage, 'invalid stored quote');
+		return checked(JSON.parse(raw) as StoredQuote);
+	} catch (error) {
+		// A field that is missing throws a TypeError, which would pass for an
+		// error of the storage itself.
+		if (error instanceof SyntaxError || error instanceof TypeError)
+			return fail(E.Storage, 'invalid stored quote');
+		throw error;
 	}
+};
+const checked = (value: StoredQuote): StoredQuote => {
 	if (
 		value.version !== 1 ||
 		!['local', 'peer'].includes(value.origin) ||

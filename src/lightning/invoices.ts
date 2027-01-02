@@ -141,8 +141,14 @@ const parse = (raw: string): AssetInvoice => {
 		if (serialize(result) !== raw)
 			throw new TapError(E.Storage, 'asset invoice is not in canonical form');
 		return result;
-	} catch (cause) {
-		throw new TapError(E.Storage, 'invalid persisted asset invoice', { cause });
+	} catch (error) {
+		// A field that is missing throws a TypeError, which as a cause would pass
+		// for an error of the storage itself.
+		throw new TapError(
+			E.Storage,
+			'invalid persisted asset invoice',
+			error instanceof TypeError ? undefined : { cause: error }
+		);
 	}
 };
 

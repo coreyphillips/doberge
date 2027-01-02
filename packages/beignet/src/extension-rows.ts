@@ -114,15 +114,14 @@ const shared = new WeakMap<object, store.KeyValueBackend>();
  * The store of the units, for the module and an app's own page for assets
  * alike. It is one object for the same `storage`: the library takes turns by
  * it, and over two of them both could give out the same key, or take the same
- * coin.
+ * coin. Each call looks for the page's long keys: a backup that a page restores
+ * can bring some after the first.
  */
 export const assetRows = (
 	storage: LightningStoreBackend
 ): store.KeyValueBackend => {
-	const known = shared.get(storage);
-	if (known) return known;
 	takeOver(storage);
-	const made = assetBackend(storage);
+	const made = shared.get(storage) ?? assetBackend(storage);
 	shared.set(storage, made);
 	return made;
 };

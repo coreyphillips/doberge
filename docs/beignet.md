@@ -4063,7 +4063,9 @@ What a send of the page has taken is not for sale from the moment it is
 prepared, and what it mints is not before it has its blocks. Among the page's
 other rows the module changes one thing, once: a key longer than 300 characters
 that such a page has put under `T/` moves to `t/~/`, where `assetRows` looks for
-it. Rows under `h/` are the page's own, and are neither read nor changed.
+it. Rows under `h/` are the page's own, and are neither read nor changed. A
+backup of an older page can bring such keys back while the daemon runs: a page
+that restores one calls `assetRows(context.storage)` again after it.
 
 **Rows under `l/`** are asset channels of the page's own, which only the page can
 look after. While there is one, and the module has no records under `ln/` yet, it

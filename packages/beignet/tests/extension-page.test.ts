@@ -154,6 +154,19 @@ for (const [kind, open] of [
 			expect(under(rows, 't/~/')).to.have.length(4);
 		});
 
+		it('are taken over too where a backup brings them after the start', async () => {
+			const rows = open();
+			const view = viewOf(rows);
+			const { stores } = store.keyValueStores(assetRows(view));
+			await leaves(rows, []);
+			assetRows(view);
+			for (const n of [1, 2])
+				expect(await stores.receives.getReceive(receive(n).id)).to.deep.equal(
+					receive(n)
+				);
+			expect(under(rows, 'T/')).to.deep.equal([]);
+		});
+
 		it('win over the module\u{2019}s where an older page has written since', async () => {
 			const rows = open();
 			await leaves(rows, []);

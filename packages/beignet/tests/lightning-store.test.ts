@@ -128,7 +128,7 @@ describe('lightningStore over an extension backend', () => {
 		const id = Buffer.alloc(32, 7);
 		const invoice = `lightning/invoice/${id.toString('hex')}`;
 		const quotes = new lightning.QuoteBook(store);
-		for (const value of ['{', '{}']) {
+		for (const value of ['{', '{}', 'null']) {
 			backend.rows.set(`ln/${invoice}`, value);
 			backend.rows.set('ln/tap/quotes/a/b', value);
 			for (const read of [

@@ -759,5 +759,71 @@ describe('what the engine is told about an incoming HTLC', () => {
 			expect(backend.rows.has(making)).to.equal(true);
 			payments.close();
 		});
+
+		it('is refused for an invoice whose row of its making does not read, and for no other', () => {
+			const told: string[] = [];
+			const { value, payments, backend } = setup({
+				onUnreadable: (key): void => void told.push(key)
+			});
+			const node = fakeNode();
+			const quoteId = Buffer.alloc(32, 9);
+			const making = `tap/channel/v1/invoice-making/${quoteId.toString('hex')}`;
+			// Two invoices of the engine: the first names that quote's own hint.
+			const [mine, other] = [rfq.quoteIdToScid(quoteId), 7n].map((scid, n) => {
+				const paymentHash = Buffer.alloc(32, 0x60 + n);
+				const shortChannelId = Buffer.alloc(8);
+				shortChannelId.writeBigUInt64BE(scid);
+				const bolt11 = native.invoice.encode({
+					network: native.invoice.Network.REGTEST,
+					amountMsat: FACE,
+					timestamp: 100,
+					paymentHash,
+					paymentSecret: Buffer.alloc(32, 7),
+					description: 'Units',
+					expiry: 3600,
+					minFinalCltvExpiry: 18,
+					routingHints: [
+						[
+							{
+								pubkey: KEY,
+								shortChannelId,
+								feeBaseMsat: 0,
+								feeProportionalMillionths: 0,
+								cltvExpiryDelta: 18
+							}
+						]
+					],
+					privateKey: SIGNER
+				});
+				const id = paymentHash.toString('hex');
+				node.invoices.set(id, {
+					bolt11,
+					description: 'Units',
+					amountMsat: FACE,
+					preimage: Buffer.alloc(32, 1)
+				});
+				return plain({
+					paymentHash,
+					state: ordinaryChannel,
+					invoice: { paymentHash: id, bolt11 }
+				});
+			});
+			payments.bind(node as never);
+			for (const row of ['{', '{}', 'null']) {
+				backend.rows.set('ln/' + making, row);
+				told.length = 0;
+				expect(
+					codeOf(() => value(mine)),
+					row
+				).to.equal('ERR_BEIGNET_LN_PAYMENT');
+				expect(value(other), row).to.equal(undefined);
+				expect(told, row).to.include(making);
+			}
+			// With no row at all, both are the node's own.
+			backend.rows.delete('ln/' + making);
+			for (const ordinary of [mine, other])
+				expect(value(ordinary)).to.equal(undefined);
+			payments.close();
+		});
 	});
 });

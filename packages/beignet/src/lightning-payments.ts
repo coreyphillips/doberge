@@ -994,6 +994,12 @@ interface MakingRow {
 	expiresAt: string;
 	rate: { coefficient: string; scale: number };
 }
+/** The short channel ID that an invoice made under a quote names as its hint. */
+const hintOf = (quoteId: Buffer): Buffer => {
+	const scid = Buffer.alloc(8);
+	scid.writeBigUInt64BE(rfq.quoteIdToScid(quoteId));
+	return scid;
+};
 /** What each HTLC brought an invoice made here, by payment hash. */
 const RECEIVED_PREFIX = 'tap/channel/v1/received/';
 /**
@@ -1686,15 +1692,23 @@ export class AssetPayments {
 		);
 	}
 
-	private makings(): MakingRow[] {
-		return this.options.store.transaction((tx) =>
-			tx
-				.keys(MAKING_PREFIX)
-				.flatMap(
-					(key) =>
-						this.passing(key, () => JSON.parse(tx.get(key)!) as MakingRow) ?? []
-				)
+	/** The rows of the invoices being made, and the hints of those whose row does not read. */
+	private makings(): { rows: MakingRow[]; unread: string[] } {
+		const unread: string[] = [];
+		const rows = this.options.store.transaction((tx) =>
+			tx.keys(MAKING_PREFIX).flatMap((key) => {
+				const row = this.passing(key, () => {
+					const read = JSON.parse(tx.get(key)!) as MakingRow | null;
+					if (!read?.scid) throw new SyntaxError('invalid making row');
+					return read;
+				});
+				if (row) return row;
+				const quoteId = Buffer.from(key.slice(MAKING_PREFIX.length), 'hex');
+				unread.push(hintOf(quoteId).toString('hex'));
+				return [];
+			})
 		);
+		return { rows, unread };
 	}
 
 	/** What `read` gives of a record, or undefined where it does not read and the host goes on without it. */
@@ -1709,14 +1723,18 @@ export class AssetPayments {
 	}
 
 	/** Whether `bolt11` is the invoice `row` was written for: it names the quote's own hint. */
-	private madeFor(row: MakingRow, bolt11: string | undefined): boolean {
+	private madeFor(
+		row: Pick<MakingRow, 'scid'> & Partial<Pick<MakingRow, 'peer'>>,
+		bolt11: string | undefined
+	): boolean {
 		if (typeof bolt11 !== 'string') return false;
 		const hints = native.invoice.decode(bolt11).routingHints ?? [];
 		return hints.some((path) =>
 			path.some(
 				(hop) =>
 					Buffer.from(hop.shortChannelId).toString('hex') === row.scid &&
-					Buffer.from(hop.pubkey).toString('hex') === row.peer
+					(row.peer === undefined ||
+						Buffer.from(hop.pubkey).toString('hex') === row.peer)
 			)
 		);
 	}
@@ -1760,12 +1778,19 @@ export class AssetPayments {
 	 * offer, with an empty bolt11 that names no hint.
 	 */
 	private adopt(paymentHash: Buffer): lightning.AssetInvoice | undefined {
-		const rows = this.makings();
-		if (!rows.length) return undefined;
+		const { rows, unread } = this.makings();
+		if (!rows.length && !unread.length) return undefined;
 		const kept = this.requireNode().getInvoice(paymentHash.toString('hex'));
 		if (!kept || kept.bolt12 === true) return undefined;
 		const row = rows.find((made) => this.madeFor(made, kept.bolt11));
-		return row ? this.keep(row, paymentHash) : undefined;
+		if (row) return this.keep(row, paymentHash);
+		// The quote's ID is in the key too, so only its own invoice waits for it.
+		if (unread.some((scid) => this.madeFor({ scid }, kept.bolt11)))
+			refuse(
+				BeignetLightningErrorCode.Payment,
+				'the record of this asset invoice does not read'
+			);
+		return undefined;
 	}
 
 	/** Reports an HTLC's end after the engine's own transition has returned. */
@@ -3321,7 +3346,9 @@ export class AssetPayments {
 	 * it for each hash it is asked about.
 	 */
 	private settleMakings(node: IAssetNode): void {
-		const rows = this.makings().filter((row) => !this.making.has(row.quoteId));
+		const rows = this.makings().rows.filter(
+			(row) => !this.making.has(row.quoteId)
+		);
 		if (!rows.length || !node.listInvoices) return;
 		const invoices = node.listInvoices();
 		for (const row of rows) {
@@ -4286,8 +4313,7 @@ export class AssetPayments {
 				BeignetLightningErrorCode.QuoteExpired,
 				'the receive quote has expired: ask for a new one'
 			);
-		const scid = Buffer.alloc(8);
-		scid.writeBigUInt64BE(rfq.quoteIdToScid(quote.quoteId));
+		const scid = hintOf(quote.quoteId);
 		// Written before the engine is asked: from the moment the engine has
 		// the invoice, an HTLC for its hash finds either this row or the
 		// record, and Bitcoin never settles it. The engine gives the hash, so
