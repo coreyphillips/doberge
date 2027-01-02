@@ -102,6 +102,17 @@ interface PendingPage {
 	reject: (error: unknown) => void;
 }
 
+// A peer's reply can already be queued when synchronous work on this
+// thread runs past the deadline. Give the transport a turn before failing.
+const afterPoll = (expire: () => void): (() => void) => {
+	if (typeof setImmediate === 'function') {
+		const handle = setImmediate(expire);
+		return () => clearImmediate(handle);
+	}
+	const handle = setTimeout(expire, 0);
+	return () => clearTimeout(handle);
+};
+
 /** One read of the wallet's own proofs, which every ask shares. */
 interface OwnRead {
 	records: Promise<encoding.TlvRecord[]>;
@@ -633,9 +644,12 @@ export class PeerAssetDiscovery {
 		globalThis.crypto.getRandomValues(header.subarray(1));
 		const key = pageKey(peer, header);
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		let cancelExpiry: (() => void) | undefined;
 		try {
 			return await new Promise<Buffer>((resolve, reject) => {
-				timer = setTimeout(() => reject(new TapError(E.Timeout, late)), wait);
+				timer = setTimeout(() => {
+					cancelExpiry = afterPoll(() => reject(new TapError(E.Timeout, late)));
+				}, wait);
 				this.pending.set(key, { resolve, reject });
 				this.transport.send({
 					peer,
@@ -645,6 +659,7 @@ export class PeerAssetDiscovery {
 			});
 		} finally {
 			clearTimeout(timer);
+			cancelExpiry?.();
 			this.pending.delete(key);
 		}
 	}

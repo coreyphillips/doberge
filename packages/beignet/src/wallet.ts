@@ -14,10 +14,10 @@ import {
 	payments,
 	initEccLib
 } from 'bitcoinjs-lib';
-import * as ecc from '@bitcoinerlab/secp256k1';
 import {
 	TapError,
 	WalletErrorCode,
+	keys as tapKeys,
 	proof,
 	tapgarden,
 	tapfreighter,
@@ -35,7 +35,7 @@ import { BeignetLightningErrorCode } from './lightning-errors';
 import { estimateVsize, missingFor, payTransfer } from './transfer-fee';
 import { isWitnessProgram } from './witness';
 
-initEccLib(ecc);
+initEccLib(tapKeys.ecc);
 // Beignet 0.36.1 keeps its defaults in a module its root entry does not export.
 const STAGED_SEND_DEFAULTS: Omit<
 	ISendTransaction,

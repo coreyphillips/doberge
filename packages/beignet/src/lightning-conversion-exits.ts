@@ -1,7 +1,7 @@
-import * as ecc from '@bitcoinerlab/secp256k1';
 import { Transaction } from 'bitcoinjs-lib';
 import {
 	encoding,
+	keys as tapKeys,
 	lightning,
 	proof,
 	tapchannel,
@@ -310,7 +310,7 @@ const checkedHolder = (h: UpdateHolder): void => {
 	if (
 		!Buffer.isBuffer(h.point) ||
 		h.point.length !== 33 ||
-		!ecc.isPoint(h.point) ||
+		!tapKeys.ecc.isPoint(h.point) ||
 		typeof h.localBalanceMsat !== 'bigint' ||
 		h.localBalanceMsat < 0n ||
 		typeof h.remoteBalanceMsat !== 'bigint' ||
@@ -327,8 +327,8 @@ const checkedHolder = (h: UpdateHolder): void => {
 		!Number.isInteger(h.toSelfDelay) ||
 		h.toSelfDelay < 1 ||
 		h.toSelfDelay > 65535 ||
-		!ecc.isPoint(h.keys.revocationPubkey) ||
-		!ecc.isPoint(h.keys.localDelayedPubkey) ||
+		!tapKeys.ecc.isPoint(h.keys.revocationPubkey) ||
+		!tapKeys.ecc.isPoint(h.keys.localDelayedPubkey) ||
 		h.tx.version !== 2 ||
 		h.tx.ins.length !== 1 ||
 		h.tx.ins[0].script.length ||
@@ -779,7 +779,7 @@ export async function exitShare(
 			c.req
 		)) {
 			const sig = await sign(sigHash);
-			if (!ecc.verifySchnorr(sigHash, key, sig))
+			if (!tapKeys.ecc.verifySchnorr(sigHash, key, sig))
 				throw Error('Local joint authorization does not verify');
 			signed.push({ id: hex(assetId), sig: hex(sig) });
 		}
@@ -1020,7 +1020,7 @@ export function exactCommitments(
 					if (
 						w.length !== 1 ||
 						w[0].length !== 64 ||
-						!ecc.verifySchnorr(
+						!tapKeys.ecc.verifySchnorr(
 							tx.hashForWitnessV1(0, [prevout.script], [prevout.value], 0),
 							prevout.script.subarray(2),
 							w[0]

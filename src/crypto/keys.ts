@@ -1,5 +1,5 @@
-import * as ecc from '@bitcoinerlab/secp256k1';
 import { TapError } from '../errors';
+import { ecc } from './ecc';
 
 export const KeyErrorCode = {
 	/** A public key had the wrong length for its encoding. */
