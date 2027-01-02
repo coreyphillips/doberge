@@ -382,6 +382,8 @@ describe('a payment in units that is cut off, in @doberge/beignet/extension', fu
 				const still = stillOut(wallet).map(({ quoteId }) => quoteId);
 				for (const { of, quoteId } of quotes) {
 					const row = rows.find(({ id }) => id === quoteId);
+					if (row && row.kind !== 'send')
+						expect.fail('Unexpected payment kind');
 					if (paid.includes(quoteId)) expect(row?.phase, said).to.equal('paid');
 					else if (row?.phase === 'paid')
 						expect.fail(`${quoteId} is paid by nothing: ${said}`);

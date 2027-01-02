@@ -850,6 +850,32 @@ describe('asset HTLC valuation guards', () => {
 		).to.throw('ERR_LIGHTNING_INVALID_AMOUNT');
 	});
 
+	it('accepts a direct peer invoice only for all its units under a local payment quote', () => {
+		const terms = invoice({
+			directPeer: true,
+			quotes: [{ peer, id: Buffer.alloc(32, 8), rate }]
+		});
+		for (const all of [
+			forwarded(sold(), 'peer'),
+			forwarded(accepted(), 'local')
+		]) {
+			all.invoices.put(terms);
+			expect(() => value(all, { finalHop: true })).to.throw(
+				'ERR_LIGHTNING_INVALID_INVOICE'
+			);
+			expect(all.quotes.get(peer, id)!.reservations).to.deep.equal([]);
+		}
+		const short = forwarded(sold(), 'local', 9n);
+		short.invoices.put(terms);
+		expect(() => value(short, { finalHop: true })).to.throw(
+			'ERR_LIGHTNING_INVALID_AMOUNT'
+		);
+		expect(short.quotes.get(peer, id)!.reservations).to.deep.equal([]);
+		const paid = forwarded(sold(), 'local');
+		paid.invoices.put(terms);
+		expect(value(paid, { finalHop: true })).to.equal(10n);
+		expect(paid.quotes.get(peer, id)!.reservations[0].amount).to.equal('10');
+	});
 	it('forwards only against a quote this node issued to pay an invoice', () => {
 		// A quote a peer issued to this node.
 		expect(() => value(forwarded(accepted(), 'peer'))).to.throw(

@@ -190,7 +190,10 @@ export const phase = (
 		);
 		return rows.some(
 			(row) =>
-				'paymentHash' in row && row.paymentHash === hash && row.phase === word
+				'paymentHash' in row &&
+				row.kind !== 'swap' &&
+				row.paymentHash === hash &&
+				row.phase === word
 		);
 	}, `a payment that is ${word}`);
 

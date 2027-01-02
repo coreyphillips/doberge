@@ -141,8 +141,12 @@ describe('@doberge/beignet/extension', function () {
 				['POST', '/send', 'admin alone', 'once'],
 				['GET', '/send', 'readonly'],
 				['GET', '/history', 'readonly'],
+				['POST', '/swap/quote', 'admin alone'],
+				['POST', '/swap', 'admin alone', 'once'],
+				['GET', '/swap', 'readonly'],
 				['POST', '/hold/quote', 'admin alone'],
 				['POST', '/hold', 'admin alone', 'once'],
+				['POST', '/hold/cancel', 'admin alone', 'once'],
 				['GET', '/switch', 'readonly'],
 				['POST', '/switch/quote', 'admin alone'],
 				['POST', '/switch/start', 'admin alone', 'once'],
@@ -154,14 +158,21 @@ describe('@doberge/beignet/extension', function () {
 				'state',
 				'receive',
 				'payment',
+				'swap',
 				'hold',
 				'switch',
 				'onchain'
 			]);
-			// A primary holds no units of its own to pay with, and switches no channel.
 			const other: IBeignetExtension = entry.createAssetExtension(primary());
 			expect(shown(other)).to.have.deep.members([
 				...either,
+				['POST', '/receive/quote', 'invoice'],
+				['POST', '/receive', 'invoice', 'once'],
+				['GET', '/receive', 'readonly', 'invoice'],
+				['POST', '/send/quote', 'admin alone'],
+				['POST', '/send', 'admin alone', 'once'],
+				['GET', '/send', 'readonly'],
+				['GET', '/history', 'readonly'],
 				['GET', '/primary', 'readonly'],
 				['POST', '/primary/offers', 'admin alone'],
 				['POST', '/primary/wallets', 'admin alone'],
@@ -174,6 +185,8 @@ describe('@doberge/beignet/extension', function () {
 				'status',
 				'error',
 				'primary',
+				'receive',
+				'payment',
 				'onchain',
 				'state'
 			]);

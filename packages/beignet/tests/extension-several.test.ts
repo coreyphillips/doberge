@@ -115,7 +115,7 @@ describe('several assets in one wallet, in @doberge/beignet/extension', function
 		).rows.map((row) =>
 			row.kind === 'switch'
 				? `switch to ${row.to === 'bitcoin' ? row.to : 'an asset'} ${row.phase}`
-				: `${row.kind} ${row.phase}`
+				: `${row.kind} ${row.kind === 'swap' ? row.status : row.phase}`
 		);
 	/** The wallet is paid so many units of an asset. */
 	const paidIn = async (
@@ -1261,7 +1261,12 @@ describe('several assets in one wallet, in @doberge/beignet/extension', function
 				const { rows, next } = await several.get<AssetExtensionHistory>(
 					`/history?unit=${B}&limit=2${before}`
 				);
-				pages.push(rows.map((row) => `${row.assetId} ${row.units}`));
+				pages.push(
+					rows.map(
+						(row) =>
+							`${row.assetId} ${row.kind === 'swap' ? row.gets : row.units}`
+					)
+				);
 				before = next === null ? '' : `&before=${next}`;
 			} while (before);
 			expect(pages).to.deep.equal([[`${B} 20`, `${B} 20`], [`${B} 20`]]);
